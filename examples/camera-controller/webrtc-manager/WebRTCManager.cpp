@@ -92,10 +92,22 @@ WebRTCManager::~WebRTCManager()
     Disconnect();
 }
 
-void WebRTCManager::Init()
+void WebRTCManager::Init(chip::FabricTable & fabricTable)
 {
+<<<<<<< HEAD
     dynamic_server::InitAccessControl();
     mWebRTCRequestorServer.Init();
+=======
+    Controller::AccessControl::InitAccessControl(kWebRTCRequesterDynamicEndpointId);
+
+    mWebRTCRegisteredServerCluster.Create(kWebRTCRequesterDynamicEndpointId, mWebRTCRequestorDelegate, fabricTable);
+    CHIP_ERROR err = CodegenDataModelProvider::Instance().Registry().Register(mWebRTCRegisteredServerCluster.Registration());
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(AppServer, "Failed to register WebRTCTransportRequestor on endpoint %u: %" CHIP_ERROR_FORMAT,
+                     kWebRTCRequesterDynamicEndpointId, err.Format());
+    }
+>>>>>>> ac3336d ([push-av-stream-transport] [webrtc] Tear down sessions when the creating fabric is removed. (#75317))
 }
 
 CHIP_ERROR WebRTCManager::HandleOffer(uint16_t sessionId, const WebRTCRequestorDelegate::OfferArgs & args)

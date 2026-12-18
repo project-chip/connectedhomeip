@@ -17,9 +17,18 @@
  */
 #pragma once
 
+<<<<<<< HEAD:src/app/clusters/webrtc-transport-provider-server/webrtc-transport-provider-server.h
 #include <app-common/zap-generated/cluster-objects.h>
 #include <app/AttributeAccessInterface.h>
 #include <app/CommandHandlerInterface.h>
+=======
+#include <app/server-cluster/DefaultServerCluster.h>
+#include <clusters/WebRTCTransportProvider/ClusterId.h>
+#include <clusters/WebRTCTransportProvider/Commands.h>
+#include <clusters/WebRTCTransportProvider/Enums.h>
+#include <clusters/WebRTCTransportProvider/Metadata.h>
+#include <credentials/FabricTable.h>
+>>>>>>> ac3336d ([push-av-stream-transport] [webrtc] Tear down sessions when the creating fabric is removed. (#75317)):src/app/clusters/webrtc-transport-provider-server/WebRTCTransportProviderCluster.h
 #include <string>
 #include <vector>
 
@@ -172,10 +181,14 @@ public:
 
     /**
      * @brief
-     *   Called when the server or the requestor ends a session via the EndSession command.
+     *   Called when the server or the requestor ends a session via the EndSession command,
+     *   or when the fabric that created the session is removed.
      *
      *   Internally decrement the ReferenceCount on any used video streams.
      *   Internally decrement the ReferenceCount on any used audio streams.
+     *
+     *   When invoked for fabric removal, no CASE session to the requestor can exist, so
+     *   implementations must not attempt to send End to the requestor from this path.
      *
      * @param[in] sessionId      The ID of the session to end.
      * @param[in] reasonCode     Reason for ending the session (e.g. normal closure, resource limit).
@@ -274,7 +287,11 @@ public:
     virtual bool HasAllocatedAudioStreams() = 0;
 };
 
+<<<<<<< HEAD:src/app/clusters/webrtc-transport-provider-server/webrtc-transport-provider-server.h
 class WebRTCTransportProviderServer : public AttributeAccessInterface, public CommandHandlerInterface
+=======
+class WebRTCTransportProviderCluster : public DefaultServerCluster, private FabricTable::Delegate
+>>>>>>> ac3336d ([push-av-stream-transport] [webrtc] Tear down sessions when the creating fabric is removed. (#75317)):src/app/clusters/webrtc-transport-provider-server/WebRTCTransportProviderCluster.h
 {
 public:
     /**
@@ -283,9 +300,20 @@ public:
      *
      * @param[in] delegate   A reference to an implementation of the Delegate interface. Must remain
      *                       valid for the lifetime of this object.
+<<<<<<< HEAD:src/app/clusters/webrtc-transport-provider-server/webrtc-transport-provider-server.h
      * @param[in] endpointId The Endpoint where the WebRTC Transport Provider cluster is published.
      */
     WebRTCTransportProviderServer(Delegate & delegate, EndpointId endpointId);
+=======
+     * @param[in] fabricTable Fabric table used to tear down sessions when a fabric is removed; must
+     *                        outlive this object.
+     */
+    // Delegate is fully qualified: private inheritance of FabricTable::Delegate injects the name `Delegate`
+    WebRTCTransportProviderCluster(EndpointId endpointId, WebRTCTransportProvider::Delegate & delegate, FabricTable & fabricTable);
+
+    CHIP_ERROR Startup(ServerClusterContext & context) override;
+    void Shutdown(ClusterShutdownType shutdownType) override;
+>>>>>>> ac3336d ([push-av-stream-transport] [webrtc] Tear down sessions when the creating fabric is removed. (#75317)):src/app/clusters/webrtc-transport-provider-server/WebRTCTransportProviderCluster.h
 
     /**
      * @brief
@@ -325,8 +353,23 @@ private:
         kUpdated  = 0x01,
     };
 
+<<<<<<< HEAD:src/app/clusters/webrtc-transport-provider-server/webrtc-transport-provider-server.h
     CHIP_ERROR Read(const ConcreteReadAttributePath & aPath, AttributeValueEncoder & aEncoder) override;
     void InvokeCommand(HandlerContext & ctx) override;
+=======
+    enum class StreamType : uint8_t
+    {
+        kVideo = 0,
+        kAudio = 1,
+    };
+
+    // FabricTable::Delegate: tear down a removed fabric's sessions (fabric-scoped data).
+    void OnFabricRemoved(const FabricTable & fabricTable, FabricIndex fabricIndex) override;
+
+    WebRTCTransportProvider::Delegate & mDelegate;
+    FabricTable & mFabricTable;
+    std::vector<WebRTCSessionStruct> mCurrentSessions;
+>>>>>>> ac3336d ([push-av-stream-transport] [webrtc] Tear down sessions when the creating fabric is removed. (#75317)):src/app/clusters/webrtc-transport-provider-server/WebRTCTransportProviderCluster.h
 
     // Helper functions
     WebRTCSessionStruct * FindSession(uint16_t sessionId);

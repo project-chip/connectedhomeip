@@ -19,6 +19,11 @@
 #pragma once
 
 #include <app-common/zap-generated/cluster-objects.h>
+<<<<<<< HEAD
+=======
+#include <credentials/FabricTable.h>
+#include <data-model-providers/codegen/CodegenDataModelProvider.h>
+>>>>>>> ac3336d ([push-av-stream-transport] [webrtc] Tear down sessions when the creating fabric is removed. (#75317))
 #include <functional>
 #include <platform/CHIPDeviceLayer.h>
 #include <rtc/rtc.hpp>
@@ -38,7 +43,7 @@ public:
         return instance;
     }
 
-    void Init();
+    void Init(chip::FabricTable & fabricTable);
 
     /**
      * @brief Set callback to be invoked when WebRTC session is established
