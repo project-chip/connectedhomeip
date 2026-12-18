@@ -67,10 +67,10 @@ class TC_CONTENTLAUNCHER_10_9(MatterTestCommissionedDevice):
             TestStep(5, "TH sends a LaunchURL command to the DUT with a valid URL and an OffsetMillisecs value.",
                      "DUT replies with a success response and begins playback starting at the specified time "
                      "offset."),
-            TestStep(6, "TH sends a LaunchURL command to the DUT with a valid URL and a NextUrl field set to a "
+            TestStep(6, "TH sends a LaunchURL command to the DUT with a valid URL and a NextURL field set to a "
                      "second valid URL.",
                      "DUT replies with a success response, plays the primary URL content, and then automatically "
-                     "begins playing the NextUrl content once the primary content completes."),
+                     "begins playing the NextURL content once the primary content completes."),
             TestStep(7, "TH sends a LaunchURL command to the DUT with a valid URL and a ContentType field that does "
                      "NOT match any entry in the AcceptHeader attribute.",
                      "DUT replies with a URLNotAvailable (1) failure response."),
@@ -133,7 +133,7 @@ class TC_CONTENTLAUNCHER_10_9(MatterTestCommissionedDevice):
         asserts.assert_equal(answer, "y", f"Operator reported that the DUT did not: {description}")
 
     @pixit("content_url", str, "A content URL the DUT can play")
-    @pixit("next_content_url", str, "A second content URL, used for the NextUrl field in step 6",
+    @pixit("next_content_url", str, "A second content URL, used for the NextURL field in step 6",
            required=False, default="")
     @pixit("offset_millisecs", int, "Playback offset in milliseconds used in step 5",
            required=False, default=5000)
@@ -208,11 +208,11 @@ class TC_CONTENTLAUNCHER_10_9(MatterTestCommissionedDevice):
         self._confirm(f"The DUT should have started playback {offset_millisecs} ms into the content.")
 
         self.step(6)
-        await self._launch_url(endpoint, contentURL=content_url, nextUrl=next_content_url,
+        await self._launch_url(endpoint, contentURL=content_url, nextURL=next_content_url,
                                queueType=queue_types.kReplace)
         if next_content_url == content_url:
-            log.info("No distinct next_content_url PIXIT was supplied; NextUrl reuses the primary URL")
-        self._confirm("The DUT should play the primary URL and then automatically continue with the NextUrl "
+            log.info("No distinct next_content_url PIXIT was supplied; NextURL reuses the primary URL")
+        self._confirm("The DUT should play the primary URL and then automatically continue with the NextURL "
                       "content once the primary content completes.")
 
         self.step(7)

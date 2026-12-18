@@ -303,9 +303,9 @@ void CameraAppCommandHandler::OnAvAnalysisSessionStartHandler()
     }
 
     Optional<NodeId> sourceNodeId;
-    if (mJsonValue.isMember("SourceNodeId") && !mJsonValue["SourceNodeId"].isNull())
+    if (mJsonValue.isMember("SourceNodeID") && !mJsonValue["SourceNodeID"].isNull())
     {
-        sourceNodeId.SetValue(static_cast<NodeId>(mJsonValue["SourceNodeId"].asUInt64()));
+        sourceNodeId.SetValue(static_cast<NodeId>(mJsonValue["SourceNodeID"].asUInt64()));
     }
 
     TEMPORARY_RETURN_IGNORED mCameraDevice->GetAVAnalysisManager().TriggerSessionStart(zoneIds, zoneIdsNull, sourceNodeId);
@@ -357,9 +357,9 @@ void CameraAppCommandHandler::OnAvAnalysisPerceivedContextHandler()
     }
 
     Optional<NodeId> sourceNodeId;
-    if (mJsonValue.isMember("SourceNodeId") && !mJsonValue["SourceNodeId"].isNull())
+    if (mJsonValue.isMember("SourceNodeID") && !mJsonValue["SourceNodeID"].isNull())
     {
-        sourceNodeId.SetValue(static_cast<NodeId>(mJsonValue["SourceNodeId"].asUInt64()));
+        sourceNodeId.SetValue(static_cast<NodeId>(mJsonValue["SourceNodeID"].asUInt64()));
     }
 
     TEMPORARY_RETURN_IGNORED mCameraDevice->GetAVAnalysisManager().TriggerPerceivedContext(newContexts, expiredContexts, sessionId,
