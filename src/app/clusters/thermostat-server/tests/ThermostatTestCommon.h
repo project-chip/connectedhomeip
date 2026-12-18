@@ -136,7 +136,7 @@ public:
     BitMask<RelayStateBitmap> mRunningState                                  = 0;
     int8_t mCalibration                                                      = 0;
     BitMask<RemoteSensingBitmap> mRemoteSensing                              = 0;
-    SetpointChangeSourceEnum mSetpointChangeSource                           = SetpointChangeSourceEnum::kManual;
+    SetpointChangeSourceEnum mSetpointChangeSource                           = SetpointChangeSourceEnum::kExternal;
     Protocols::InteractionModel::Status mSetLocalTemperatureStatus           = Protocols::InteractionModel::Status::Success;
     Protocols::InteractionModel::Status mGetOutdoorTemperatureStatus         = Protocols::InteractionModel::Status::Success;
     Protocols::InteractionModel::Status mSetSystemModeStatus                 = Protocols::InteractionModel::Status::Success;
