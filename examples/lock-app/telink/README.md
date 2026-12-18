@@ -213,8 +213,8 @@ application of OTA image.
 
 With Aliro enabled, the example demonstrates Matter door lock credential
 provisioning and Aliro NFC access on `tl3238x`. The application is
-commissioned over Matter BLE, operates on a Thread network, and uses a CLRC663
-NFC frontend for Aliro standard transactions.
+commissioned over Matter BLE, operates on a Thread network, and uses a `CLRC663`
+NFC reader for Aliro standard transactions.
 
 Enable Aliro with `-DTELINK_ENABLE_ALIRO=y`. The application uses
 `prj_aliro.conf` for both supported boards, with board-specific transport
@@ -229,7 +229,7 @@ Matter persistence. The Aliro SDK is linked as a library and uses the same
 Zephyr Bluetooth host as Matter; it does not initialize or own a second BLE
 stack.
 
-### Tercel/TL7218X flash layout
+### TL7218X flash layout
 
 The default Aliro configuration uses the app-local
 `aliro/boards/tl7218x_2m_flash.overlay` with a single application image in
@@ -243,7 +243,7 @@ embedded SR150 firmware while preserving the settings and factory-data regions.
 | Matter settings | `0x1F2000` | `0xC000` |
 | Vendor data | `0x1FE000` | `0x2000` |
 
-The linker uses the application partition boundary to prevent oversized images
+The linker uses the application partition boundary to prevent images that exceed the partition size
 from overwriting settings. OTA and LZMA compression are optional.
 
 The 2 MiB LZMA layout can be built with MCUboot, but the secondary slot is
@@ -251,21 +251,21 @@ currently too small for the compressed Aliro firmware image. Use 4 MiB flash
 for OTA-enabled builds intended for OTA testing.
 
 When switching to this layout, the old settings and factory-data locations are
-not migrated. Use a clean lab flash, regenerate/reflash factory data if used,
+not migrated. Use a clean lab flash, regenerate and flash factory data again if used,
 and commission the accessory again. Preserve vendor data when erasing flash.
 
 ### Supported devices
 
-| Board/SoC | Build target | NFC frontend | Zephyr Board Info |
+| Board/SoC | Build target | NFC reader | Zephyr Board Info |
 | :-------- | :----------- | :----------- | :---------------- |
-| TL3238X | `tl3238x` | CLRC663 | [TL3238X](https://github.com/telink-semi/zephyr/tree/telink_aliro_baza_zephyr_4.1.0/boards/telink/tl323x) |
+| TL3238X | `tl3238x` | `CLRC663` | [TL3238X](https://github.com/telink-semi/zephyr/tree/telink_aliro_baza_zephyr_4.1.0/boards/telink/tl323x) |
 | TL7218X | `tl7218x` | Not used by BLE transport | [TL7218X](https://github.com/telink-semi/zephyr/tree/pre_release-v1.2-v4.1-branch/boards/telink/tl721x) |
 
 The original Aliro NFC configuration was tested with Telink Zephyr revision
 `69f4e4ebf0f607c1808e6f5ff7e91c6f6c531a29`, Telink HAL revision
 `ce77c8f74d7e99a75d755dd4c3b43c859cb00b1b`, and Zephyr SDK 0.17.0.
 These revisions describe the validated TL3238X NFC configuration. The TL7218X
-BLE configuration requires Telink's concurrent BLE/Thread Zephyr branch and its
+BLE configuration requires the Telink concurrent BLE/Thread Zephyr branch and its
 matching HAL revision.
 
 ### Implemented functionality
@@ -275,14 +275,14 @@ matching HAL revision.
 - A Door Lock endpoint with User, Aliro Provisioning, and Aliro BLE/UWB features.
 - Six users, two PIN credentials, three Aliro issuer keys, and six combined
   evictable or non-evictable Aliro endpoint keys.
-- CLRC663 low-power card detection using a GPIO interrupt, followed by an Aliro
+- `CLRC663` low-power card detection using a GPIO interrupt, followed by an Aliro
   standard NFC transaction.
 - Authorization of the authenticated Aliro endpoint key against an occupied
   Matter lock user before accepting the requested lock action.
 - A simulated lock actuator controlled by Matter, NFC, or a button.
 
 Apple Home has been used to commission the device, provision a Home Key in Apple Wallet, and
-unlock the simulated Matter lock through the CLRC663 reader.
+unlock the simulated Matter lock through the `CLRC663` reader.
 
 ### Apple Home commissioning and NFC unlock flow
 
@@ -324,7 +324,7 @@ Confirm that the lock appears in Apple Home and is reachable on the network.
 
 #### 4. Unlock with the Home Key in Apple Wallet over NFC
 
-Present the iPhone containing the Home Key to the CLRC663 NFC reader. This is an Aliro NFC transaction; Matter BLE is not used. The application authenticates the endpoint key, verifies that it belongs to an occupied Matter lock user, performs the requested unlock action, and reports the updated Door Lock state over Thread. Apple Wallet confirms the transaction, and Apple Home displays the lock as unlocked.
+Present the iPhone containing the Home Key to the `CLRC663` NFC reader. This is an Aliro NFC transaction; Matter BLE is not used. The application authenticates the endpoint key, verifies that it belongs to an occupied Matter lock user, performs the requested unlock action, and reports the updated Door Lock state over Thread. Apple Wallet confirms the transaction, and Apple Home displays the lock as unlocked.
 
 |  |  |
 | :---: | :---: |
@@ -420,9 +420,9 @@ above with the appropriate SDK override.
 
 ### Hardware connections
 
-The application devicetree overlay configures the CLRC663 as follows:
+The application devicetree overlay configures the `CLRC663` as follows:
 
-| CLRC663 signal | TL3238X pin |
+| `CLRC663` signal | TL3238X pin |
 | :------------- | :---------- |
 | SPI chip select | PE4 |
 | SPI clock | PE5 |
@@ -431,7 +431,7 @@ The application devicetree overlay configures the CLRC663 as follows:
 | IRQ | PA5 |
 | Reset | PA6 |
 
-Power and ground must match the CLRC663 board being used.
+Power and ground must match the `CLRC663` board being used.
 
 ### Usage
 
@@ -484,7 +484,7 @@ An ecosystem must first commission the Matter device and provision the Aliro
 reader configuration, issuer key, endpoint key, and corresponding lock user.
 Until the reader configuration is received, NFC transactions are rejected.
 
-After provisioning, present the matching NFC credential to the CLRC663 reader.
+After provisioning, present the matching NFC credential to the `CLRC663` reader.
 The application accepts the requested lock action only when the transaction is
 authenticated and its endpoint key belongs to an occupied Matter user.
 
@@ -493,7 +493,7 @@ authenticated and its endpoint key belongs to an occupied Matter user.
 The following steps describe the previously validated BLE-only transaction
 with the CSA Aliro Test Tool. The current default TL7218X build also enables
 BLE + UWB and requires the external SR150 module. The steps are retained as a
-reference for BLE-only testing; that configuration has not been revalidated
+reference for BLE-only testing; that configuration has not been tested again
 with the current application.
 
 With a BLE-only test configuration flashed:
@@ -507,7 +507,7 @@ With a BLE-only test configuration flashed:
    Changed message in the device log.
 
 If `CONFIG_ALIRO_CSA_BLE_TEST_CREDENTIALS=y` is explicitly enabled, the
-application preloads the public test credentials. Use this only for controlled
+application loads the public test credentials at startup. Use this only for controlled
 interoperability testing.
 
 After Matter commissioning, Aliro advertises on Bluetooth identity 1 while
@@ -531,7 +531,7 @@ The previously tested concurrent platform revisions are Zephyr
   tag is used and cannot match a client using another key.
 - The BLE configuration depends on the matching Telink concurrent BLE/Thread Zephyr,
   HAL, and controller revisions.
-- Expedited transactions and keyslot credentials are disabled.
+- Expedited transactions and key slot credentials are disabled.
 - Aliro transaction-control persistence is disabled because the standalone SDK
   NVS backend targets the same flash storage used by Matter. A Matter-owned
   storage adapter is still required.
