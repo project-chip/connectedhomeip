@@ -233,6 +233,9 @@ CHIP_ERROR WiFiManager::Scan(const ByteSpan & ssid, ScanResultCallback resultCal
     wifi_scan_params * scanParams{ nullptr };
     size_t scanParamsSize{ 0 };
 
+    mScanSsidLen         = 0;
+    mScanParams.ssids[0] = nullptr;
+
     if (!ssid.empty())
     {
         /* We must assume that the ssid is handled as a NULL-terminated string.
@@ -240,6 +243,7 @@ CHIP_ERROR WiFiManager::Scan(const ByteSpan & ssid, ScanResultCallback resultCal
         VerifyOrReturnError(ssid.size() < sizeof(mScanSsidBuffer), CHIP_ERROR_INVALID_ARGUMENT);
         memcpy(mScanSsidBuffer, ssid.data(), ssid.size());
         mScanSsidBuffer[ssid.size()] = 0; // indicate the end of ssid string
+        mScanSsidLen                 = ssid.size();
         mScanParams.ssids[0]         = mScanSsidBuffer;
 #if (CONFIG_WIFI_MGMT_SCAN_SSID_FILT_MAX > 1)
         mScanParams.ssids[1] = nullptr; // indicate the end of ssids list
@@ -419,6 +423,12 @@ void WiFiManager::ScanResultHandler(Platform::UniquePtr<uint8_t> data, size_t le
 
     if (Instance().mScanResultCallback && !Instance().mInternalScan)
     {
+        // Directed ScanNetworks must only return the requested SSID. Drop non-matching results.
+        if (Instance().mScanSsidLen > 0)
+        {
+            const ByteSpan requested(reinterpret_cast<const uint8_t *>(Instance().mScanSsidBuffer), Instance().mScanSsidLen);
+            VerifyOrReturn(requested.data_equal(ByteSpan(scanResult->ssid, scanResult->ssid_length)));
+        }
         Instance().mScanResultCallback(ToScanResponse(scanResult));
     }
 }
