@@ -4710,7 +4710,7 @@ endpoint 3 {
     callback attribute generatedCommandList;
     callback attribute acceptedCommandList;
     callback attribute attributeList;
-    callback attribute featureMap default = 0;
+    callback attribute featureMap default = 0x000F;
     callback attribute clusterRevision;
 
     handle command ChangeChannel;
