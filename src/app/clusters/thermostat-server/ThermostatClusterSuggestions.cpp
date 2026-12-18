@@ -259,24 +259,20 @@ ThermostatSuggestions::AddThermostatSuggestion(CommandHandler * commandObj, cons
         return Status::InvalidCommand;
     }
 
-    // RemoveExpiredSuggestions() below nulls CurrentThermostatSuggestion, per RemoveFromThermostatSuggestionsList()'s
-    // API contract, if it removes the current suggestion. Snapshot it here so that transition is still detected
-    // below even if nothing later replaces it: ReEvaluateCurrentSuggestion()'s own before/after diff can't, since by
-    // the time it takes its "before" snapshot RemoveExpiredSuggestions() has already nulled the delegate's state.
+    // RemoveExpiredThermostatSuggestions() below nulls CurrentThermostatSuggestion, per
+    // RemoveFromThermostatSuggestionsList()'s API contract, if it removes the current suggestion. Snapshot it here so
+    // that transition is still reported, including when the expiration cleanup fails partway.
     DataModel::Nullable<ThermostatSuggestionStructWithOwnedMembers> currentBeforeExpirationCleanup;
     mDelegate.GetCurrentThermostatSuggestion(currentBeforeExpirationCleanup);
 
-    // Remove any expired suggestions before adding to the list.
-    CHIP_ERROR err = RemoveExpiredSuggestions(mDelegate);
-    if (err != CHIP_NO_ERROR)
+    if (!RemoveExpiredThermostatSuggestions())
     {
-        ChipLogError(Zcl, "Failed to RemoveExpiredSuggestions at endpoint %u with error: %" CHIP_ERROR_FORMAT,
-                     commandPath.mEndpointId, err.Format());
+        NotifyIfCurrentSuggestionChanged(currentBeforeExpirationCleanup);
         return Status::Failure;
     }
 
     uint8_t uniqueID = 0;
-    err              = mDelegate.GetUniqueID(uniqueID);
+    CHIP_ERROR err   = mDelegate.GetUniqueID(uniqueID);
     if (err != CHIP_NO_ERROR)
     {
         ChipLogError(Zcl, "Failed to GetUniqueID at endpoint %u with error: %" CHIP_ERROR_FORMAT, commandPath.mEndpointId,
@@ -416,8 +412,9 @@ bool ThermostatSuggestions::RemoveThermostatSuggestionsForRemovedPresets()
     bool presetStillExists[std::numeric_limits<uint8_t>::max()] = { false };
 
     // First pass: check every suggestion's preset for existence without mutating ThermostatSuggestions. If any
-    // check fails, abort with no removals at all: an inconclusive answer for one entry must not cause a partial
-    // cleanup of the entries already checked.
+    // check fails, abort without removing the entries already checked. Only the current suggestion is removed on
+    // abort, and only if its own preset cannot be confirmed, since CurrentThermostatSuggestion must not reference a
+    // removed preset.
     for (uint8_t i = 0; i < numSuggestions; i++)
     {
         ThermostatSuggestionStructWithOwnedMembers suggestion;
@@ -428,6 +425,7 @@ bool ThermostatSuggestions::RemoveThermostatSuggestionsForRemovedPresets()
                          "RemoveThermostatSuggestionsForRemovedPresets: GetThermostatSuggestionAtIndex failed with error "
                          "%" CHIP_ERROR_FORMAT,
                          err.Format());
+            RemoveCurrentSuggestionIfPresetUnconfirmed();
             return false;
         }
 
@@ -445,6 +443,7 @@ bool ThermostatSuggestions::RemoveThermostatSuggestionsForRemovedPresets()
             ChipLogError(
                 Zcl, "RemoveThermostatSuggestionsForRemovedPresets: PresetHandleStillExists failed with error %" CHIP_ERROR_FORMAT,
                 err.Format());
+            RemoveCurrentSuggestionIfPresetUnconfirmed();
             return false;
         }
     }
@@ -517,12 +516,35 @@ void ThermostatSuggestions::ReEvaluateAndNotifyCurrentSuggestionChange(
         return;
     }
 
+    NotifyIfCurrentSuggestionChanged(currentBefore);
+}
+
+void ThermostatSuggestions::NotifyIfCurrentSuggestionChanged(
+    const DataModel::Nullable<ThermostatSuggestionStructWithOwnedMembers> & currentBefore)
+{
     DataModel::Nullable<ThermostatSuggestionStructWithOwnedMembers> currentAfter;
     mDelegate.GetCurrentThermostatSuggestion(currentAfter);
     if (CurrentSuggestionChanged(currentBefore, currentAfter))
     {
         mCluster.NotifyAttributeChanged(CurrentThermostatSuggestion::Id);
     }
+}
+
+void ThermostatSuggestions::RemoveCurrentSuggestionIfPresetUnconfirmed()
+{
+    DataModel::Nullable<ThermostatSuggestionStructWithOwnedMembers> current;
+    mDelegate.GetCurrentThermostatSuggestion(current);
+    VerifyOrReturn(!current.IsNull());
+    VerifyOrReturn(PresetHandleStillExists(mPresets.GetDelegate(), current.Value().GetPresetHandle()) != CHIP_NO_ERROR);
+
+    Status status = RemoveFromThermostatSuggestionsList(mDelegate, current.Value().GetUniqueID());
+    if (status != Status::Success)
+    {
+        ChipLogError(Zcl, "RemoveCurrentSuggestionIfPresetUnconfirmed: removal failed with status " ChipLogFormatIMStatus,
+                     ChipLogValueIMStatus(status));
+        return;
+    }
+    mCluster.NotifyAttributeChanged(Attributes::ThermostatSuggestions::Id);
 }
 
 void ThermostatSuggestions::OnPresetsCommitted()
@@ -543,12 +565,7 @@ void ThermostatSuggestions::OnPresetsCommitted()
         // re-evaluation: it could otherwise pick a suggestion whose preset no longer exists or that has expired.
         // The partial cleanup that ran before the failure may already have removed the current suggestion, though,
         // and that real transition must still be reported rather than silently dropped.
-        DataModel::Nullable<ThermostatSuggestionStructWithOwnedMembers> currentAfterPartialCleanup;
-        mDelegate.GetCurrentThermostatSuggestion(currentAfterPartialCleanup);
-        if (CurrentSuggestionChanged(currentBeforeCleanup, currentAfterPartialCleanup))
-        {
-            mCluster.NotifyAttributeChanged(CurrentThermostatSuggestion::Id);
-        }
+        NotifyIfCurrentSuggestionChanged(currentBeforeCleanup);
         return;
     }
 

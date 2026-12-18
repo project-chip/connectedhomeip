@@ -177,9 +177,10 @@ private:
      *        removed. Does not itself evaluate or notify CurrentThermostatSuggestion; see OnPresetsCommitted().
      *
      * This is best-effort: if a delegate lookup fails partway through the first pass, the cascade logs the error and
-     * leaves every entry untouched rather than risk a partial cleanup. If a delegate removal fails partway through
-     * the second pass, the entries already removed stay removed, but the cascade still reports that it did not
-     * complete, since one or more stale entries may remain.
+     * leaves the other entries untouched rather than risk a partial cleanup, but still removes the current suggestion
+     * if its preset cannot be confirmed (see RemoveCurrentSuggestionIfPresetUnconfirmed()). If a delegate removal fails partway
+     * through the second pass, the entries already removed stay removed, but the cascade still reports that it did not complete,
+     * since one or more stale entries may remain.
      *
      * @return true if the cascade completed (whether or not anything was removed), false if it aborted early on a
      *         delegate error, in which case stale entries may remain even though some entries may already have been
@@ -216,6 +217,21 @@ private:
      */
     void ReEvaluateAndNotifyCurrentSuggestionChange(
         const DataModel::Nullable<ThermostatSuggestionStructWithOwnedMembers> & currentBefore);
+
+    /**
+     * @brief Notifies CurrentThermostatSuggestion changed if it differs from currentBefore.
+     */
+    void NotifyIfCurrentSuggestionChanged(const DataModel::Nullable<ThermostatSuggestionStructWithOwnedMembers> & currentBefore);
+
+    /**
+     * @brief Removes the current suggestion from the ThermostatSuggestions list, which nulls CurrentThermostatSuggestion
+     *        per RemoveFromThermostatSuggestionsList()'s contract, unless its preset is confirmed to still exist.
+     *
+     * Used when the removed-preset cascade aborts: the other entries are left in place, but CurrentThermostatSuggestion
+     * must not keep referencing a preset that may have been removed. Notifies ThermostatSuggestions changed on removal;
+     * the caller reports CurrentThermostatSuggestion.
+     */
+    void RemoveCurrentSuggestionIfPresetUnconfirmed();
 
     ThermostatClusterBase & mCluster;
     Delegate & mDelegate;

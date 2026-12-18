@@ -21,6 +21,7 @@
 #include <app-common/zap-generated/ids/Commands.h>
 #include <app/clusters/thermostat-server/ThermostatSuggestionStructWithOwnedMembers.h>
 #include <clusters/Thermostat/Metadata.h>
+#include <lib/support/Defer.h>
 
 #include <algorithm>
 #include <limits>
@@ -301,6 +302,7 @@ TEST_F(ThermostatTestFixture, TestPresetRemovalCascadesToStaleSuggestion)
     ClusterTester tester(cluster);
     SetupTesterSubject(tester);
     ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+    auto shutdownCluster = MakeDefer([&cluster] { cluster.Shutdown(ClusterShutdownType::kClusterShutdown); });
 
     // Remove preset B by committing a Presets atomic write that only re-lists preset A.
     Commands::AtomicRequest::Type beginReq;
@@ -329,8 +331,6 @@ TEST_F(ThermostatTestFixture, TestPresetRemovalCascadesToStaleSuggestion)
     EXPECT_TRUE(mSuggestionsDelegate.mCurrentSuggestion.IsNull());
     EXPECT_TRUE(tester.IsAttributeDirty(Attributes::ThermostatSuggestions::Id));
     EXPECT_TRUE(tester.IsAttributeDirty(CurrentThermostatSuggestion::Id));
-
-    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
 
 TEST_F(ThermostatTestFixture, TestPresetRemovalLeavesSurvivingPresetSuggestionAlone)
@@ -374,6 +374,7 @@ TEST_F(ThermostatTestFixture, TestPresetRemovalLeavesSurvivingPresetSuggestionAl
     ClusterTester tester(cluster);
     SetupTesterSubject(tester);
     ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+    auto shutdownCluster = MakeDefer([&cluster] { cluster.Shutdown(ClusterShutdownType::kClusterShutdown); });
 
     // Remove preset B, leaving A (and its suggestion) untouched.
     Commands::AtomicRequest::Type beginReq;
@@ -400,8 +401,6 @@ TEST_F(ThermostatTestFixture, TestPresetRemovalLeavesSurvivingPresetSuggestionAl
     EXPECT_EQ(mSuggestionsDelegate.mSuggestions[0].GetUniqueID(), 9);
     ASSERT_FALSE(mSuggestionsDelegate.mCurrentSuggestion.IsNull());
     EXPECT_EQ(mSuggestionsDelegate.mCurrentSuggestion.Value().GetUniqueID(), 9);
-
-    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
 
 TEST_F(ThermostatTestFixture, TestPresetRemovalCascadeAbortsOnEnumerationFailure)
@@ -420,15 +419,23 @@ TEST_F(ThermostatTestFixture, TestPresetRemovalCascadeAbortsOnEnumerationFailure
     ptype.numberOfPresets = 5;
     mPresetsDelegate.mPresetTypes.push_back(ptype);
 
-    // A suggestion referencing a preset that will no longer exist after the atomic write below.
+    // A non-current suggestion referencing a preset that will no longer exist after the atomic write below, and the
+    // current suggestion referencing a preset that survives it.
     uint8_t handleB[4] = { 2, 2, 2, 2 };
-    ThermostatSuggestionStructWithOwnedMembers suggestion;
-    suggestion.SetUniqueID(3);
-    EXPECT_EQ(suggestion.SetPresetHandle(ByteSpan(handleB)), CHIP_NO_ERROR);
-    suggestion.SetEffectiveTime(Seconds32(0));
-    suggestion.SetExpirationTime(kFarFutureExpirationTime);
-    mSuggestionsDelegate.mSuggestions.push_back(suggestion);
-    mSuggestionsDelegate.mCurrentSuggestion.SetNonNull(suggestion);
+    ThermostatSuggestionStructWithOwnedMembers staleSuggestion;
+    staleSuggestion.SetUniqueID(3);
+    EXPECT_EQ(staleSuggestion.SetPresetHandle(ByteSpan(handleB)), CHIP_NO_ERROR);
+    staleSuggestion.SetEffectiveTime(Seconds32(0));
+    staleSuggestion.SetExpirationTime(kFarFutureExpirationTime);
+    mSuggestionsDelegate.mSuggestions.push_back(staleSuggestion);
+
+    ThermostatSuggestionStructWithOwnedMembers currentSuggestion;
+    currentSuggestion.SetUniqueID(4);
+    EXPECT_EQ(currentSuggestion.SetPresetHandle(ByteSpan(handleA)), CHIP_NO_ERROR);
+    currentSuggestion.SetEffectiveTime(Seconds32(0));
+    currentSuggestion.SetExpirationTime(kFarFutureExpirationTime);
+    mSuggestionsDelegate.mSuggestions.push_back(currentSuggestion);
+    mSuggestionsDelegate.mCurrentSuggestion.SetNonNull(currentSuggestion);
 
     // Expiration checks need a synced Matter epoch clock, which not every test platform provides.
     System::Clock::Internal::RAIIMockClock mockClock;
@@ -439,6 +446,7 @@ TEST_F(ThermostatTestFixture, TestPresetRemovalCascadeAbortsOnEnumerationFailure
     ClusterTester tester(cluster);
     SetupTesterSubject(tester);
     ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+    auto shutdownCluster = MakeDefer([&cluster] { cluster.Shutdown(ClusterShutdownType::kClusterShutdown); });
 
     Commands::AtomicRequest::Type beginReq;
     beginReq.requestType        = AtomicRequestTypeEnum::kBeginWrite;
@@ -465,13 +473,15 @@ TEST_F(ThermostatTestFixture, TestPresetRemovalCascadeAbortsOnEnumerationFailure
     commitReq.attributeRequests = DataModel::List<const chip::AttributeId>(attrIds, 1);
     ASSERT_TRUE(tester.Invoke(commitReq).IsSuccess());
 
-    // The Presets commit itself succeeded; the cascade aborted on the enumeration failure without removing
-    // anything, rather than treating the failure as "preset not found" and dropping the suggestion.
+    // The Presets commit itself succeeded; the cascade aborted on the enumeration failure without treating it as
+    // "preset not found": the stale entry stays, and the current suggestion stays because its preset is confirmed.
     ASSERT_EQ(mPresetsDelegate.mPresets.size(), 1u);
-    EXPECT_EQ(mSuggestionsDelegate.mSuggestions.size(), 1u);
-    EXPECT_FALSE(mSuggestionsDelegate.mCurrentSuggestion.IsNull());
-
-    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+    EXPECT_EQ(mSuggestionsDelegate.mSuggestions.size(), 2u);
+    ASSERT_FALSE(mSuggestionsDelegate.mCurrentSuggestion.IsNull());
+    EXPECT_EQ(mSuggestionsDelegate.mCurrentSuggestion.Value().GetUniqueID(), 4);
+    EXPECT_FALSE(mSuggestionsDelegate.mReEvaluateCalled);
+    EXPECT_FALSE(tester.IsAttributeDirty(Attributes::ThermostatSuggestions::Id));
+    EXPECT_FALSE(tester.IsAttributeDirty(CurrentThermostatSuggestion::Id));
 }
 
 TEST_F(ThermostatTestFixture, TestPresetRemovalCascadeAbortsOnSuggestionLookupFailure)
@@ -509,6 +519,7 @@ TEST_F(ThermostatTestFixture, TestPresetRemovalCascadeAbortsOnSuggestionLookupFa
     ClusterTester tester(cluster);
     SetupTesterSubject(tester);
     ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+    auto shutdownCluster = MakeDefer([&cluster] { cluster.Shutdown(ClusterShutdownType::kClusterShutdown); });
 
     Commands::AtomicRequest::Type beginReq;
     beginReq.requestType        = AtomicRequestTypeEnum::kBeginWrite;
@@ -535,16 +546,15 @@ TEST_F(ThermostatTestFixture, TestPresetRemovalCascadeAbortsOnSuggestionLookupFa
     commitReq.attributeRequests = DataModel::List<const chip::AttributeId>(attrIds, 1);
     ASSERT_TRUE(tester.Invoke(commitReq).IsSuccess());
 
-    // The Presets commit itself succeeded; the cascade aborted on the lookup failure without removing anything or
-    // re-evaluating the current suggestion.
+    // The Presets commit itself succeeded and the cascade aborted on the lookup failure without re-evaluating. The
+    // current suggestion references the removed preset, so it is still removed and CurrentThermostatSuggestion
+    // is nulled.
     ASSERT_EQ(mPresetsDelegate.mPresets.size(), 1u);
-    EXPECT_EQ(mSuggestionsDelegate.mSuggestions.size(), 1u);
-    EXPECT_FALSE(mSuggestionsDelegate.mCurrentSuggestion.IsNull());
+    EXPECT_EQ(mSuggestionsDelegate.mSuggestions.size(), 0u);
+    EXPECT_TRUE(mSuggestionsDelegate.mCurrentSuggestion.IsNull());
     EXPECT_FALSE(mSuggestionsDelegate.mReEvaluateCalled);
-    EXPECT_FALSE(tester.IsAttributeDirty(Attributes::ThermostatSuggestions::Id));
-    EXPECT_FALSE(tester.IsAttributeDirty(CurrentThermostatSuggestion::Id));
-
-    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+    EXPECT_TRUE(tester.IsAttributeDirty(Attributes::ThermostatSuggestions::Id));
+    EXPECT_TRUE(tester.IsAttributeDirty(CurrentThermostatSuggestion::Id));
 }
 
 TEST_F(ThermostatTestFixture, TestPresetRemovalCascadeAbortsOnRemovalFailure)
@@ -583,6 +593,7 @@ TEST_F(ThermostatTestFixture, TestPresetRemovalCascadeAbortsOnRemovalFailure)
     ClusterTester tester(cluster);
     SetupTesterSubject(tester);
     ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+    auto shutdownCluster = MakeDefer([&cluster] { cluster.Shutdown(ClusterShutdownType::kClusterShutdown); });
 
     Commands::AtomicRequest::Type beginReq;
     beginReq.requestType        = AtomicRequestTypeEnum::kBeginWrite;
@@ -612,8 +623,6 @@ TEST_F(ThermostatTestFixture, TestPresetRemovalCascadeAbortsOnRemovalFailure)
     EXPECT_TRUE(tester.IsAttributeDirty(Attributes::ThermostatSuggestions::Id));
     EXPECT_FALSE(mSuggestionsDelegate.mReEvaluateCalled);
     EXPECT_FALSE(tester.IsAttributeDirty(CurrentThermostatSuggestion::Id));
-
-    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
 
 TEST_F(ThermostatTestFixture, TestPresetRemovalCascadeReportsCurrentSuggestionChangeOnPartialAbort)
@@ -655,6 +664,7 @@ TEST_F(ThermostatTestFixture, TestPresetRemovalCascadeReportsCurrentSuggestionCh
     ClusterTester tester(cluster);
     SetupTesterSubject(tester);
     ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+    auto shutdownCluster = MakeDefer([&cluster] { cluster.Shutdown(ClusterShutdownType::kClusterShutdown); });
 
     Commands::AtomicRequest::Type beginReq;
     beginReq.requestType        = AtomicRequestTypeEnum::kBeginWrite;
@@ -692,8 +702,6 @@ TEST_F(ThermostatTestFixture, TestPresetRemovalCascadeReportsCurrentSuggestionCh
     auto currentSuggestionPath =
         ConcreteAttributePath(cluster.GetPaths()[0].mEndpointId, cluster.GetPaths()[0].mClusterId, CurrentThermostatSuggestion::Id);
     EXPECT_EQ(std::count(dirtyList.begin(), dirtyList.end(), currentSuggestionPath), 1);
-
-    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
 
 TEST_F(ThermostatTestFixture, TestPresetRemovalCascadeDoesNotDoubleNotifyCurrentSuggestion)
@@ -747,6 +755,7 @@ TEST_F(ThermostatTestFixture, TestPresetRemovalCascadeDoesNotDoubleNotifyCurrent
     ClusterTester tester(cluster);
     SetupTesterSubject(tester);
     ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+    auto shutdownCluster = MakeDefer([&cluster] { cluster.Shutdown(ClusterShutdownType::kClusterShutdown); });
 
     Commands::AtomicRequest::Type beginReq;
     beginReq.requestType        = AtomicRequestTypeEnum::kBeginWrite;
@@ -777,8 +786,6 @@ TEST_F(ThermostatTestFixture, TestPresetRemovalCascadeDoesNotDoubleNotifyCurrent
     auto currentSuggestionPath =
         ConcreteAttributePath(cluster.GetPaths()[0].mEndpointId, cluster.GetPaths()[0].mClusterId, CurrentThermostatSuggestion::Id);
     EXPECT_EQ(std::count(dirtyList.begin(), dirtyList.end(), currentSuggestionPath), 1);
-
-    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
 
 TEST_F(ThermostatTestFixture, TestPresetCommitRemovesExpiredSuggestionBeforeReevaluating)
@@ -817,6 +824,7 @@ TEST_F(ThermostatTestFixture, TestPresetCommitRemovesExpiredSuggestionBeforeReev
     ClusterTester tester(cluster);
     SetupTesterSubject(tester);
     ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+    auto shutdownCluster = MakeDefer([&cluster] { cluster.Shutdown(ClusterShutdownType::kClusterShutdown); });
 
     // Commit a Presets atomic write that re-lists the same (surviving) preset, so the removed-preset cascade finds
     // nothing stale, isolating the expiration cascade's effect.
@@ -845,8 +853,6 @@ TEST_F(ThermostatTestFixture, TestPresetCommitRemovesExpiredSuggestionBeforeReev
     EXPECT_TRUE(mSuggestionsDelegate.mReEvaluateCalled);
     EXPECT_TRUE(tester.IsAttributeDirty(Attributes::ThermostatSuggestions::Id));
     EXPECT_TRUE(tester.IsAttributeDirty(CurrentThermostatSuggestion::Id));
-
-    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
 
 TEST_F(ThermostatTestFixture, TestExpirationCascadeMarksListDirtyOnPartialRemovalFailure)
@@ -890,6 +896,7 @@ TEST_F(ThermostatTestFixture, TestExpirationCascadeMarksListDirtyOnPartialRemova
     ClusterTester tester(cluster);
     SetupTesterSubject(tester);
     ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+    auto shutdownCluster = MakeDefer([&cluster] { cluster.Shutdown(ClusterShutdownType::kClusterShutdown); });
 
     // Commit a Presets atomic write that re-lists the same (surviving) preset, so the removed-preset cascade finds
     // nothing stale, isolating the expiration cascade's partial-failure behavior.
@@ -924,8 +931,59 @@ TEST_F(ThermostatTestFixture, TestExpirationCascadeMarksListDirtyOnPartialRemova
     EXPECT_EQ(mSuggestionsDelegate.mSuggestions[0].GetUniqueID(), 41);
     EXPECT_TRUE(tester.IsAttributeDirty(Attributes::ThermostatSuggestions::Id));
     EXPECT_FALSE(mSuggestionsDelegate.mReEvaluateCalled);
+}
 
-    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+TEST_F(ThermostatTestFixture, TestAddSuggestionReportsPartialExpirationCleanup)
+{
+    BitFlags<Feature> features(Feature::kHeating, Feature::kCooling, Feature::kPresets, Feature::kThermostatSuggestions);
+
+    PresetStructWithOwnedMembers presetA;
+    presetA.SetPresetScenario(PresetScenarioEnum::kOccupied);
+    uint8_t handleA[4] = { 1, 1, 1, 1 };
+    EXPECT_EQ(presetA.SetPresetHandle(DataModel::MakeNullable(ByteSpan(handleA))), CHIP_NO_ERROR);
+    presetA.SetBuiltIn(DataModel::MakeNullable(true));
+    mPresetsDelegate.mPresets.push_back(presetA);
+
+    // Two expired suggestions. The expiration cleanup walks the list backwards, so it removes the current one (index 1)
+    // first and then fails to remove the other one.
+    ThermostatSuggestionStructWithOwnedMembers suggestion1;
+    suggestion1.SetUniqueID(51);
+    EXPECT_EQ(suggestion1.SetPresetHandle(ByteSpan(handleA)), CHIP_NO_ERROR);
+    suggestion1.SetEffectiveTime(Seconds32(0));
+    suggestion1.SetExpirationTime(Seconds32(1));
+    mSuggestionsDelegate.mSuggestions.push_back(suggestion1);
+
+    ThermostatSuggestionStructWithOwnedMembers suggestion2;
+    suggestion2.SetUniqueID(52);
+    EXPECT_EQ(suggestion2.SetPresetHandle(ByteSpan(handleA)), CHIP_NO_ERROR);
+    suggestion2.SetEffectiveTime(Seconds32(0));
+    suggestion2.SetExpirationTime(Seconds32(1));
+    mSuggestionsDelegate.mSuggestions.push_back(suggestion2);
+    mSuggestionsDelegate.mCurrentSuggestion.SetNonNull(suggestion2);
+
+    mSuggestionsDelegate.mFailRemoveFromThermostatSuggestionsListOnCall = 2;
+
+    System::Clock::Internal::RAIIMockClock mockClock;
+    ASSERT_EQ(mockClock.SetClock_RealTime(Microseconds64(kValidRealTimeMicroseconds)), CHIP_NO_ERROR);
+
+    ThermostatCluster cluster(kTestEndpointId, features, MakeConfig(), mThermostatDelegate, mHeatingDelegate, mCoolingDelegate,
+                              mPresetsDelegate, mSuggestionsDelegate);
+    ClusterTester tester(cluster);
+    SetupTesterSubject(tester);
+    ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+    auto shutdownCluster = MakeDefer([&cluster] { cluster.Shutdown(ClusterShutdownType::kClusterShutdown); });
+
+    Commands::AddThermostatSuggestion::Type addCmd;
+    addCmd.presetHandle        = ByteSpan(handleA);
+    addCmd.expirationInMinutes = 60;
+    addCmd.effectiveTime       = DataModel::NullNullable;
+    EXPECT_EQ(tester.Invoke(addCmd).GetStatusCode(), ClusterStatusCode(Status::Failure));
+
+    ASSERT_EQ(mSuggestionsDelegate.mSuggestions.size(), 1u);
+    EXPECT_EQ(mSuggestionsDelegate.mSuggestions[0].GetUniqueID(), 51);
+    EXPECT_TRUE(mSuggestionsDelegate.mCurrentSuggestion.IsNull());
+    EXPECT_TRUE(tester.IsAttributeDirty(Attributes::ThermostatSuggestions::Id));
+    EXPECT_TRUE(tester.IsAttributeDirty(CurrentThermostatSuggestion::Id));
 }
 
 } // namespace
