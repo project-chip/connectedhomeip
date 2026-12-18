@@ -734,6 +734,10 @@ void DefaultOTARequestor::RecordErrorUpdateState(CHIP_ERROR error, OTAChangeReas
                      generator_error.Format());
     }
 
+    if (mAttributes->GetUpdateState() == OTAUpdateStateEnum::kApplying)
+    {
+        mOtaRequestorDriver->UpdateDiscontinued();
+    }
     // Whenever an error occurs, always reset to Idle state
     RecordNewUpdateState(OTAUpdateStateEnum::kIdle, reason, error);
 }
