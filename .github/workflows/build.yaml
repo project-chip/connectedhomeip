@@ -552,13 +552,56 @@ jobs:
               # not building with the pigweed clang here.
               env:
                   BUILD_TYPE: default
+                  # The sanitizers reserve the memory range macOS's nano malloc zone needs, so start
+                  # every test binary with the regular zone instead (as darwin-tests.yaml does).
+                  MallocNanoZone: "0"
               run: |
                   # We want to build various standalone example apps (similar to what examples-linux-standalone.yaml
                   # does), so use target_os="all" to get those picked up as part of the "unified" build.  But then
                   # to save CI resources we want to exclude the "host clang" build, which uses the pigweed clang.
                   scripts/build/gn_gen.sh --args='target_os="all" is_asan=true enable_host_clang_build=false' --add-export-compile-commands=*
                   scripts/run_in_build_env.sh "ninja -C ./out/$BUILD_TYPE"
+                  # DIAGNOSTIC (draft only, removed before review): run one unit-test binary directly, without and
+                  # with sudo, for at most 120 s each, and sample it if it is still running.
+                  mkdir -p out/darwin-hang-diag
+                  TEST_BINARY="$(find "out/$BUILD_TYPE" -type f -name TestAccessControl -perm -u+x | head -n 1)"
+                  echo "test binary: $TEST_BINARY"
+                  run_diag() {
+                      local label="$1"
+                      shift
+                      "$@" >"out/darwin-hang-diag/$label.log" 2>&1 &
+                      local pid=$!
+                      local waited=0
+                      while kill -0 "$pid" 2>/dev/null && [ "$waited" -lt 120 ]; do
+                          sleep 1
+                          waited=$((waited + 1))
+                      done
+                      if kill -0 "$pid" 2>/dev/null; then
+                          echo "$label: still running after 120 s"
+                          for target in "$pid" $(pgrep -P "$pid"); do
+                              sudo sample "$target" 10 -file "out/darwin-hang-diag/$label-$target.sample.txt" || true
+                          done
+                          sudo spindump -notarget 10 -file "out/darwin-hang-diag/$label.spindump.txt" || true
+                          sudo pkill -KILL -P "$pid" || true
+                          kill -KILL "$pid" || true
+                      else
+                          local status=0
+                          wait "$pid" || status=$?
+                          echo "$label: exited $status after ${waited} s"
+                      fi
+                      tail -n 20 "out/darwin-hang-diag/$label.log"
+                  }
+                  if [ -n "$TEST_BINARY" ]; then
+                      run_diag plain "$TEST_BINARY"
+                      run_diag sudo sudo --preserve-env=MallocNanoZone "$TEST_BINARY"
+                  fi
                   scripts/tests/gn_tests.sh
+            - name: Upload the unit-test hang diagnostics (draft only)
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+              if: ${{ always() && !env.ACT }}
+              with:
+                  name: darwin-hang-diag
+                  path: out/darwin-hang-diag/
             - name: Ensure codegen is done for default
               run: |
                   ./scripts/run_in_build_env.sh "./scripts/run_codegen_targets.sh out/default"
