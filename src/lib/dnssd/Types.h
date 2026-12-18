@@ -54,6 +54,7 @@ enum class DiscoveryFilterType : uint8_t
     kInstanceName,
     kCommissioner,
     kCompressedFabricId,
+    kIncompleteCommissioning,
 };
 
 struct DiscoveryFilter
