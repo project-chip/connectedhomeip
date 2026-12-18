@@ -343,7 +343,7 @@ public:
                                  std::function<void(CHIP_ERROR, const std::vector<EndpointEntryType> &)> onSuccess) override
     {
         ++fetchEndpointListCalls;
-        onSuccess(CHIP_NO_ERROR, endpointsToFetch);
+        onSuccess(fetchEndpointListResult, endpointsToFetch);
         return CHIP_NO_ERROR;
     }
 
@@ -375,7 +375,7 @@ public:
                 bindings.push_back(binding);
             }
         }
-        onSuccess(CHIP_NO_ERROR, bindings);
+        onSuccess(fetchBindingListResult, bindings);
         return CHIP_NO_ERROR;
     }
 
@@ -383,7 +383,7 @@ public:
                                     std::function<void(CHIP_ERROR, const std::vector<uint16_t> &)> onSuccess) override
     {
         ++fetchGroupKeySetListCalls;
-        onSuccess(CHIP_NO_ERROR, fetchedGroupKeySetIDs);
+        onSuccess(fetchGroupKeySetListResult, fetchedGroupKeySetIDs);
         return CHIP_NO_ERROR;
     }
 
@@ -457,6 +457,10 @@ public:
     std::vector<BindingEntryType> bindingsToFetch;
     CHIP_ERROR fetchAclListResult   = CHIP_NO_ERROR;
     CHIP_ERROR fetchGroupListResult = CHIP_NO_ERROR;
+    // Failed fetches still hand over the entries decoded so far, as a delegate does when decoding fails partway.
+    CHIP_ERROR fetchEndpointListResult    = CHIP_NO_ERROR;
+    CHIP_ERROR fetchBindingListResult     = CHIP_NO_ERROR;
+    CHIP_ERROR fetchGroupKeySetListResult = CHIP_NO_ERROR;
     std::vector<datastore::ACLEntryStruct> aclListToFetch;
     std::map<EndpointId, std::vector<GroupId>> groupsToFetch;
     std::vector<EndpointEntryType> endpointsToFetch;
@@ -1838,6 +1842,101 @@ TEST(JointFabricDatastoreTest, RefreshReleasesGuardOnFetchFailure)
     delegate.fetchAclListResult = CHIP_NO_ERROR;
     EXPECT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
     EXPECT_EQ(NodeState(store, 123), State::kCommitted);
+}
+
+// A failed fetch leaves the node Pending and doesn't apply the partial list, so entries the node may still hold
+// are kept.
+TEST(JointFabricDatastoreTest, RefreshKeepsEndpointsOnEndpointFetchFailure)
+{
+    StoredDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    ASSERT_EQ(store.TestAddEndpointEntry(1, 123, "endpoint-a"_span), CHIP_NO_ERROR);
+    ASSERT_EQ(store.TestAddEndpointEntry(2, 123, "endpoint-b"_span), CHIP_NO_ERROR);
+
+    EndpointEntryType endpoint;
+    endpoint.nodeID     = 123;
+    endpoint.endpointID = 1;
+    delegate.endpointsToFetch.push_back(endpoint);
+    delegate.fetchEndpointListResult = CHIP_ERROR_WRONG_TLV_TYPE;
+
+    static_cast<void>(store.RefreshNode(123));
+    EXPECT_EQ(NodeState(store, 123), State::kPending);
+    EXPECT_EQ(store.GetNodeEndpointList().size(), 2u);
+}
+
+TEST(JointFabricDatastoreTest, RefreshKeepsBindingsOnBindingFetchFailure)
+{
+    StoredDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    ASSERT_EQ(store.TestAddEndpointEntry(1, 123, "endpoint-a"_span), CHIP_NO_ERROR);
+
+    JointFabricCluster::Structs::DatastoreBindingTargetStruct::Type binding;
+    binding.node.SetValue(0x1111);
+    binding.endpoint.SetValue(2);
+    ASSERT_EQ(store.AddBindingToEndpointForNode(123, 1, binding), CHIP_NO_ERROR);
+    ASSERT_EQ(store.GetEndpointBindingList().size(), 1u);
+
+    EndpointEntryType endpoint;
+    endpoint.nodeID     = 123;
+    endpoint.endpointID = 1;
+    delegate.endpointsToFetch.push_back(endpoint);
+    delegate.fetchBindingListResult = CHIP_ERROR_WRONG_TLV_TYPE;
+
+    delegate.syncCalls.clear();
+
+    static_cast<void>(store.RefreshNode(123));
+    EXPECT_EQ(NodeState(store, 123), State::kPending);
+    ASSERT_EQ(store.GetEndpointBindingList().size(), 1u);
+    EXPECT_EQ(store.GetEndpointBindingList()[0].statusEntry.state, State::kCommitted);
+    // The Binding write replaces the node's whole list, so it would remove bindings the failed fetch didn't return.
+    EXPECT_TRUE(std::none_of(delegate.syncCalls.begin(), delegate.syncCalls.end(),
+                             [](const auto & call) { return call.second == SyncKind::kBindingList; }));
+}
+
+// An endpoint without a Binding cluster has no bindings to merge, so the node is still committed.
+TEST(JointFabricDatastoreTest, RefreshCommitsNodeWhenEndpointHasNoBindingCluster)
+{
+    StoredDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    ASSERT_EQ(store.TestAddEndpointEntry(1, 123, "endpoint-a"_span), CHIP_NO_ERROR);
+
+    EndpointEntryType endpoint;
+    endpoint.nodeID     = 123;
+    endpoint.endpointID = 1;
+    delegate.endpointsToFetch.push_back(endpoint);
+    delegate.fetchBindingListResult = CHIP_IM_GLOBAL_STATUS(UnsupportedCluster);
+
+    ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+    EXPECT_EQ(NodeState(store, 123), State::kCommitted);
+}
+
+TEST(JointFabricDatastoreTest, RefreshKeepsNodeKeySetsOnKeySetListFetchFailure)
+{
+    StoredDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+
+    GroupKeySetType keySet;
+    keySet.groupKeySetID = 11;
+    keySet.epochKey0.SetNonNull(ByteSpan(kEpochKeyA));
+    keySet.epochKey1.SetNull();
+    keySet.epochKey2.SetNull();
+    ASSERT_EQ(store.AddGroupKeySetEntry(keySet), CHIP_NO_ERROR);
+    ASSERT_EQ(store.ForceAddNodeKeySetEntry(11, 123), CHIP_NO_ERROR);
+
+    delegate.fetchGroupKeySetListResult = CHIP_ERROR_WRONG_TLV_TYPE;
+
+    static_cast<void>(store.RefreshNode(123));
+    EXPECT_EQ(NodeState(store, 123), State::kPending);
+    ASSERT_EQ(store.GetNodeKeySetList().size(), 1u);
+    EXPECT_EQ(store.GetNodeKeySetList()[0].groupKeySetID, 11u);
 }
 
 TEST(JointFabricDatastoreTest, RefreshReleasesGuardOnSyncStartFailure)

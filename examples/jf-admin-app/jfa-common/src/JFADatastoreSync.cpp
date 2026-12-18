@@ -807,16 +807,17 @@ public:
                                 endpointEntries.push_back(entry);
                             }
 
-                            if (iter.GetStatus() != CHIP_NO_ERROR)
+                            CHIP_ERROR iterErr = iter.GetStatus();
+                            if (iterErr != CHIP_NO_ERROR)
                             {
-                                ChipLogError(Controller, "Failed to iterate PartsList: %s", ErrorStr(iter.GetStatus()));
+                                ChipLogError(Controller, "Failed to iterate PartsList: %s", ErrorStr(iterErr));
                             }
 
                             if (lambdaCbContext)
                             {
                                 if (auto cb = std::exchange(lambdaCbContext->onFetchSuccess, nullptr))
                                 {
-                                    cb(CHIP_NO_ERROR, endpointEntries);
+                                    cb(iterErr, endpointEntries);
                                 }
                             }
 
@@ -949,16 +950,17 @@ public:
                                 bindingEntries.push_back(entry);
                             }
 
-                            if (iter.GetStatus() != CHIP_NO_ERROR)
+                            CHIP_ERROR iterErr = iter.GetStatus();
+                            if (iterErr != CHIP_NO_ERROR)
                             {
-                                ChipLogError(Controller, "Failed to iterate Binding: %s", ErrorStr(iter.GetStatus()));
+                                ChipLogError(Controller, "Failed to iterate Binding: %s", ErrorStr(iterErr));
                             }
 
                             if (lambdaCbContext)
                             {
                                 if (auto cb = std::exchange(lambdaCbContext->onFetchSuccess, nullptr))
                                 {
-                                    cb(CHIP_NO_ERROR, bindingEntries);
+                                    cb(iterErr, bindingEntries);
                                 }
                             }
 
@@ -1003,8 +1005,9 @@ public:
                                 chip::app::Clusters::JointFabricDatastore::Structs::DatastoreAccessControlTargetStruct::Type>>
                                 targetsStorage;
 
-                            auto iter = dataResponse.begin();
-                            while (iter.Next())
+                            CHIP_ERROR iterErr = CHIP_NO_ERROR;
+                            auto iter          = dataResponse.begin();
+                            while (iterErr == CHIP_NO_ERROR && iter.Next())
                             {
                                 auto & responseEntry = iter.GetValue();
 
@@ -1025,6 +1028,7 @@ public:
                                     {
                                         subjectsCopy.push_back(subjectsIter.GetValue());
                                     }
+                                    iterErr                 = subjectsIter.GetStatus();
                                     entry.ACLEntry.subjects = chip::app::DataModel::List<const uint64_t>(
                                         subjectsCopy.data(), static_cast<uint32_t>(subjectsCopy.size()));
                                 }
@@ -1049,6 +1053,10 @@ public:
                                         dst.deviceType = srcTarget.deviceType;
                                         convertedTargets.push_back(dst);
                                     }
+                                    if (iterErr == CHIP_NO_ERROR)
+                                    {
+                                        iterErr = targetsIter.GetStatus();
+                                    }
                                     entry.ACLEntry.targets =
                                         chip::app::DataModel::List<const chip::app::Clusters::JointFabricDatastore::Structs::
                                                                        DatastoreAccessControlTargetStruct::Type>(
@@ -1058,16 +1066,20 @@ public:
                                 aclEntries.push_back(entry);
                             }
 
-                            if (iter.GetStatus() != CHIP_NO_ERROR)
+                            if (iterErr == CHIP_NO_ERROR)
                             {
-                                ChipLogError(Controller, "Failed to iterate Acl: %s", ErrorStr(iter.GetStatus()));
+                                iterErr = iter.GetStatus();
+                            }
+                            if (iterErr != CHIP_NO_ERROR)
+                            {
+                                ChipLogError(Controller, "Failed to iterate Acl: %s", ErrorStr(iterErr));
                             }
 
                             if (lambdaCbContext)
                             {
                                 if (auto cb = std::exchange(lambdaCbContext->onFetchSuccess, nullptr))
                                 {
-                                    cb(CHIP_NO_ERROR, aclEntries);
+                                    cb(iterErr, aclEntries);
                                 }
                             }
 
@@ -1141,11 +1153,15 @@ public:
                                     ChipLogProgress(Controller, "Found key set ID: %u", groupKeySetIDs.back());
                                 }
 
-                                ChipLogProgress(Controller, "Retrieved all key set IDs");
+                                CHIP_ERROR iterErr = iter.GetStatus();
+                                if (iterErr != CHIP_NO_ERROR)
+                                {
+                                    ChipLogError(Controller, "Failed to iterate GroupKeySetIDs: %s", ErrorStr(iterErr));
+                                }
 
                                 if (auto cb = std::exchange(lambdaCbContext->onReadListSuccess, nullptr))
                                 {
-                                    cb(CHIP_NO_ERROR, groupKeySetIDs);
+                                    cb(iterErr, groupKeySetIDs);
                                 }
 
                                 // Clean up in-flight command

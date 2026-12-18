@@ -943,11 +943,17 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                                                  mBindingTombstones.end());
                     }
 
+                    else if (err == CHIP_IM_GLOBAL_STATUS(UnsupportedCluster) || err == CHIP_IM_GLOBAL_STATUS(UnsupportedEndpoint))
+                    {
+                        ChipLogProgress(AppServer, "Endpoint %u has no Binding cluster; skipping its bindings during refresh",
+                                        currentEndpointId);
+                    }
                     else
                     {
-                        // Endpoints without the Binding cluster also fail here; the merge is skipped.
-                        ChipLogProgress(AppServer, "Skipping bindings of endpoint %u during refresh: %" CHIP_ERROR_FORMAT,
-                                        currentEndpointId, err.Format());
+                        ChipLogError(AppServer, "Failed fetching bindings of endpoint %u during refresh: %" CHIP_ERROR_FORMAT,
+                                     currentEndpointId, err.Format());
+                        mRefreshHadFailure      = true;
+                        mRefreshBindingsUnknown = true;
                     }
 
                     // Move to the next endpoint
@@ -963,6 +969,12 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
 
             // Return here - the callback will call ContinueRefresh() again
             return CHIP_NO_ERROR;
+        }
+
+        if (mRefreshBindingsUnknown)
+        {
+            mRefreshState = kFetchingGroupKeySetList;
+            return ContinueRefresh();
         }
 
         for (auto it = mEndpointBindingEntries.begin(); it != mEndpointBindingEntries.end();)
