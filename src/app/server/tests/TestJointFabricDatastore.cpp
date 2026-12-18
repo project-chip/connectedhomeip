@@ -4950,4 +4950,89 @@ TEST(JointFabricDatastorePersistenceTest, ForEachNodeEntryStopsOnCallbackError)
     EXPECT_EQ(calls, 1u);
 }
 
+JointFabricCluster::Structs::DatastoreAccessControlEntryStruct::DecodableType AclWithPrivilege(Privilege privilege)
+{
+    JointFabricCluster::Structs::DatastoreAccessControlEntryStruct::DecodableType aclEntry;
+    aclEntry.privilege = privilege;
+    aclEntry.authMode  = AuthMode::kCase;
+    return aclEntry;
+}
+
+// A NodeID added again after RemoveNode doesn't inherit the removed node's entries.
+TEST(JointFabricDatastoreTest, RemoveNodeRemovesItsEndpointBindingAndAclEntries)
+{
+    StoredDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    JointFabricCluster::Structs::DatastoreBindingTargetStruct::Type binding;
+    binding.group.SetValue(10);
+    for (NodeId nodeId : { NodeId(123), NodeId(456) })
+    {
+        ASSERT_EQ(store.AddPendingNode(nodeId, "node"_span), CHIP_NO_ERROR);
+        ASSERT_EQ(store.TestAddEndpointEntry(1, nodeId, "endpoint"_span), CHIP_NO_ERROR);
+        ASSERT_EQ(store.AddBindingToEndpointForNode(nodeId, 1, binding), CHIP_NO_ERROR);
+        ASSERT_EQ(store.AddACLToNode(nodeId, AclWithPrivilege(Privilege::kView)), CHIP_NO_ERROR);
+    }
+
+    ASSERT_EQ(store.RemoveNode(123), CHIP_NO_ERROR);
+
+    auto onlyNode456 = [](const auto & entries) {
+        return !entries.empty() && std::all_of(entries.begin(), entries.end(), [](const auto & e) { return e.nodeID == 456u; });
+    };
+    EXPECT_TRUE(onlyNode456(store.GetNodeEndpointList()));
+    EXPECT_TRUE(onlyNode456(store.GetEndpointBindingList()));
+    EXPECT_TRUE(onlyNode456(store.GetNodeACLList()));
+
+    ASSERT_EQ(store.AddPendingNode(123, "node"_span), CHIP_NO_ERROR);
+    EXPECT_EQ(store.GetNodeEndpointList().size(), 1u);
+    EXPECT_EQ(store.GetEndpointBindingList().size(), 1u);
+    EXPECT_EQ(store.GetNodeACLList().size(), 1u);
+}
+
+// The syncs queued for a removed node don't run. The one in flight completes without effect.
+TEST(JointFabricDatastoreTest, RemoveNodeDropsQueuedSyncs)
+{
+    StoredDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(123, "node"_span), CHIP_NO_ERROR);
+
+    delegate.deferKind = SyncKind::kAcl;
+    ASSERT_EQ(store.AddACLToNode(123, AclWithPrivilege(Privilege::kView)), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddACLToNode(123, AclWithPrivilege(Privilege::kOperate)), CHIP_NO_ERROR);
+    ASSERT_EQ(delegate.deferred.size(), 1u);
+    const size_t syncsBefore = delegate.syncCalls.size();
+
+    ASSERT_EQ(store.RemoveNode(123), CHIP_NO_ERROR);
+    delegate.RunDeferred();
+
+    EXPECT_EQ(delegate.syncCalls.size(), syncsBefore);
+    EXPECT_TRUE(store.GetNodeACLList().empty());
+
+    // The node's queue is free again.
+    delegate.deferKind.reset();
+    ASSERT_EQ(store.AddPendingNode(123, "node"_span), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddACLToNode(123, AclWithPrivilege(Privilege::kView)), CHIP_NO_ERROR);
+    EXPECT_EQ(delegate.syncCalls.size(), syncsBefore + 1);
+    EXPECT_EQ(store.GetNodeACLList()[0].statusEntry.state, State::kCommitted);
+}
+
+TEST(JointFabricDatastoreTest, RemoveNodeIsBusyWhileTheNodeIsRefreshing)
+{
+    StoredDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(123, "node"_span), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(456, "other"_span), CHIP_NO_ERROR);
+
+    delegate.deferKind = SyncKind::kAclList;
+    ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+
+    EXPECT_EQ(store.RemoveNode(123), CHIP_IM_GLOBAL_STATUS(Busy));
+    EXPECT_EQ(store.RemoveNode(456), CHIP_NO_ERROR);
+
+    delegate.RunDeferred();
+    EXPECT_EQ(store.RemoveNode(123), CHIP_NO_ERROR);
+}
+
 } // namespace

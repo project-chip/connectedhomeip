@@ -543,6 +543,10 @@ public:
 
     CHIP_ERROR AddPendingNode(NodeId nodeId, const CharSpan & friendlyName);
     CHIP_ERROR UpdateNode(NodeId nodeId, const CharSpan & friendlyName);
+    /**
+     * Removes `nodeId` and its endpoint, binding and ACL entries, without writing to the node. Returns BUSY while the node
+     * is being refreshed.
+     */
     CHIP_ERROR RemoveNode(NodeId nodeId);
     CHIP_ERROR RefreshNode(NodeId nodeId);
     CHIP_ERROR ContinueRefresh();
@@ -806,6 +810,9 @@ private:
     CHIP_ERROR FindNodeEntry(NodeId nodeId, NodeEntryRecord & record);
 
     void NotifyNodeListChanged();
+
+    // Removes the endpoint, binding and ACL entries and tombstones of `nodeId`, and its queued syncs.
+    void RemoveNodeEntries(NodeId nodeId);
 
     // Defined here because ClearAllRecords calls it: Server.h reaches ClearAllRecords through OnFabricRemoved in builds
     // that define CHIP_DEVICE_CONFIG_ENABLE_JOINT_FABRIC but don't link JointFabricDatastore.cpp.
