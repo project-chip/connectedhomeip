@@ -168,6 +168,10 @@ jobs:
                 steps.changed_paths.outputs.crypto == 'true'
               run: |
                   scripts/run_in_build_env.sh "source $ZEPHYR_BASE/zephyr-env.sh && pip3 install -r scripts/setup/requirements.build.txt && ./scripts/build/build_examples.py --target nrf-native-sim-tests build"
+            - name: Run event loop yield tests for Zephyr native_sim platform
+              if: github.event_name == 'push' || steps.changed_paths.outputs.nrfconnect == 'true'
+              run: |
+                  scripts/run_in_build_env.sh "source $ZEPHYR_BASE/zephyr-env.sh && ./scripts/build/build_examples.py --target nrf-native-sim-tests-event-loop-yield build"
             - name: Uploading Failed Test Logs
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
               if: ${{ failure() && !env.ACT }}

@@ -64,6 +64,13 @@ examples-nrfconnect.yaml / nRF Connect SDK / Run unit tests for Zephyr native_po
   filter: changed_paths.tests = **/tests/**
   targets: nrf-native-sim-tests
 
+examples-nrfconnect.yaml / nRF Connect SDK / Run event loop yield tests for Zephyr native_sim platform
+  on:     push{"branches": ["master", "v*-branch"]}, pull_request, merge_group
+  job-if: github.actor != 'restyled-io[bot]'
+  if:     github.event_name == 'push' || steps.changed_paths.outputs.nrfconnect == 'true'
+  filter: changed_paths.nrfconnect = **/nrfconnect/**, **/Zephyr/**, **/zephyr/**
+  targets: nrf-native-sim-tests-event-loop-yield
+
 nightly.yaml / Nightly ASAN Testing across Crypto Backends / ASAN unit tests - BoringSSL
   on:     schedule[{"cron": "0 0 * * *"}], workflow_dispatch
   job-if: github.actor != 'restyled-io[bot]'
