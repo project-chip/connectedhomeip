@@ -1,7 +1,5 @@
 /*
- *
- *    Copyright (c) 2020 Project CHIP Authors
- *    All rights reserved.
+ *    Copyright (c) 2026 Project CHIP Authors
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
  *    you may not use this file except in compliance with the License.
@@ -16,19 +14,15 @@
  *    limitations under the License.
  */
 
-#pragma once
+#include "NamedPipeTranslators.h"
+#include <lib/support/CodeUtils.h>
+#include <posix/named_pipe/translators/ThermostatControllerTranslator.h>
 
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
+namespace chip::app {
 
-class WiFiWidget
+void RegisterNamedPipeTranslators(ThermostatController & device, NamedPipe::Dispatcher & dispatcher)
 {
-public:
-    void Init();
-    void Set(bool state);
-    void SetVLED(int id);
+    LogErrorOnFailure(dispatcher.EnsureTranslatorRegistered<NamedPipe::ThermostatControllerTranslator>());
+}
 
-private:
-    int mVLED;
-    bool mState;
-};
+} // namespace chip::app

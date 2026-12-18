@@ -4465,7 +4465,7 @@ endpoint 1 {
     callback attribute channelList;
     callback attribute lineup;
     callback attribute currentChannel;
-    callback attribute featureMap default = 0x0003;
+    callback attribute featureMap default = 0x000F;
     callback attribute clusterRevision;
 
     handle command ChangeChannel;
@@ -4710,7 +4710,7 @@ endpoint 3 {
     callback attribute generatedCommandList;
     callback attribute acceptedCommandList;
     callback attribute attributeList;
-    callback attribute featureMap default = 0;
+    callback attribute featureMap default = 0x000F;
     callback attribute clusterRevision;
 
     handle command ChangeChannel;
@@ -4804,19 +4804,19 @@ endpoint 3 {
   }
 
   server cluster ApplicationBasic {
-    ram      attribute vendorName;
-    ram      attribute vendorID;
-    ram      attribute applicationName;
-    ram      attribute productID default = 0x00;
+    callback attribute vendorName;
+    callback attribute vendorID;
+    callback attribute applicationName;
+    callback attribute productID default = 0x00;
     callback attribute application;
-    ram      attribute status;
-    ram      attribute applicationVersion;
+    callback attribute status;
+    callback attribute applicationVersion;
     callback attribute allowedVendorList;
     callback attribute generatedCommandList;
     callback attribute acceptedCommandList;
     callback attribute attributeList;
-    ram      attribute featureMap default = 0;
-    ram      attribute clusterRevision default = 1;
+    callback attribute featureMap;
+    callback attribute clusterRevision;
   }
 
   server cluster AccountLogin {

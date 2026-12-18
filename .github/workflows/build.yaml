@@ -504,9 +504,22 @@ jobs:
     build_darwin:
         name: Build on Darwin (clang, simulated)
         runs-on: namespace-profile-macos-26
+        timeout-minutes: 60
         if: github.actor != 'restyled-io[bot]'  && inputs.run-codeql != true
+        env:
+            # Apple clang 17 (Xcode 26.3 and older) ASan deadlocks at start-up on macOS 26.4+
+            # (llvm/llvm-project#200447); select a fixed Xcode instead of the image default.
+            # TODO(#76039): remove once the image default is Xcode 26.4 or later.
+            DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
 
         steps:
+            - name: Check that the selected Xcode is installed
+              run: |
+                  if [[ ! -d "$DEVELOPER_DIR" ]]; then
+                      echo "::error::$DEVELOPER_DIR is not installed on this runner image"
+                      exit 1
+                  fi
+                  xcodebuild -version
             - name: Checkout
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
