@@ -9734,12 +9734,12 @@ endpoint 0 {
 
   server cluster TargetNavigator {
     callback attribute targetList;
-    ram      attribute currentTarget default = 0;
+    callback attribute currentTarget default = 0;
     callback attribute generatedCommandList;
     callback attribute acceptedCommandList;
     callback attribute attributeList;
-    ram      attribute featureMap default = 0;
-    ram      attribute clusterRevision default = 1;
+    callback attribute featureMap;
+    callback attribute clusterRevision;
   }
 
   server cluster MediaPlayback {
@@ -9816,19 +9816,19 @@ endpoint 0 {
   }
 
   server cluster ApplicationBasic {
-    ram      attribute vendorName;
-    ram      attribute vendorID default = 0x0;
-    ram      attribute applicationName;
-    ram      attribute productID default = 0x0;
+    callback attribute vendorName;
+    callback attribute vendorID default = 0x0;
+    callback attribute applicationName;
+    callback attribute productID default = 0x0;
     callback attribute application;
-    ram      attribute status default = 0x01;
-    ram      attribute applicationVersion;
+    callback attribute status default = 0x01;
+    callback attribute applicationVersion;
     callback attribute allowedVendorList;
     callback attribute generatedCommandList;
     callback attribute acceptedCommandList;
     callback attribute attributeList;
-    ram      attribute featureMap default = 0;
-    ram      attribute clusterRevision default = 1;
+    callback attribute featureMap;
+    callback attribute clusterRevision;
   }
 
   server cluster AccountLogin {

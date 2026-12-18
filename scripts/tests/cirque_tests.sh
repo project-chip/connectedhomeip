@@ -249,6 +249,15 @@ if isinstance(data, (dict, list)):
         cat "$LOG_DIR/$CURRENT_TEST"/flask.log.old | sed 's/\\n/\n/g' | sed 's/\\t/ /g' >"$LOG_DIR/$CURRENT_TEST"/flask.log
         rm "$LOG_DIR/$CURRENT_TEST"/flask.log.old
     fi
+    __cirquetest_ensure_logs_readable
+}
+
+function __cirquetest_ensure_logs_readable() {
+    # Container runs as root while host CI steps (e.g. actions/upload-artifact)
+    # run non-root; ensure root-created logs and .pcap files are readable.
+    if [[ -n "${LOG_DIR:-}" && -d "$LOG_DIR" ]]; then
+        chmod -R a+rX "$LOG_DIR" 2>/dev/null || true
+    fi
 }
 
 function __cirquetest_on_interrupt() {
@@ -295,6 +304,19 @@ function cirquetest_cachekey() {
 
 function cirquetest_cachekeyhash() {
     cirquetest_cachekey | shasum | awk '{ print $1 }'
+}
+
+# Tag for a chip-cirque-device-base image built from the ot-br-posix checkout
+# pinned in this tree. Bootstrap uses it when the published <version> image
+# bakes a different checkout; cirque_device_base_img.yaml publishes it after an
+# ot-br-posix bump.
+function cirquetest_base_image_qualified_tag() {
+    local cirque_base_dir="$REPO_DIR/integrations/docker/images/stage-2/chip-cirque-device-base"
+    local base_version
+    base_version=${DOCKER_BUILD_VERSION:-$(sed 's/ .*//' "$cirque_base_dir/version")}
+    local cache_hash
+    cache_hash=$("$cirque_base_dir/cachekey.sh" | shasum | awk '{ print substr($1, 1, 12) }')
+    echo "${base_version}-${cache_hash}"
 }
 
 function cirquetest_bootstrap() {
@@ -344,9 +366,7 @@ function cirquetest_bootstrap() {
             qualify_tag=true
         fi
         if [[ "$qualify_tag" = true ]]; then
-            local cache_hash
-            cache_hash=$("$cirque_base_dir/cachekey.sh" | shasum | awk '{ print substr($1, 1, 12) }')
-            build_version="${base_version}-${cache_hash}"
+            build_version=$(cirquetest_base_image_qualified_tag)
         fi
     fi
 
@@ -449,6 +469,8 @@ function __cirquetest_run_tests() {
             test_pass=0
         fi
     done
+
+    __cirquetest_ensure_logs_readable
 
     if [[ "$GITHUB_ACTION_RUN" = "1" ]]; then
         echo -e "[$BOLD_YELLOW_TEXT""INFO""$RESET_COLOR] Logs will be uploaded to artifacts."
