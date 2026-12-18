@@ -1432,7 +1432,8 @@ void ConnectivityManagerImpl::OnReplied(GVariant * reply_info)
     pPafInfo->id      = publish_id;
     pPafInfo->peer_id = peer_subscribe_id;
     memcpy(pPafInfo->peer_addr, peer_addr, sizeof(uint8_t) * 6);
-    WiFiPafLayer.HandleTransportConnectionInitiated(*pPafInfo);
+    LogErrorOnFailure(DeviceLayer::SystemLayer().ScheduleLambda(
+        [pPafInfo]() { LogErrorOnFailure(WiFiPAFLayer::GetWiFiPAFLayer().HandleTransportConnectionInitiated(*pPafInfo)); }));
 }
 
 void ConnectivityManagerImpl::OnNanReceive(GVariant * obj)

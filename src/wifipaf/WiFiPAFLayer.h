@@ -180,6 +180,11 @@ public:
     CHIP_ERROR NewEndPoint(WiFiPAFEndPoint ** retEndPoint, WiFiPAFSession & SessionInfo, WiFiPafRole role);
     typedef void (*OnSubscribeCompleteFunct)(void * appState);
     typedef void (*OnSubscribeErrorFunct)(void * appState, CHIP_ERROR err);
+    /**
+     * Creates the PAFTP endpoint for a session. For a publisher session that already has an endpoint for the
+     * same peer, returns CHIP_NO_ERROR and creates nothing: the platform can report the Subscribe reply after
+     * the peer's handshake request has already created the endpoint.
+     */
     CHIP_ERROR HandleTransportConnectionInitiated(WiFiPAF::WiFiPAFSession & SessionInfo,
                                                   OnSubscribeCompleteFunct OnSubscribeDoneFunc = nullptr, void * appState = nullptr,
                                                   OnSubscribeErrorFunct OnSubscribeErrFunc = nullptr);
@@ -222,6 +227,17 @@ public:
     void CloseEndPoint(WiFiPAFSession & SessionInfo);
 
 private:
+    /**
+     * Creates the publisher endpoint for a PAFTP handshake request that arrives from a peer with no endpoint.
+     * A Commissioner can send its handshake request before the device has answered any of its Subscribe
+     * messages (a passive subscriber sends none), so the platform reports no Replied event for that peer.
+     * Requires a valid handshake request, a publisher session with RxInfo's publish id, and no endpoint for
+     * that publish id. Sets the session's peer from RxInfo, and puts the previous peer back if the endpoint
+     * cannot be created. Called on the CHIP thread.
+     *
+     * @return the new endpoint, or nullptr when the request is not accepted.
+     */
+    WiFiPAFEndPoint * AcceptHandshakeBeforeReplied(const WiFiPAFSession & RxInfo, const System::PacketBufferHandle & msg);
     void InitialPafInfo();
     void CleanPafInfo(WiFiPAFSession & SessionInfo);
     void OnPublisherSessionClosed(uint32_t publishId);
