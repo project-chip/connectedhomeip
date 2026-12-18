@@ -62,9 +62,7 @@ Davis, CA 95616, USA
     <revision revision="1" summary="Initial revision"/>
   </revisionHistory>
   <clusterIds>
-    <clusterId id="0x0433" name="Proximity Ranging">
-      <provisionalConform/>
-    </clusterId>
+    <clusterId id="0x0433" name="Proximity Ranging"/>
   </clusterIds>
   <classification hierarchy="base" role="application" picsCode="PROXR" scope="Endpoint"/>
   <features>
@@ -72,16 +70,13 @@ Davis, CA 95616, USA
       <optionalConform choice="a" more="true" min="1"/>
     </feature>
     <feature bit="1" code="BLTCS" name="Bluetooth Channel Sounding" summary="Supports proximity ranging based on Bluetooth Channel Sounding">
-      <optionalConform choice="a" more="true" min="1"/>
-    </feature>
-    <feature bit="2" code="BLERBC" name="BLE Beacon RSSI" summary="Supports proximity ranging based on BLE Beacon RSSI">
-      <optionalConform choice="a" more="true" min="1"/>
-    </feature>
-    <feature bit="3" code="UWBRNG" name="UWB Ranging" summary="Supports proximity ranging based on UWB ranging">
       <otherwiseConform>
         <provisionalConform/>
         <optionalConform choice="a" more="true" min="1"/>
       </otherwiseConform>
+    </feature>
+    <feature bit="2" code="BLERBC" name="BLE Beacon RSSI" summary="Supports proximity ranging based on BLE Beacon RSSI">
+      <optionalConform choice="a" more="true" min="1"/>
     </feature>
   </features>
   <dataTypes>
@@ -89,36 +84,51 @@ Davis, CA 95616, USA
       <item value="0" name="BLEDeviceIDObfuscation" summary="BLE Device ID is obfuscated using HMAC-SHA256 keyed with SessionKey">
         <mandatoryConform/>
       </item>
-      <item value="1" name="EncryptedAdvertisingData" summary="Encrypted Advertising Data (EAD) as defined in Bluetooth® Core Specification 5.4">
-        <otherwiseConform>
-          <provisionalConform/>
-          <optionalConform/>
-        </otherwiseConform>
-      </item>
     </enum>
     <enum name="BLTCSModeEnum">
       <item value="0" name="PBROnly" summary="Use Phase‑Based Ranging (PBR) only.">
-        <mandatoryConform/>
+        <otherwiseConform>
+          <provisionalConform/>
+          <mandatoryConform/>
+        </otherwiseConform>
       </item>
       <item value="1" name="RTTOnly" summary="Use Round‑Trip‑Time (RTT) only.">
-        <mandatoryConform/>
+        <otherwiseConform>
+          <provisionalConform/>
+          <mandatoryConform/>
+        </otherwiseConform>
       </item>
       <item value="2" name="Both" summary="Device supports both PBR and RTT, and may combine or select between them.">
-        <mandatoryConform/>
+        <otherwiseConform>
+          <provisionalConform/>
+          <mandatoryConform/>
+        </otherwiseConform>
       </item>
     </enum>
     <enum name="BLTCSSecurityLevelEnum">
       <item value="0" name="BLTCSSecurityLevelUnknown" summary="The supported BLTCS security level is unknown">
-        <mandatoryConform/>
+        <otherwiseConform>
+          <provisionalConform/>
+          <mandatoryConform/>
+        </otherwiseConform>
       </item>
       <item value="1" name="BLTCSSecurityLevelOne" summary="The Device supports the lower BLTCS Security Level One">
-        <mandatoryConform/>
+        <otherwiseConform>
+          <provisionalConform/>
+          <mandatoryConform/>
+        </otherwiseConform>
       </item>
       <item value="2" name="BLTCSSecurityLevelTwo" summary="The Device supports the intermediate BLTCS Security Level Two">
-        <mandatoryConform/>
+        <otherwiseConform>
+          <provisionalConform/>
+          <mandatoryConform/>
+        </otherwiseConform>
       </item>
       <item value="3" name="BLTCSSecurityLevelThree" summary="The Device supports the higher BLTCS Security Level Three">
-        <mandatoryConform/>
+        <otherwiseConform>
+          <provisionalConform/>
+          <mandatoryConform/>
+        </otherwiseConform>
       </item>
     </enum>
     <enum name="NADMEnum">
@@ -185,14 +195,20 @@ Davis, CA 95616, USA
         </mandatoryConform>
       </item>
       <item value="4" name="BLTInitiatorRole" summary="The initiating BLT (initiator) endpoint">
-        <mandatoryConform>
-          <feature name="BLTCS"/>
-        </mandatoryConform>
+        <otherwiseConform>
+          <provisionalConform/>
+          <mandatoryConform>
+            <feature name="BLTCS"/>
+          </mandatoryConform>
+        </otherwiseConform>
       </item>
       <item value="5" name="BLTReflectorRole" summary="The responding BLT (reflector) endpoint">
-        <mandatoryConform>
-          <feature name="BLTCS"/>
-        </mandatoryConform>
+        <otherwiseConform>
+          <provisionalConform/>
+          <mandatoryConform>
+            <feature name="BLTCS"/>
+          </mandatoryConform>
+        </otherwiseConform>
       </item>
     </enum>
     <enum name="RangingSessionStatusEnum">
@@ -217,9 +233,12 @@ Davis, CA 95616, USA
     </enum>
     <enum name="RangingTechEnum">
       <item value="0" name="BluetoothChannelSounding" summary="Based on Bluetooth 6.0">
-        <mandatoryConform>
-          <feature name="BLTCS"/>
-        </mandatoryConform>
+        <otherwiseConform>
+          <provisionalConform/>
+          <mandatoryConform>
+            <feature name="BLTCS"/>
+          </mandatoryConform>
+        </otherwiseConform>
       </item>
       <item value="1" name="WiFiRoundTripTimeRanging" summary="Based on IEEE 802.11mc">
         <optionalConform choice="c" more="true" min="1">
@@ -361,22 +380,37 @@ Davis, CA 95616, USA
     </struct>
     <struct name="BLTChannelSoundingDeviceRoleConfigStruct">
       <field id="0" name="Role" type="RangingRoleEnum">
-        <mandatoryConform/>
+        <otherwiseConform>
+          <provisionalConform/>
+          <mandatoryConform/>
+        </otherwiseConform>
       </field>
       <field id="1" name="PeerBLTDevIK" type="octstr">
-        <mandatoryConform/>
+        <otherwiseConform>
+          <provisionalConform/>
+          <mandatoryConform/>
+        </otherwiseConform>
         <constraint>
           <allowed value="16"/>
         </constraint>
       </field>
       <field id="2" name="BLTCSMode" type="BLTCSModeEnum">
-        <optionalConform/>
+        <otherwiseConform>
+          <provisionalConform/>
+          <optionalConform/>
+        </otherwiseConform>
       </field>
       <field id="3" name="BLTCSSecurityLevel" type="BLTCSSecurityLevelEnum">
-        <mandatoryConform/>
+        <otherwiseConform>
+          <provisionalConform/>
+          <mandatoryConform/>
+        </otherwiseConform>
       </field>
       <field id="4" name="LTK" type="octstr">
-        <mandatoryConform/>
+        <otherwiseConform>
+          <provisionalConform/>
+          <mandatoryConform/>
+        </otherwiseConform>
         <constraint>
           <allowed value="16"/>
         </constraint>
@@ -452,7 +486,7 @@ Davis, CA 95616, USA
         <mandatoryConform/>
       </field>
       <field id="6" name="MaxConcurrentSessions" type="uint8">
-        <optionalConform/>
+        <mandatoryConform/>
         <constraint>
           <min value="1"/>
         </constraint>
@@ -466,12 +500,15 @@ Davis, CA 95616, USA
         <mandatoryConform/>
       </field>
       <field id="2" name="BLTCSMode" type="BLTCSModeEnum">
-        <optionalConform>
-          <equalTerm>
-            <field name="Technology"/>
-            <enum name="RangingTechEnum" value="BluetoothChannelSounding"/>
-          </equalTerm>
-        </optionalConform>
+        <otherwiseConform>
+          <provisionalConform/>
+          <optionalConform>
+            <equalTerm>
+              <field name="Technology"/>
+              <enum name="RangingTechEnum" value="BluetoothChannelSounding"/>
+            </equalTerm>
+          </optionalConform>
+        </otherwiseConform>
       </field>
       <field id="3" name="Enabled" type="bool" default="true">
         <optionalConform/>
@@ -510,9 +547,12 @@ Davis, CA 95616, USA
         </mandatoryConform>
       </field>
       <field id="2" name="BLTDevIK" type="octstr">
-        <mandatoryConform>
-          <feature name="BLTCS"/>
-        </mandatoryConform>
+        <otherwiseConform>
+          <provisionalConform/>
+          <mandatoryConform>
+            <feature name="BLTCS"/>
+          </mandatoryConform>
+        </otherwiseConform>
         <constraint>
           <allowed value="16"/>
         </constraint>
@@ -671,9 +711,12 @@ Davis, CA 95616, USA
     </attribute>
     <attribute id="0x0003" name="BLTDevIK" type="octstr">
       <access read="true" readPrivilege="view"/>
-      <mandatoryConform>
-        <feature name="BLTCS"/>
-      </mandatoryConform>
+      <otherwiseConform>
+        <provisionalConform/>
+        <mandatoryConform>
+          <feature name="BLTCS"/>
+        </mandatoryConform>
+      </otherwiseConform>
       <constraint>
         <allowed value="16"/>
       </constraint>
@@ -681,16 +724,22 @@ Davis, CA 95616, USA
     <attribute id="0x0004" name="BLTCSSecurityLevel" type="BLTCSSecurityLevelEnum">
       <access read="true" readPrivilege="view"/>
       <quality persistence="fixed"/>
-      <mandatoryConform>
-        <feature name="BLTCS"/>
-      </mandatoryConform>
+      <otherwiseConform>
+        <provisionalConform/>
+        <mandatoryConform>
+          <feature name="BLTCS"/>
+        </mandatoryConform>
+      </otherwiseConform>
     </attribute>
     <attribute id="0x0005" name="BLTCSModeCapability" type="BLTCSModeEnum">
       <access read="true" readPrivilege="view"/>
       <quality persistence="fixed"/>
-      <mandatoryConform>
-        <feature name="BLTCS"/>
-      </mandatoryConform>
+      <otherwiseConform>
+        <provisionalConform/>
+        <mandatoryConform>
+          <feature name="BLTCS"/>
+        </mandatoryConform>
+      </otherwiseConform>
     </attribute>
     <attribute id="0x0006" name="SessionIDList" type="list">
       <entry type="uint8"/>
@@ -714,7 +763,7 @@ Davis, CA 95616, USA
     </attribute>
   </attributes>
   <commands>
-    <command id="0x00" name="StartRangingRequest" direction="commandToServer">
+    <command id="0x00" name="StartRangingRequest" direction="commandToServer" response="StartRangingResponse">
       <access invokePrivilege="operate"/>
       <mandatoryConform/>
       <field id="0" name="Technology" type="RangingTechEnum">
@@ -743,12 +792,15 @@ Davis, CA 95616, USA
         </mandatoryConform>
       </field>
       <field id="3" name="BLTChannelSoundingDeviceRoleConfig" type="BLTChannelSoundingDeviceRoleConfigStruct">
-        <mandatoryConform>
-          <equalTerm>
-            <field name="Technology"/>
-            <enum name="RangingTechEnum" value="BluetoothChannelSounding"/>
-          </equalTerm>
-        </mandatoryConform>
+        <otherwiseConform>
+          <provisionalConform/>
+          <mandatoryConform>
+            <equalTerm>
+              <field name="Technology"/>
+              <enum name="RangingTechEnum" value="BluetoothChannelSounding"/>
+            </equalTerm>
+          </mandatoryConform>
+        </otherwiseConform>
       </field>
       <field id="4" name="FrequencyBand" type="RadioBandBitmap">
         <optionalConform/>

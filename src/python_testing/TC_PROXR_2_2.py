@@ -36,9 +36,10 @@
 #     quiet: true
 # === END CI TEST ARGUMENTS ===
 
-import test_plan_support
-from TC_PROXRTestBase import (DEVICE_IDENTITY_KEY_LEN, LTK_LEN, PMK_LEN, SESSION_KEY_LEN, BLTCSModeEnum, BLTCSSecurityLevelEnum,
-                              Feature, ProximityRangingTestBase, RangingRoleEnum, StatusCodeEnum)
+import support_modules.test_plan_support as test_plan_support
+from support_modules.proxr_testbase import (DEVICE_IDENTITY_KEY_LEN, LTK_LEN, PMK_LEN, SESSION_KEY_LEN, BLTCSModeEnum,
+                                            BLTCSSecurityLevelEnum, Feature, ProximityRangingTestBase, RangingRoleEnum,
+                                            StatusCodeEnum)
 
 import matter.clusters as Clusters
 import matter.testing.matter_asserts as matter_asserts
@@ -62,7 +63,7 @@ class TC_PROXR_2_2(MatterTestCommissionedDevice, ProximityRangingTestBase):
     def steps_TC_PROXR_2_2(self) -> list[TestStep]:
         reject = "Verify DUT responds with status RejectedInfeasibleRanging."
         return [
-            TestStep(1, test_plan_support.commission_if_required(), is_commissioning=True),
+            TestStep(1, test_plan_support.commission_if_required()),
             TestStep(2, test_plan_support.read_attribute("RangingCapabilities"),
                      "Verify a list of RangingCapabilitiesStruct and save the elements."),
             TestStep(3, test_plan_support.read_attribute("WiFiDevIK"),

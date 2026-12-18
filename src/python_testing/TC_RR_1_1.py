@@ -32,6 +32,8 @@
 #       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
 #     factory-reset: true
 #     quiet: true
+#     # Takes about 38 seconds.
+#     tags: [slow]
 # === END CI TEST ARGUMENTS ===
 
 import asyncio
@@ -46,7 +48,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from mobly import asserts
-from TC_GC_common import get_feature_map, is_groupcast_on_root_node
+from support_modules.gc_common import get_feature_map, is_groupcast_on_root_node
 from TC_SC_3_6 import AttributeChangeAccumulator, ResubscriptionCatcher
 
 import matter.clusters as Clusters

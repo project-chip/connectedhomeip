@@ -75,7 +75,7 @@ To update or validate this list manually, follow these steps:
 | 29        | Commissioner Control                                       | 1873 (0x0751) | Yes                | No                  |                                                      |
 | 30        | Commissioning Proxy                                        | 1109 (0x0455) | Yes                | Yes                 |                                                      |
 | 31        | Commodity Metering                                         | 2823 (0x0B07) | No                 | No                  |                                                      |
-| 32        | Commodity Price                                            | 149 (0x0095)  | No                 | No                  |                                                      |
+| 32        | Commodity Price                                            | 149 (0x0095)  | Yes                | Yes                 | electrical-energy-tariff                             |
 | 33        | Commodity Tariff                                           | 1792 (0x0700) | No                 | No                  |                                                      |
 | 34        | Content App Observer                                       | 1296 (0x0510) | No                 | No                  |                                                      |
 | 35        | Content Control                                            | 1295 (0x050F) | No                 | No                  |                                                      |
@@ -90,11 +90,11 @@ To update or validate this list manually, follow these steps:
 | 44        | Dynamic Lighting                                           | 773 (0x0305)  | No                 | No                  |                                                      |
 | 45        | Ecosystem Information                                      | 1872 (0x0750) | No                 | No                  |                                                      |
 | 46        | Electrical Alarm                                           | 161 (0x00A1)  | No                 | No                  |                                                      |
-| 47        | Electrical Distribution                                    | 162 (0x00A2)  | No                 | No                  |                                                      |
+| 47        | Electrical Distribution                                    | 162 (0x00A2)  | Yes                | Yes                 |                                                      |
 | 48        | Electrical Energy Measurement                              | 145 (0x0091)  | Yes                | Yes                 |                                                      |
 | 49        | Electrical Grid Conditions                                 | 160 (0x00A0)  | No                 | No                  |                                                      |
 | 50        | Electrical Power Measurement                               | 144 (0x0090)  | Yes                | Yes                 |                                                      |
-| 51        | Electrical Protection Alarm                                | 163 (0x00A3)  | No                 | No                  |                                                      |
+| 51        | Electrical Protection Alarm                                | 163 (0x00A3)  | Yes                | Yes                 |                                                      |
 | 52        | Energy EVSE                                                | 153 (0x0099)  | Yes                | No                  |                                                      |
 | 53        | Energy EVSE Mode                                           | 157 (0x009D)  | Yes                | No                  | Instance of Mode Base                                |
 | 54        | Energy Preference                                          | 155 (0x009B)  | No                 | No                  |                                                      |
@@ -115,7 +115,7 @@ To update or validate this list manually, follow these steps:
 | 69        | Illuminance Measurement                                    | 1024 (0x0400) | Yes                | Yes                 |                                                      |
 | 70        | Joint Fabric Administrator                                 | 1875 (0x0753) | No                 | No                  |                                                      |
 | 71        | Joint Fabric Datastore                                     | 1874 (0x0752) | No                 | No                  |                                                      |
-| 72        | Keypad Input                                               | 1289 (0x0509) | No                 | No                  |                                                      |
+| 72        | Keypad Input                                               | 1289 (0x0509) | Yes                | Yes                 | basic-video-player                                   |
 | 73        | Laundry Dryer Controls                                     | 74 (0x004A)   | No                 | No                  |                                                      |
 | 74        | Laundry Washer Controls                                    | 83 (0x0053)   | Yes                | Yes                 |                                                      |
 | 75        | Laundry Washer Mode                                        | 81 (0x0051)   | Yes                | Yes                 | Instance of Mode Base                                |
@@ -123,9 +123,9 @@ To update or validate this list manually, follow these steps:
 | 77        | Level Control                                              | 8 (0x0008)    | Yes                | Yes                 |                                                      |
 | 78        | Localization Configuration                                 | 43 (0x002B)   | Yes                | No                  |                                                      |
 | 79        | Low Power                                                  | 1288 (0x0508) | No                 | No                  |                                                      |
-| 80        | Media File Management                                      | 1297 (0x0511) | No                 | No                  |                                                      |
+| 80        | Media File Management                                      | 1297 (0x0511) | Yes                | No                  |                                                      |
 | 81        | Media Input                                                | 1287 (0x0507) | No                 | No                  |                                                      |
-| 82        | Media Playback                                             | 1286 (0x0506) | No                 | No                  |                                                      |
+| 82        | Media Playback                                             | 1286 (0x0506) | Yes                | Yes                 | basic-video-player                                   |
 | 83        | Messages                                                   | 151 (0x0097)  | No                 | No                  |                                                      |
 | 84        | Meter Identification                                       | 2822 (0x0B06) | No                 | No                  |                                                      |
 | 85        | Microwave Oven Control                                     | 95 (0x005F)   | Yes                | Yes                 |                                                      |
@@ -189,18 +189,18 @@ To update or validate this list manually, follow these steps:
 | 143       | Time Synchronization                                       | 56 (0x0038)   | Yes                | No                  |                                                      |
 | 144       | Total Volatile Organic Compounds Concentration Measurement | 1070 (0x042E) | Yes                | Yes                 | Instance of Concentration Measurement                |
 | 145       | Unit Localization                                          | 45 (0x002D)   | Yes                | No                  |                                                      |
-| 146       | User Label                                                 | 65 (0x0041)   | Yes                | No                  |                                                      |
+| 146       | User Label                                                 | 65 (0x0041)   | Yes                | Yes                 |                                                      |
 | 147       | Valid Proxies                                              | 68 (0x0044)   | No                 | No                  |                                                      |
 | 148       | Valve Configuration and Control                            | 129 (0x0081)  | Yes                | Yes                 | Water Valve                                          |
 | 149       | Wake On LAN                                                | 1283 (0x0503) | No                 | No                  |                                                      |
-| 150       | Water Heater Management                                    | 148 (0x0094)  | Yes                | No                  |                                                      |
-| 151       | Water Heater Mode                                          | 158 (0x009E)  | Yes                | No                  | Instance of Mode Base                                |
+| 150       | Water Heater Management                                    | 148 (0x0094)  | Yes                | Yes                 |                                                      |
+| 151       | Water Heater Mode                                          | 158 (0x009E)  | Yes                | Yes                 | Instance of Mode Base                                |
 | 152       | Water Tank Level Monitoring                                | 121 (0x0079)  | Yes                | No                  | Alias of Resource Monitoring                         |
 | 153       | WebRTC Transport Provider                                  | 1363 (0x0553) | Yes                | No                  |                                                      |
 | 154       | WebRTC Transport Requestor                                 | 1364 (0x0554) | Yes                | No                  |                                                      |
 | 155       | Wi-Fi Network Diagnostics                                  | 54 (0x0036)   | Yes                | Yes                 |                                                      |
 | 156       | Wi-Fi Network Management                                   | 1105 (0x0451) | Yes                | Yes                 |                                                      |
-| 157       | Window Covering                                            | 258 (0x0102)  | Yes                | Yes                 | window-covering                                      |
+| 157       | Window Covering                                            | 258 (0x0102)  | Yes                | Yes                 | window-covering-\*                                   |
 | 158       | Zone Management                                            | 1360 (0x0550) | Yes                | No                  |                                                      |
 | 159       | Smoke Concentration Measurement                            | 1076 (0x0434) | Yes                | Yes                 | Instance of Concentration Measurement                |
-| **Total** | **159**                                                    |               | **109**            | **74**              |                                                      |
+| **Total** | **159**                                                    |               | **115**            | **82**              |                                                      |

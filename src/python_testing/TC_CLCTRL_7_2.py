@@ -50,12 +50,29 @@
 #       --endpoint 1
 #     factory-reset: true
 #     quiet: true
+#   run3:
+#     app: ${ALL_DEVICES_APP}
+#     app-args: >
+#       --device closure-no-ps-no-sp:1
+#       --discriminator 1234
+#       --KVS kvs1
+#       --trace-to json:${TRACE_APP}.json
+#     script-args: >
+#       --storage-path admin_storage.json
+#       --commissioning-method on-network
+#       --discriminator 1234
+#       --passcode 20202021
+#       --trace-to json:${TRACE_TEST_JSON}.json
+#       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
+#       --endpoint 1
+#     factory-reset: true
+#     quiet: true
 # === END CI TEST ARGUMENTS ===
 
 import logging
 
 from mobly import asserts
-from TC_GC_common import is_groupcast_on_root_node
+from support_modules.gc_common import is_groupcast_on_root_node
 
 import matter.clusters as Clusters
 from matter.clusters.Types import Nullable, NullValue
@@ -109,7 +126,7 @@ class TC_CLCTRL_7_2(MatterTestCommissionedDevice):
 
     def steps_TC_CLCTRL_7_2(self) -> list[TestStep]:
         return [
-            TestStep(1, "Commissioning, already done", is_commissioning=True),
+            TestStep(1, "Commissioning, already done"),
             TestStep("2a", "Read the FeatureMap attribute to determine supported features",
                      "FeatureMap of the ClosureControl cluster is returned by the DUT"),
             TestStep("2b", "If the LT feature is not supported OR if Access feature is supported, skip remaining steps and end test case"),

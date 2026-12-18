@@ -39,7 +39,7 @@
 import random
 
 from mobly import asserts
-from TC_AVSUMTestBase import AVSUMTestBase
+from support_modules.avsum_testbase import AVSUMTestBase
 
 import matter.clusters as Clusters
 from matter.interaction_model import Status
@@ -56,7 +56,7 @@ class TC_AVSUM_2_3(MatterTestCommissionedDevice, AVSUMTestBase):
 
     def steps_TC_AVSUM_2_3(self) -> list[TestStep]:
         return [
-            TestStep(1, "Commissioning, already done", is_commissioning=True),
+            TestStep(1, "Commissioning, already done"),
             TestStep(2, "Read and verify MPTZPosition attribute."),
             TestStep(3, "Send an MPTZRelativeMove command with no fields. Verify failure response"),
             TestStep(4, "Establish a subscription to the MovementState attribute"),

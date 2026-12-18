@@ -68,6 +68,14 @@ class TC_CNET_4_29(WiFiFixtureMixin, CNETPDCBaseTest):
         # fail-safe back twice, with operational discovery following most of those.
         return 600
 
+    def pics_TC_CNET_4_29(self) -> list[str]:
+        return [
+            'CNET.S.F00',
+            'CNET.S.F03',
+            'CNET.S.C06.Rsp',
+            'CNET.S.C09.Rsp',
+        ]
+
     @run_if_endpoint_matches(_has_wifi_pdc)
     async def test_TC_CNET_4_29(self):
         """[TC-CNET-4.29] [Wi-Fi] Verification for ConnectNetwork command using Per-Device Credentials [DUT-Server]"""
@@ -78,8 +86,7 @@ class TC_CNET_4_29(WiFiFixtureMixin, CNETPDCBaseTest):
                   "DUT is commissioned on PIXIT.CNET.WIFI_1ST_ACCESSPOINT_SSID. TH claims a radio from the Wi-Fi "
                   "fixture and brings up an access point on it that authenticates clients with Per-Device "
                   "Credentials, with the SSID PDC_SSID and the Network Identity NI_AP. TH generates a random 32 "
-                  "octet nonce Nonce_1.",
-                  is_commissioning=True)
+                  "octet nonce Nonce_1.")
         nonce_1 = os.urandom(POSSESSION_NONCE_LENGTH)
 
         credentials = self.get_credentials()

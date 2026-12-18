@@ -16,7 +16,7 @@
 TARGET_SOURCES(
   ${APP_TARGET}
   PRIVATE
+    "${CLUSTER_DIR}/TargetNavigatorCluster.cpp"
     "${CLUSTER_DIR}/target-navigator-delegate.h"
-    "${CLUSTER_DIR}/target-navigator-server.cpp"
     "${CLUSTER_DIR}/target-navigator-server.h"
 )

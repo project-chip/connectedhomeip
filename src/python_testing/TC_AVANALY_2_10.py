@@ -41,9 +41,9 @@
 import logging
 
 from mobly import asserts
-from TC_AVANALYTestBase import AVANALYTestBase
-from TC_PAVSTI_Utils import PAVSTIUtils, PushAvServerProcess, SupportedIngestInterface
-from TC_PAVSTTestBase import PAVSTTestBase
+from support_modules.avanaly_testbase import AVANALYTestBase
+from support_modules.pavst_testbase import PAVSTTestBase
+from support_modules.pavsti_utils import PAVSTIUtils, PushAvServerProcess, SupportedIngestInterface
 
 import matter.clusters as Clusters
 from matter.clusters.Types import NullValue
@@ -87,7 +87,7 @@ class TC_AVANALY_2_10(MatterTestCommissionedDevice, AVANALYTestBase, PAVSTTestBa
 
     def steps_TC_AVANALY_2_10(self) -> list[TestStep]:
         return [
-            TestStep("precondition", "Commissioning, already done", is_commissioning=True),
+            TestStep("precondition", "Commissioning, already done"),
             TestStep(
                 1,
                 "TH Reads SupportedAmbeintContexts from the AvAnalysis Cluster on the DUT",

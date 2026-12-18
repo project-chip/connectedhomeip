@@ -39,7 +39,7 @@
 import logging
 
 from mobly import asserts
-from TC_AVSMTestBase import AVSMTestBase
+from support_modules.avsm_testbase import AVSMTestBase
 
 import matter.clusters as Clusters
 from matter.ChipDeviceCtrl import TransportPayloadCapability
@@ -63,7 +63,7 @@ class TC_AVSM_2_16(MatterTestCommissionedDevice, AVSMTestBase):
 
     def steps_TC_AVSM_2_16(self) -> list[TestStep]:
         return [
-            TestStep("precondition", "DUT commissioned and allocated audio and video streams", is_commissioning=True),
+            TestStep("precondition", "DUT commissioned and allocated audio and video streams"),
             TestStep(
                 1,
                 "TH reads FeatureMap attribute from CameraAVStreamManagement Cluster on DUT",

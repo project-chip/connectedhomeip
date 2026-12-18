@@ -38,8 +38,8 @@
 import logging
 
 from mobly import asserts
-from TC_WEBRTC_Utils import WebRTCTestHelper
-from test_plan_support import commission_if_required
+from support_modules.test_plan_support import commission_if_required
+from support_modules.webrtc_utils import WebRTCTestHelper
 
 from matter.ChipDeviceCtrl import TransportPayloadCapability
 from matter.clusters import Objects, WebRTCTransportProvider
@@ -54,7 +54,7 @@ log = logging.getLogger(__name__)
 class TC_WEBRTC_1_3(MatterTestCommissionedDevice, WebRTCTestHelper):
     def steps_TC_WEBRTC_1_3(self) -> list[TestStep]:
         return [
-            TestStep("precondition-1", commission_if_required(), is_commissioning=True),
+            TestStep("precondition-1", commission_if_required()),
             TestStep("precondition-2", "Confirm no active WebRTC sessions exist in DUT"),
             TestStep(
                 1,

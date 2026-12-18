@@ -2322,60 +2322,79 @@
                                                                                                                                    \
         /* Endpoint: 1, Cluster: Pump Configuration and Control (server) */                                                        \
         { ZAP_EMPTY_DEFAULT(), 0x00000000, 2, ZAP_TYPE(INT16S),                                                                    \
-          ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NULLABLE) | ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* MaxPressure */  \
+          ZAP_ATTRIBUTE_MASK(EXTERNAL_STORAGE) | ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NULLABLE) |                     \
+              ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* MaxPressure */                                                            \
         { ZAP_EMPTY_DEFAULT(), 0x00000001, 2, ZAP_TYPE(INT16U),                                                                    \
-          ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NULLABLE) | ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* MaxSpeed */     \
+          ZAP_ATTRIBUTE_MASK(EXTERNAL_STORAGE) | ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NULLABLE) |                     \
+              ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* MaxSpeed */                                                               \
         { ZAP_EMPTY_DEFAULT(), 0x00000002, 2, ZAP_TYPE(INT16U),                                                                    \
-          ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NULLABLE) | ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* MaxFlow */      \
+          ZAP_ATTRIBUTE_MASK(EXTERNAL_STORAGE) | ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NULLABLE) |                     \
+              ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* MaxFlow */                                                                \
         { ZAP_EMPTY_DEFAULT(), 0x00000003, 2, ZAP_TYPE(INT16S),                                                                    \
-          ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NULLABLE) |                                                            \
+          ZAP_ATTRIBUTE_MASK(EXTERNAL_STORAGE) | ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NULLABLE) |                     \
               ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* MinConstPressure */                                                       \
         { ZAP_EMPTY_DEFAULT(), 0x00000004, 2, ZAP_TYPE(INT16S),                                                                    \
-          ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NULLABLE) |                                                            \
+          ZAP_ATTRIBUTE_MASK(EXTERNAL_STORAGE) | ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NULLABLE) |                     \
               ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* MaxConstPressure */                                                       \
         { ZAP_EMPTY_DEFAULT(), 0x00000005, 2, ZAP_TYPE(INT16S),                                                                    \
-          ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NULLABLE) |                                                            \
+          ZAP_ATTRIBUTE_MASK(EXTERNAL_STORAGE) | ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NULLABLE) |                     \
               ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* MinCompPressure */                                                        \
         { ZAP_EMPTY_DEFAULT(), 0x00000006, 2, ZAP_TYPE(INT16S),                                                                    \
-          ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NULLABLE) |                                                            \
+          ZAP_ATTRIBUTE_MASK(EXTERNAL_STORAGE) | ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NULLABLE) |                     \
               ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* MaxCompPressure */                                                        \
         { ZAP_EMPTY_DEFAULT(), 0x00000007, 2, ZAP_TYPE(INT16U),                                                                    \
-          ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NULLABLE) |                                                            \
+          ZAP_ATTRIBUTE_MASK(EXTERNAL_STORAGE) | ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NULLABLE) |                     \
               ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* MinConstSpeed */                                                          \
         { ZAP_EMPTY_DEFAULT(), 0x00000008, 2, ZAP_TYPE(INT16U),                                                                    \
-          ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NULLABLE) |                                                            \
+          ZAP_ATTRIBUTE_MASK(EXTERNAL_STORAGE) | ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NULLABLE) |                     \
               ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* MaxConstSpeed */                                                          \
         { ZAP_EMPTY_DEFAULT(), 0x00000009, 2, ZAP_TYPE(INT16U),                                                                    \
-          ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NULLABLE) | ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* MinConstFlow */ \
+          ZAP_ATTRIBUTE_MASK(EXTERNAL_STORAGE) | ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NULLABLE) |                     \
+              ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* MinConstFlow */                                                           \
         { ZAP_EMPTY_DEFAULT(), 0x0000000A, 2, ZAP_TYPE(INT16U),                                                                    \
-          ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NULLABLE) | ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* MaxConstFlow */ \
+          ZAP_ATTRIBUTE_MASK(EXTERNAL_STORAGE) | ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NULLABLE) |                     \
+              ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* MaxConstFlow */                                                           \
         { ZAP_EMPTY_DEFAULT(), 0x0000000B, 2, ZAP_TYPE(INT16S),                                                                    \
-          ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NULLABLE) | ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* MinConstTemp */ \
+          ZAP_ATTRIBUTE_MASK(EXTERNAL_STORAGE) | ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NULLABLE) |                     \
+              ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* MinConstTemp */                                                           \
         { ZAP_EMPTY_DEFAULT(), 0x0000000C, 2, ZAP_TYPE(INT16S),                                                                    \
-          ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NULLABLE) | ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* MaxConstTemp */ \
+          ZAP_ATTRIBUTE_MASK(EXTERNAL_STORAGE) | ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NULLABLE) |                     \
+              ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* MaxConstTemp */                                                           \
         { ZAP_EMPTY_DEFAULT(), 0x00000010, 2, ZAP_TYPE(BITMAP16),                                                                  \
-          ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* PumpStatus */                                  \
+          ZAP_ATTRIBUTE_MASK(EXTERNAL_STORAGE) | ZAP_ATTRIBUTE_MASK(READABLE) |                                                    \
+              ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* PumpStatus */                                                             \
         { ZAP_EMPTY_DEFAULT(), 0x00000011, 1, ZAP_TYPE(ENUM8),                                                                     \
-          ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* EffectiveOperationMode */                      \
+          ZAP_ATTRIBUTE_MASK(EXTERNAL_STORAGE) | ZAP_ATTRIBUTE_MASK(READABLE) |                                                    \
+              ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* EffectiveOperationMode */                                                 \
         { ZAP_EMPTY_DEFAULT(), 0x00000012, 1, ZAP_TYPE(ENUM8),                                                                     \
-          ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* EffectiveControlMode */                        \
+          ZAP_ATTRIBUTE_MASK(EXTERNAL_STORAGE) | ZAP_ATTRIBUTE_MASK(READABLE) |                                                    \
+              ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* EffectiveControlMode */                                                   \
         { ZAP_EMPTY_DEFAULT(), 0x00000013, 2, ZAP_TYPE(INT16S),                                                                    \
-          ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NULLABLE) | ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* Capacity */     \
+          ZAP_ATTRIBUTE_MASK(EXTERNAL_STORAGE) | ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NULLABLE) |                     \
+              ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* Capacity */                                                               \
         { ZAP_EMPTY_DEFAULT(), 0x00000014, 2, ZAP_TYPE(INT16U),                                                                    \
-          ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NULLABLE) | ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* Speed */        \
-        { ZAP_SIMPLE_DEFAULT(0x000000), 0x00000015, 3, ZAP_TYPE(INT24U),                                                           \
-          ZAP_ATTRIBUTE_MASK(WRITABLE) | ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NULLABLE) }, /* LifetimeRunningHours */ \
+          ZAP_ATTRIBUTE_MASK(EXTERNAL_STORAGE) | ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NULLABLE) |                     \
+              ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* Speed */                                                                  \
+        { ZAP_EMPTY_DEFAULT(), 0x00000015, 3, ZAP_TYPE(INT24U),                                                                    \
+          ZAP_ATTRIBUTE_MASK(EXTERNAL_STORAGE) | ZAP_ATTRIBUTE_MASK(WRITABLE) | ZAP_ATTRIBUTE_MASK(READABLE) |                     \
+              ZAP_ATTRIBUTE_MASK(NULLABLE) | ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* LifetimeRunningHours */                    \
         { ZAP_EMPTY_DEFAULT(), 0x00000016, 3, ZAP_TYPE(INT24U),                                                                    \
-          ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NULLABLE) | ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* Power */        \
-        { ZAP_SIMPLE_DEFAULT(0x00000000), 0x00000017, 4, ZAP_TYPE(INT32U),                                                         \
-          ZAP_ATTRIBUTE_MASK(WRITABLE) | ZAP_ATTRIBUTE_MASK(READABLE) |                                                            \
-              ZAP_ATTRIBUTE_MASK(NULLABLE) }, /* LifetimeEnergyConsumed */                                                         \
+          ZAP_ATTRIBUTE_MASK(EXTERNAL_STORAGE) | ZAP_ATTRIBUTE_MASK(READABLE) | ZAP_ATTRIBUTE_MASK(NULLABLE) |                     \
+              ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* Power */                                                                  \
+        { ZAP_EMPTY_DEFAULT(), 0x00000017, 4, ZAP_TYPE(INT32U),                                                                    \
+          ZAP_ATTRIBUTE_MASK(EXTERNAL_STORAGE) | ZAP_ATTRIBUTE_MASK(WRITABLE) | ZAP_ATTRIBUTE_MASK(READABLE) |                     \
+              ZAP_ATTRIBUTE_MASK(NULLABLE) | ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* LifetimeEnergyConsumed */                  \
         { ZAP_MIN_MAX_DEFAULTS_INDEX(10), 0x00000020, 1, ZAP_TYPE(ENUM8),                                                          \
-          ZAP_ATTRIBUTE_MASK(MIN_MAX) | ZAP_ATTRIBUTE_MASK(WRITABLE) | ZAP_ATTRIBUTE_MASK(READABLE) }, /* OperationMode */         \
+          ZAP_ATTRIBUTE_MASK(MIN_MAX) | ZAP_ATTRIBUTE_MASK(EXTERNAL_STORAGE) | ZAP_ATTRIBUTE_MASK(WRITABLE) |                      \
+              ZAP_ATTRIBUTE_MASK(READABLE) }, /* OperationMode */                                                                  \
         { ZAP_MIN_MAX_DEFAULTS_INDEX(11), 0x00000021, 1, ZAP_TYPE(ENUM8),                                                          \
-          ZAP_ATTRIBUTE_MASK(MIN_MAX) | ZAP_ATTRIBUTE_MASK(WRITABLE) | ZAP_ATTRIBUTE_MASK(READABLE) }, /* ControlMode */           \
-        { ZAP_SIMPLE_DEFAULT(0x1F), 0x0000FFFC, 4, ZAP_TYPE(BITMAP32), ZAP_ATTRIBUTE_MASK(READABLE) }, /* FeatureMap */            \
-        { ZAP_SIMPLE_DEFAULT(0x0006), 0x0000FFFD, 2, ZAP_TYPE(INT16U), ZAP_ATTRIBUTE_MASK(READABLE) }, /* ClusterRevision */       \
+          ZAP_ATTRIBUTE_MASK(MIN_MAX) | ZAP_ATTRIBUTE_MASK(EXTERNAL_STORAGE) | ZAP_ATTRIBUTE_MASK(WRITABLE) |                      \
+              ZAP_ATTRIBUTE_MASK(READABLE) }, /* ControlMode */                                                                    \
+        { ZAP_SIMPLE_DEFAULT(0x1F), 0x0000FFFC, 4, ZAP_TYPE(BITMAP32),                                                             \
+          ZAP_ATTRIBUTE_MASK(EXTERNAL_STORAGE) | ZAP_ATTRIBUTE_MASK(READABLE) }, /* FeatureMap */                                  \
+        { ZAP_EMPTY_DEFAULT(), 0x0000FFFD, 2, ZAP_TYPE(INT16U),                                                                    \
+          ZAP_ATTRIBUTE_MASK(EXTERNAL_STORAGE) | ZAP_ATTRIBUTE_MASK(READABLE) |                                                    \
+              ZAP_ATTRIBUTE_MASK(NO_DEFAULT_VALUE) }, /* ClusterRevision */                                                        \
                                                                                                                                    \
         /* Endpoint: 1, Cluster: Thermostat (server) */                                                                            \
         { ZAP_EMPTY_DEFAULT(), 0x00000000, 2, ZAP_TYPE(TEMPERATURE),                                                               \
@@ -3725,11 +3744,6 @@
     };                                                                                                                             \
     const EmberAfGenericClusterFunction chipFuncArrayModeSelectServer[] = {                                                        \
         (EmberAfGenericClusterFunction) emberAfModeSelectClusterServerInitCallback,                                                \
-    };                                                                                                                             \
-    const EmberAfGenericClusterFunction chipFuncArrayPumpConfigurationAndControlServer[] = {                                       \
-        (EmberAfGenericClusterFunction) emberAfPumpConfigurationAndControlClusterServerInitCallback,                               \
-        (EmberAfGenericClusterFunction) MatterPumpConfigurationAndControlClusterServerAttributeChangedCallback,                    \
-        (EmberAfGenericClusterFunction) MatterPumpConfigurationAndControlClusterServerPreAttributeChangedCallback,                 \
     };                                                                                                                             \
     const EmberAfGenericClusterFunction chipFuncArrayColorControlServer[] = {                                                      \
         (EmberAfGenericClusterFunction) emberAfColorControlClusterServerInitCallback,                                              \
@@ -5213,9 +5227,9 @@
       .clusterId = 0x00000200, \
       .attributes = ZAP_ATTRIBUTE_INDEX(566), \
       .attributeCount = 25, \
-      .clusterSize = 52, \
-      .mask = ZAP_CLUSTER_MASK(SERVER) | ZAP_CLUSTER_MASK(INIT_FUNCTION) | ZAP_CLUSTER_MASK(ATTRIBUTE_CHANGED_FUNCTION) | ZAP_CLUSTER_MASK(PRE_ATTRIBUTE_CHANGED_FUNCTION), \
-      .functions = chipFuncArrayPumpConfigurationAndControlServer, \
+      .clusterSize = 0, \
+      .mask = ZAP_CLUSTER_MASK(SERVER), \
+      .functions = NULL, \
       .acceptedCommandList = nullptr, \
       .generatedCommandList = nullptr, \
       .eventList = nullptr, \
@@ -5699,7 +5713,7 @@
 #define GENERATED_ENDPOINT_TYPES                                                                                                   \
     {                                                                                                                              \
         { ZAP_CLUSTER_INDEX(0), 28, 82 },                                                                                          \
-        { ZAP_CLUSTER_INDEX(28), 73, 2880 },                                                                                       \
+        { ZAP_CLUSTER_INDEX(28), 73, 2828 },                                                                                       \
         { ZAP_CLUSTER_INDEX(101), 7, 83 },                                                                                         \
         { ZAP_CLUSTER_INDEX(108), 2, 0 },                                                                                          \
     }
@@ -5713,7 +5727,7 @@ static_assert(ATTRIBUTE_LARGEST <= CHIP_CONFIG_MAX_ATTRIBUTE_STORE_ELEMENT_SIZE,
 #define ATTRIBUTE_SINGLETONS_SIZE (0)
 
 // Total size of attribute storage
-#define ATTRIBUTE_MAX_SIZE (3045)
+#define ATTRIBUTE_MAX_SIZE (2993)
 
 // Number of fixed endpoints
 #define FIXED_ENDPOINT_COUNT (4)
@@ -5741,3 +5755,95 @@ static_assert(ATTRIBUTE_LARGEST <= CHIP_CONFIG_MAX_ATTRIBUTE_STORE_ELEMENT_SIZE,
 
 // Array of parent endpoints for each endpoint
 #define FIXED_PARENT_ENDPOINTS { kInvalidEndpointId, kInvalidEndpointId, kInvalidEndpointId, kInvalidEndpointId }
+
+// The attribute masks have no room for the Fixed and Changes Omitted qualities, so these lists give them for the
+// attributes of server clusters that are not code-driven, as comma-terminated { cluster, attribute } pairs.
+#define GENERATED_FIXED_ATTRIBUTES                                                                                                 \
+    { 0x00000008, 0x00000002 },     /* Cluster: Level Control, Attribute: MinLevel */                                              \
+        { 0x00000008, 0x00000003 }, /* Cluster: Level Control, Attribute: MaxLevel */                                              \
+        { 0x0000002F, 0x00000002 }, /* Cluster: Power Source, Attribute: Description */                                            \
+        { 0x0000002F, 0x00000010 }, /* Cluster: Power Source, Attribute: BatReplaceability */                                      \
+        { 0x00000031, 0x00000000 }, /* Cluster: Network Commissioning, Attribute: MaxNetworks */                                   \
+        { 0x00000031, 0x00000002 }, /* Cluster: Network Commissioning, Attribute: ScanMaxTimeSeconds */                            \
+        { 0x00000031, 0x00000003 }, /* Cluster: Network Commissioning, Attribute: ConnectMaxTimeSeconds */                         \
+        { 0x00000031, 0x00000008 }, /* Cluster: Network Commissioning, Attribute: SupportedWiFiBands */                            \
+        { 0x00000031, 0x00000009 }, /* Cluster: Network Commissioning, Attribute: SupportedThreadFeatures */                       \
+        { 0x00000031, 0x0000000A }, /* Cluster: Network Commissioning, Attribute: ThreadVersion */                                 \
+        { 0x00000091, 0x00000000 }, /* Cluster: Electrical Energy Measurement, Attribute: Accuracy */                              \
+        { 0x00000300, 0x00000010 }, /* Cluster: Color Control, Attribute: NumberOfPrimaries */                                     \
+        { 0x00000300, 0x00000011 }, /* Cluster: Color Control, Attribute: Primary1X */                                             \
+        { 0x00000300, 0x00000012 }, /* Cluster: Color Control, Attribute: Primary1Y */                                             \
+        { 0x00000300, 0x00000013 }, /* Cluster: Color Control, Attribute: Primary1Intensity */                                     \
+        { 0x00000300, 0x00000015 }, /* Cluster: Color Control, Attribute: Primary2X */                                             \
+        { 0x00000300, 0x00000016 }, /* Cluster: Color Control, Attribute: Primary2Y */                                             \
+        { 0x00000300, 0x00000017 }, /* Cluster: Color Control, Attribute: Primary2Intensity */                                     \
+        { 0x00000300, 0x00000019 }, /* Cluster: Color Control, Attribute: Primary3X */                                             \
+        { 0x00000300, 0x0000001A }, /* Cluster: Color Control, Attribute: Primary3Y */                                             \
+        { 0x00000300, 0x0000001B }, /* Cluster: Color Control, Attribute: Primary3Intensity */                                     \
+        { 0x00000300, 0x00000020 }, /* Cluster: Color Control, Attribute: Primary4X */                                             \
+        { 0x00000300, 0x00000021 }, /* Cluster: Color Control, Attribute: Primary4Y */                                             \
+        { 0x00000300, 0x00000022 }, /* Cluster: Color Control, Attribute: Primary4Intensity */                                     \
+        { 0x00000300, 0x00000024 }, /* Cluster: Color Control, Attribute: Primary5X */                                             \
+        { 0x00000300, 0x00000025 }, /* Cluster: Color Control, Attribute: Primary5Y */                                             \
+        { 0x00000300, 0x00000026 }, /* Cluster: Color Control, Attribute: Primary5Intensity */                                     \
+        { 0x00000300, 0x00000028 }, /* Cluster: Color Control, Attribute: Primary6X */                                             \
+        { 0x00000300, 0x00000029 }, /* Cluster: Color Control, Attribute: Primary6Y */                                             \
+        { 0x00000300, 0x0000002A }, /* Cluster: Color Control, Attribute: Primary6Intensity */                                     \
+        { 0x0000040C, 0x00000001 }, /* Cluster: Carbon Monoxide Concentration Measurement, Attribute: MinMeasuredValue */          \
+        { 0x0000040C, 0x00000002 }, /* Cluster: Carbon Monoxide Concentration Measurement, Attribute: MaxMeasuredValue */          \
+        { 0x0000040C, 0x00000007 }, /* Cluster: Carbon Monoxide Concentration Measurement, Attribute: Uncertainty */               \
+        { 0x0000040C, 0x00000008 }, /* Cluster: Carbon Monoxide Concentration Measurement, Attribute: MeasurementUnit */           \
+        { 0x0000040C, 0x00000009 }, /* Cluster: Carbon Monoxide Concentration Measurement, Attribute: MeasurementMedium */         \
+        { 0x0000040D, 0x00000001 }, /* Cluster: Carbon Dioxide Concentration Measurement, Attribute: MinMeasuredValue */           \
+        { 0x0000040D, 0x00000002 }, /* Cluster: Carbon Dioxide Concentration Measurement, Attribute: MaxMeasuredValue */           \
+        { 0x0000040D, 0x00000007 }, /* Cluster: Carbon Dioxide Concentration Measurement, Attribute: Uncertainty */                \
+        { 0x0000040D, 0x00000008 }, /* Cluster: Carbon Dioxide Concentration Measurement, Attribute: MeasurementUnit */            \
+        { 0x0000040D, 0x00000009 }, /* Cluster: Carbon Dioxide Concentration Measurement, Attribute: MeasurementMedium */          \
+        { 0x00000413, 0x00000001 }, /* Cluster: Nitrogen Dioxide Concentration Measurement, Attribute: MinMeasuredValue */         \
+        { 0x00000413, 0x00000002 }, /* Cluster: Nitrogen Dioxide Concentration Measurement, Attribute: MaxMeasuredValue */         \
+        { 0x00000413, 0x00000007 }, /* Cluster: Nitrogen Dioxide Concentration Measurement, Attribute: Uncertainty */              \
+        { 0x00000413, 0x00000008 }, /* Cluster: Nitrogen Dioxide Concentration Measurement, Attribute: MeasurementUnit */          \
+        { 0x00000413, 0x00000009 }, /* Cluster: Nitrogen Dioxide Concentration Measurement, Attribute: MeasurementMedium */        \
+        { 0x00000415, 0x00000001 }, /* Cluster: Ozone Concentration Measurement, Attribute: MinMeasuredValue */                    \
+        { 0x00000415, 0x00000002 }, /* Cluster: Ozone Concentration Measurement, Attribute: MaxMeasuredValue */                    \
+        { 0x00000415, 0x00000007 }, /* Cluster: Ozone Concentration Measurement, Attribute: Uncertainty */                         \
+        { 0x00000415, 0x00000008 }, /* Cluster: Ozone Concentration Measurement, Attribute: MeasurementUnit */                     \
+        { 0x00000415, 0x00000009 }, /* Cluster: Ozone Concentration Measurement, Attribute: MeasurementMedium */                   \
+        { 0x0000042A, 0x00000001 }, /* Cluster: PM2.5 Concentration Measurement, Attribute: MinMeasuredValue */                    \
+        { 0x0000042A, 0x00000002 }, /* Cluster: PM2.5 Concentration Measurement, Attribute: MaxMeasuredValue */                    \
+        { 0x0000042A, 0x00000007 }, /* Cluster: PM2.5 Concentration Measurement, Attribute: Uncertainty */                         \
+        { 0x0000042A, 0x00000008 }, /* Cluster: PM2.5 Concentration Measurement, Attribute: MeasurementUnit */                     \
+        { 0x0000042A, 0x00000009 }, /* Cluster: PM2.5 Concentration Measurement, Attribute: MeasurementMedium */                   \
+        { 0x0000042B, 0x00000001 }, /* Cluster: Formaldehyde Concentration Measurement, Attribute: MinMeasuredValue */             \
+        { 0x0000042B, 0x00000002 }, /* Cluster: Formaldehyde Concentration Measurement, Attribute: MaxMeasuredValue */             \
+        { 0x0000042B, 0x00000007 }, /* Cluster: Formaldehyde Concentration Measurement, Attribute: Uncertainty */                  \
+        { 0x0000042B, 0x00000008 }, /* Cluster: Formaldehyde Concentration Measurement, Attribute: MeasurementUnit */              \
+        { 0x0000042B, 0x00000009 }, /* Cluster: Formaldehyde Concentration Measurement, Attribute: MeasurementMedium */            \
+        { 0x0000042C, 0x00000001 }, /* Cluster: PM1 Concentration Measurement, Attribute: MinMeasuredValue */                      \
+        { 0x0000042C, 0x00000002 }, /* Cluster: PM1 Concentration Measurement, Attribute: MaxMeasuredValue */                      \
+        { 0x0000042C, 0x00000007 }, /* Cluster: PM1 Concentration Measurement, Attribute: Uncertainty */                           \
+        { 0x0000042C, 0x00000008 }, /* Cluster: PM1 Concentration Measurement, Attribute: MeasurementUnit */                       \
+        { 0x0000042C, 0x00000009 }, /* Cluster: PM1 Concentration Measurement, Attribute: MeasurementMedium */                     \
+        { 0x0000042D, 0x00000001 }, /* Cluster: PM10 Concentration Measurement, Attribute: MinMeasuredValue */                     \
+        { 0x0000042D, 0x00000002 }, /* Cluster: PM10 Concentration Measurement, Attribute: MaxMeasuredValue */                     \
+        { 0x0000042D, 0x00000007 }, /* Cluster: PM10 Concentration Measurement, Attribute: Uncertainty */                          \
+        { 0x0000042D, 0x00000008 }, /* Cluster: PM10 Concentration Measurement, Attribute: MeasurementUnit */                      \
+        { 0x0000042D, 0x00000009 }, /* Cluster: PM10 Concentration Measurement, Attribute: MeasurementMedium */                    \
+        { 0x0000042E,                                                                                                              \
+          0x00000001 }, /* Cluster: Total Volatile Organic Compounds Concentration Measurement, Attribute: MinMeasuredValue */     \
+        { 0x0000042E,                                                                                                              \
+          0x00000002 }, /* Cluster: Total Volatile Organic Compounds Concentration Measurement, Attribute: MaxMeasuredValue */     \
+        { 0x0000042E,                                                                                                              \
+          0x00000007 }, /* Cluster: Total Volatile Organic Compounds Concentration Measurement, Attribute: Uncertainty */          \
+        { 0x0000042E,                                                                                                              \
+          0x00000008 }, /* Cluster: Total Volatile Organic Compounds Concentration Measurement, Attribute: MeasurementUnit */      \
+        { 0x0000042E,                                                                                                              \
+          0x00000009 }, /* Cluster: Total Volatile Organic Compounds Concentration Measurement, Attribute: MeasurementMedium */    \
+        { 0x0000042F, 0x00000001 }, /* Cluster: Radon Concentration Measurement, Attribute: MinMeasuredValue */                    \
+        { 0x0000042F, 0x00000002 }, /* Cluster: Radon Concentration Measurement, Attribute: MaxMeasuredValue */                    \
+        { 0x0000042F, 0x00000007 }, /* Cluster: Radon Concentration Measurement, Attribute: Uncertainty */                         \
+        { 0x0000042F, 0x00000008 }, /* Cluster: Radon Concentration Measurement, Attribute: MeasurementUnit */                     \
+        { 0x0000042F, 0x00000009 }, /* Cluster: Radon Concentration Measurement, Attribute: MeasurementMedium */                   \
+        { 0x00000503, 0x00000000 }, /* Cluster: Wake on LAN, Attribute: MACAddress */
+
+#define GENERATED_CHANGES_OMITTED_ATTRIBUTES

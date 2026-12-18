@@ -22,7 +22,7 @@
 # test-runner-runs:
 #   run1:
 #     app: ${ALL_DEVICES_APP}
-#     app-args: --device contact-sensor --discriminator 1234 --KVS kvs1
+#     app-args: --device "*" --groupcast --discriminator 1234 --KVS kvs1
 #     script-args: >
 #       --storage-path admin_storage.json
 #       --commissioning-method on-network
@@ -55,6 +55,7 @@ MAX_NUM_PATHS_IN_MTU = 50
 
 
 class TC_IDM_2_3(BasicCompositionTests):
+    disable_wildcard_subscription = True
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

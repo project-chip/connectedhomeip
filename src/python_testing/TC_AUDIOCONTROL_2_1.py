@@ -35,7 +35,7 @@ import logging
 from dataclasses import dataclass
 
 from mobly import asserts
-from TC_AUDIOCONTROLTestBase import AUDIOCONTROLTestBase
+from support_modules.audiocontrol_testbase import AUDIOCONTROLTestBase
 
 import matter.clusters as Clusters
 from matter.clusters.Types import NullValue
@@ -67,7 +67,7 @@ class TC_AUDIOCONTROL_2_1(MatterTestCommissionedDevice, AUDIOCONTROLTestBase):
 
     def steps_TC_AUDIOCONTROL_2_1(self) -> list[TestStep]:
         return [
-            TestStep(1, "Commissioning, already done", is_commissioning=True),
+            TestStep(1, "Commissioning, already done"),
             TestStep(2, "TH reads SoftMuted attribute.", "DUT replies with a bool value."),
             TestStep(3, "TH reads PhysicallyMuted attribute.", "DUT replies with a bool value."),
             TestStep(4, "TH reads Volume attribute.",

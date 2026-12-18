@@ -38,8 +38,8 @@ import asyncio
 import logging
 
 from mobly import asserts
-from TC_GC_common import (find_colliding_epoch_key, generate_fabric_under_test_matcher, get_feature_map, get_iana_multicast_address,
-                          get_operate_only_commands)
+from support_modules.gc_common import (find_colliding_epoch_key, generate_fabric_under_test_matcher, get_feature_map,
+                                       get_iana_multicast_address, get_operate_only_commands)
 
 import matter.clusters as Clusters
 from matter.clusters.Types import NullValue
@@ -57,7 +57,7 @@ class TC_GC_2_8(MatterTestCommissionedDevice):
 
     def steps_TC_GC_2_8(self):
         return [
-            TestStep("1a", "Commission DUT to TH (can be skipped if done in a preceding test)", is_commissioning=True),
+            TestStep("1a", "Commission DUT to TH (can be skipped if done in a preceding test)"),
             TestStep("1b", "TH subscribes to FabricUnderTest attribute with min interval 0s and max interval 30s"),
             TestStep("1c", "TH reads DUT Endpoint 0 OperationalCredentials cluster CurrentFabricIndex attribute (stored as F1)"),
             TestStep("1d", "TH subscribes to the GroupcastTesting event with min interval 0s and max interval 30s"),

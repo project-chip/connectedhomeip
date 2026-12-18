@@ -51,7 +51,7 @@
 import logging
 
 from mobly import asserts
-from TC_GC_common import is_groupcast_on_root_node
+from support_modules.gc_common import is_groupcast_on_root_node
 
 import matter.clusters as Clusters
 from matter.clusters.Types import NullValue
@@ -82,7 +82,7 @@ class TC_CLDIM_5_2(MatterTestCommissionedDevice):
 
     def steps_TC_CLDIM_5_2(self) -> list[TestStep]:
         return [
-            TestStep(1, "Commissioning, already done", is_commissioning=True),
+            TestStep(1, "Commissioning, already done"),
             TestStep("2a", "Read FeatureMap attribute"),
             TestStep("2b", "If MotionLatching feature is not supported OR Access feature is supported, skip remaining steps"),
             TestStep("2c", "Read LimitRange attribute"),

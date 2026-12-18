@@ -17,6 +17,7 @@
 #include "Cooktop.h"
 
 #include <devices/Types.h>
+#include <lib/support/CodeUtils.h>
 
 namespace chip::app {
 
@@ -30,6 +31,9 @@ CookSurfacePart::CookSurfacePart(TimerDelegate & timerDelegate, Clusters::OnOffD
 
 CHIP_ERROR CookSurfacePart::Register(EndpointId endpoint, CodeDrivenDataModelProvider & provider, EndpointComposition composition)
 {
+    VerifyOrReturnError(mEndpointId == kInvalidEndpointId, CHIP_ERROR_INCORRECT_STATE);
+    DeviceRegistrationTransaction transaction(*this, provider);
+
     ReturnErrorOnFailure(RegisterDescriptor(endpoint, provider, composition));
 
     mIdentifyCluster.Create(Clusters::IdentifyCluster::Config(endpoint, mTimerDelegate).WithDelegate(&mIdentifyDelegate));
@@ -43,7 +47,10 @@ CHIP_ERROR CookSurfacePart::Register(EndpointId endpoint, CodeDrivenDataModelPro
     ReturnErrorOnFailure(provider.AddCluster(mIdentifyCluster.Registration()));
     ReturnErrorOnFailure(provider.AddCluster(mOnOffCluster.Registration()));
 
-    return provider.AddEndpoint(mEndpointRegistration);
+    ReturnErrorOnFailure(provider.AddEndpoint(mEndpointRegistration));
+
+    transaction.Commit();
+    return CHIP_NO_ERROR;
 }
 
 void CookSurfacePart::Unregister(CodeDrivenDataModelProvider & provider)
@@ -65,7 +72,10 @@ void CookSurfacePart::Unregister(CodeDrivenDataModelProvider & provider)
 
 // Cooktop
 
-Cooktop::Cooktop() : DeviceInterface(Span<const DataModel::DeviceTypeEntry>(&Device::Type::kCooktop, 1)) {}
+Cooktop::Cooktop(TimerDelegate & timerDelegate, Clusters::OnOffDelegate & onOffDelegate) :
+    DeviceInterface(Span<const DataModel::DeviceTypeEntry>(&Device::Type::kCooktop, 1)), mTimerDelegate(timerDelegate),
+    mOnOffDelegate(onOffDelegate)
+{}
 
 CHIP_ERROR Cooktop::Register(EndpointIdAllocator & allocator, CodeDrivenDataModelProvider & provider,
                              EndpointComposition composition)
@@ -78,6 +88,13 @@ CHIP_ERROR Cooktop::Register(EndpointIdAllocator & allocator, CodeDrivenDataMode
     ReturnErrorOnFailure(RegisterDescriptor(
         mEndpointId, provider,
         EndpointComposition(composition.parentId, DataModel::EndpointCompositionPattern::kTree, composition.tagList)));
+    mOnOffCluster.Create(mEndpointId,
+                         Clusters::OnOffCluster::Context{
+                             .timerDelegate = mTimerDelegate,
+                             .featureMap    = BitMask<Clusters::OnOff::Feature>(Clusters::OnOff::Feature::kOffOnly),
+                         });
+    mOnOffCluster.Cluster().AddDelegate(&mOnOffDelegate);
+    ReturnErrorOnFailure(provider.AddCluster(mOnOffCluster.Registration()));
     ReturnErrorOnFailure(provider.AddEndpoint(mEndpointRegistration));
 
     ReturnErrorOnFailure(RegisterParts(allocator, provider));
@@ -90,6 +107,12 @@ void Cooktop::Unregister(CodeDrivenDataModelProvider & provider)
 {
     UnregisterParts(provider);
     UnregisterDescriptor(mEndpointId, provider);
+    if (mOnOffCluster.IsConstructed())
+    {
+        LogErrorOnFailure(provider.RemoveCluster(&mOnOffCluster.Cluster()));
+        mOnOffCluster.Cluster().RemoveDelegate(&mOnOffDelegate);
+        mOnOffCluster.Destroy();
+    }
     mEndpointId = kInvalidEndpointId;
 }
 

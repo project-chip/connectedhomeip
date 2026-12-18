@@ -1,6 +1,6 @@
 /*
  *
- *    Copyright (c) 2020-2022 Project CHIP Authors
+ *    Copyright (c) 2020-2026 Project CHIP Authors
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
  *    you may not use this file except in compliance with the License.
@@ -500,6 +500,7 @@ CHIP_ERROR Spake2p::KeyConfirm(const uint8_t * in, size_t in_len)
     if (err == CHIP_ERROR_INTERNAL)
     {
         ChipLogError(SecureChannel, "Failed to verify peer's MAC. This can happen when setup code is incorrect.");
+        return CHIP_ERROR_PASE_AUTHENTICATION_FAILED;
     }
     ReturnErrorOnFailure(err);
 
@@ -677,6 +678,15 @@ CHIP_ERROR ConvertIntegerRawToDerWithoutTag(const ByteSpan & raw_integer, Mutabl
 CHIP_ERROR ConvertIntegerRawToDer(const ByteSpan & raw_integer, MutableByteSpan & out_der_integer)
 {
     return ConvertIntegerRawToDerInternal(raw_integer, out_der_integer, /* include_tag_and_length = */ true);
+}
+
+CHIP_ERROR StripDerIntegerSignByte(ByteSpan der_integer_content, MutableByteSpan & out_value)
+{
+    if (der_integer_content.size() > 1 && der_integer_content[0] == 0x00 && (der_integer_content[1] & 0x80) != 0)
+    {
+        der_integer_content = der_integer_content.SubSpan(1);
+    }
+    return CopySpanToMutableSpan(der_integer_content, out_value);
 }
 
 CHIP_ERROR EcdsaRawSignatureToAsn1(size_t fe_length_bytes, const ByteSpan & raw_sig, MutableByteSpan & out_asn1_sig)

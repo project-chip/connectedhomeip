@@ -39,7 +39,7 @@
 import logging
 
 from mobly import asserts
-from TC_WEBRTCPTestBase import WEBRTCPTestBase
+from support_modules.webrtcp_testbase import WEBRTCPTestBase
 
 import matter.clusters as Clusters
 from matter import ChipDeviceCtrl
@@ -58,7 +58,7 @@ class TC_WEBRTCP_2_18(MatterTestCommissionedDevice, WEBRTCPTestBase):
 
     def steps_TC_WEBRTCP_2_18(self) -> list[TestStep]:
         return [
-            TestStep("precondition", "DUT commissioned", is_commissioning=True),
+            TestStep("precondition", "DUT commissioned"),
             TestStep(1, "TH allocates both Audio and Video streams via AudioStreamAllocate and VideoStreamAllocate commands to CameraAVStreamManagement",
                      "DUT responds with success and provides stream IDs"),
             TestStep(2, "TH sends the SolicitOffer command with valid stream IDs",

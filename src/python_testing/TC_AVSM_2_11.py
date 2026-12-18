@@ -38,7 +38,7 @@
 import logging
 
 from mobly import asserts
-from TC_AVSMTestBase import AVSMTestBase
+from support_modules.avsm_testbase import AVSMTestBase
 
 import matter.clusters as Clusters
 from matter.clusters import Globals
@@ -59,7 +59,7 @@ class TC_AVSM_2_11(MatterTestCommissionedDevice, AVSMTestBase):
 
     def steps_TC_AVSM_2_11(self) -> list[TestStep]:
         return [
-            TestStep("precondition", "DUT commissioned and preconditions", is_commissioning=True),
+            TestStep("precondition", "DUT commissioned and preconditions"),
             TestStep(
                 1,
                 "TH reads SupportedStreamUsages attribute from CameraAVStreamManagement Cluster on DUT.",

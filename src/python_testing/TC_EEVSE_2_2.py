@@ -44,7 +44,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 
 from mobly import asserts
-from TC_EEVSE_Utils import EEVSEBaseTestHelper
+from support_modules.eevse_utils import EEVSEBaseTestHelper
 
 import matter.clusters as Clusters
 from matter.clusters.Types import NullValue
@@ -69,8 +69,7 @@ class TC_EEVSE_2_2(MatterTestCommissionedDevice, EEVSEBaseTestHelper):
 
     def steps_TC_EEVSE_2_2(self) -> list[TestStep]:
         return [
-            TestStep("1", "Commission DUT to TH (can be skipped if done in a preceding test)",
-                     is_commissioning=True),
+            TestStep("1", "Commission DUT to TH (can be skipped if done in a preceding test)"),
             TestStep("2", "TH reads TestEventTriggersEnabled attribute from General Diagnostics Cluster",
                      "Value has to be 1 (True)"),
             TestStep("3", "TH sends TestEventTrigger command to General Diagnostics Cluster on Endpoint 0 with EnableKey field set to PIXIT.EEVSE.TEST_EVENT_TRIGGER_KEY and EventTrigger field set to PIXIT.EEVSE.TEST_EVENT_TRIGGER for Basic Functionality Test Event",
@@ -295,7 +294,7 @@ class TC_EEVSE_2_2(MatterTestCommissionedDevice, EEVSEBaseTestHelper):
             self.step("9")
             log.info("UserMaximumChargeCurrent is supported...")
             user_max_charge_current = 6000
-            await self.write_user_max_charge(1, user_max_charge_current)
+            await self.write_user_max_charge(self.get_endpoint(), user_max_charge_current)
 
             self.step("9a")
             await asyncio.sleep(3)

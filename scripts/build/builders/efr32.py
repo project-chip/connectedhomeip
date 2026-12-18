@@ -32,11 +32,9 @@ class Efr32App(Enum):
     LIGHT = auto()
     LOCK = auto()
     SWITCH = auto()
-    WINDOW_COVERING = auto()
     THERMOSTAT = auto()
     PUMP = auto()
     UNIT_TEST = auto()
-    AIR_QUALITY_SENSOR = auto()
     CLOSURE = auto()
     SMOKE_CO_ALARM = auto()
     ALL_DEVICES = auto()
@@ -52,14 +50,10 @@ class Efr32App(Enum):
             return 'lock-app'
         if self == Efr32App.SWITCH:
             return 'light-switch-app'
-        if self == Efr32App.WINDOW_COVERING:
-            return 'window-app'
         if self == Efr32App.THERMOSTAT:
             return 'thermostat'
         if self == Efr32App.PUMP:
             return 'pump-app'
-        if self == Efr32App.AIR_QUALITY_SENSOR:
-            return 'air-quality-sensor-app'
         if self == Efr32App.CLOSURE:
             return 'closure-app'
         if self == Efr32App.SMOKE_CO_ALARM:
@@ -79,16 +73,12 @@ class Efr32App(Enum):
             return 'matter-silabs-lock-example'
         if self == Efr32App.SWITCH:
             return 'matter-silabs-light-switch-example'
-        if self == Efr32App.WINDOW_COVERING:
-            return 'matter-silabs-window-example'
         if self == Efr32App.THERMOSTAT:
             return 'matter-silabs-thermostat-example'
         if self == Efr32App.PUMP:
             return 'matter-silabs-pump-example'
         if self == Efr32App.UNIT_TEST:
             return 'matter-silabs-device_tests'
-        if self == Efr32App.AIR_QUALITY_SENSOR:
-            return 'matter-silabs-air-quality-sensor-example'
         if self == Efr32App.CLOSURE:
             return 'matter-silabs-closure-example'
         if self == Efr32App.SMOKE_CO_ALARM:
@@ -108,16 +98,12 @@ class Efr32App(Enum):
             return 'lock_app.flashbundle.txt'
         if self == Efr32App.SWITCH:
             return 'light_switch_app.flashbundle.txt'
-        if self == Efr32App.WINDOW_COVERING:
-            return 'window_app.flashbundle.txt'
         if self == Efr32App.THERMOSTAT:
             return 'thermostat_app.flashbundle.txt'
         if self == Efr32App.PUMP:
             return 'pump_app.flashbundle.txt'
         if self == Efr32App.UNIT_TEST:
             return os.path.join('tests', 'efr32_device_tests.flashbundle.txt')
-        if self == Efr32App.AIR_QUALITY_SENSOR:
-            return 'air_quality_sensor_app.flashbundle.txt'
         if self == Efr32App.CLOSURE:
             return 'closure_app.flashbundle.txt'
         if self == Efr32App.SMOKE_CO_ALARM:
@@ -148,6 +134,7 @@ class Efr32Board(Enum):
     BRD2708A = 13
     BRD2911A = 14
     BRD4343C = 15
+    BRD4118A = 16
 
     def GnArgName(self):
         if self == Efr32Board.BRD2704B:
@@ -160,6 +147,8 @@ class Efr32Board(Enum):
             return 'BRD4318A'
         if self == Efr32Board.BRD4319A:
             return 'BRD4319A'
+        if self == Efr32Board.BRD4118A:
+            return 'BRD4118A'
         if self == Efr32Board.BRD4186C:
             return 'BRD4186C'
         if self == Efr32Board.BRD4187C:

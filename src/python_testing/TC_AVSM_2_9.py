@@ -38,7 +38,7 @@
 import logging
 
 from mobly import asserts
-from TC_AVSMTestBase import AVSMTestBase
+from support_modules.avsm_testbase import AVSMTestBase
 
 import matter.clusters as Clusters
 from matter.interaction_model import InteractionModelError, Status
@@ -58,7 +58,7 @@ class TC_AVSM_2_9(MatterTestCommissionedDevice, AVSMTestBase):
 
     def steps_TC_AVSM_2_9(self) -> list[TestStep]:
         return [
-            TestStep("precondition", "DUT commissioned and preconditions", is_commissioning=True),
+            TestStep("precondition", "DUT commissioned and preconditions"),
             TestStep(
                 1,
                 "TH reads FeatureMap attribute from CameraAVStreamManagement Cluster on DUT",

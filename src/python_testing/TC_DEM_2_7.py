@@ -47,7 +47,7 @@
 import logging
 
 from mobly import asserts
-from TC_DEMTestBase import DEMTestBase
+from support_modules.dem_testbase import DEMTestBase
 
 import matter.clusters as Clusters
 from matter.interaction_model import Status
@@ -75,8 +75,7 @@ class TC_DEM_2_7(MatterTestCommissionedDevice, DEMTestBase):
     def steps_TC_DEM_2_7(self) -> list[TestStep]:
         """Execute the test steps."""
         return [
-            TestStep("1", "Commission DUT to TH (can be skipped if done in a preceding test)",
-                     is_commissioning=True),
+            TestStep("1", "Commission DUT to TH (can be skipped if done in a preceding test)"),
             TestStep("2", "TH reads from the DUT the _FeatureMap_ attribute",
                      "Verify that the DUT response contains the _FeatureMap_ attribute. Verify ConstraintBasedAdjustment feature is supported on the cluster. Verify PowerForecastReporting feature is supported on the cluster. Verify StateForecastReporting feature is not supported on the cluster."),
             TestStep("3", "TH reads TestEventTriggersEnabled attribute from General Diagnostics Cluster",
