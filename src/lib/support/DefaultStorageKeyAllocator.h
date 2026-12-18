@@ -311,6 +311,33 @@ public:
                                          static_cast<uint32_t>(nodeId));
     }
 
+    // Anchor information, Status and the next ListID of the JointFabricDatastore.
+    static StorageKeyName JointFabricDatastoreAnchor() { return StorageKeyName::FromConst("g/jfds/an"); }
+    // The admin list holds the node IDs of the AdminList entries in order. Each entry is stored under its node ID.
+    static StorageKeyName JointFabricDatastoreAdminList() { return StorageKeyName::FromConst("g/jfds/al"); }
+    static StorageKeyName JointFabricDatastoreAdminEntry(NodeId nodeId)
+    {
+        return StorageKeyName::Formatted("g/jfds/a/%08" PRIX32 "%08" PRIX32, static_cast<uint32_t>(nodeId >> 32),
+                                         static_cast<uint32_t>(nodeId));
+    }
+    // The key set list holds the GroupKeySetIDs of the GroupKeySetList entries in order. Each entry is stored under its ID.
+    static StorageKeyName JointFabricDatastoreKeySetList() { return StorageKeyName::FromConst("g/jfds/kl"); }
+    static StorageKeyName JointFabricDatastoreKeySetEntry(uint16_t groupKeySetId)
+    {
+        return StorageKeyName::Formatted("g/jfds/k/%04" PRIX16, groupKeySetId);
+    }
+
+    // Other JointFabricDatastore lists are stored by position: the count record holds the number of entries, and entry i is
+    // stored under index i. `list` is a short name for the list, unique within the datastore.
+    static StorageKeyName JointFabricDatastoreListCount(const char * list)
+    {
+        return StorageKeyName::Formatted("g/jfds/%s/n", list);
+    }
+    static StorageKeyName JointFabricDatastoreListEntry(const char * list, uint16_t index)
+    {
+        return StorageKeyName::Formatted("g/jfds/%s/%04" PRIX16, list, index);
+    }
+
     // Terms and Conditions Acceptance Key
     // Stores the terms and conditions acceptance including terms and conditions revision, TLV encoded
     static StorageKeyName TermsAndConditionsAcceptance() { return StorageKeyName::FromConst("g/tc"); }
