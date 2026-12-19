@@ -89,6 +89,20 @@ CHIP_ERROR Instance::Read(const ConcreteReadAttributePath & aPath, AttributeValu
     return CHIP_NO_ERROR;
 }
 
+CHIP_ERROR Instance::Write(const ConcreteDataAttributePath & aPath, AttributeValueDecoder & aDecoder)
+{
+    switch (aPath.mAttributeId)
+    {
+    case LocalGenerationAvailable::Id: {
+        DataModel::Nullable<bool> newValue;
+        ReturnErrorOnFailure(aDecoder.Decode(newValue));
+        return SetLocalGenerationAvailable(newValue);
+    }
+    }
+
+    return CHIP_NO_ERROR;
+}
+
 // --------------- Internal Attribute Set APIs
 CHIP_ERROR Instance::SetLocalGenerationAvailable(DataModel::Nullable<bool> newValue)
 {

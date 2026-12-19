@@ -6395,15 +6395,6 @@ char const * AcceptedCommandIdToText(chip::ClusterId cluster, chip::CommandId id
             return "Unknown";
         }
     }
-    case chip::app::Clusters::ElectricalProtectionAlarm::Id: {
-        switch (id)
-        {
-        case chip::app::Clusters::ElectricalProtectionAlarm::Commands::ModifyEnabledAlarms::Id:
-            return "ModifyEnabledAlarms";
-        default:
-            return "Unknown";
-        }
-    }
     case chip::app::Clusters::DoorLock::Id: {
         switch (id)
         {
