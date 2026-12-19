@@ -17,12 +17,10 @@
  */
 
 #include "AppTask.h"
-#include "BluetoothWidget.h"
 #include "DeviceCallbacks.h"
 #include "Globals.h"
 #include "LEDWidget.h"
 #include "ShellCommands.h"
-#include "WiFiWidget.h"
 #include "esp_flash.h"
 #include "esp_heap_caps_init.h"
 #include "esp_log.h"
@@ -44,10 +42,6 @@
 #include <setup_payload/OnboardingCodesUtil.h>
 #include <static-supported-modes-manager.h>
 #include <static-supported-temperature-levels.h>
-
-#if CONFIG_HAVE_DISPLAY
-#include "DeviceWithDisplay.h"
-#endif
 
 #if CONFIG_ENABLE_PW_RPC
 #include "Rpc.h"
@@ -78,22 +72,6 @@ static AppDeviceCallbacks EchoCallbacks;
 static AppDeviceCallbacksDelegate sAppDeviceCallbacksDelegate;
 namespace {
 
-class AppCallbacks : public AppDelegate
-{
-public:
-    void OnCommissioningSessionEstablishmentStarted() {}
-    void OnCommissioningSessionStarted() override { bluetoothLED.Set(true); }
-    void OnCommissioningSessionStopped() override
-    {
-        bluetoothLED.Set(false);
-        pairingWindowLED.Set(false);
-    }
-    void OnCommissioningWindowOpened() override { pairingWindowLED.Set(true); }
-    void OnCommissioningWindowClosed() override { pairingWindowLED.Set(false); }
-};
-
-AppCallbacks sCallbacks;
-
 app::Clusters::TemperatureControl::AppSupportedTemperatureLevelsDelegate sAppSupportedTemperatureLevelsDelegate;
 app::Clusters::ModeSelect::StaticSupportedModesManager sStaticSupportedModesManager;
 
@@ -113,15 +91,11 @@ DeviceLayer::DeviceInfoProviderImpl gExampleDeviceInfoProvider;
 
 static void InitServer(intptr_t context)
 {
-    Esp32AppServer::Init(&sCallbacks); // Init ZCL Data Model and CHIP App Server AND Initialize device attestation config
+    Esp32AppServer::Init(); // Init ZCL Data Model and CHIP App Server AND Initialize device attestation config
 
 #if !(CHIP_DEVICE_CONFIG_ENABLE_WIFI && (CHIP_DEVICE_CONFIG_ENABLE_THREAD || CHIP_DEVICE_CONFIG_ENABLE_ETHERNET))
     // We only have network commissioning on endpoint 0.
     emberAfEndpointEnableDisable(kNetworkCommissioningEndpointSecondary, false);
-#endif
-
-#if CONFIG_DEVICE_TYPE_M5STACK
-    SetupPretendDevices();
 #endif
 
     app::Clusters::TemperatureControl::SetDelegate(&sAppSupportedTemperatureLevelsDelegate);

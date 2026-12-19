@@ -37,7 +37,29 @@ namespace app {
 namespace Clusters {
 namespace FixedLabel {
 namespace Structs {
-namespace LabelStruct = Clusters::detail::Structs::LabelStruct;
+namespace LabelStruct {
+enum class Fields : uint8_t
+{
+    kLabel = 0,
+    kValue = 1,
+};
+
+struct Type
+{
+public:
+    chip::CharSpan label;
+    chip::CharSpan value;
+
+    CHIP_ERROR Decode(TLV::TLVReader & reader);
+
+    static constexpr bool kIsFabricScoped = false;
+
+    CHIP_ERROR Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const;
+};
+
+using DecodableType = Type;
+
+} // namespace LabelStruct
 } // namespace Structs
 } // namespace FixedLabel
 } // namespace Clusters
