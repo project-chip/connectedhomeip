@@ -8924,6 +8924,64 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     [controller removeDevice:device];
 }
 
+// Each entry is a reset's server-provided retry delay in seconds, or NSNull for a reset without one.
+- (void)_checkReattemptAfterResetsWithRetryDelays:(NSArray *)retryDelays expectedReattemptSeconds:(NSTimeInterval)expectedReattemptSeconds
+{
+    MTRDeviceController * controller = [self createControllerOnTestFabric];
+    XCTAssertNotNil(controller);
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(0x12344399) controller:controller];
+    dispatch_queue_t queue = dispatch_queue_create("busy-resubscription-backoff", DISPATCH_QUEUE_SERIAL);
+
+    __auto_type * delegate = [[MTRDeviceTestDelegateWithSubscriptionSetupOverride alloc] init];
+    delegate.skipSetupSubscription = YES;
+
+    XCTestExpectation * subscribingExpectation = [self expectationWithDescription:@"Reattempt started a subscription"];
+    __block NSDate * subscribingTime = nil;
+    delegate.onSubscriptionSetupStarted = ^{
+        if (subscribingTime == nil) {
+            subscribingTime = [NSDate now];
+            [subscribingExpectation fulfill];
+        }
+    };
+
+    [device setDelegate:delegate queue:queue];
+
+    __block NSDate * finalResetTime = nil;
+    for (id retryDelay in retryDelays) {
+        [controller syncRunOnWorkQueue:^{
+            device.reattemptingSubscription = NO;
+            finalResetTime = [NSDate now];
+            [device _handleSubscriptionReset:(retryDelay == [NSNull null]) ? nil : retryDelay];
+        } error:nil];
+    }
+
+    [self waitForExpectations:@[ subscribingExpectation ] timeout:15];
+    XCTAssertGreaterThanOrEqual([subscribingTime timeIntervalSinceDate:finalResetTime], expectedReattemptSeconds - 0.5);
+
+    [device removeDelegate:delegate];
+    [controller syncRunOnWorkQueue:^{
+    } error:nil];
+    [controller removeDevice:device];
+}
+
+- (void)test007_BusyResetDoesNotRestartResubscriptionBackoff
+{
+    // Backoff waits of 1 s, then 2 s for the Busy reply (longer than the 0 s it asked for), then 4 s.
+    [self _checkReattemptAfterResetsWithRetryDelays:@[ [NSNull null], @(0), [NSNull null] ] expectedReattemptSeconds:4];
+}
+
+- (void)test008_BusyResetWaitsForServerProvidedDelayLongerThanBackoff
+{
+    // Backoff waits of 1 s, then the 3 s the Busy reply asked for rather than the 2 s backoff.
+    [self _checkReattemptAfterResetsWithRetryDelays:@[ [NSNull null], @(3) ] expectedReattemptSeconds:3];
+}
+
+- (void)test009_FirstBusyResetWaitsForServerProvidedDelay
+{
+    // The first failure is a Busy reply asking for 3 s, longer than the 1 s minimum wait.
+    [self _checkReattemptAfterResetsWithRetryDelays:@[ @(3) ] expectedReattemptSeconds:3];
+}
+
 @end
 
 @interface MTRDeviceEncoderTests : XCTestCase
