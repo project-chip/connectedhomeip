@@ -691,8 +691,9 @@ private:
     FabricIndex mAnchorFabricIndex                        = kUndefinedFabricIndex;
     Clusters::JointFabricDatastore::Structs::DatastoreStatusEntryStruct::Type mDatastoreStatusEntry;
     PersistentStorageDelegate * mStorageDelegate = nullptr;
-    // The ListID given to the next ACL or binding entry. It is persisted so that a ListID is never given twice. It starts at
-    // 1, so that no assigned ListID matches an entry whose ListID was left at its default of 0.
+    // The ListID given to the next ACL or binding entry. It is persisted so that a removed entry's ListID is not given again
+    // until the IDs wrap (see FindFreeListId). It starts at 1, so that no assigned ListID matches an entry whose ListID was
+    // left at its default of 0.
     static constexpr uint16_t kFirstListId = 1;
     uint16_t mNextListId                   = kFirstListId;
 
@@ -1153,16 +1154,6 @@ private:
     // Helper methods for copying optional ByteSpan and simple nullable values
     void CopyByteSpanWithOwnedStorage(const DataModel::Nullable<ByteSpan> & source, EpochKeyStorage & storage,
                                       DataModel::Nullable<ByteSpan> & destination);
-
-    template <typename T>
-    void CopyNullableValue(const DataModel::Nullable<T> & source, DataModel::Nullable<T> & destination)
-    {
-        // Only update destination if source has a value; leave destination unchanged if source is null.
-        if (!source.IsNull())
-        {
-            static_cast<void>(destination.Update(source));
-        }
-    }
 
     Delegate * mDelegate = nullptr;
 

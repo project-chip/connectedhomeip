@@ -539,9 +539,9 @@ CHIP_ERROR JointFabricDatastore::CopyGroupKeySetWithOwnedSpans(
     CopyByteSpanWithOwnedStorage(source.epochKey1, storage.epochKey1, destination.epochKey1);
     CopyByteSpanWithOwnedStorage(source.epochKey2, storage.epochKey2, destination.epochKey2);
 
-    CopyNullableValue(source.epochStartTime0, destination.epochStartTime0);
-    CopyNullableValue(source.epochStartTime1, destination.epochStartTime1);
-    CopyNullableValue(source.epochStartTime2, destination.epochStartTime2);
+    destination.epochStartTime0 = source.epochStartTime0;
+    destination.epochStartTime1 = source.epochStartTime1;
+    destination.epochStartTime2 = source.epochStartTime2;
 
     return CHIP_NO_ERROR;
 }
@@ -1585,16 +1585,17 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                                 return entry.groupKeySetID == groupKeySet.groupKeySetID;
                             });
 
+                        // A known key set is left as it is: KeySetReadResponse carries null epoch keys, so the
+                        // datastore holds the only copy of the keys.
                         if (it == mGroupKeySetList.end())
                         {
-                            Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type copiedKeySet;
-                            LogErrorOnFailure(CopyGroupKeySetWithOwnedSpans(groupKeySet, copiedKeySet));
-                            mGroupKeySetList.push_back(copiedKeySet);
-                        }
-                        else
-                        {
-                            // Update existing entry
-                            LogErrorOnFailure(CopyGroupKeySetWithOwnedSpans(groupKeySet, *it));
+                            CHIP_ERROR addErr = AddGroupKeySetEntry(groupKeySet);
+                            if (addErr != CHIP_NO_ERROR)
+                            {
+                                ChipLogError(JointFabric, "Failed to add key set %u from a refresh: %" CHIP_ERROR_FORMAT,
+                                             groupKeySet.groupKeySetID, addErr.Format());
+                                mRefreshHadFailure = true;
+                            }
                         }
 
                         ++mRefreshingGroupKeySetIndex;

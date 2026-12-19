@@ -5211,6 +5211,68 @@ TEST(JointFabricDatastorePersistenceTest, FailedInitCanBeRetried)
     EXPECT_EQ(reloaded.GetAdminEntries().size(), 2u);
 }
 
+// UpdateKeySet replaces the whole key set, so a null field clears it in memory and in storage alike.
+TEST(JointFabricDatastorePersistenceTest, UpdateKeySetClearsNullStartTimes)
+{
+    chip::TestPersistentStorageDelegate storage;
+    {
+        JointFabricDatastore store;
+        ASSERT_EQ(store.Init(&storage), CHIP_NO_ERROR);
+        GroupKeySetType keySet;
+        keySet.groupKeySetID = 5;
+        keySet.epochKey0.SetNonNull(ByteSpan(kEpochKeyA));
+        keySet.epochStartTime0.SetNonNull(10u);
+        keySet.epochKey1.SetNonNull(ByteSpan(kEpochKeyB));
+        keySet.epochStartTime1.SetNonNull(20u);
+        keySet.epochKey2.SetNull();
+        ASSERT_EQ(store.AddGroupKeySetEntry(keySet), CHIP_NO_ERROR);
+
+        keySet.epochKey1.SetNull();
+        keySet.epochStartTime1.SetNull();
+        ASSERT_EQ(store.UpdateGroupKeySetEntry(keySet), CHIP_NO_ERROR);
+        ASSERT_EQ(store.GetGroupKeySetList().size(), 1u);
+        EXPECT_TRUE(store.GetGroupKeySetList()[0].epochStartTime1.IsNull());
+    }
+
+    JointFabricDatastore reloaded;
+    ASSERT_EQ(reloaded.Init(&storage), CHIP_NO_ERROR);
+    ASSERT_EQ(reloaded.GetGroupKeySetList().size(), 1u);
+    EXPECT_TRUE(reloaded.GetGroupKeySetList()[0].epochStartTime1.IsNull());
+}
+
+// A refresh stores a key set that only the node knows, and leaves the datastore's own key sets unchanged.
+TEST(JointFabricDatastorePersistenceTest, RefreshStoresNewKeySetsAndKeepsKnownOnes)
+{
+    chip::TestPersistentStorageDelegate storage;
+    {
+        JointFabricDatastore store;
+        TrackingDelegate delegate;
+        ASSERT_EQ(store.Init(&storage), CHIP_NO_ERROR);
+        ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+
+        GroupKeySetType known;
+        known.groupKeySetID = 5;
+        known.epochKey0.SetNonNull(ByteSpan(kEpochKeyC));
+        known.epochKey1.SetNull();
+        known.epochKey2.SetNull();
+        ASSERT_EQ(store.AddGroupKeySetEntry(known), CHIP_NO_ERROR);
+
+        ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+        delegate.fetchedGroupKeySetIDs = { 5, 77 };
+        ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+        ASSERT_EQ(delegate.fetchGroupKeySetCalls, 2);
+    }
+
+    JointFabricDatastore reloaded;
+    ASSERT_EQ(reloaded.Init(&storage), CHIP_NO_ERROR);
+    const auto & keySets = reloaded.GetGroupKeySetList();
+    ASSERT_EQ(keySets.size(), 2u);
+    EXPECT_EQ(keySets[0].groupKeySetID, 5u);
+    ExpectNullableByteSpanEquals(keySets[0].epochKey0, ByteSpan(kEpochKeyC));
+    EXPECT_TRUE(keySets[0].epochKey1.IsNull());
+    EXPECT_EQ(keySets[1].groupKeySetID, 77u);
+}
+
 TEST(JointFabricDatastoreTest, ListIdsWrapAndSkipIdsInUse)
 {
     constexpr uint16_t kFirst = 1;
