@@ -594,6 +594,29 @@ OperationalSessionSetup::~OperationalSessionSetup()
     DequeueConnectionCallbacks(CHIP_ERROR_CANCELLED, ReleaseBehavior::DoNotRelease);
 }
 
+void OperationalSessionSetup::ReleaseIfUnused()
+{
+    VerifyOrReturn(!HasConnectionCallbacks());
+
+#if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
+    VerifyOrReturn(mConnectionRetry.IsEmpty());
+    if (!mRetryNotificationGuards.IsEmpty())
+    {
+        // The retry handlers being notified are not in mConnectionRetry, so
+        // we can't tell yet whether they still want us.  NotifyRetryHandlers
+        // will check again once it is done with them.
+        mReleaseAfterNotifyingRetryHandlers = true;
+        return;
+    }
+#endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
+
+    ChipLogDetail(Discovery, "OperationalSessionSetup[%u:" ChipLogFormatX64 "]: Releasing, as nobody depends on it anymore",
+                  mPeerId.GetFabricIndex(), ChipLogValueX64(mPeerId.GetNodeId()));
+    VerifyOrDie(mReleaseDelegate != nullptr);
+    mReleaseDelegate->ReleaseSession(this);
+    // Do not touch `this` instance anymore; it has been destroyed.
+}
+
 CHIP_ERROR OperationalSessionSetup::LookupPeerAddress()
 {
 #if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
@@ -909,9 +932,21 @@ void OperationalSessionSetup::NotifyRetryHandlers(CHIP_ERROR error, System::Cloc
     //
     // 3) If notifying the handler does not cancel it, add it back to our list
     //    of handlers so we will notify it on future retries.
+    //
+    // A handler might also get us destroyed, e.g. by shutting down its
+    // controller, in which case we must stop touching `this` right away.  To
+    // tell, we register a guard in mRetryNotificationGuards, which our
+    // destruction unregisters, much like the cancellation check in 2).
+    //
+    // And since the handlers are not in mConnectionRetry while we do all this,
+    // ReleaseIfUnused can't tell whether they still want us, so it leaves the
+    // release to us, for once we are done.
 
     TypedCallbackDeque<OnDeviceConnectionRetry> retryHandlerListSnapshot;
     mConnectionRetry.DequeueAll(retryHandlerListSnapshot);
+
+    Callback::Callback<> guard(nullptr, nullptr);
+    mRetryNotificationGuards.Enqueue(&guard);
 
     while (auto * cb = retryHandlerListSnapshot.First())
     {
@@ -920,12 +955,28 @@ void OperationalSessionSetup::NotifyRetryHandlers(CHIP_ERROR error, System::Cloc
 
         cb->mCall(cb->mContext, mPeerId, error, timeoutEstimate);
 
+        if (!guard.IsRegistered())
+        {
+            // We have been destroyed.  Do not touch `this` anymore.
+            return;
+        }
+
         if (!currentCallbackHolder.IsEmpty())
         {
             // Callback has not been canceled as part of the call, so is still
             // supposed to be registered with us.
             AddRetryHandler(cb);
         }
+    }
+
+    guard.Cancel();
+    if (mRetryNotificationGuards.IsEmpty() && mReleaseAfterNotifyingRetryHandlers)
+    {
+        // We are not nested in another NotifyRetryHandlers, so we are done
+        // with all the handlers ReleaseIfUnused could not see.
+        mReleaseAfterNotifyingRetryHandlers = false;
+        ReleaseIfUnused();
+        // Do not touch `this` instance anymore; it might have been destroyed.
     }
 }
 #endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES

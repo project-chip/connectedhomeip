@@ -172,6 +172,20 @@ public:
     void ReleaseSession(const ScopedNodeId & peerId);
     void ReleaseSessionsForFabric(FabricIndex fabricIndex);
 
+    /**
+     * Releases the session setup for the given peer, if there is one and nobody is waiting for it
+     * anymore, i.e. all callbacks passed to FindOrEstablishSession for it, retry callbacks included,
+     * have since been cancelled. This stops any attempt to establish a session with the peer that
+     * would otherwise go on, retries included, with no one left to tell the outcome.
+     *
+     * Unlike ReleaseSession, this never fails a FindOrEstablishSession call that is still pending.
+     *
+     * If called while the session setup is notifying its retry callbacks (e.g. from within one of
+     * them), the release is deferred until the setup is done notifying them, and only happens if
+     * nobody is waiting for it by then.
+     */
+    void ReleaseSessionSetupIfUnused(const ScopedNodeId & peerId);
+
     void ReleaseAllSessions();
 
     /**
