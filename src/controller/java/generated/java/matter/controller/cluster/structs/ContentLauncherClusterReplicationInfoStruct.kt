@@ -14,22 +14,22 @@
  *    See the License for the specific language governing permissions and
  *    limitations under the License.
  */
-package chip.devicecontroller.cluster.structs
+package matter.controller.cluster.structs
 
-import chip.devicecontroller.cluster.*
 import java.util.Optional
+import matter.controller.cluster.*
 import matter.tlv.ContextSpecificTag
 import matter.tlv.Tag
 import matter.tlv.TlvReader
 import matter.tlv.TlvWriter
 
-class ContentLauncherClusterReplicationInfo(
-  val launchUrlInfo: Optional<ContentLauncherClusterLaunchUrlInfo>?,
-  val contentAppInfo: Optional<ContentLauncherClusterContentAppInfo>?,
+class ContentLauncherClusterReplicationInfoStruct(
+  val launchURLInfo: Optional<ContentLauncherClusterLaunchURLInfoStruct>?,
+  val contentAppInfo: Optional<ContentLauncherClusterContentAppInfoStruct>?,
 ) {
   override fun toString(): String = buildString {
-    append("ContentLauncherClusterReplicationInfo {\n")
-    append("\tlaunchUrlInfo : $launchUrlInfo\n")
+    append("ContentLauncherClusterReplicationInfoStruct {\n")
+    append("\tlaunchURLInfo : $launchURLInfo\n")
     append("\tcontentAppInfo : $contentAppInfo\n")
     append("}\n")
   }
@@ -37,10 +37,10 @@ class ContentLauncherClusterReplicationInfo(
   fun toTlv(tlvTag: Tag, tlvWriter: TlvWriter) {
     tlvWriter.apply {
       startStructure(tlvTag)
-      if (launchUrlInfo != null) {
-        if (launchUrlInfo.isPresent) {
-          val optlaunchUrlInfo = launchUrlInfo.get()
-          optlaunchUrlInfo.toTlv(ContextSpecificTag(TAG_LAUNCH_URL_INFO), this)
+      if (launchURLInfo != null) {
+        if (launchURLInfo.isPresent) {
+          val optlaunchURLInfo = launchURLInfo.get()
+          optlaunchURLInfo.toTlv(ContextSpecificTag(TAG_LAUNCH_URL_INFO), this)
         }
       } else {
         putNull(ContextSpecificTag(TAG_LAUNCH_URL_INFO))
@@ -61,13 +61,13 @@ class ContentLauncherClusterReplicationInfo(
     private const val TAG_LAUNCH_URL_INFO = 0
     private const val TAG_CONTENT_APP_INFO = 1
 
-    fun fromTlv(tlvTag: Tag, tlvReader: TlvReader): ContentLauncherClusterReplicationInfo {
+    fun fromTlv(tlvTag: Tag, tlvReader: TlvReader): ContentLauncherClusterReplicationInfoStruct {
       tlvReader.enterStructure(tlvTag)
-      val launchUrlInfo =
+      val launchURLInfo =
         if (!tlvReader.isNull()) {
           if (tlvReader.isNextTag(ContextSpecificTag(TAG_LAUNCH_URL_INFO))) {
             Optional.of(
-              ContentLauncherClusterLaunchUrlInfo.fromTlv(
+              ContentLauncherClusterLaunchURLInfoStruct.fromTlv(
                 ContextSpecificTag(TAG_LAUNCH_URL_INFO),
                 tlvReader,
               )
@@ -83,7 +83,7 @@ class ContentLauncherClusterReplicationInfo(
         if (!tlvReader.isNull()) {
           if (tlvReader.isNextTag(ContextSpecificTag(TAG_CONTENT_APP_INFO))) {
             Optional.of(
-              ContentLauncherClusterContentAppInfo.fromTlv(
+              ContentLauncherClusterContentAppInfoStruct.fromTlv(
                 ContextSpecificTag(TAG_CONTENT_APP_INFO),
                 tlvReader,
               )
@@ -98,7 +98,7 @@ class ContentLauncherClusterReplicationInfo(
 
       tlvReader.exitContainer()
 
-      return ContentLauncherClusterReplicationInfo(launchUrlInfo, contentAppInfo)
+      return ContentLauncherClusterReplicationInfoStruct(launchURLInfo, contentAppInfo)
     }
   }
 }

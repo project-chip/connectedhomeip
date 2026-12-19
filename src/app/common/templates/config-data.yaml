@@ -173,6 +173,7 @@ CodeDrivenClusters:
     - Switch
     - TLS Certificate Management
     - TLS Client Management
+    - Target Navigator
     - Temperature Control
     - Temperature Measurement
     - Thermostat

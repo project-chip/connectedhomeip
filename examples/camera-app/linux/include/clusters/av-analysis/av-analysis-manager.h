@@ -66,8 +66,8 @@ public:
     CHIP_ERROR TriggerSessionStart(const std::vector<uint16_t> & aZoneIds, bool aZoneIdsNull = false,
                                    chip::Optional<chip::NodeId> aSourceNodeId = chip::NullOptional);
 
-    CHIP_ERROR TriggerPerceivedContext(const std::vector<AvAnalysis::Structs::TrackedContext::Type> & aNewContexts,
-                                       const std::vector<AvAnalysis::Structs::TrackedContext::Type> & aExpiredContexts,
+    CHIP_ERROR TriggerPerceivedContext(const std::vector<AvAnalysis::Structs::TrackedContextStruct::Type> & aNewContexts,
+                                       const std::vector<AvAnalysis::Structs::TrackedContextStruct::Type> & aExpiredContexts,
                                        chip::Optional<uint16_t> aSessionId        = chip::NullOptional,
                                        chip::Optional<chip::NodeId> aSourceNodeId = chip::NullOptional);
 

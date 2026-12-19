@@ -750,7 +750,7 @@ TEST_F(TestRemoteAvAnalysisCluster, CreateActiveSessionRecordsASessionWithoutASt
     ASSERT_FALSE(mClusterTester.GetNextGeneratedEvent().has_value());
 
     // And the source it was given reaches the events of that session
-    const std::vector<Structs::TrackedContext::Type> trackedContext = {
+    const std::vector<Structs::TrackedContextStruct::Type> trackedContext = {
         { .identifiedContextID = 0,
           .identifiedContext   = { .namespaceID = static_cast<uint8_t>(0x49), .tag = static_cast<uint8_t>(0x0B) },
           .startTime           = 0,
@@ -765,8 +765,8 @@ TEST_F(TestRemoteAvAnalysisCluster, CreateActiveSessionRecordsASessionWithoutASt
         ASSERT_EQ(perceivedEvent->GetEventData(perceivedData), CHIP_NO_ERROR);
     }
     ASSERT_EQ(perceivedData.sessionID, sessionId);
-    ASSERT_TRUE(perceivedData.sourceNodeId.HasValue());
-    ASSERT_EQ(perceivedData.sourceNodeId.Value(), kSourceCamera);
+    ASSERT_TRUE(perceivedData.sourceNodeID.HasValue());
+    ASSERT_EQ(perceivedData.sourceNodeID.Value(), kSourceCamera);
     ASSERT_TRUE(perceivedData.sourceStartTimestamp.HasValue());
     ASSERT_EQ(perceivedData.sourceStartTimestamp.Value(), kStreamStartUs);
 }
@@ -824,11 +824,11 @@ TEST_F(TestRemoteAvAnalysisCluster, EventsCarryTheSourceCameraOfTheSession)
     {
         ASSERT_EQ(startEvent->GetEventData(startData), CHIP_NO_ERROR);
     }
-    ASSERT_TRUE(startData.sourceNodeId.HasValue());
-    ASSERT_EQ(startData.sourceNodeId.Value(), kSourceCamera);
+    ASSERT_TRUE(startData.sourceNodeID.HasValue());
+    ASSERT_EQ(startData.sourceNodeID.Value(), kSourceCamera);
 
     // PerceivedContext: same camera, plus the stream's start timestamp
-    const std::vector<Structs::TrackedContext::Type> trackedContext = {
+    const std::vector<Structs::TrackedContextStruct::Type> trackedContext = {
         { .identifiedContextID = 0,
           .identifiedContext   = { .namespaceID = static_cast<uint8_t>(0x49), .tag = static_cast<uint8_t>(0x0B) },
           .startTime           = 0,
@@ -842,14 +842,14 @@ TEST_F(TestRemoteAvAnalysisCluster, EventsCarryTheSourceCameraOfTheSession)
     {
         ASSERT_EQ(perceivedEvent->GetEventData(perceivedData), CHIP_NO_ERROR);
     }
-    ASSERT_TRUE(perceivedData.sourceNodeId.HasValue());
-    ASSERT_EQ(perceivedData.sourceNodeId.Value(), kSourceCamera);
+    ASSERT_TRUE(perceivedData.sourceNodeID.HasValue());
+    ASSERT_EQ(perceivedData.sourceNodeID.Value(), kSourceCamera);
     ASSERT_TRUE(perceivedData.sourceStartTimestamp.HasValue());
     ASSERT_EQ(perceivedData.sourceStartTimestamp.Value(), kStreamStartUs);
 
     // The later PerceivedContext paths carry the same source fields (a second instance of the one
     // enabled context; NewContextDetected only accepts contexts among the active triggers)
-    const std::vector<Structs::TrackedContext::Type> additionalContext = {
+    const std::vector<Structs::TrackedContextStruct::Type> additionalContext = {
         { .identifiedContextID = 1,
           .identifiedContext   = { .namespaceID = static_cast<uint8_t>(0x49), .tag = static_cast<uint8_t>(0x0B) },
           .startTime           = 0,
@@ -863,8 +863,8 @@ TEST_F(TestRemoteAvAnalysisCluster, EventsCarryTheSourceCameraOfTheSession)
     {
         ASSERT_EQ(newContextEvent->GetEventData(newContextData), CHIP_NO_ERROR);
     }
-    ASSERT_TRUE(newContextData.sourceNodeId.HasValue());
-    ASSERT_EQ(newContextData.sourceNodeId.Value(), kSourceCamera);
+    ASSERT_TRUE(newContextData.sourceNodeID.HasValue());
+    ASSERT_EQ(newContextData.sourceNodeID.Value(), kSourceCamera);
     ASSERT_TRUE(newContextData.sourceStartTimestamp.HasValue());
     ASSERT_EQ(newContextData.sourceStartTimestamp.Value(), kStreamStartUs);
 
@@ -876,8 +876,8 @@ TEST_F(TestRemoteAvAnalysisCluster, EventsCarryTheSourceCameraOfTheSession)
     {
         ASSERT_EQ(expiredContextEvent->GetEventData(expiredContextData), CHIP_NO_ERROR);
     }
-    ASSERT_TRUE(expiredContextData.sourceNodeId.HasValue());
-    ASSERT_EQ(expiredContextData.sourceNodeId.Value(), kSourceCamera);
+    ASSERT_TRUE(expiredContextData.sourceNodeID.HasValue());
+    ASSERT_EQ(expiredContextData.sourceNodeID.Value(), kSourceCamera);
     ASSERT_TRUE(expiredContextData.sourceStartTimestamp.HasValue());
     ASSERT_EQ(expiredContextData.sourceStartTimestamp.Value(), kStreamStartUs);
 
@@ -890,8 +890,8 @@ TEST_F(TestRemoteAvAnalysisCluster, EventsCarryTheSourceCameraOfTheSession)
     {
         ASSERT_EQ(endEvent->GetEventData(endData), CHIP_NO_ERROR);
     }
-    ASSERT_TRUE(endData.sourceNodeId.HasValue());
-    ASSERT_EQ(endData.sourceNodeId.Value(), kSourceCamera);
+    ASSERT_TRUE(endData.sourceNodeID.HasValue());
+    ASSERT_EQ(endData.sourceNodeID.Value(), kSourceCamera);
 }
 
 TEST_F(TestRemoteAvAnalysisCluster, ReadAllAttributesWithClusterTesterTest)
