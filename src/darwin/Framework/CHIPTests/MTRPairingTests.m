@@ -16,6 +16,7 @@
 
 // module headers
 #import <Matter/Matter.h>
+#import <stdatomic.h>
 
 #import "MTRDefines_Internal.h"
 #import "MTRErrorTestUtils.h"
@@ -1280,13 +1281,15 @@ typedef BOOL (^CommissioningSessionHandler)(NSError * _Nullable error);
     // commissioner starts its CASE session setup.  The block queued here, and
     // the session release it queues in turn, both run before the setup can
     // complete, since that needs at least two more messages from the node.
-    __block BOOL triggerQueued = NO;
+    //
+    // The log callback runs on more than one logging thread, so the one-shot
+    // flag has to be atomic.
+    __block atomic_bool triggerQueued = false;
     XCTestExpectation * triggerExpectation = [self expectationWithDescription:@"Trigger called during FindOperational"];
     MTRSetLogCallback(MTRLogTypeDetail, ^(MTRLogType type, NSString * moduleName, NSString * message) {
-        if (triggerQueued || ![message containsString:@"Performing next commissioning step 'FindOperational"]) {
+        if (![message containsString:@"Performing next commissioning step 'FindOperational"] || atomic_exchange(&triggerQueued, true)) {
             return;
         }
-        triggerQueued = YES;
         [sController asyncDispatchToMatterQueue:^{
             trigger(device);
             [triggerExpectation fulfill];
