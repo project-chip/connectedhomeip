@@ -2187,6 +2187,18 @@ extern const char CHIP_NON_PRODUCTION_MARKER[];
 #endif // CHIP_CONFIG_MAX_NUM_ZONES
 
 /**
+ * @def CHIP_CONFIG_TLV_VALIDATE_CHAR_STRING_ON_READ
+ *
+ * @brief Validate every character string read through TLV::TLVReader::Get(CharSpan &). GN builds set
+ * this from chip_tlv_validate_char_string_on_read. Off by default for backward compatibility:
+ * some deployed devices report strings that fail this check, and controllers must keep
+ * accepting them.
+ */
+#ifndef CHIP_CONFIG_TLV_VALIDATE_CHAR_STRING_ON_READ
+#define CHIP_CONFIG_TLV_VALIDATE_CHAR_STRING_ON_READ 0
+#endif // CHIP_CONFIG_TLV_VALIDATE_CHAR_STRING_ON_READ
+
+/**
  * @def CHIP_MEMORY_SANITIZER_ENABLED
  *
  * @brief True when building with Clang MemorySanitizer (MSan).

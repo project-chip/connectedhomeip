@@ -2415,6 +2415,50 @@ class AndroidCirqueSharedBaseTest(unittest.TestCase):
         # Open cluster (2 sleeps) + 1 toggle poll sleep + 2 read poll sleeps (< full 5 polls).
         self.assertEqual(sleep_mock.call_count, 5)
 
+    def test_ui_toggle_and_read_retries_after_transient_read_network_error(self):
+        harness = BASE_MOD.AndroidCirqueTestBase('http://localhost:5000', {})
+        harness.logger = logging.getLogger('test_ui_retry_read_on_error')
+        harness.ONOFF_LOGCAT_CMD = BASE_MOD.CHIPTOOL_LOGCAT_FILTER_CMD
+        log_outputs = [
+            'I ChipTool: ready\n',
+            'I ChipTool: ready\nD OnOffClientFragment: Toggle command success\n',
+            (
+                'I ChipTool: ready\nD OnOffClientFragment: Toggle command success\n'
+                'E CTL: JNI IM Read Error: src/inet/UDPEndPointImplSockets.cpp:481: '
+                'OS Error 0x02000065: Network is unreachable\n'
+                'E OnOffClientFragment: Error reading onOff attribute\n'
+            ),
+            (
+                'I ChipTool: ready\nD OnOffClientFragment: Toggle command success\n'
+                'E CTL: JNI IM Read Error: src/inet/UDPEndPointImplSockets.cpp:481: '
+                'OS Error 0x02000065: Network is unreachable\n'
+                'E OnOffClientFragment: Error reading onOff attribute\n'
+                'V OnOffClientFragment: On/Off attribute value: true\n'
+            ),
+        ]
+        tapped_cmds = []
+
+        def fake_exec(_dev, cmd):
+            if 'uiautomator dump' in cmd:
+                return {'output': 'onOffClusterBtn'}
+            if 'adb shell input tap' in cmd:
+                tapped_cmds.append(cmd)
+                return {'return_code': '0', 'output': ''}
+            if 'logcat -d' in cmd:
+                return {'output': log_outputs.pop(0)}
+            return {'return_code': '0', 'output': ''}
+
+        harness.execute_device_cmd = fake_exec
+        with mock.patch.object(BASE_MOD.time, 'sleep'):
+            res = harness._run_ui_toggle_and_read_steps(
+                'emu1', skip_toggle=False, check_state_before_toggle=False
+            )
+        self.assertTrue(res.toggle_ok)
+        self.assertTrue(res.read_ok)
+        self.assertEqual(log_outputs, [])
+        # Open cluster tap + Toggle tap + initial Read tap + 1 retry Read tap.
+        self.assertEqual(len(tapped_cmds), 4)
+
     def test_chiptool_logcat_filter_retains_non_matching_tag_commissioning_failures(self):
         match = re.search(r"grep -E '([^']+)'", BASE_MOD.CHIPTOOL_LOGCAT_FILTER_CMD)
         self.assertIsNotNone(match)
@@ -2889,11 +2933,12 @@ class RealChipTestBaseIntegrationTest(unittest.TestCase):
             harness.save_device_logs(timeout=600, deadline=active_deadline)
             saved = sorted(os.listdir(log_dir))
         self.assertEqual(diag_calls, [])
-        self.assertEqual(harness.query_api.call_count, 2)
+        self.assertEqual(harness.query_api.call_count, len(BASE_MOD.BOUNDED_EMULATOR_DIAG_SPECS))
         cmds = [call.args[1][2] for call in harness.query_api.call_args_list]
         self.assertIn('timeout 15 adb logcat -d -t 2000', cmds)
         self.assertTrue(any('logcat-tail.log' in name for name in saved))
         self.assertTrue(any('emulator.log' in name for name in saved))
+        self.assertTrue(any('pty-bridge.log' in name for name in saved))
 
     def test_thread_diagnostics_stops_mid_loop_when_deadline_expires(self):
         mod = self._load_suite_with_real_base('thread_mid', 'AndroidBleThreadMobileDeviceTest.py', [])
@@ -2958,6 +3003,64 @@ class RealChipTestBaseIntegrationTest(unittest.TestCase):
         for tag, filename, cls_name in suites:
             with self.subTest(suite=cls_name):
                 self._assert_precondition_patch_gates_suite(tag, filename, cls_name)
+
+    def test_dump_emulator_diagnostics_real_http_stalled_adb_completes_remaining_cmds(self):
+        mod = self._load_suite_with_real_base(
+            'diag_http_timeout', os.path.join('helper', 'AndroidCirqueTestBase.py'), []
+        )
+        stop_event = threading.Event()
+        seen_paths = []
+        completed_paths = []
+
+        class _StalledAdbDiagHandler(http.server.BaseHTTPRequestHandler):
+            protocol_version = 'HTTP/1.1'
+
+            def do_GET(self):
+                seen_paths.append(self.path)
+                if 'adb' in self.path:
+                    stop_event.wait(timeout=2.5)
+                    self.close_connection = True
+                    return
+                completed_paths.append(self.path)
+                body = b'{"return_code": "0", "output": "diag-ok\\n"}'
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, fmt, *args):
+                del fmt, args
+
+        class _DaemonServer(http.server.ThreadingHTTPServer):
+            daemon_threads = True
+
+        server = _DaemonServer(('127.0.0.1', 0), _StalledAdbDiagHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            harness = mod.AndroidCirqueTestBase(f'http://127.0.0.1:{server.server_address[1]}/', {})
+            harness.home_id = 'home-1'
+            harness.logger = logging.getLogger('test_diag_real_http')
+            t0 = time.monotonic()
+            with (
+                mock.patch.object(mod, 'EMULATOR_DIAG_CMD_TIMEOUT_SEC', 0.25),
+                self.assertLogs(harness.logger, level='WARNING') as logs,
+            ):
+                harness._dump_emulator_diagnostics('emu-1')
+            elapsed = time.monotonic() - t0
+        finally:
+            stop_event.set()
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2.0)
+
+        self.assertLess(elapsed, 2.0)
+        self.assertEqual(len(seen_paths), len(mod.EMULATOR_DIAG_CMDS))
+        self.assertEqual(len(completed_paths), len(mod.EMULATOR_DIAG_CMDS) - 1)
+        for marker in ('kvm', 'loadavg', 'emulator.log'):
+            self.assertTrue(any(marker in p for p in completed_paths), completed_paths)
+        self.assertTrue(any('adb devices -l' in line for line in logs.output), logs.output)
 
 
 class RealChipTestBaseDeadlineTest(unittest.TestCase):
@@ -3643,6 +3746,124 @@ class ReviewHardeningRegressionTest(unittest.TestCase):
         harness5._init_single_casting_emulator = mock.MagicMock()
         harness5._init_and_connect_casting_emulators([])
         harness5._init_single_casting_emulator.assert_not_called()
+
+    def test_poll_commissioning_logcat_fails_fast_on_missing_ble_scanner(self):
+        suite = THREAD_MOD.TestAndroidBleThreadMobileDevice({})
+        suite.logger = logging.getLogger('test_ble_scanner_fail_fast')
+        calls = []
+
+        def fake_exec(_dev_id, cmd):
+            calls.append(cmd)
+            return {'return_code': '0', 'output': 'E BluetoothManager: No bluetooth scanner found\n'}
+
+        suite.execute_device_cmd = fake_exec
+        with mock.patch.object(BASE_MOD.time, 'sleep') as sleep_mock:
+            ok = suite._poll_commissioning_logcat('emu-1', timeout_sec=30.0)
+        self.assertFalse(ok)
+        self.assertEqual(suite._commissioning_error_observed, BASE_MOD.BLE_SCANNER_UNAVAILABLE_MARKER)
+        self.assertEqual(len(calls), 1)
+        self.assertIn(BASE_MOD.BLE_SCANNER_UNAVAILABLE_MARKER, calls[0])
+        sleep_mock.assert_not_called()
+
+    def test_android_emulator_diag_spec_omits_redundant_bt_diag_cmds(self):
+        self.assertFalse(hasattr(THREAD_MOD, 'ANDROID_BT_DIAG_CMDS'))
+        cmds, suffix = THREAD_MOD._diag_spec_for_device('android_emulator')
+        self.assertEqual(suffix, 'logcat-full')
+        self.assertEqual(cmds, (THREAD_MOD.ANDROID_FULL_LOGCAT_CMD,))
+        self.assertFalse(any('pty_bridge.log' in c for c in cmds))
+        self.assertFalse(any('dumpsys bluetooth_manager' in c for c in cmds))
+        self.assertTrue(any(suffix == 'pty-bridge.log' for _cmd, suffix in BASE_MOD.BOUNDED_EMULATOR_DIAG_SPECS))
+
+    def test_collect_node_diag_chunks_preserves_quoted_android_guest_cmds(self):
+        suite = THREAD_MOD.TestAndroidBleThreadMobileDevice({})
+        suite.home_id = 'home-1'
+        parsed_scripts = []
+
+        def fake_query_api(endpoint, args, **_kwargs):
+            self.assertEqual(endpoint, 'device_cmd')
+            self.assertEqual(args[:2], ['home-1', 'emu-1'])
+            argv = shlex.split(args[2])
+            self.assertEqual(argv[:2], ['sh', '-c'])
+            self.assertEqual(len(argv), 3)
+            subprocess.run(['sh', '-n', '-c', argv[2]], check=True)
+            inner_tokens = shlex.split(argv[2])
+            self.assertGreater(len(inner_tokens), 0)
+            parsed_scripts.append((argv[2], inner_tokens))
+            return b'ok'
+
+        suite.query_api = fake_query_api
+        cmds = (
+            'timeout 15 adb shell "cat /data/local/tmp/pty_bridge.log 2>/dev/null || true"',
+            THREAD_MOD.ANDROID_FULL_LOGCAT_CMD,
+        )
+        chunks = suite._collect_node_diag_chunks('emu-1', cmds)
+        self.assertEqual(len(chunks), 2)
+        self.assertEqual(len(parsed_scripts), 2)
+        self.assertIn('cat /data/local/tmp/pty_bridge.log 2>/dev/null || true', parsed_scripts[0][0])
+        self.assertEqual(
+            parsed_scripts[0][1],
+            ['timeout', '15', 'adb', 'shell', 'cat /data/local/tmp/pty_bridge.log 2>/dev/null || true', '2>&1'],
+        )
+        self.assertIn('adb logcat -d -v threadtime', parsed_scripts[1][0])
+        self.assertEqual(parsed_scripts[1][1], ['adb', 'logcat', '-d', '-v', 'threadtime', '2>&1'])
+
+    def test_wifi_end_device_disables_accept_ra_at_container_creation(self):
+        end_device = WIFI_MOD.DEVICE_CONFIG['device1']
+        self.assertEqual(end_device['type'], 'CHIPEndDevice')
+        self.assertIn('WiFi', end_device['capability'])
+        self.assertIs(end_device.get('wifi_accept_ra'), False)
+
+    def test_emulator_diag_cmds_have_bounded_shell_timeouts(self):
+        self.assertTrue(BASE_MOD.EMULATOR_DIAG_CMDS)
+        self.assertTrue(any('adb devices -l' in cmd for cmd in BASE_MOD.EMULATOR_DIAG_CMDS))
+        for cmd in BASE_MOD.EMULATOR_DIAG_CMDS:
+            match = re.match(r'^timeout\s+(\d+)\s+', cmd)
+            self.assertIsNotNone(match, f'Unbounded diagnostic command: {cmd!r}')
+            timeout_val = int(match.group(1))
+            self.assertGreaterEqual(timeout_val, 1)
+            self.assertLessEqual(timeout_val, 30)
+            if 'adb ' in cmd:
+                self.assertRegex(cmd, r'^timeout\s+\d+\s+adb\b')
+            argv = shlex.split(cmd)
+            if argv[2:4] == ['sh', '-c']:
+                self.assertEqual(len(argv), 5)
+                subprocess.run(['sh', '-n', '-c', argv[4]], check=True)
+
+    def test_dump_emulator_diagnostics_bounds_timeout_and_continues_after_error(self):
+        self.assertGreater(BASE_MOD.EMULATOR_DIAG_CMD_TIMEOUT_SEC, 0)
+        self.assertLessEqual(BASE_MOD.EMULATOR_DIAG_CMD_TIMEOUT_SEC, 30.0)
+        self.assertLess(BASE_MOD.EMULATOR_DIAG_CMD_TIMEOUT_SEC, BASE_MOD.REQUEST_TIMEOUT_SEC)
+
+        harness = BASE_MOD.AndroidCirqueTestBase('http://localhost:5000', {})
+        harness.logger = logging.getLogger('test_diag_bounds')
+        recorded = []
+
+        def fake_exec(_dev_id, cmd, *, timeout=None):
+            recorded.append((cmd, timeout))
+            if 'adb devices -l' in cmd:
+                raise requests.exceptions.ReadTimeout('wedged adb server')
+            return {'return_code': '0', 'output': 'ok'}
+
+        harness.execute_device_cmd = fake_exec
+        with self.assertLogs(harness.logger, level='WARNING') as logs:
+            harness._dump_emulator_diagnostics('emu1')
+
+        self.assertEqual([cmd for cmd, _t in recorded], list(BASE_MOD.EMULATOR_DIAG_CMDS))
+        self.assertEqual(
+            [t for _cmd, t in recorded],
+            [BASE_MOD.EMULATOR_DIAG_CMD_TIMEOUT_SEC] * len(BASE_MOD.EMULATOR_DIAG_CMDS),
+        )
+        self.assertTrue(any('adb devices -l' in line for line in logs.output), logs.output)
+
+        # Ensure a diagnostic timeout inside _try_rest_emulator_init does not mask the init AssertionError.
+        recorded.clear()
+        harness.query_api = mock.MagicMock(side_effect=requests.exceptions.Timeout('init timed out'))
+        with (
+            self.assertLogs(harness.logger, level='WARNING'),
+            self.assertRaises(AssertionError),
+        ):
+            harness._try_rest_emulator_init('emu1', 30.0)
+        self.assertEqual([cmd for cmd, _t in recorded], list(BASE_MOD.EMULATOR_DIAG_CMDS))
 
 
 if __name__ == '__main__':

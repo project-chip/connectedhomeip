@@ -11443,8 +11443,7 @@ public class ClusterIDMapping {
             }
         }
 
-        public enum Command {
-            ModifyEnabledAlarms(1L),;
+        public enum Command {;
             private final long id;
             Command(long id) {
                 this.id = id;
@@ -11462,24 +11461,7 @@ public class ClusterIDMapping {
                 }
                 throw new NoSuchFieldError();
             }
-        }public enum ModifyEnabledAlarmsCommandField {Mask(0),;
-                    private final int id;
-                    ModifyEnabledAlarmsCommandField(int id) {
-                        this.id = id;
-                    }
-
-                    public int getID() {
-                        return id;
-                    }
-                    public static ModifyEnabledAlarmsCommandField value(int id) throws NoSuchFieldError {
-                        for (ModifyEnabledAlarmsCommandField field : ModifyEnabledAlarmsCommandField.values()) {
-                        if (field.getID() == id) {
-                            return field;
-                        }
-                        }
-                        throw new NoSuchFieldError();
-                    }
-                }@Override
+        }@Override
         public String getAttributeName(long id) throws NoSuchFieldError {
             return Attribute.value(id).toString();
         }
@@ -18467,7 +18449,7 @@ public class ClusterIDMapping {
                         }
                         throw new NoSuchFieldError();
                     }
-                }public enum LaunchURLCommandField {ContentURL(0),DisplayString(1),BrandingInformation(2),PlaybackPreferences(3),ContentType(4),ContentHeaders(5),OffsetMillisecs(6),QueueType(7),NextUrl(8),;
+                }public enum LaunchURLCommandField {ContentURL(0),DisplayString(1),BrandingInformation(2),PlaybackPreferences(3),ContentType(4),ContentHeaders(5),OffsetMillisecs(6),QueueType(7),NextURL(8),;
                     private final int id;
                     LaunchURLCommandField(int id) {
                         this.id = id;
