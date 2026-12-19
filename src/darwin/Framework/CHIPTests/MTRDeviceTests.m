@@ -8497,6 +8497,76 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     XCTAssertEqual(linesContaining(defaultLines, injectedLine).count, 1);
 }
 
+// A report that matches a pending expected value confirms it, so a later report of a different value from the device is
+// delivered at once instead of waiting for the expected value to expire.
+- (void)test049h_ReportMatchingExpectedValueRetiresIt
+{
+    dispatch_queue_t queue = dispatch_get_main_queue();
+
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(kDeviceId1) controller:sController];
+    __auto_type * delegate = [[MTRDeviceTestDelegateWithSubscriptionSetupOverride alloc] init];
+    delegate.skipSetupSubscription = YES;
+    [device setDelegate:delegate queue:queue];
+
+    const NSUInteger attributeIndex = 3;
+    __auto_type * path = [MTRAttributePath attributePathWithEndpointID:@(1) clusterID:@(MTRClusterIDTypeUnitTestingID) attributeID:@(attributeIndex)];
+    NSArray * (^reportWithValue)(unsigned int, NSUInteger) = ^(unsigned int dataVersion, NSUInteger value) {
+        return @[ @{
+            MTRAttributePathKey : path,
+            MTRDataKey : @ { MTRDataVersionKey : @(dataVersion), MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : @(value) },
+        } ];
+    };
+
+    XCTestExpectation * primed = [self expectationWithDescription:@"priming report end"];
+    delegate.onReportEnd = ^{
+        [primed fulfill];
+    };
+    [device unitTestInjectAttributeReport:reportWithValue(1, 0) fromSubscription:YES];
+    [self waitForExpectations:@[ primed ] timeout:kTimeoutInSeconds];
+
+    uint64_t expectedValueID = 0;
+    XCTestExpectation * expectedValueDelivered = [self expectationWithDescription:@"expected value delivered"];
+    delegate.onAttributeDataReceived = ^(NSArray<NSDictionary<NSString *, id> *> * data) {
+        [expectedValueDelivered fulfill];
+    };
+    [device setExpectedValues:@[ @{
+        MTRAttributePathKey : path,
+        MTRDataKey : @ { MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : @(500) },
+    } ]
+        expectedValueInterval:@(60000)
+              expectedValueID:&expectedValueID];
+    [self addTeardownBlock:^{
+        [device removeExpectedValuesForAttributePaths:@[ path ] expectedValueID:expectedValueID];
+    }];
+    [self waitForExpectations:@[ expectedValueDelivered ] timeout:kTimeoutInSeconds];
+
+    // The device confirms the expected value. Delegates already have it, so nothing is reported.
+    NSMutableArray<NSDictionary<NSString *, id> *> * receivedAttributes = [NSMutableArray array];
+    delegate.onAttributeDataReceived = ^(NSArray<NSDictionary<NSString *, id> *> * data) {
+        [receivedAttributes addObjectsFromArray:data];
+    };
+    XCTestExpectation * confirmedEnd = [self expectationWithDescription:@"confirming report end"];
+    delegate.onReportEnd = ^{
+        [confirmedEnd fulfill];
+    };
+    [device unitTestInjectAttributeReport:reportWithValue(2, 500) fromSubscription:YES];
+    [self waitForExpectations:@[ confirmedEnd ] timeout:kTimeoutInSeconds];
+    XCTAssertEqual(receivedAttributes.count, 0);
+
+    // The device then changes the value itself, well inside the expected value's interval.
+    XCTestExpectation * changedEnd = [self expectationWithDescription:@"device change report end"];
+    delegate.onReportEnd = ^{
+        [changedEnd fulfill];
+    };
+    [device unitTestInjectAttributeReport:reportWithValue(3, 600) fromSubscription:YES];
+    [self waitForExpectations:@[ changedEnd ] timeout:kTimeoutInSeconds];
+
+    XCTAssertEqual(receivedAttributes.count, 1);
+    XCTAssertEqualObjects(receivedAttributes.firstObject[MTRAttributePathKey], path);
+    XCTAssertEqualObjects(receivedAttributes.firstObject[MTRDataKey][MTRValueKey], @(600));
+    XCTAssertEqualObjects([device readAttributeWithEndpointID:@(1) clusterID:@(MTRClusterIDTypeUnitTestingID) attributeID:@(attributeIndex) params:nil][MTRValueKey], @(600));
+}
+
 - (void)test049g_ReportPathDefaultLogsCarryNodeIDNotDeviceDescription
 {
     dispatch_queue_t queue = dispatch_get_main_queue();
