@@ -270,13 +270,14 @@ ValveConfigurationAndControlCluster::HandleOpenCommand(const DataModel::InvokeRe
     Commands::Open::DecodableType commandData;
     ReturnErrorOnFailure(commandData.Decode(input_arguments));
 
-    // Check the "min 1" constraint in the command fields.
+    // Check the "min 1" constraint in the command fields, and the "max 100" constraint of TargetLevel.
     // This mirrors the previous implementation for this cluster, however we need to validate properly the scenarios
     // where the TargetLevel field is set while the LVL feature is not enabled.
     // https://github.com/project-chip/connectedhomeip/issues/42777
     VerifyOrReturnValue((!commandData.openDuration.HasValue() ? true : commandData.openDuration.Value().ValueOr(1) > 0),
                         Status::ConstraintError);
     VerifyOrReturnValue(commandData.targetLevel.ValueOr(1) > 0, Status::ConstraintError);
+    VerifyOrReturnValue(commandData.targetLevel.ValueOr(1) <= kMaxLevelValuePercent, Status::ConstraintError);
 
     // If there is a fault that prevents the cluster to perform the action, return FailureDueToFault.
     // This logic keeps the previous implementation of this cluster, however it may be too strict since
