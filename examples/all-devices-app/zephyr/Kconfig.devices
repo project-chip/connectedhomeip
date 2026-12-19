@@ -203,6 +203,10 @@ config ALL_DEVICES_DEVICE_TEMPERATURE_SENSOR
 
 config ALL_DEVICES_DEVICE_THERMOSTAT
 	bool "Thermostat"
+
+config ALL_DEVICES_DEVICE_THERMOSTAT_CONTROLLER
+	bool "Thermostat controller"
+
 config ALL_DEVICES_DEVICE_THREAD_BORDER_ROUTER
 	bool "Thread border router"
 

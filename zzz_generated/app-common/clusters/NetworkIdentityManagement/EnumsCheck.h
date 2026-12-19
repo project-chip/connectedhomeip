@@ -36,6 +36,17 @@ static auto __attribute__((unused)) EnsureKnownEnumValue(NetworkIdentityManageme
         return EnumType::kUnknownEnumValue;
     }
 }
+static auto __attribute__((unused)) EnsureKnownEnumValue(NetworkIdentityManagement::StatusCodeEnum val)
+{
+    using EnumType = NetworkIdentityManagement::StatusCodeEnum;
+    switch (val)
+    {
+    case EnumType::kResponseTooLarge:
+        return val;
+    default:
+        return EnumType::kUnknownEnumValue;
+    }
+}
 } // namespace Clusters
 } // namespace app
 } // namespace chip

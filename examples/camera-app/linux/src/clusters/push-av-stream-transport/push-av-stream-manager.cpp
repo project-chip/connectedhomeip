@@ -23,6 +23,7 @@
 #include <app-common/zap-generated/ids/Clusters.h>
 #include <fstream>
 #include <iostream>
+#include <lib/support/Defer.h>
 #include <lib/support/logging/CHIPLogging.h>
 #include <platform/CHIPDeviceLayer.h>
 
@@ -96,11 +97,24 @@ Protocols::InteractionModel::Status
 PushAvStreamTransportManager::CreatePushTransport(const TransportOptionsStruct & transportOptions, const uint16_t connectionID,
                                                   FabricIndex accessingFabricIndex, bool isRestored)
 {
+#ifndef TLS_CLUSTER_NOT_ENABLED
+    // The buffers are filled by SetTLSCerts() right before this call and are not kept after it.
+    auto clearCertBuffers = MakeDefer([this] { ClearTLSCertBuffers(); });
+#endif
+
     if (mCameraDevice == nullptr)
     {
         ChipLogError(Camera, "CameraDeviceInterface not initialized for AllocatePushTransport");
         return Status::Failure;
     }
+
+#ifndef TLS_CLUSTER_NOT_ENABLED
+    if (mBufferClientCert.empty() || mBufferClientCertKey.empty())
+    {
+        ChipLogError(Camera, "PushAvStreamTransportManager: No TLS client certificate or key for Connection: [%u]", connectionID);
+        return Status::Failure;
+    }
+#endif
 
     if (transportOptions.containerOptions.CMAFContainerOptions.HasValue())
     {
@@ -180,6 +194,7 @@ PushAvStreamTransportManager::CreatePushTransport(const TransportOptionsStruct &
                     connectionID, static_cast<unsigned>(videoStreams.size()), static_cast<unsigned>(audioStreams.size()));
     mMediaController->RegisterTransport(mTransportMap[connectionID].get(), videoStreams, audioStreams);
     mMediaController->SetPreRollLength(mTransportMap[connectionID].get(), mTransportMap[connectionID].get()->GetPreRollLength());
+    AcquireStreams(connectionID, GetReferencedStreams(transportOptions));
 
     uint32_t newTransportBandwidthbps = 0;
     GetBandwidthForStreams(transportOptions.videoStreamID, transportOptions.audioStreamID, newTransportBandwidthbps);
@@ -231,20 +246,121 @@ Protocols::InteractionModel::Status PushAvStreamTransportManager::DeallocatePush
 {
     if (mTransportMap.find(connectionID) == mTransportMap.end())
     {
-        ChipLogError(Camera, "PushAvStreamTransportManager, failed to find Connection :[%u]", connectionID);
-        return Status::NotFound;
+        // A persisted connection has no runtime transport if restoring it failed. Reporting success lets the
+        // cluster remove the persisted connection.
+        ChipLogProgress(Camera, "PushAvStreamTransportManager, no runtime transport for Connection :[%u], nothing to deallocate",
+                        connectionID);
+        if (mPushAvStreamTransportServer != nullptr)
+        {
+            // ClearPersistedSessionNumber logs any storage error; deallocation proceeds regardless.
+            RETURN_SAFELY_IGNORED PushAVTransport::ClearPersistedSessionNumber(mPushAvStreamTransportServer->GetLogic().mEndpointId,
+                                                                               connectionID);
+        }
+        mTransportOptionsMap.erase(connectionID);
+        return Status::Success;
     }
     mTotalUsedBandwidthbps -= mTransportMap[connectionID].get()->GetCurrentlyUsedBandwidthbps();
     mMediaController->UnregisterTransport(mTransportMap[connectionID].get());
     TEMPORARY_RETURN_IGNORED mTransportMap[connectionID]->ClearPersistedSessionNumber();
+    ReleaseStreams(connectionID);
     mTransportMap.erase(connectionID);
     mTransportOptionsMap.erase(connectionID);
 
     return Status::Success;
 }
 
+PushAvStreamTransportManager::ReferencedStreams
+PushAvStreamTransportManager::GetReferencedStreams(const TransportOptionsStruct & transportOptions)
+{
+    ReferencedStreams streams;
+
+    // Clients send either the VideoStreams/AudioStreams lists or the VideoStreamID/AudioStreamID fields. The server copies a
+    // single ID into its list, and on allocation the first list ID into the single-ID field, so reading both would double-count.
+    if (transportOptions.videoStreams.HasValue())
+    {
+        for (const auto & videoStream : transportOptions.videoStreams.Value())
+        {
+            streams.video.push_back(videoStream.videoStreamID);
+        }
+    }
+    else if (transportOptions.videoStreamID.HasValue() && !transportOptions.videoStreamID.Value().IsNull())
+    {
+        streams.video.push_back(transportOptions.videoStreamID.Value().Value());
+    }
+
+    if (transportOptions.audioStreams.HasValue())
+    {
+        for (const auto & audioStream : transportOptions.audioStreams.Value())
+        {
+            streams.audio.push_back(audioStream.audioStreamID);
+        }
+    }
+    else if (transportOptions.audioStreamID.HasValue() && !transportOptions.audioStreamID.Value().IsNull())
+    {
+        streams.audio.push_back(transportOptions.audioStreamID.Value().Value());
+    }
+
+    return streams;
+}
+
+void PushAvStreamTransportManager::AcquireStreams(uint16_t connectionID, ReferencedStreams streams)
+{
+    ReturnAndLogOnFailure(
+        mCameraDevice->GetCameraAVStreamMgmtController().OnTransportAcquireAudioVideoStreams(streams.audio, streams.video), Camera,
+        "Failed to acquire the streams of Connection :[%u]", connectionID);
+    ReleaseStreams(connectionID);
+    mReferencedStreams[connectionID] = std::move(streams);
+}
+
+void PushAvStreamTransportManager::ReleaseStreams(uint16_t connectionID)
+{
+    auto it = mReferencedStreams.find(connectionID);
+    VerifyOrReturn(it != mReferencedStreams.end());
+
+    LogErrorOnFailure(
+        mCameraDevice->GetCameraAVStreamMgmtController().OnTransportReleaseAudioVideoStreams(it->second.audio, it->second.video));
+    mReferencedStreams.erase(it);
+}
+
 Protocols::InteractionModel::Status
 PushAvStreamTransportManager::ModifyPushTransport(const uint16_t connectionID, const TransportOptionsStorage transportOptions)
+{
+#ifndef TLS_CLUSTER_NOT_ENABLED
+    // Certificates passed by SetTLSCerts() for this call are not kept after it.
+    auto clearCertBuffers = MakeDefer([this] { ClearTLSCertBuffers(); });
+
+    if (mBufferClientCert.empty() || mBufferClientCertKey.empty())
+    {
+        ChipLogError(Camera, "PushAvStreamTransportManager: No TLS client certificate or key for Connection: [%u]", connectionID);
+        return Status::Failure;
+    }
+#endif
+
+    Status status = ApplyTransportOptions(connectionID, transportOptions);
+    if (status != Status::Success)
+    {
+        return status;
+    }
+
+#ifndef TLS_CLUSTER_NOT_ENABLED
+    mTransportMap[connectionID].get()->SetTLSCert(mBufferRootCert, mBufferClientCert, mBufferClientCertKey,
+                                                  mBufferIntermediateCerts);
+#endif
+
+    ChipLogProgress(Camera, "PushAvStreamTransportManager, success to modify Connection :[%u]", connectionID);
+    return Status::Success;
+}
+
+Protocols::InteractionModel::Status
+PushAvStreamTransportManager::UpdateMotionZoneOptions(const uint16_t connectionID, const TransportOptionsStorage & transportOptions)
+{
+    // The certificate buffers may still hold another fabric's certificates from an Allocate that failed in the cluster
+    // before reaching the delegate, so the transport keeps its own certificates.
+    return ApplyTransportOptions(connectionID, transportOptions);
+}
+
+Protocols::InteractionModel::Status
+PushAvStreamTransportManager::ApplyTransportOptions(const uint16_t connectionID, const TransportOptionsStorage & transportOptions)
 {
     if (mTransportMap.find(connectionID) == mTransportMap.end())
     {
@@ -261,12 +377,6 @@ PushAvStreamTransportManager::ModifyPushTransport(const uint16_t connectionID, c
     }
 
     ApplyMotionZoneOptions(*mTransportMap[connectionID], transportOptions);
-
-#ifndef TLS_CLUSTER_NOT_ENABLED
-    // The server passes the certificates of the transport's TLS endpoint through SetTLSCerts() before this call.
-    mTransportMap[connectionID].get()->SetTLSCert(mBufferRootCert, mBufferClientCert, mBufferClientCertKey,
-                                                  mBufferIntermediateCerts);
-#endif
 
     uint32_t newTransportBandwidthbps = 0;
     GetBandwidthForStreams(transportOptions.videoStreamID, transportOptions.audioStreamID, newTransportBandwidthbps);
@@ -294,7 +404,12 @@ PushAvStreamTransportManager::ModifyPushTransport(const uint16_t connectionID, c
         ChipLogError(Camera, "PushAvStreamTransportManager, failed to schedule resuming Connection :[%u]", connectionID);
     }
 
-    ChipLogProgress(Camera, "PushAvStreamTransportManager, success to modify Connection :[%u]", connectionID);
+    ReferencedStreams streams = GetReferencedStreams(transportOptions);
+    auto previous             = mReferencedStreams.find(connectionID);
+    if (previous == mReferencedStreams.end() || !(previous->second == streams))
+    {
+        AcquireStreams(connectionID, std::move(streams));
+    }
 
     return Status::Success;
 }
@@ -334,16 +449,33 @@ Protocols::InteractionModel::Status PushAvStreamTransportManager::SetTransportSt
         }
     }
 
-    for (uint16_t connectionID : connectionIDList)
+    // A connection without a runtime transport failed restore on boot. The cluster stores the new status for every
+    // connection in the list when this returns Success, so:
+    // - Active: fails for the whole list, before any transport changes, if one connection cannot run.
+    // - Inactive: skips such a connection, which has nothing running, so the cluster can clear a stored Active.
+    if (transportStatus == TransportStatusEnum::kActive)
     {
-        if (mTransportMap.find(connectionID) == mTransportMap.end())
+        for (uint16_t connectionID : connectionIDList)
         {
-            ChipLogError(Camera, "PushAvStreamTransportManager, failed to find Connection :[%u]", connectionID);
-            continue;
+            if (mTransportMap.find(connectionID) == mTransportMap.end())
+            {
+                ChipLogError(Camera, "PushAvStreamTransportManager, cannot activate Connection :[%u] without a runtime transport",
+                             connectionID);
+                return Status::Failure;
+            }
         }
-        mTransportMap[connectionID]->SetTransportStatus(transportStatus);
     }
 
+    for (uint16_t connectionID : connectionIDList)
+    {
+        auto it = mTransportMap.find(connectionID);
+        if (it == mTransportMap.end())
+        {
+            ChipLogError(Camera, "PushAvStreamTransportManager, no runtime transport for Connection :[%u]", connectionID);
+            continue;
+        }
+        it->second->SetTransportStatus(transportStatus);
+    }
     return Status::Success;
 }
 
@@ -711,6 +843,32 @@ PushAvStreamTransportManager::PersistentAttributesLoadedCallback()
             const auto transportOptionsPtr = transportConfig.GetTransportOptionsPtr();
             if (transportOptionsPtr)
             {
+                // PushAVTransport uses the manager's stream parameters, which SetVideoStream/SetAudioStream fill from
+                // the allocated streams. The persisted options hold the selected stream IDs.
+                if (transportOptionsPtr->videoStreamID.HasValue() && !transportOptionsPtr->videoStreamID.Value().IsNull() &&
+                    SetVideoStream(transportOptionsPtr->videoStreamID.Value().Value()) != Status::Success)
+                {
+                    ChipLogError(Zcl, "Video stream of connection ID: %u not found, not re-allocating", connectionID);
+                    continue;
+                }
+                if (transportOptionsPtr->audioStreamID.HasValue() && !transportOptionsPtr->audioStreamID.Value().IsNull() &&
+                    SetAudioStream(transportOptionsPtr->audioStreamID.Value().Value()) != Status::Success)
+                {
+                    ChipLogError(Zcl, "Audio stream of connection ID: %u not found, not re-allocating", connectionID);
+                    continue;
+                }
+
+                // Loaded last, so CreatePushTransport always runs next and clears the certificate buffers.
+                CHIP_ERROR certError = mPushAvStreamTransportServer->GetLogic().LoadTLSEndpointCertificates(
+                    transportConfig.GetFabricIndex(), transportOptionsPtr->TLSEndpointID);
+                if (certError != CHIP_NO_ERROR)
+                {
+                    ChipLogError(Zcl,
+                                 "Failed to load TLS certificates for connection ID: %u, not re-allocating: %" CHIP_ERROR_FORMAT,
+                                 connectionID, certError.Format());
+                    continue;
+                }
+
                 Protocols::InteractionModel::Status status =
                     this->CreatePushTransport(*transportOptionsPtr, connectionID, transportConfig.GetFabricIndex(),
                                               /* isRestored = */ true);
@@ -718,6 +876,14 @@ PushAvStreamTransportManager::PersistentAttributesLoadedCallback()
                 {
                     ChipLogError(Zcl, "Failed to re-allocate transport for connection ID: %u, status: %u", connectionID,
                                  to_underlying(status));
+                    continue;
+                }
+
+                // The transport, not the command-time privacy check, applies privacy here: a transport paused by
+                // CreatePushTransport() stays paused when set Active and resumes when the privacy mode turns off.
+                if (transportConfig.transportStatus == TransportStatusEnum::kActive)
+                {
+                    mTransportMap[connectionID]->SetTransportStatus(TransportStatusEnum::kActive);
                 }
             }
             else
@@ -780,13 +946,32 @@ void PushAvStreamTransportManager::HandleAmbientContextTrigger(uint8_t namespace
     }
 }
 
+void PushAvStreamTransportManager::ClearTLSCertBuffers()
+{
+    Crypto::ClearSecretData(mBufferClientCertKey.data(), mBufferClientCertKey.size());
+    mBufferRootCert.clear();
+    mBufferClientCert.clear();
+    mBufferClientCertKey.clear();
+    mBufferIntermediateCerts.clear();
+}
+
 void PushAvStreamTransportManager::SetTLSCerts(Tls::CertificateTable::BufferedClientCert & clientCertEntry,
                                                Tls::CertificateTable::BufferedRootCert & rootCertEntry)
 {
-    auto rootSpan = rootCertEntry.GetCert().certificate.Value();
+    ClearTLSCertBuffers();
+
+    const auto & rootCert   = rootCertEntry.GetCert().certificate;
+    const auto & clientCert = clientCertEntry.GetCert().clientCertificate;
+    if (!rootCert.HasValue() || !clientCert.HasValue() || clientCert.Value().IsNull())
+    {
+        ChipLogError(Camera, "TLS certificate entry has no root or client certificate");
+        return;
+    }
+
+    auto rootSpan = rootCert.Value();
     mBufferRootCert.assign(rootSpan.data(), rootSpan.data() + rootSpan.size());
 
-    auto clientSpan = clientCertEntry.GetCert().clientCertificate.Value().Value();
+    auto clientSpan = clientCert.Value().Value();
     mBufferClientCert.assign(clientSpan.data(), clientSpan.data() + clientSpan.size());
 
     mBufferIntermediateCerts.clear();

@@ -10912,7 +10912,7 @@ static id _Nullable DecodeAttributeValueForElectricalAlarmCluster(AttributeId aA
             return nil;
         }
         NSNumber * _Nonnull value;
-        value = [NSNumber numberWithUnsignedLongLong:cppValue.Raw()];
+        value = [NSNumber numberWithUnsignedInt:cppValue.Raw()];
         return value;
     }
     case Attributes::Latch::Id: {
@@ -10923,7 +10923,7 @@ static id _Nullable DecodeAttributeValueForElectricalAlarmCluster(AttributeId aA
             return nil;
         }
         NSNumber * _Nonnull value;
-        value = [NSNumber numberWithUnsignedLongLong:cppValue.Raw()];
+        value = [NSNumber numberWithUnsignedInt:cppValue.Raw()];
         return value;
     }
     case Attributes::State::Id: {
@@ -10934,7 +10934,7 @@ static id _Nullable DecodeAttributeValueForElectricalAlarmCluster(AttributeId aA
             return nil;
         }
         NSNumber * _Nonnull value;
-        value = [NSNumber numberWithUnsignedLongLong:cppValue.Raw()];
+        value = [NSNumber numberWithUnsignedInt:cppValue.Raw()];
         return value;
     }
     case Attributes::Supported::Id: {
@@ -10945,7 +10945,7 @@ static id _Nullable DecodeAttributeValueForElectricalAlarmCluster(AttributeId aA
             return nil;
         }
         NSNumber * _Nonnull value;
-        value = [NSNumber numberWithUnsignedLongLong:cppValue.Raw()];
+        value = [NSNumber numberWithUnsignedInt:cppValue.Raw()];
         return value;
     }
     case Attributes::OverVoltageThreshold::Id: {
@@ -18746,11 +18746,7 @@ static id _Nullable DecodeAttributeValueForProximityRangingCluster(AttributeId a
                 newElement_0.periodicRangingSupport = [NSNumber numberWithBool:entry_0.periodicRangingSupport];
 #endif // MTR_ENABLE_PROVISIONAL
 #if MTR_ENABLE_PROVISIONAL
-                if (entry_0.maxConcurrentSessions.HasValue()) {
-                    newElement_0.maxConcurrentSessions = [NSNumber numberWithUnsignedChar:entry_0.maxConcurrentSessions.Value()];
-                } else {
-                    newElement_0.maxConcurrentSessions = nil;
-                }
+                newElement_0.maxConcurrentSessions = [NSNumber numberWithUnsignedChar:entry_0.maxConcurrentSessions];
 #endif // MTR_ENABLE_PROVISIONAL
                 [array_0 addObject:newElement_0];
             }
@@ -18864,6 +18860,13 @@ static id _Nullable DecodeAttributeValueForProximityRangingCluster(AttributeId a
 #endif // MTR_ENABLE_PROVISIONAL
 #if MTR_ENABLE_PROVISIONAL
                 newElement_0.role = [NSNumber numberWithUnsignedChar:chip::to_underlying(entry_0.role)];
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+                if (entry_0.BLTCSMode.HasValue()) {
+                    newElement_0.bltcsMode = [NSNumber numberWithUnsignedChar:chip::to_underlying(entry_0.BLTCSMode.Value())];
+                } else {
+                    newElement_0.bltcsMode = nil;
+                }
 #endif // MTR_ENABLE_PROVISIONAL
 #if MTR_ENABLE_PROVISIONAL
                 if (entry_0.enabled.HasValue()) {
@@ -20458,6 +20461,18 @@ static id _Nullable DecodeAttributeValueForMediaPlaybackCluster(AttributeId aAtt
                 }
             } else {
                 value.track = nil;
+            }
+#endif // MTR_ENABLE_PROVISIONAL
+#if MTR_ENABLE_PROVISIONAL
+            if (cppValue.Value().imageURL.HasValue()) {
+                value.imageURL = AsString(cppValue.Value().imageURL.Value());
+                if (value.imageURL == nil) {
+                    CHIP_ERROR err = CHIP_ERROR_INVALID_ARGUMENT;
+                    *aError = err;
+                    return nil;
+                }
+            } else {
+                value.imageURL = nil;
             }
 #endif // MTR_ENABLE_PROVISIONAL
         }
