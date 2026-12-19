@@ -81,7 +81,10 @@ public:
     CHIP_ERROR DeviceTypes(chip::ReadOnlyBufferBuilder<chip::app::DataModel::DeviceTypeEntry> & out) const override;
     CHIP_ERROR ClientClusters(chip::ReadOnlyBufferBuilder<chip::ClusterId> & out) const override;
 #if CHIP_CONFIG_USE_ENDPOINT_UNIQUE_ID
-    chip::CharSpan EndpointUniqueID() const override { return { }; }
+    chip::CharSpan EndpointUniqueID() const override
+    {
+        return {};
+    }
 #endif
 
 private:
