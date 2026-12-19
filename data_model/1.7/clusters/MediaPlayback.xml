@@ -195,51 +195,60 @@ Davis, CA 95616, USA
     </enum>
     <struct name="ContentInfoStruct">
       <field id="0" name="ContentType" type="MediaType">
+        <quality nullable="true"/>
         <mandatoryConform/>
       </field>
       <field id="1" name="Title" type="string">
+        <quality nullable="true"/>
         <optionalConform/>
         <constraint>
           <maxLength value="256"/>
         </constraint>
       </field>
       <field id="2" name="Show" type="string">
+        <quality nullable="true"/>
         <optionalConform/>
         <constraint>
           <maxLength value="64"/>
         </constraint>
       </field>
       <field id="3" name="Season" type="string">
+        <quality nullable="true"/>
         <optionalConform/>
         <constraint>
           <maxLength value="64"/>
         </constraint>
       </field>
       <field id="4" name="Episode" type="string">
+        <quality nullable="true"/>
         <optionalConform/>
         <constraint>
           <maxLength value="64"/>
         </constraint>
       </field>
       <field id="5" name="Provider" type="string">
+        <quality nullable="true"/>
         <optionalConform/>
         <constraint>
           <maxLength value="64"/>
         </constraint>
       </field>
       <field id="6" name="Artist" type="string">
+        <quality nullable="true"/>
         <optionalConform/>
         <constraint>
           <maxLength value="64"/>
         </constraint>
       </field>
       <field id="7" name="Album" type="string">
+        <quality nullable="true"/>
         <optionalConform/>
         <constraint>
           <maxLength value="64"/>
         </constraint>
       </field>
       <field id="8" name="Track" type="string">
+        <quality nullable="true"/>
         <optionalConform/>
         <constraint>
           <maxLength value="64"/>
@@ -408,6 +417,7 @@ Davis, CA 95616, USA
     <attribute id="0x000B" name="AvailableCommands" type="list">
       <entry type="uint32"/>
       <access read="true" readPrivilege="view"/>
+      <quality nullable="true"/>
       <mandatoryConform/>
       <constraint>
         <desc/>

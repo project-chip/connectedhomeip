@@ -58,7 +58,8 @@ public:
     {
         OperationalSessionSetup * foundDevice = nullptr;
         mSessionSetupPool.ForEachActiveObject([&](auto * activeSetup) {
-            if (activeSetup->GetPeerId() == peerId && activeSetup->IsForAddressUpdate() == forAddressUpdate)
+            if (!activeSetup->IsBeingReleased() && activeSetup->GetPeerId() == peerId &&
+                activeSetup->IsForAddressUpdate() == forAddressUpdate)
             {
                 foundDevice = activeSetup;
                 return Loop::Break;
