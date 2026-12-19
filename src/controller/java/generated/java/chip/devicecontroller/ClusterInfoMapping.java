@@ -19605,12 +19605,12 @@ public class ClusterInfoMapping {
     }
 
     @Override
-    public void onSuccess(Integer status, @Nullable Optional<ChipStructs.ContentLauncherClusterReplicationInfo> replicationInfo) {
+    public void onSuccess(Integer status, @Nullable Optional<ChipStructs.ContentLauncherClusterReplicationInfoStruct> replicationInfo) {
       Map<CommandResponseInfo, Object> responseValues = new LinkedHashMap<>();
 
       CommandResponseInfo statusResponseValue = new CommandResponseInfo("status", "Integer");
       responseValues.put(statusResponseValue, status);
-      // replicationInfo: Struct ReplicationInfo
+      // replicationInfo: Struct ReplicationInfoStruct
       // Conversion from this type to Java is not properly implemented yet
       callback.onSuccess(responseValues);
     }
@@ -29991,23 +29991,6 @@ public class ClusterInfoMapping {
 
     Map<String, InteractionInfo> electricalProtectionAlarmClusterInteractionInfoMap = new LinkedHashMap<>();
 
-    Map<String, CommandParameterInfo> electricalProtectionAlarmmodifyEnabledAlarmsCommandParams = new LinkedHashMap<String, CommandParameterInfo>();
-
-    CommandParameterInfo electricalProtectionAlarmmodifyEnabledAlarmsmaskCommandParameterInfo = new CommandParameterInfo("mask", Long.class, Long.class);
-    electricalProtectionAlarmmodifyEnabledAlarmsCommandParams.put("mask",electricalProtectionAlarmmodifyEnabledAlarmsmaskCommandParameterInfo);
-    InteractionInfo electricalProtectionAlarmmodifyEnabledAlarmsInteractionInfo = new InteractionInfo(
-      (cluster, callback, commandArguments) -> {
-        ((ChipClusters.ElectricalProtectionAlarmCluster) cluster)
-        .modifyEnabledAlarms((DefaultClusterCallback) callback
-        , (Long)
-        commandArguments.get("mask")
-        );
-      },
-      () -> new DelegatedDefaultClusterCallback(),
-        electricalProtectionAlarmmodifyEnabledAlarmsCommandParams
-    );
-    electricalProtectionAlarmClusterInteractionInfoMap.put("modifyEnabledAlarms", electricalProtectionAlarmmodifyEnabledAlarmsInteractionInfo);
-
     commandMap.put("electricalProtectionAlarm", electricalProtectionAlarmClusterInteractionInfoMap);
 
     Map<String, InteractionInfo> doorLockClusterInteractionInfoMap = new LinkedHashMap<>();
@@ -33069,8 +33052,8 @@ public class ClusterInfoMapping {
     CommandParameterInfo contentLauncherlaunchURLqueueTypeCommandParameterInfo = new CommandParameterInfo("queueType", Optional.class, Integer.class);
     contentLauncherlaunchURLCommandParams.put("queueType",contentLauncherlaunchURLqueueTypeCommandParameterInfo);
 
-    CommandParameterInfo contentLauncherlaunchURLnextUrlCommandParameterInfo = new CommandParameterInfo("nextUrl", Optional.class, String.class);
-    contentLauncherlaunchURLCommandParams.put("nextUrl",contentLauncherlaunchURLnextUrlCommandParameterInfo);
+    CommandParameterInfo contentLauncherlaunchURLnextURLCommandParameterInfo = new CommandParameterInfo("nextURL", Optional.class, String.class);
+    contentLauncherlaunchURLCommandParams.put("nextURL",contentLauncherlaunchURLnextURLCommandParameterInfo);
     InteractionInfo contentLauncherlaunchURLInteractionInfo = new InteractionInfo(
       (cluster, callback, commandArguments) -> {
         ((ChipClusters.ContentLauncherCluster) cluster)
@@ -33100,7 +33083,7 @@ public class ClusterInfoMapping {
              commandArguments.get("queueType")
 
            , (Optional<String>)
-             commandArguments.get("nextUrl")
+             commandArguments.get("nextURL")
 
             );
         },

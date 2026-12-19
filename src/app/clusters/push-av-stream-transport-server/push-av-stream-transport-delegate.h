@@ -143,6 +143,9 @@ public:
      *   - For Continuous trigger type: begins transmission immediately
      *   - For Command/Motion trigger: begins if trigger is active and within Time Control Bounds
      *   - Emits GeneratePushTransportBeginEvent
+     *
+     * If storing the new status fails after this returns Success, the server calls this again once for each connection
+     * whose status changed, with that connection alone and its previous status.
      */
     virtual Protocols::InteractionModel::Status SetTransportStatus(const std::vector<uint16_t> connectionIDList,
                                                                    PushAvStreamTransport::TransportStatusEnum transportStatus) = 0;
