@@ -25,7 +25,7 @@
 # msan_ignorelist.txt, clang version) have not changed, the script exits
 # in milliseconds. First-time build takes ~5-15 minutes.
 #
-# Prerequisites: source scripts/activate.sh
+# Prerequisites: source scripts/activate.sh; jq
 #
 # Usage:
 #   scripts/build/build_msan_sysroot.sh [--out-dir PATH] [--force] [--help]
@@ -229,13 +229,17 @@ echo ">>> Building MSAN sysroot at $SYSROOT (this takes 5-15 min)"
 # ours (built with Pigweed clang) would mismatch the fuzzer's compiler.
 if [[ "$OSS_FUZZ" -eq 0 ]]; then
     echo ">>> libc++ / libc++abi"
+    # llvm-project at Pigweed's clang revision can need a newer CMake than the host has.
+    PW_CMAKE_JSON="$CHIP_ROOT/third_party/pigweed/repo/pw_env_setup/py/pw_env_setup/cipd_setup/cmake.json"
+    CMAKE_CIPD_VERSION="$(jq -er '.packages[0].tags[0]' "$PW_CMAKE_JSON")"
+    cipd install infra/3pp/tools/cmake/linux-amd64 "$CMAKE_CIPD_VERSION" -root "$SRC/cmake"
     if [[ ! -d "$SRC/llvm-project" ]]; then
         git clone --depth 1 https://llvm.googlesource.com/llvm-project "$SRC/llvm-project"
     fi
     cd "$SRC/llvm-project"
     git fetch --depth 1 origin "$LLVM_COMMIT"
     git checkout FETCH_HEAD
-    cmake -GNinja -S "$SRC/llvm-project/runtimes" -B "$SRC/libcxx" \
+    "$SRC/cmake/bin/cmake" -GNinja -S "$SRC/llvm-project/runtimes" -B "$SRC/libcxx" \
         -DCMAKE_C_COMPILER="$CC_BIN" -DCMAKE_CXX_COMPILER="$CXX_BIN" \
         -DLLVM_ENABLE_RUNTIMES="libcxx;libcxxabi" -DCMAKE_BUILD_TYPE=Release \
         -DLLVM_USE_SANITIZER=MemoryWithOrigins -DCMAKE_INSTALL_PREFIX="$SYSROOT" \
@@ -249,7 +253,7 @@ if [[ "$OSS_FUZZ" -eq 0 ]]; then
     # shows up as false positives on reads of those buffers.
     echo ">>> compiler-rt (MSan runtime)"
     RT_TRIPLE="x86_64-unknown-linux-gnu"
-    cmake -GNinja -S "$SRC/llvm-project/runtimes" -B "$SRC/compiler-rt" \
+    "$SRC/cmake/bin/cmake" -GNinja -S "$SRC/llvm-project/runtimes" -B "$SRC/compiler-rt" \
         -DCMAKE_C_COMPILER="$CC_BIN" -DCMAKE_CXX_COMPILER="$CXX_BIN" -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_C_COMPILER_TARGET="$RT_TRIPLE" -DCMAKE_CXX_COMPILER_TARGET="$RT_TRIPLE" \
         -DLLVM_ENABLE_RUNTIMES=compiler-rt -DCOMPILER_RT_DEFAULT_TARGET_ONLY=ON \

@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 app_config_dependent_sources = [
-  "ApplicationBasicCluster.cpp",
-  "application-basic-delegate.h",
+  "CodegenIntegration.cpp",
+  "CodegenIntegration.h",
   "application-basic-server.h",
 ]
