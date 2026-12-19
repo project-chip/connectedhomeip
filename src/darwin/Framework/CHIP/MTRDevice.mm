@@ -193,6 +193,7 @@ static NSArray<id> * MTRSortedInterestedPaths(NSSet<id> * paths)
 - (void)unitTestSubscriptionPoolWorkComplete:(MTRDevice *)device;
 - (void)unitTestClusterDataPersisted:(MTRDevice *)device;
 - (BOOL)unitTestSuppressTimeBasedReachabilityChanges:(MTRDevice *)device;
+- (BOOL)unitTestSuppressResolvedAddressesWatch:(MTRDevice *)device;
 @end
 #endif
 

@@ -7985,6 +7985,8 @@ static NSString * const kResolvedAddressOtherThanPeerIPv4 = @"192.0.2.1:5540";
 {
     dispatch_queue_t queue = dispatch_queue_create("resolved-addresses-queue", DISPATCH_QUEUE_SERIAL);
     __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
+    // Only injected addresses reach the device: a real report could arrive between any two steps.
+    delegate.suppressResolvedAddressesWatch = YES;
     MTRDevice * device = [self _subscribedDeviceWithNodeID:@(kDeviceId1) controller:sController delegate:delegate queue:queue];
 
     NSString * peerAddress = [self _subscriptionPeerAddressOfDevice:device];
@@ -8023,6 +8025,8 @@ static NSString * const kResolvedAddressOtherThanPeerIPv4 = @"192.0.2.1:5540";
 {
     dispatch_queue_t queue = dispatch_queue_create("resolved-addresses-queue", DISPATCH_QUEUE_SERIAL);
     __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
+    // Only injected addresses reach the device: a real report could arrive between any two steps.
+    delegate.suppressResolvedAddressesWatch = YES;
     MTRDevice * device = [self _subscribedDeviceWithNodeID:@(kDeviceId1) controller:sController delegate:delegate queue:queue];
 
     NSString * peerAddress = [self _subscriptionPeerAddressOfDevice:device];
@@ -8063,6 +8067,8 @@ static NSString * const kResolvedAddressOtherThanPeerIPv4 = @"192.0.2.1:5540";
 {
     dispatch_queue_t queue = dispatch_queue_create("resolved-addresses-queue", DISPATCH_QUEUE_SERIAL);
     __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
+    // Only injected addresses reach the device: a real report could arrive between any two steps.
+    delegate.suppressResolvedAddressesWatch = YES;
     MTRDevice * device = [self _subscribedDeviceWithNodeID:@(kDeviceId1) controller:sController delegate:delegate queue:queue];
 
     NSString * peerAddress = [self _subscriptionPeerAddressOfDevice:device];

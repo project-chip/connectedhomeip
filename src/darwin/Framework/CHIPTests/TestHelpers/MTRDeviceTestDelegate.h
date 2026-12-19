@@ -54,6 +54,8 @@ typedef void (^MTRDeviceTestDelegateHandler)(NSError * error);
 @property (atomic, nullable) NSNumber * timeSynchronizationLossDetectionCadenceOverride;
 // Called after a subscription reattempt timer has handed its work to the Matter queue.
 @property (atomic, copy, nullable) dispatch_block_t onSubscriptionReattemptDispatched;
+// Keeps the device from watching its resolved addresses, so only addresses a test injects reach it.
+@property (atomic) BOOL suppressResolvedAddressesWatch;
 @end
 
 @interface MTRDeviceTestDelegateWithSubscriptionSetupOverride : MTRDeviceTestDelegate

@@ -107,6 +107,11 @@
     return self.pretendThreadEnabled;
 }
 
+- (BOOL)unitTestSuppressResolvedAddressesWatch:(MTRDevice *)device
+{
+    return self.suppressResolvedAddressesWatch;
+}
+
 - (void)unitTestSubscriptionPoolDequeue:(MTRDevice *)device
 {
     if (self.onSubscriptionPoolDequeue != nil) {

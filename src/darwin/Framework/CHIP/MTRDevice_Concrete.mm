@@ -498,6 +498,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 - (void)unitTestSubscriptionPoolWorkComplete:(MTRDevice *)device;
 - (void)unitTestClusterDataPersisted:(MTRDevice *)device;
 - (BOOL)unitTestSuppressTimeBasedReachabilityChanges:(MTRDevice *)device;
+- (BOOL)unitTestSuppressResolvedAddressesWatch:(MTRDevice *)device;
 - (void)unitTestSubscriptionCallbackDeleteForDevice:(MTRDevice *)device;
 - (void)unitTestSubscriptionResetForDevice:(MTRDevice *)device;
 - (void)unitTestSubscriptionSetupStartedForDevice:(MTRDevice *)device;
@@ -3237,6 +3238,16 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     os_unfair_lock_assert_owner(&_lock);
 
     VerifyOrReturn(_resolvedAddressesMonitor == nil);
+
+#ifdef DEBUG
+    __block BOOL suppressWatch = NO;
+    [self _callFirstDelegateSynchronouslyWithBlock:^(id testDelegate) {
+        if ([testDelegate respondsToSelector:@selector(unitTestSuppressResolvedAddressesWatch:)]) {
+            suppressWatch = [testDelegate unitTestSuppressResolvedAddressesWatch:self];
+        }
+    }];
+    VerifyOrReturn(!suppressWatch);
+#endif
 
     NSNumber * compressedFabricID = [_deviceController compressedFabricID];
     if (compressedFabricID == nil) {
