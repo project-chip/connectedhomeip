@@ -72,6 +72,16 @@ public:
 
     virtual void HandleConnectionReceived(Transport::ActiveTCPConnectionState & conn){};
 #endif // INET_CONFIG_ENABLE_TCP_ENDPOINT
+
+#if CONFIG_NETWORK_LAYER_BLE
+    /**
+     * @brief
+     *   Handle the BLE connection, on which this node is the central, closing with an error.
+     *
+     * @param conErr    the error the connection closed with.
+     */
+    virtual void HandleBleConnectionClosed(CHIP_ERROR conErr) {}
+#endif // CONFIG_NETWORK_LAYER_BLE
 };
 
 template <typename... TransportTypes>

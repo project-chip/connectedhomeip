@@ -23,6 +23,7 @@
 
 #pragma once
 
+#include <ble/BleConfig.h>
 #include <inet/IPAddress.h>
 #include <inet/TCPEndPoint.h>
 #include <inet/UDPEndPoint.h>
@@ -56,6 +57,11 @@ public:
     virtual void HandleConnectionAttemptComplete(ActiveTCPConnectionHandle & conn, CHIP_ERROR conErr){};
     virtual void HandleConnectionClosed(ActiveTCPConnectionState & conn, CHIP_ERROR conErr){};
 #endif // INET_CONFIG_ENABLE_TCP_ENDPOINT
+
+#if CONFIG_NETWORK_LAYER_BLE
+    // The BLE connection that a BLE transport sends on, as the central, closed with an error.
+    virtual void HandleBleConnectionClosed(CHIP_ERROR conErr) {}
+#endif // CONFIG_NETWORK_LAYER_BLE
 };
 
 /**
@@ -144,6 +150,17 @@ protected:
         mDelegate->HandleConnectionClosed(conn, conErr);
     }
 #endif // INET_CONFIG_ENABLE_TCP_ENDPOINT
+
+#if CONFIG_NETWORK_LAYER_BLE
+    // Callback to notify the higher layer that the BLE connection this transport sends on closed with an error.
+    void HandleBleConnectionClosed(CHIP_ERROR conErr)
+    {
+        if (mDelegate != nullptr)
+        {
+            mDelegate->HandleBleConnectionClosed(conErr);
+        }
+    }
+#endif // CONFIG_NETWORK_LAYER_BLE
 
     RawTransportDelegate * mDelegate = nullptr;
 };

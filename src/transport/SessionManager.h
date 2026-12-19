@@ -492,6 +492,15 @@ public:
 
 #endif // INET_CONFIG_ENABLE_TCP_ENDPOINT
 
+#if CONFIG_NETWORK_LAYER_BLE
+    /**
+     * The BLE connection this node uses as the central closed with an error. The secure sessions
+     * carried over BLE can no longer send or receive, so they are marked for eviction, which ends
+     * the exchanges waiting on them instead of leaving them to their response timeouts.
+     */
+    void HandleBleConnectionClosed(CHIP_ERROR conErr) override;
+#endif // CONFIG_NETWORK_LAYER_BLE
+
     Optional<SessionHandle> CreateUnauthenticatedSession(const Transport::PeerAddress & peerAddress,
                                                          const ReliableMessageProtocolConfig & config)
     {

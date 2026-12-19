@@ -830,6 +830,28 @@ CHIP_ERROR SessionManager::TCPConnect(const PeerAddress & peerAddress, Transport
 }
 #endif // INET_CONFIG_ENABLE_TCP_ENDPOINT
 
+#if CONFIG_NETWORK_LAYER_BLE
+void SessionManager::HandleBleConnectionClosed(CHIP_ERROR conErr)
+{
+    ChipLogProgress(Inet, "BLE connection closed: %" CHIP_ERROR_FORMAT ". Evicting secure sessions over BLE.", conErr.Format());
+
+    // A secure session over BLE has no other path to its peer, so evict it. Eviction releases the exchanges
+    // waiting on the session, which end now instead of at their response timeouts.
+    //
+    // A BLE PeerAddress carries no connection identity. With one BLE end point per transport
+    // (BLE_LAYER_NUM_BLE_ENDPOINTS = 1), every kBle session is carried on the end point that just closed,
+    // so evicting them is the per-connection release. A build with several BLE end points would need to
+    // key this on the connection instead.
+    mSecureSessions.ForEachSession([&](auto session) {
+        if (session->GetPeerAddress().GetTransportType() == Transport::Type::kBle)
+        {
+            session->MarkForEviction();
+        }
+        return Loop::Continue;
+    });
+}
+#endif // CONFIG_NETWORK_LAYER_BLE
+
 void SessionManager::UnauthenticatedMessageDispatch(const PacketHeader & partialPacketHeader,
                                                     const Transport::PeerAddress & peerAddress, System::PacketBufferHandle && msg,
                                                     Transport::MessageTransportContext * ctxt)
