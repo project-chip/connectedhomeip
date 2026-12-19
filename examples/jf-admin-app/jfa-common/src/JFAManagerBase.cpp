@@ -485,7 +485,7 @@ void JFAManagerBase::AddDefaultDatastoreEntries(const FabricInfo & fabricInfo)
     if (CHIP_ERROR icacErr = mServer->GetFabricTable().FetchICACert(fabricInfo.GetFabricIndex(), icac); icacErr != CHIP_NO_ERROR)
     {
         ChipLogError(JointFabric, "AddDefaultDatastoreEntries: FetchICACert failed: %" CHIP_ERROR_FORMAT, icacErr.Format());
-        icac.reduce_size(0);
+        return;
     }
 
     Clusters::JointFabricDatastore::Structs::DatastoreAdministratorInformationEntryStruct::Type newAdmin;
