@@ -5952,6 +5952,35 @@ TEST(JointFabricDatastorePersistenceTest, FailedInitCanBeRetried)
     EXPECT_EQ(reloaded.GetAdminEntries().size(), 2u);
 }
 
+// UpdateKeySet replaces the whole key set, so a null field clears it in memory and in storage alike.
+TEST(JointFabricDatastorePersistenceTest, UpdateKeySetClearsNullStartTimes)
+{
+    chip::TestPersistentStorageDelegate storage;
+    {
+        JointFabricDatastore store;
+        ASSERT_EQ(store.Init(&storage), CHIP_NO_ERROR);
+        GroupKeySetType keySet;
+        keySet.groupKeySetID = 5;
+        keySet.epochKey0.SetNonNull(ByteSpan(kEpochKeyA));
+        keySet.epochStartTime0.SetNonNull(10u);
+        keySet.epochKey1.SetNonNull(ByteSpan(kEpochKeyB));
+        keySet.epochStartTime1.SetNonNull(20u);
+        keySet.epochKey2.SetNull();
+        ASSERT_EQ(store.AddGroupKeySetEntry(keySet), CHIP_NO_ERROR);
+
+        keySet.epochKey1.SetNull();
+        keySet.epochStartTime1.SetNull();
+        ASSERT_EQ(store.UpdateGroupKeySetEntry(keySet), CHIP_NO_ERROR);
+        ASSERT_EQ(store.GetGroupKeySetList().size(), 1u);
+        EXPECT_TRUE(store.GetGroupKeySetList()[0].epochStartTime1.IsNull());
+    }
+
+    JointFabricDatastore reloaded;
+    ASSERT_EQ(reloaded.Init(&storage), CHIP_NO_ERROR);
+    ASSERT_EQ(reloaded.GetGroupKeySetList().size(), 1u);
+    EXPECT_TRUE(reloaded.GetGroupKeySetList()[0].epochStartTime1.IsNull());
+}
+
 TEST(JointFabricDatastoreTest, ListIdsWrapAndSkipIdsInUse)
 {
     constexpr uint16_t kFirst = 1;
