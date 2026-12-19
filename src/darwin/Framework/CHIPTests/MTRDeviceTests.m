@@ -6981,6 +6981,54 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     XCTAssertEqual(sController.concurrentSubscriptionPool.itemCount, baselinePoolItemCount);
 }
 
+- (void)test048t_MTRDeviceQueuedInitialSubscriptionPoolWorkDoesNotRunAfterInvalidate
+{
+    // The device is invalidated while its initial subscription work waits for a pool slot.
+    __auto_type * device = [MTRDevice deviceWithNodeID:kDeviceId1 deviceController:sController];
+    dispatch_queue_t queue = dispatch_queue_create("subscription-pool-queue", DISPATCH_QUEUE_SERIAL);
+
+    NSUInteger baselinePoolItemCount = sController.concurrentSubscriptionPool.itemCount;
+
+    // The pool work takes its slot on the device queue, so hold that queue until after the invalidate.
+    dispatch_semaphore_t deviceQueueBlocker = dispatch_semaphore_create(0);
+    [self addTeardownBlock:^{
+        dispatch_semaphore_signal(deviceQueueBlocker);
+    }];
+    dispatch_async(device.queue, ^{
+        dispatch_semaphore_wait(deviceQueueBlocker, DISPATCH_TIME_FOREVER);
+    });
+
+    __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
+    delegate.pretendThreadEnabled = YES;
+    [device setDelegate:delegate queue:queue];
+    XCTAssertEqual(sController.concurrentSubscriptionPool.itemCount, baselinePoolItemCount + 1);
+
+    // removeDevice invalidates the device. Our own reference keeps it alive, because deallocating it
+    // would also drop the queued work.
+    [sController removeDevice:device];
+
+    [sController syncRunOnWorkQueue:^{
+        ;
+    } error:nil];
+
+    dispatch_semaphore_signal(deviceQueueBlocker);
+
+    [device unitTestSyncRunOnDeviceQueue:^{
+        ;
+    }];
+    XCTestExpectation * matterQueueDrained = [self expectationWithDescription:@"Matter queue drained"];
+    [sController asyncDispatchToMatterQueue:^{
+        [matterQueueDrained fulfill];
+    } errorHandler:nil];
+    [self waitForExpectations:@[ matterQueueDrained ] timeout:kTimeoutInSeconds];
+    [sController syncRunOnWorkQueue:^{
+        ;
+    } error:nil];
+
+    XCTAssertEqual([device _getInternalState], MTRInternalDeviceStateUnsubscribed);
+    XCTAssertEqual(sController.concurrentSubscriptionPool.itemCount, baselinePoolItemCount);
+}
+
 - (void)test048d_MTRDeviceSubscriptionPoolSlotKeptWhenResubscribeTriggerRunsWhileReadClientResubscribes
 {
     // The advertisement finds the ReadClient already resubscribing. It must not release the slot,
