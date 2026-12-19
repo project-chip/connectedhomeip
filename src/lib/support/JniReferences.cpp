@@ -209,11 +209,12 @@ void JniReferences::CallVoidInt(JNIEnv * env, jobject object, const char * metho
     if (err != CHIP_NO_ERROR)
     {
         ChipLogError(Support, "Error finding Java method: %" CHIP_ERROR_FORMAT, err.Format());
+        return;
     }
 
     env->ExceptionClear();
     env->CallVoidMethod(object, method, argument);
-    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe());
+    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
 }
 
 void JniReferences::CallVoidLong(JNIEnv * env, jobject object, const char * methodName, jlong argument)
@@ -225,11 +226,12 @@ void JniReferences::CallVoidLong(JNIEnv * env, jobject object, const char * meth
     if (err != CHIP_NO_ERROR)
     {
         ChipLogError(Support, "Error finding Java method: %" CHIP_ERROR_FORMAT, err.Format());
+        return;
     }
 
     env->ExceptionClear();
     env->CallVoidMethod(object, method, argument);
-    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe());
+    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
 }
 
 void JniReferences::ReportError(JNIEnv * env, CHIP_ERROR cbErr, const char * functName)
@@ -237,7 +239,11 @@ void JniReferences::ReportError(JNIEnv * env, CHIP_ERROR cbErr, const char * fun
     if (cbErr == CHIP_JNI_ERROR_EXCEPTION_THROWN)
     {
         ChipLogError(Support, "Java exception thrown in %s", StringOrNullMarker(functName));
-        env->ExceptionDescribe();
+        if (env != nullptr)
+        {
+            env->ExceptionDescribe();
+            env->ExceptionClear();
+        }
     }
     else
     {
@@ -416,7 +422,7 @@ CHIP_ERROR JniReferences::CallSubscriptionEstablished(jobject javaCallback, long
     VerifyOrReturnError(err == CHIP_NO_ERROR, CHIP_JNI_ERROR_METHOD_NOT_FOUND);
 
     env->CallVoidMethod(javaCallback, subscriptionEstablishedMethod, static_cast<jlong>(subscriptionId));
-    VerifyOrReturnError(!env->ExceptionCheck(), CHIP_JNI_ERROR_EXCEPTION_THROWN);
+    VerifyOrReturnError(!env->ExceptionCheck(), CHIP_JNI_ERROR_EXCEPTION_THROWN, env->ExceptionDescribe(); env->ExceptionClear());
 
     return err;
 }
