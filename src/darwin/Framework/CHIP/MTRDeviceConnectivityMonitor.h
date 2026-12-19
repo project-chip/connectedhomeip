@@ -21,6 +21,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 typedef void (^MTRDeviceConnectivityMonitorHandler)(void);
+typedef void (^MTRDeviceConnectivityMonitorAddressesHandler)(NSArray<NSString *> * addresses);
 
 /**
  * Class that a matter dns-sd instance name, and monitors connectivity to the device.
@@ -38,6 +39,18 @@ MTR_TESTABLE
  * @return YES if monitoring started or is already running, NO if monitoring failed to start.
  */
 - (BOOL)startMonitoringWithHandler:(MTRDeviceConnectivityMonitorHandler)handler queue:(dispatch_queue_t)queue;
+
+/**
+ * Watches the addresses the instance name resolves to, instead of connectivity to them. After each change the
+ * handler receives every current address, as "[address%interface]:port" for IPv6 (the interface only for
+ * link-local addresses) or "address:port" for IPv4. The list can be empty while records expire or the
+ * service moves to another host. Resolve errors are not reported.
+ *
+ * A monitor either monitors connectivity or watches addresses; stopMonitoring stops either.
+ *
+ * @return YES if watching started or is already running, NO if it failed to start.
+ */
+- (BOOL)startWatchingAddressesWithHandler:(MTRDeviceConnectivityMonitorAddressesHandler)handler queue:(dispatch_queue_t)queue;
 
 /**
  * Stops the monitoring. After this method returns no more calls to the handler will be made.

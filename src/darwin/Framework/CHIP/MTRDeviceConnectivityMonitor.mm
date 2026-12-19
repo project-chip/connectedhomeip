@@ -20,12 +20,18 @@
 
 #import <Network/Network.h>
 #import <dns_sd.h>
+#import <net/if.h>
 #import <os/lock.h>
 #import <sys/socket.h>
 #import <sys/stat.h>
 
+#include <inet/IPAddress.h>
 #include <lib/dnssd/ServiceNaming.h>
 #include <lib/support/CodeUtils.h>
+#include <map>
+#include <set>
+#include <string>
+#include <utility>
 #include <vector>
 
 @implementation MTRDeviceConnectivityMonitor {
@@ -36,7 +42,13 @@
     uintptr_t _monitorID; // Unique ID for safe DNS-SD callback lookup
 
     MTRDeviceConnectivityMonitorHandler _monitorHandler;
+    MTRDeviceConnectivityMonitorAddressesHandler _addressesHandler;
     dispatch_queue_t _handlerQueue;
+
+    // Used only while watching addresses. Each resolved service (one per domain) maps to the host and port
+    // its SRV record names. A host is in _addressesByHostName once its address resolve has started.
+    std::map<std::string, std::pair<std::string, uint16_t>> _hostAndPortByServiceName;
+    std::map<std::string, std::set<std::string>> _addressesByHostName;
 }
 
 namespace {
@@ -222,7 +234,7 @@ static bool IsDaemonConnectionLost(DNSServiceErrorType error)
     }
 }
 
-- (void)handleResolvedHostname:(const char *)hostName port:(uint16_t)port error:(DNSServiceErrorType)error
+- (void)handleResolvedServiceName:(const char *)fullName hostname:(const char *)hostName port:(uint16_t)port error:(DNSServiceErrorType)error
 {
     os_unfair_lock_assert_owner(&sConnectivityMonitorLock);
 
@@ -233,6 +245,13 @@ static bool IsDaemonConnectionLost(DNSServiceErrorType error)
 
     if (hostName == NULL) {
         MTR_LOG_ERROR("%@ NULL host resolved, ignoring", self);
+        return;
+    }
+
+    if (_addressesHandler) {
+        if (error == kDNSServiceErr_NoError && fullName != NULL) {
+            [self _watchAddressesOfService:fullName hostName:hostName port:ntohs(port)];
+        }
         return;
     }
 
@@ -320,7 +339,66 @@ static void ResolveCallback(
         return;
     }
 
-    [monitor handleResolvedHostname:hostName port:port error:errorCode];
+    [monitor handleResolvedServiceName:fullName hostname:hostName port:port error:errorCode];
+}
+
+- (void)handleAddress:(const struct sockaddr *)address ofHost:(const char *)hostName interfaceIndex:(uint32_t)interfaceIndex added:(BOOL)added moreComing:(BOOL)moreComing
+{
+    os_unfair_lock_assert_owner(&sConnectivityMonitorLock);
+
+    auto hostAddresses = _addressesByHostName.find(hostName);
+    if (_resolvers.size() == 0 || hostAddresses == _addressesByHostName.end()) {
+        return;
+    }
+
+    chip::Inet::IPAddress ipAddress;
+    if (chip::Inet::IPAddress::GetIPAddressFromSockAddr(*address, ipAddress) != CHIP_NO_ERROR) {
+        return;
+    }
+    char addressString[chip::Inet::IPAddress::kMaxStringLength];
+    ipAddress.ToString(addressString);
+    std::string entry = addressString;
+    char interfaceName[IF_NAMESIZE];
+    if (ipAddress.IsIPv6LinkLocal() && if_indextoname(interfaceIndex, interfaceName) != NULL) {
+        entry += '%';
+        entry += interfaceName;
+    }
+
+    if (added) {
+        hostAddresses->second.insert(entry);
+    } else {
+        hostAddresses->second.erase(entry);
+    }
+
+    if (!moreComing) {
+        [self _reportAddresses];
+    }
+}
+
+- (void)_reportAddresses
+{
+    os_unfair_lock_assert_owner(&sConnectivityMonitorLock);
+
+    NSMutableSet<NSString *> * addresses = [NSMutableSet set];
+    for (auto & [serviceName, hostAndPort] : _hostAndPortByServiceName) {
+        auto hostAddresses = _addressesByHostName.find(hostAndPort.first);
+        if (hostAddresses == _addressesByHostName.end()) {
+            continue;
+        }
+        for (auto & address : hostAddresses->second) {
+            if (address.find(':') != std::string::npos) {
+                [addresses addObject:[NSString stringWithFormat:@"[%s]:%u", address.c_str(), hostAndPort.second]];
+            } else {
+                [addresses addObject:[NSString stringWithFormat:@"%s:%u", address.c_str(), hostAndPort.second]];
+            }
+        }
+    }
+
+    MTRDeviceConnectivityMonitorAddressesHandler handler = _addressesHandler;
+    NSArray<NSString *> * addressList = addresses.allObjects;
+    dispatch_async(_handlerQueue, ^{
+        handler(addressList);
+    });
 }
 
 - (DNSServiceErrorType)_createResolvers
@@ -369,7 +447,78 @@ static void ResolveCallback(
     return result;
 }
 
+static void AddressCallback(
+    DNSServiceRef sdRef,
+    DNSServiceFlags flags,
+    uint32_t interfaceIndex,
+    DNSServiceErrorType errorCode,
+    const char * hostName,
+    const struct sockaddr * address,
+    uint32_t ttl,
+    void * context)
+{
+    uintptr_t monitorID = reinterpret_cast<uintptr_t>(context);
+
+    // Declared before the lock so the discarded monitors are released after it is unlocked.
+    NSArray<MTRDeviceConnectivityMonitor *> * monitorsToRelease;
+    std::lock_guard lock(sConnectivityMonitorLock);
+    MTRDeviceConnectivityMonitor * monitor = [sMonitorMap objectForKey:@(monitorID)];
+    if (!monitor) {
+        return;
+    }
+
+    if (IsDaemonConnectionLost(errorCode)) {
+        if ([monitor _isOnCurrentSharedConnection]) {
+            MTR_LOG_ERROR("%@ disconnected from dns-sd subsystem: %" PRId32 ", discarding shared resolver connection", monitor, errorCode);
+            monitorsToRelease = [MTRDeviceConnectivityMonitor _discardSharedResolverConnection];
+        }
+        return;
+    }
+
+    if (errorCode != kDNSServiceErr_NoError || hostName == NULL || address == NULL) {
+        return;
+    }
+
+    [monitor handleAddress:address ofHost:hostName interfaceIndex:interfaceIndex added:((flags & kDNSServiceFlagsAdd) != 0) moreComing:((flags & kDNSServiceFlagsMoreComing) != 0)];
+}
+
+- (void)_watchAddressesOfService:(const char *)fullName hostName:(const char *)hostName port:(uint16_t)port
+{
+    os_unfair_lock_assert_owner(&sConnectivityMonitorLock);
+    VerifyOrReturn([self _isOnCurrentSharedConnection]);
+
+    _hostAndPortByServiceName[fullName] = { hostName, port };
+    if (_addressesByHostName.find(hostName) == _addressesByHostName.end()) {
+        DNSServiceRef addressResolver = sSharedResolverConnection;
+        DNSServiceErrorType dnsError = DNSServiceGetAddrInfo(&addressResolver,
+            kDNSServiceFlagsShareConnection,
+            kDNSServiceInterfaceIndexAny,
+            kDNSServiceProtocol_IPv4 | kDNSServiceProtocol_IPv6,
+            hostName,
+            AddressCallback,
+            reinterpret_cast<void *>(_monitorID));
+        if (dnsError != kDNSServiceErr_NoError) {
+            MTR_LOG_ERROR("%@ failed to resolve addresses of %s: %" PRId32, self, hostName, dnsError);
+            return;
+        }
+        // _stopMonitoring deallocates it with the service resolvers.
+        _resolvers.emplace_back(addressResolver);
+        _addressesByHostName[hostName];
+    }
+    [self _reportAddresses];
+}
+
 - (BOOL)startMonitoringWithHandler:(MTRDeviceConnectivityMonitorHandler)handler queue:(dispatch_queue_t)queue
+{
+    return [self _startWithHandler:handler addressesHandler:nil queue:queue];
+}
+
+- (BOOL)startWatchingAddressesWithHandler:(MTRDeviceConnectivityMonitorAddressesHandler)handler queue:(dispatch_queue_t)queue
+{
+    return [self _startWithHandler:nil addressesHandler:handler queue:queue];
+}
+
+- (BOOL)_startWithHandler:(MTRDeviceConnectivityMonitorHandler _Nullable)handler addressesHandler:(MTRDeviceConnectivityMonitorAddressesHandler _Nullable)addressesHandler queue:(dispatch_queue_t)queue
 {
     // Initialize sSharedResolverQueue on first use
     static dispatch_once_t onceToken;
@@ -387,6 +536,7 @@ static void ResolveCallback(
         std::lock_guard lock(sConnectivityMonitorLock);
 
         _monitorHandler = handler;
+        _addressesHandler = addressesHandler;
         _handlerQueue = queue;
 
         MTR_LOG("%@ start connectivity monitoring for %@ (current monitoring objects: %lu)", self, _instanceName, static_cast<unsigned long>(sConnectivityMonitorCount));
@@ -412,6 +562,7 @@ static void ResolveCallback(
         // No resolvers created - clear handler and return failure
         MTR_LOG_ERROR("%@ failed to create any resolvers for %@", self, _instanceName);
         _monitorHandler = nil;
+        _addressesHandler = nil;
         _handlerQueue = nil;
         result = NO;
     });
@@ -457,7 +608,10 @@ static void ResolveCallback(
     [_connectionsByHostname removeAllObjects];
 
     _monitorHandler = nil;
+    _addressesHandler = nil;
     _handlerQueue = nil;
+    _hostAndPortByServiceName.clear();
+    _addressesByHostName.clear();
 
     if ([self _isOnCurrentSharedConnection]) {
         sConnectivityMonitorCount--;

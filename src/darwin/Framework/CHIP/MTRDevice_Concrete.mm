@@ -267,6 +267,57 @@ NSString * InternalDeviceStateString(MTRInternalDeviceState state)
         return @"Unknown";
     }
 }
+
+// Parses one entry of a resolved address list: "address", "address%interface", "address:port" (IPv4),
+// "[address]:port" or "[address%interface]:port". A port of 0 means the entry has none.
+bool ParseResolvedAddress(NSString * string, Transport::PeerAddress & outAddress)
+{
+    NSString * host = string;
+    NSString * portString = nil;
+    if ([string hasPrefix:@"["]) {
+        NSRange closingBracket = [string rangeOfString:@"]"];
+        VerifyOrReturnValue(closingBracket.location != NSNotFound, false);
+        host = [string substringWithRange:NSMakeRange(1, closingBracket.location - 1)];
+        NSString * afterBracket = [string substringFromIndex:NSMaxRange(closingBracket)];
+        if (afterBracket.length > 0) {
+            VerifyOrReturnValue([afterBracket hasPrefix:@":"], false);
+            portString = [afterBracket substringFromIndex:1];
+        }
+    } else if ([string componentsSeparatedByString:@":"].count == 2) {
+        NSRange colon = [string rangeOfString:@":"];
+        host = [string substringToIndex:colon.location];
+        portString = [string substringFromIndex:NSMaxRange(colon)];
+    }
+
+    uint16_t port = 0;
+    if (portString != nil) {
+        NSInteger portValue = portString.integerValue;
+        VerifyOrReturnValue(portValue > 0 && portValue <= UINT16_MAX && [portString isEqualToString:@(portValue).stringValue], false);
+        port = static_cast<uint16_t>(portValue);
+    }
+
+    // IPAddress::FromString writes to its input despite the const parameter.
+    std::string hostString(host.UTF8String);
+    Inet::IPAddress ipAddress;
+    Inet::InterfaceId interface;
+    VerifyOrReturnValue(Inet::IPAddress::FromString(hostString.data(), ipAddress, interface), false);
+    outAddress = Transport::PeerAddress::UDP(ipAddress, port, interface);
+    return true;
+}
+
+// IPAddress holds an IPv4 address and its IPv4-mapped IPv6 form as the same value, so they compare equal.
+// The interface matters only for link-local addresses, and the port only when both sides have one.
+bool ResolvedAddressMatchesPeer(const Transport::PeerAddress & resolvedAddress, const Transport::PeerAddress & peerAddress)
+{
+    VerifyOrReturnValue(resolvedAddress.GetIPAddress() == peerAddress.GetIPAddress(), false);
+    if (peerAddress.GetIPAddress().IsIPv6LinkLocal() && resolvedAddress.GetInterface().IsPresent() && peerAddress.GetInterface().IsPresent()) {
+        VerifyOrReturnValue(resolvedAddress.GetInterface() == peerAddress.GetInterface(), false);
+    }
+    if (resolvedAddress.GetPort() != 0 && peerAddress.GetPort() != 0) {
+        VerifyOrReturnValue(resolvedAddress.GetPort() == peerAddress.GetPort(), false);
+    }
+    return true;
+}
 } // anonymous namespace
 
 typedef NS_ENUM(NSUInteger, MTRDeviceExpectedValueFieldIndex) {
@@ -490,6 +541,13 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     // Bumped each time a reattempt is scheduled; a timer whose captured value no longer matches was superseded.
     NSUInteger _subscriptionReattemptGeneration;
     MTRDeviceConnectivityMonitor * _connectivityMonitor;
+    // Watches the node's resolved addresses while a subscription is established.
+    MTRDeviceConnectivityMonitor * _Nullable _resolvedAddressesMonitor;
+    // The resolved addresses that last reset the subscription because they did not include the session peer.
+    // Cleared when a subscription is established.
+    NSSet<NSString *> * _Nullable _resolvedAddressesAtLastPeerReset;
+    // Peer address of the CASE session the subscription last used.
+    std::optional<Transport::PeerAddress> _lastSubscriptionPeerAddress;
 
     // This boolean keeps track of any device configuration changes received in an attribute report.
     // If this is true when the report ends, we notify the delegate.
@@ -568,7 +626,6 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 @synthesize estimatedSubscriptionLatency = _estimatedSubscriptionLatency;
 //@synthesize lock = _lock;
 //@synthesize persistedClusterData = _persistedClusterData;
-@synthesize lastSubscriptionIPAddress = _lastSubscriptionIPAddress;
 @synthesize diagnosticLogTransferInProgress = _diagnosticLogTransferInProgress;
 
 - (instancetype)initWithNodeID:(NSNumber *)nodeID controller:(MTRDeviceController_Concrete *)controller
@@ -1237,6 +1294,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
                                      errorHandler:nil];
 
     [self _stopConnectivityMonitoring];
+    [self _stopWatchingResolvedAddresses];
 
     os_unfair_lock_unlock(&self->_lock);
 
@@ -1466,6 +1524,9 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     {
         std::lock_guard lock(_descriptionLock);
         _internalDeviceStateForDescription = _internalDeviceState;
+    }
+    if (!HaveSubscriptionEstablishedRightNow(state)) {
+        [self _stopWatchingResolvedAddresses];
     }
     if (lastState != state) {
         MTR_LOG("%@ internal state change %lu => %lu", self, static_cast<unsigned long>(lastState), static_cast<unsigned long>(state));
@@ -2540,7 +2601,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 
     {
         std::lock_guard lock(_lock);
-        _lastSubscriptionIPAddress = ipAddress;
+        _lastSubscriptionPeerAddress = peerAddress;
     }
 }
 
@@ -3168,6 +3229,116 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     }
 }
 
+// A same-name move to another network (for example Wi-Fi to Thread) changes only the advertised addresses,
+// so nothing else notices that the subscription's session points at an address the node no longer has.
+- (void)_startWatchingResolvedAddresses
+{
+    assertChipStackLockedByCurrentThread();
+    os_unfair_lock_assert_owner(&_lock);
+
+    _resolvedAddressesAtLastPeerReset = nil;
+    VerifyOrReturn(_resolvedAddressesMonitor == nil);
+
+    NSNumber * compressedFabricID = [_deviceController compressedFabricID];
+    if (compressedFabricID == nil) {
+        MTR_LOG_ERROR("%@ could not get compressed fabric ID to watch resolved addresses", self);
+        return;
+    }
+
+    MTRDeviceConnectivityMonitor * monitor = [[MTRDeviceConnectivityMonitor alloc] initWithCompressedFabricID:compressedFabricID nodeID:self.nodeID];
+    mtr_weakify(self);
+    __weak MTRDeviceConnectivityMonitor * weakMonitor = monitor;
+    BOOL started = [monitor startWatchingAddressesWithHandler:^(NSArray<NSString *> * addresses) {
+        mtr_strongify(self);
+        VerifyOrReturn(self, MTR_LOG_DEBUG("resolved addresses handler called back with nil MTRDevice"));
+        [self->_deviceController asyncDispatchToMatterQueue:^{
+            mtr_strongify(self);
+            VerifyOrReturn(self, MTR_LOG_DEBUG("resolved addresses asyncDispatchToMatterQueue called back with nil MTRDevice"));
+            {
+                // Drop reports from a watch that a later subscription replaced.
+                std::lock_guard lock(self->_lock);
+                MTRDeviceConnectivityMonitor * reportingMonitor = weakMonitor;
+                VerifyOrReturn(reportingMonitor != nil && reportingMonitor == self->_resolvedAddressesMonitor);
+            }
+            [self _handleResolvedAddresses:addresses];
+        }
+                                               errorHandler:nil];
+    } queue:self.queue];
+    if (started) {
+        _resolvedAddressesMonitor = monitor;
+    }
+}
+
+- (void)_stopWatchingResolvedAddresses
+{
+    os_unfair_lock_assert_owner(&_lock);
+
+    [_resolvedAddressesMonitor stopMonitoring];
+    _resolvedAddressesMonitor = nil;
+}
+
+// Resets the subscription and the session only on positive evidence that the session's peer address is stale:
+// a non-empty address list without it. An empty list (records expiring, or not resolved yet) never resets.
+- (void)_handleResolvedAddresses:(NSArray<NSString *> *)addresses
+{
+    assertChipStackLockedByCurrentThread();
+    std::lock_guard lock(_lock);
+
+    VerifyOrReturn(HaveSubscriptionEstablishedRightNow(_internalDeviceState) && _lastSubscriptionPeerAddress.has_value());
+    VerifyOrReturn(addresses.count > 0);
+
+    NSSet<NSString *> * addressSet = [NSSet setWithArray:addresses];
+    VerifyOrReturn(![addressSet isEqualToSet:_resolvedAddressesAtLastPeerReset]);
+
+    for (NSString * address in addresses) {
+        Transport::PeerAddress resolvedAddress;
+        if (!ParseResolvedAddress(address, resolvedAddress)) {
+            MTR_LOG_ERROR("%@ ignoring resolved addresses %@: cannot parse %@", self, addresses, address);
+            return;
+        }
+        if (ResolvedAddressMatchesPeer(resolvedAddress, *_lastSubscriptionPeerAddress)) {
+            return;
+        }
+    }
+
+    char peerAddressString[Transport::PeerAddress::kMaxToStringSize];
+    _lastSubscriptionPeerAddress->ToString(peerAddressString);
+    MTR_LOG("%@ resolved addresses %@ do not include subscription peer %s - resetting subscription and session", self, addresses, peerAddressString);
+    _resolvedAddressesAtLastPeerReset = addressSet;
+    [self _resetSubscriptionAndSessionForStalePeerAddress];
+}
+
+- (void)_resetSubscriptionAndSessionForStalePeerAddress
+{
+    os_unfair_lock_assert_owner(&_lock);
+
+    mtr_weakify(self);
+    [self._concreteController asyncGetCommissionerOnMatterQueue:^(Controller::DeviceCommissioner * commissioner) {
+        mtr_strongify(self);
+        VerifyOrReturn(self);
+
+        // Reset the subscription before the session, so the session's notifications cannot affect it.
+        {
+            std::lock_guard lock(self->_lock);
+            [self _clearSubscriptionPoolWork];
+            [self _resetSubscription];
+        }
+
+        // Mark the sessions defunct even if the peer was heard from recently: an active session would be reused
+        // for the new subscription, at the address that is no longer advertised.
+        auto peerScopedId = commissioner->GetPeerScopedId(self->_nodeID.unsignedLongLongValue);
+        auto caseSessionMgr = commissioner->CASESessionMgr();
+        VerifyOrDie(caseSessionMgr != nullptr);
+        caseSessionMgr->ReleaseSession(peerScopedId);
+        auto sessionMgr = commissioner->SessionMgr();
+        VerifyOrDie(sessionMgr != nullptr);
+        sessionMgr->MarkSessionsAsDefunct(peerScopedId, MakeOptional(Transport::SecureSession::Type::kCASE));
+
+        std::lock_guard lock(self->_lock);
+        [self _ensureSubscriptionForExistingDelegates:@"Resolved addresses no longer include the session peer"];
+    } errorHandler:nil];
+}
+
 - (void)_resetSubscriptionWithReasonString:(NSString *)reasonString
 {
     os_unfair_lock_assert_owner(&self->_lock);
@@ -3214,6 +3385,29 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 {
     std::lock_guard lock(self->_lock);
     [self _resetSubscriptionWithReasonString:@"Unit test reset subscription"];
+}
+
+- (void)unitTestHandleResolvedAddresses:(NSArray<NSString *> *)addresses
+{
+    mtr_weakify(self);
+    [_deviceController asyncDispatchToMatterQueue:^{
+        mtr_strongify(self);
+        VerifyOrReturn(self, MTR_LOG_DEBUG("unitTestHandleResolvedAddresses asyncDispatchToMatterQueue called back with nil MTRDevice"));
+        [self _handleResolvedAddresses:addresses];
+    }
+                                     errorHandler:nil];
+}
+
+// The subscription's session peer in the form _handleResolvedAddresses: parses, or nil if there is none.
+- (nullable NSString *)unitTestSubscriptionPeerAddress
+{
+    std::lock_guard lock(_lock);
+    VerifyOrReturnValue(_lastSubscriptionPeerAddress.has_value(), nil);
+    char peerAddressString[Transport::PeerAddress::kMaxToStringSize];
+    _lastSubscriptionPeerAddress->ToString(peerAddressString);
+    // Drop the transport prefix ("UDP:").
+    NSString * string = @(peerAddressString);
+    return [string substringFromIndex:NSMaxRange([string rangeOfString:@":"])];
 }
 
 - (void)unitTestEndSubscriptionAsReadClientGivingUp
@@ -3415,6 +3609,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
                                    }
 
                                    [self _changeState:MTRDeviceStateReachable];
+                                   [self _startWatchingResolvedAddresses];
 
                                    // Then async work that shouldn't be performed on the matter queue
                                    dispatch_async(self.queue, ^{
@@ -5544,7 +5739,10 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
 - (std::optional<chip::Inet::IPAddress>)lastSubscriptionIPAddress
 {
     std::lock_guard lock(_lock);
-    return _lastSubscriptionIPAddress;
+    if (!_lastSubscriptionPeerAddress.has_value()) {
+        return std::nullopt;
+    }
+    return _lastSubscriptionPeerAddress->GetIPAddress();
 }
 
 @end

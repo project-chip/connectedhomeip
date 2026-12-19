@@ -7928,6 +7928,137 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     XCTAssertEqual(controller.concurrentSubscriptionPool.itemCount, baselinePoolItemCount);
 }
 
+// The resolved-address hooks are reached through the runtime, so a build without them still compiles and
+// these tests fail on an assertion.
+- (nullable NSString *)_subscriptionPeerAddressOfDevice:(MTRDevice *)device
+{
+    SEL selector = NSSelectorFromString(@"unitTestSubscriptionPeerAddress");
+    BOOL respondsToSelector = [device respondsToSelector:selector];
+    XCTAssertTrue(respondsToSelector, @"MTRDevice does not implement %@", NSStringFromSelector(selector));
+    if (!respondsToSelector) {
+        return nil;
+    }
+
+    NSInvocation * invocation = [NSInvocation invocationWithMethodSignature:[device methodSignatureForSelector:selector]];
+    invocation.selector = selector;
+    [invocation invokeWithTarget:device];
+    __unsafe_unretained NSString * peerAddress = nil;
+    [invocation getReturnValue:&peerAddress];
+    return peerAddress;
+}
+
+- (BOOL)_injectResolvedAddresses:(NSArray<NSString *> *)addresses intoDevice:(MTRDevice *)device
+{
+    SEL selector = NSSelectorFromString(@"unitTestHandleResolvedAddresses:");
+    BOOL respondsToSelector = [device respondsToSelector:selector];
+    XCTAssertTrue(respondsToSelector, @"MTRDevice does not implement %@", NSStringFromSelector(selector));
+    if (!respondsToSelector) {
+        return NO;
+    }
+
+    NSInvocation * invocation = [NSInvocation invocationWithMethodSignature:[device methodSignatureForSelector:selector]];
+    invocation.selector = selector;
+    [invocation setArgument:&addresses atIndex:2];
+    [invocation invokeWithTarget:device];
+    return YES;
+}
+
+// "[fe80::1%en0]:5540" -> "fe80::1%en0": the same address without the port, with the peer's scope, or lo0 if it has none.
+static NSString * ScopedAddressWithoutPort(NSString * peerAddress)
+{
+    NSString * host = peerAddress;
+    if ([host hasPrefix:@"["]) {
+        host = [host substringWithRange:NSMakeRange(1, [host rangeOfString:@"]"].location - 1)];
+    } else if ([host componentsSeparatedByString:@":"].count == 2) {
+        host = [host substringToIndex:[host rangeOfString:@":"].location];
+    }
+    if ([host containsString:@"%"]) {
+        return host;
+    }
+    return [host stringByAppendingString:@"%lo0"];
+}
+
+static NSString * const kResolvedAddressOtherThanPeerIPv6 = @"[fd12:3456:789a::1]:5540";
+static NSString * const kResolvedAddressOtherThanPeerIPv4 = @"192.0.2.1:5540";
+
+- (void)test048r_MTRDeviceKeepsSubscriptionWhileResolvedAddressesIncludeSessionPeer
+{
+    dispatch_queue_t queue = dispatch_queue_create("resolved-addresses-queue", DISPATCH_QUEUE_SERIAL);
+    __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
+    MTRDevice * device = [self _subscribedDeviceWithNodeID:@(kDeviceId1) controller:sController delegate:delegate queue:queue];
+
+    NSString * peerAddress = [self _subscriptionPeerAddressOfDevice:device];
+    XCTAssertNotNil(peerAddress);
+    if (peerAddress == nil) {
+        return;
+    }
+    NSString * scopedPeerAddress = ScopedAddressWithoutPort(peerAddress);
+    NSLog(@"Subscription peer address %@, scoped form %@", peerAddress, scopedPeerAddress);
+
+    __block NSUInteger subscriptionResetCount = 0;
+    delegate.onSubscriptionReset = ^{
+        subscriptionResetCount++;
+    };
+
+    NSArray<NSArray<NSString *> *> * addressSets = @[
+        @[ kResolvedAddressOtherThanPeerIPv6, peerAddress ],
+        @[],
+        @[ kResolvedAddressOtherThanPeerIPv4, scopedPeerAddress ],
+    ];
+    for (NSArray<NSString *> * addresses in addressSets) {
+        XCTAssertTrue([self _injectResolvedAddresses:addresses intoDevice:device]);
+        // A reset would take two Matter queue hops: the injected report, then the reset itself.
+        [sController syncRunOnWorkQueue:^{
+            ;
+        } error:nil];
+        [sController syncRunOnWorkQueue:^{
+            ;
+        } error:nil];
+        XCTAssertEqual(subscriptionResetCount, 0, @"subscription reset for resolved addresses %@ with session peer %@", addresses, peerAddress);
+        XCTAssertEqual([device _getInternalState], MTRInternalDeviceStateInitialSubscriptionEstablished);
+    }
+}
+
+- (void)test048s_MTRDeviceResetsSubscriptionOnceWhenResolvedAddressesDropSessionPeer
+{
+    dispatch_queue_t queue = dispatch_queue_create("resolved-addresses-queue", DISPATCH_QUEUE_SERIAL);
+    __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
+    MTRDevice * device = [self _subscribedDeviceWithNodeID:@(kDeviceId1) controller:sController delegate:delegate queue:queue];
+
+    NSString * peerAddress = [self _subscriptionPeerAddressOfDevice:device];
+    XCTAssertNotNil(peerAddress);
+    if (peerAddress == nil) {
+        return;
+    }
+    NSArray<NSString *> * addressesWithoutPeer = @[ kResolvedAddressOtherThanPeerIPv6, kResolvedAddressOtherThanPeerIPv4 ];
+    XCTAssertFalse([addressesWithoutPeer containsObject:peerAddress]);
+
+    XCTestExpectation * subscriptionResetExpectation = [self expectationWithDescription:@"Subscription reset for resolved addresses without the session peer"];
+    __block NSUInteger subscriptionResetCount = 0;
+    delegate.onSubscriptionReset = ^{
+        subscriptionResetCount++;
+        if (subscriptionResetCount == 1) {
+            [subscriptionResetExpectation fulfill];
+        }
+    };
+    XCTestExpectation * resubscribedExpectation = [self _expectationForSubscriptionEstablishedOfDevice:device delegate:delegate queue:queue description:@"Device subscribed again after the reset" onEstablished:nil];
+
+    // Both reports reach the Matter queue before the reset the first one starts, so only the
+    // one-reset-per-address-set rule keeps the second from resetting again.
+    XCTAssertTrue([self _injectResolvedAddresses:addressesWithoutPeer intoDevice:device]);
+    XCTAssertTrue([self _injectResolvedAddresses:addressesWithoutPeer intoDevice:device]);
+
+    [self waitForExpectations:@[ subscriptionResetExpectation, resubscribedExpectation ] timeout:60 enforceOrder:YES];
+
+    [self _waitForSubscriptionWorkOfDevice:device controller:sController];
+    [sController syncRunOnWorkQueue:^{
+        ;
+    } error:nil];
+    XCTAssertEqual(subscriptionResetCount, 1);
+    MTRInternalDeviceState state = [device _getInternalState];
+    XCTAssertTrue(state == MTRInternalDeviceStateInitialSubscriptionEstablished || state == MTRInternalDeviceStateLaterSubscriptionEstablished, @"internal state %lu", (unsigned long) state);
+}
+
 - (void)test049_CorrectTimeOnDevice
 {
     MTRDeviceController * controller = [self createControllerOnTestFabric];
