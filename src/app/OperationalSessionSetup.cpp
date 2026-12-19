@@ -40,6 +40,8 @@
 #include <system/SystemLayer.h>
 #include <tracing/metric_event.h>
 
+#include <errno.h>
+
 using namespace chip::Callback;
 using chip::AddressResolve::NodeLookupRequest;
 using chip::AddressResolve::Resolver;
@@ -286,6 +288,24 @@ void OperationalSessionSetup::UpdateDeviceData(const ResolveResult & result)
         // deleted by OnNodeAddressResolved.
         return;
     }
+
+#if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
+    // A Thread device that has just joined has no route until this node gets a
+    // route advertisement for its prefix, which can take seconds: retry after a
+    // backoff instead of failing.
+    if ((err == CHIP_ERROR_POSIX(EHOSTUNREACH) || err == CHIP_ERROR_POSIX(ENETUNREACH)) && !mCallbacks.IsEmpty())
+    {
+        System::Clock::Seconds16 retryDelay;
+        if (ScheduleNoRouteRetry(retryDelay) == CHIP_NO_ERROR)
+        {
+            mTryingNextResultDueToSessionEstablishmentError = false;
+            MoveToState(State::NeedsAddress);
+            MoveToState(State::WaitingForRetry);
+            NotifyRetryHandlers(err, config, retryDelay);
+            return;
+        }
+    }
+#endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
 
     // No need to reset mTryingNextResultDueToSessionEstablishmentError here,
     // because we're about to delete ourselves.
@@ -841,6 +861,33 @@ CHIP_ERROR OperationalSessionSetup::ScheduleSessionSetupReattempt(System::Clock:
     return err;
 }
 
+CHIP_ERROR OperationalSessionSetup::ScheduleNoRouteRetry(System::Clock::Seconds16 & timerDelay)
+{
+    VerifyOrReturnError(mRemainingAttempts > 0, CHIP_ERROR_INCORRECT_STATE);
+    VerifyOrReturnError(mNoRouteRetriesDone < kMaxNoRouteRetries, CHIP_ERROR_INCORRECT_STATE);
+    VerifyOrReturnError(mInitParams.exchangeMgr->GetSessionManager() != nullptr &&
+                            mInitParams.exchangeMgr->GetSessionManager()->SystemLayer() != nullptr,
+                        CHIP_ERROR_INCORRECT_STATE);
+
+    static_assert(UINT16_MAX / CHIP_DEVICE_CONFIG_AUTOMATIC_CASE_RETRY_INITIAL_DELAY_SECONDS >=
+                      (1 << CHIP_DEVICE_CONFIG_AUTOMATIC_CASE_RETRY_MAX_BACKOFF),
+                  "Our backoff calculation will overflow.");
+    timerDelay = System::Clock::Seconds16(static_cast<uint16_t>(
+        CHIP_DEVICE_CONFIG_AUTOMATIC_CASE_RETRY_INITIAL_DELAY_SECONDS
+        << std::min(static_cast<int>(mNoRouteRetriesDone), CHIP_DEVICE_CONFIG_AUTOMATIC_CASE_RETRY_MAX_BACKOFF)));
+
+    CHIP_ERROR err = mInitParams.exchangeMgr->GetSessionManager()->SystemLayer()->StartTimer(timerDelay, TrySetupAgain, this);
+    if (err == CHIP_NO_ERROR)
+    {
+        ++mNoRouteRetriesDone;
+        mNoRouteRetryPending = true;
+    }
+
+    ChipLogProgress(Discovery, "OperationalSessionSetup: no route to peer, retry %u of %u in %us, status %" CHIP_ERROR_FORMAT,
+                    mNoRouteRetriesDone, kMaxNoRouteRetries, static_cast<unsigned>(timerDelay.count()), err.Format());
+    return err;
+}
+
 void OperationalSessionSetup::CancelSessionSetupReattempt()
 {
     // If we can't get a system layer, there is no way for us to cancel things
@@ -858,6 +905,24 @@ void OperationalSessionSetup::CancelSessionSetupReattempt()
 void OperationalSessionSetup::TrySetupAgain(System::Layer * systemLayer, void * state)
 {
     auto * self = static_cast<OperationalSessionSetup *>(state);
+
+    if (self->mNoRouteRetryPending)
+    {
+        // A no-route retry counts as neither a CASE attempt nor a lookup attempt.
+        self->mNoRouteRetryPending = false;
+        if (self->mRemainingAttempts < UINT8_MAX)
+        {
+            ++self->mRemainingAttempts;
+        }
+        if (self->mAttemptsDone > 0)
+        {
+            --self->mAttemptsDone;
+        }
+        if (self->mResolveAttemptsAllowed < UINT8_MAX)
+        {
+            ++self->mResolveAttemptsAllowed;
+        }
+    }
 
     self->MoveToState(State::ResolvingAddress);
     CHIP_ERROR err = self->LookupPeerAddress();

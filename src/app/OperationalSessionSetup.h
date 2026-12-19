@@ -352,6 +352,13 @@ private:
 
     uint8_t mResolveAttemptsAllowed = 0;
 
+    // Retries of a Sigma1 send that failed because there was no route to the
+    // peer yet, counted apart from mAttemptsDone so that waiting for a route
+    // spends no CASE attempt.
+    uint8_t mNoRouteRetriesDone = 0;
+    // Whether the scheduled reattempt is a no-route retry.
+    bool mNoRouteRetryPending = false;
+
     Callback::TypedCallbackDeque<OnDeviceConnectionRetry> mConnectionRetry;
 #endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
 
@@ -444,6 +451,25 @@ private:
      * it will be before the reattempt happens.
      */
     CHIP_ERROR ScheduleSessionSetupReattempt(System::Clock::Seconds16 & timerDelay);
+
+    /**
+     * How many times a Sigma1 send that fails because there is no route to the
+     * peer (EHOSTUNREACH or ENETUNREACH) is retried before the setup fails.
+     * A Thread device can be reachable seconds after it joins, once the
+     * controller receives the route advertisement, so the retries back off
+     * like other CASE retries: from
+     * CHIP_DEVICE_CONFIG_AUTOMATIC_CASE_RETRY_INITIAL_DELAY_SECONDS, doubling
+     * up to CHIP_DEVICE_CONFIG_AUTOMATIC_CASE_RETRY_MAX_BACKOFF doublings.
+     * One retry per doubling sums to 63 s with the default config, about the
+     * 60 s fail-safe a commissioner arms by default, which each retry extends.
+     */
+    static constexpr uint8_t kMaxNoRouteRetries = CHIP_DEVICE_CONFIG_AUTOMATIC_CASE_RETRY_MAX_BACKOFF + 1;
+
+    /**
+     * Schedule a retry of a Sigma1 send that found no route to the peer, if
+     * the caller asked for retries and the cap is not reached.
+     */
+    CHIP_ERROR ScheduleNoRouteRetry(System::Clock::Seconds16 & timerDelay);
 
     /**
      * Cancel a scheduled setup reattempt, if we can (i.e. if we still have
