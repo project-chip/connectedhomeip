@@ -539,9 +539,9 @@ CHIP_ERROR JointFabricDatastore::CopyGroupKeySetWithOwnedSpans(
     CopyByteSpanWithOwnedStorage(source.epochKey1, storage.epochKey1, destination.epochKey1);
     CopyByteSpanWithOwnedStorage(source.epochKey2, storage.epochKey2, destination.epochKey2);
 
-    CopyNullableValue(source.epochStartTime0, destination.epochStartTime0);
-    CopyNullableValue(source.epochStartTime1, destination.epochStartTime1);
-    CopyNullableValue(source.epochStartTime2, destination.epochStartTime2);
+    destination.epochStartTime0 = source.epochStartTime0;
+    destination.epochStartTime1 = source.epochStartTime1;
+    destination.epochStartTime2 = source.epochStartTime2;
 
     return CHIP_NO_ERROR;
 }
