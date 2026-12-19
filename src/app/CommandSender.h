@@ -437,6 +437,9 @@ public:
      * @param [in] aAddRequestDataParams parameters associated with building the
      *             InvokeRequestMessage that are associated with this request.
      *
+     * On failure, no change is made to the request; any successfully encoded
+     * commands are left queued.
+     *
      * This API will not fail if this is an untimed invoke but the command provided requires a timed
      * invoke interaction. If the caller wants that to fail before sending the command, they should call
      * the templated version of AddRequestData.
