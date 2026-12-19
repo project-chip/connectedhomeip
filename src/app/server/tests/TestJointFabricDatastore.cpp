@@ -5020,26 +5020,26 @@ TEST(JointFabricDatastoreTest, AdminAndGroupKeySetListsStopAtTheirLimits)
     AdminEntryType admin;
     admin.vendorID     = static_cast<VendorId>(55);
     admin.friendlyName = "admin"_span;
-    for (NodeId nodeId = 1; nodeId <= JointFabricDatastore::kMaxAdmins; ++nodeId)
+    for (NodeId nodeId = 1; nodeId <= JointFabricDatastore::kMaxAdminNodes; ++nodeId)
     {
         admin.nodeID = nodeId;
         ASSERT_EQ(store.AddAdmin(admin), CHIP_NO_ERROR);
     }
-    admin.nodeID = JointFabricDatastore::kMaxAdmins + 1;
+    admin.nodeID = JointFabricDatastore::kMaxAdminNodes + 1;
     EXPECT_EQ(store.AddAdmin(admin), CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
-    EXPECT_EQ(store.GetAdminEntries().size(), JointFabricDatastore::kMaxAdmins);
+    EXPECT_EQ(store.GetAdminEntries().size(), JointFabricDatastore::kMaxAdminNodes);
 
     EpochKey epochKey = kEpochKeyA;
     GroupKeySetType keySet;
     keySet.epochKey0.SetNonNull(ByteSpan(epochKey));
-    for (uint16_t id = 1; id <= JointFabricDatastore::kMaxGroupKeySets; ++id)
+    for (uint16_t id = 1; id <= JointFabricDatastore::kMaxGroupKeySet; ++id)
     {
         keySet.groupKeySetID = id;
         ASSERT_EQ(store.AddGroupKeySetEntry(keySet), CHIP_NO_ERROR);
     }
-    keySet.groupKeySetID = static_cast<uint16_t>(JointFabricDatastore::kMaxGroupKeySets + 1);
+    keySet.groupKeySetID = static_cast<uint16_t>(JointFabricDatastore::kMaxGroupKeySet + 1);
     EXPECT_EQ(store.AddGroupKeySetEntry(keySet), CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
-    EXPECT_EQ(store.GetGroupKeySetList().size(), JointFabricDatastore::kMaxGroupKeySets);
+    EXPECT_EQ(store.GetGroupKeySetList().size(), JointFabricDatastore::kMaxGroupKeySet);
 }
 
 // The Binding write replaces the node's whole list, so a refresh that cannot adopt the node's bindings must not write.

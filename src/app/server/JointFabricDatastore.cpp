@@ -1160,11 +1160,6 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
 
                         if (it == mGroupKeySetList.end())
                         {
-                            if (mGroupKeySetList.size() >= kMaxGroupKeySets)
-                            {
-                                FinishRefresh(CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
-                                return;
-                            }
                             Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type copiedKeySet;
                             LogErrorOnFailure(CopyGroupKeySetWithOwnedSpans(groupKeySet, copiedKeySet));
                             mGroupKeySetList.push_back(copiedKeySet);
@@ -1764,7 +1759,7 @@ JointFabricDatastore::AddGroupKeySetEntry(
     VerifyOrReturnError(groupKeySet.groupKeySecurityPolicy <
                             Clusters::JointFabricDatastore::DatastoreGroupKeySecurityPolicyEnum::kUnknownEnumValue,
                         CHIP_IM_GLOBAL_STATUS(ConstraintError));
-    VerifyOrReturnError(mGroupKeySetList.size() < kMaxGroupKeySets, CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
+    VerifyOrReturnError(mGroupKeySetList.size() < kMaxGroupKeySet, CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
 
     Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type copiedKeySet;
     ReturnErrorOnFailure(CopyGroupKeySetWithOwnedSpans(groupKeySet, copiedKeySet));
@@ -1844,7 +1839,7 @@ JointFabricDatastore::AddAdmin(
     const Clusters::JointFabricDatastore::Structs::DatastoreAdministratorInformationEntryStruct::Type & adminId)
 {
     VerifyOrReturnError(IsAdminEntryPresent(adminId.nodeID) == false, CHIP_IM_GLOBAL_STATUS(ConstraintError));
-    VerifyOrReturnError(mAdminEntries.size() < kMaxAdmins, CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
+    VerifyOrReturnError(mAdminEntries.size() < kMaxAdminNodes, CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
 
     Clusters::JointFabricDatastore::Structs::DatastoreAdministratorInformationEntryStruct::Type entryToStore;
     entryToStore.nodeID   = adminId.nodeID;

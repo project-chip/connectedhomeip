@@ -295,8 +295,8 @@ class JointFabricDatastore
 {
 public:
     static constexpr size_t kMaxNodes                  = CHIP_CONFIG_JFDS_MAX_NODES;
-    static constexpr size_t kMaxAdmins                 = CHIP_CONFIG_JFDS_MAX_ADMINS;
-    static constexpr size_t kMaxGroupKeySets           = CHIP_CONFIG_JFDS_MAX_GROUP_KEY_SETS;
+    static constexpr size_t kMaxAdminNodes             = CHIP_CONFIG_JFDS_MAX_ADMINS;
+    static constexpr size_t kMaxGroupKeySet            = CHIP_CONFIG_JFDS_MAX_GROUP_KEY_SETS;
     static constexpr size_t kMaxNodeKeySetEntries      = CHIP_CONFIG_JFDS_MAX_NODE_KEY_SET_ENTRIES;
     static constexpr size_t kMaxEndpointEntries        = CHIP_CONFIG_JFDS_MAX_ENDPOINT_ENTRIES;
     static constexpr size_t kMaxEndpointGroupIDEntries = CHIP_CONFIG_JFDS_MAX_ENDPOINT_GROUP_ID_ENTRIES;
