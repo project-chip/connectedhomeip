@@ -425,27 +425,33 @@ TEST_F(TestSetUpCodePairer, NotifyDiscovered_RequeuesAddressReadvertisedAfterFai
 
 // The failure-timing cases below share one shape: a PASE attempt times out while DNS-SD is still
 // looking and nothing else is queued.  The pairer starts a new discovery window from the failure,
-// and the pairing ends, reporting failure, when that window ends with nothing found.
-void ExpectTimeoutEndsWhenRestartedWindowEnds(PairerAccess & access)
+// and the pairing ends, reporting failure, when that window ends with nothing found.  The caller
+// registers `delegate` before the attempt starts; the failure reaches it as one SecurePairingFailed.
+void ExpectTimeoutEndsWhenRestartedWindowEnds(PairerAccess & access, const RecordingPairingDelegate & delegate)
 {
     access.CallOnPairingComplete(CHIP_ERROR_TIMEOUT);
     EXPECT_NE(access.GetRemoteId(), kUndefinedNodeId);
     EXPECT_TRUE(access.GetWaitingForDiscovery(PairerAccess::kIPTransport));
     EXPECT_TRUE(access.IsDiscoveryTimerActive());
+    EXPECT_EQ(delegate.mSecurePairingFailedCount, 0u);
 
     access.FireTimeoutCallback();
     EXPECT_FALSE(access.GetWaitingForDiscovery(PairerAccess::kIPTransport));
     EXPECT_EQ(access.GetRemoteId(), kUndefinedNodeId);
+    EXPECT_EQ(delegate.mSecurePairingFailedCount, 1u);
 }
 
 // A lone candidate whose address never answers.
 TEST_F(TestSetUpCodePairer, LoneDeadCandidate_FailsWhenRestartedWindowEnds)
 {
+    RecordingPairingDelegate delegate;
+    Commissioner().RegisterPairingDelegate(&delegate);
     Access().SetRemoteId(1);
     Access().SetWaitingForDiscovery(PairerAccess::kIPTransport, true);
     StartPASEAttempt(Access(),
                      SetUpCodePairerParameters(MakeResolutionData(ParseIP("2001:db8::1"), MakeInterfaceId(1)), kDiscriminatorA, 0));
-    ExpectTimeoutEndsWhenRestartedWindowEnds(Access());
+    ExpectTimeoutEndsWhenRestartedWindowEnds(Access(), delegate);
+    Commissioner().RegisterPairingDelegate(nullptr);
 }
 
 // A commissionee that answers and rejects the setup passcode after the discovery window has ended
@@ -502,12 +508,15 @@ TEST_F(TestSetUpCodePairer, FailureWithoutStatusAfterDiscoveryTimeout_ReportsNoS
 // running, so the pairing gets a new window instead of failing at once.
 TEST_F(TestSetUpCodePairer, BLEFailureAfterDiscoveryTimeout_FailsWhenRestartedWindowEnds)
 {
+    RecordingPairingDelegate delegate;
+    Commissioner().RegisterPairingDelegate(&delegate);
     Access().SetRemoteId(1);
     Access().SetWaitingForDiscovery(PairerAccess::kIPTransport, true);
     Access().ExpectPASEEstablishment();
     Access().FireTimeoutCallback();
     EXPECT_TRUE(Access().GetWaitingForDiscovery(PairerAccess::kIPTransport));
-    ExpectTimeoutEndsWhenRestartedWindowEnds(Access());
+    ExpectTimeoutEndsWhenRestartedWindowEnds(Access(), delegate);
+    Commissioner().RegisterPairingDelegate(nullptr);
 }
 
 // The discovery window can end during a PASE attempt while another candidate waits in the queue.  If
@@ -515,6 +524,8 @@ TEST_F(TestSetUpCodePairer, BLEFailureAfterDiscoveryTimeout_FailsWhenRestartedWi
 // it must then have a discovery window that ends, or the pairing never completes.
 TEST_F(TestSetUpCodePairer, PASEFailureAfterDiscoveryTimeout_NextCandidateFailsToStart_StartsNewDiscoveryWindow)
 {
+    RecordingPairingDelegate delegate;
+    Commissioner().RegisterPairingDelegate(&delegate);
     Access().SetRemoteId(1);
     Access().SetWaitingForDiscovery(PairerAccess::kIPTransport, true);
     SetupPayload payload;
@@ -533,9 +544,13 @@ TEST_F(TestSetUpCodePairer, PASEFailureAfterDiscoveryTimeout_NextCandidateFailsT
     EXPECT_NE(Access().GetRemoteId(), kUndefinedNodeId);
     EXPECT_TRUE(Access().GetWaitingForDiscovery(PairerAccess::kIPTransport));
     EXPECT_TRUE(Access().IsDiscoveryTimerActive());
+    EXPECT_EQ(delegate.mSecurePairingFailedCount, 0u);
 
+    // The failure reaches the caller once, as SecurePairingFailed, when the new window ends.
     Access().FireTimeoutCallback();
     EXPECT_EQ(Access().GetRemoteId(), kUndefinedNodeId);
+    EXPECT_EQ(delegate.mSecurePairingFailedCount, 1u);
+    Commissioner().RegisterPairingDelegate(nullptr);
 }
 
 // When the discovery window ends while a PASE attempt is in progress, DNS-SD must keep running so a
@@ -558,6 +573,8 @@ TEST_F(TestSetUpCodePairer, DiscoveryTimeoutDuringPASE_KeepsDNSSDRunning)
 // discovery window instead of failing as soon as the original window has run out.
 TEST_F(TestSetUpCodePairer, PASEFailureAfterDiscoveryTimeout_StartsNewDiscoveryWindow)
 {
+    RecordingPairingDelegate delegate;
+    Commissioner().RegisterPairingDelegate(&delegate);
     Access().SetRemoteId(1);
     Access().SetWaitingForDiscovery(PairerAccess::kIPTransport, true);
     StartPASEAttempt(Access(),
@@ -569,11 +586,15 @@ TEST_F(TestSetUpCodePairer, PASEFailureAfterDiscoveryTimeout_StartsNewDiscoveryW
     EXPECT_NE(Access().GetRemoteId(), kUndefinedNodeId);
     EXPECT_TRUE(Access().GetWaitingForDiscovery(PairerAccess::kIPTransport));
     EXPECT_TRUE(Access().IsDiscoveryTimerActive());
+    EXPECT_EQ(delegate.mSecurePairingFailedCount, 0u);
 
-    // When that window ends with no PASE attempt in progress, discovery stops and pairing fails.
+    // When that window ends with no PASE attempt in progress, discovery stops and pairing fails, and the
+    // failure reaches the caller once, as SecurePairingFailed.
     Access().FireTimeoutCallback();
     EXPECT_FALSE(Access().GetWaitingForDiscovery(PairerAccess::kIPTransport));
     EXPECT_EQ(Access().GetRemoteId(), kUndefinedNodeId);
+    EXPECT_EQ(delegate.mSecurePairingFailedCount, 1u);
+    Commissioner().RegisterPairingDelegate(nullptr);
 }
 
 } // namespace
