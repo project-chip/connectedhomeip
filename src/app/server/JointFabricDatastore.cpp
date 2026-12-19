@@ -51,6 +51,15 @@ bool HasValidEpochKeys(const Clusters::JointFabricDatastore::Structs::DatastoreG
 }
 
 /**
+ * True if `groupKeySet` may be stored: its epoch keys have the right length, and key set 0, which holds the IPK, has an
+ * EpochKey0.
+ */
+bool IsStorableGroupKeySet(const Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type & groupKeySet)
+{
+    return HasValidEpochKeys(groupKeySet) && (groupKeySet.groupKeySetID != 0 || !groupKeySet.epochKey0.IsNull());
+}
+
+/**
  * True for a CommitFailed entry whose failure RefreshNode handles by removing the entry: its FailureCode, an IM
  * Status Code, is CONSTRAINT_ERROR or RESOURCE_EXHAUSTED.
  */
@@ -2191,7 +2200,7 @@ JointFabricDatastore::AddGroupKeySetEntry(
                             Clusters::JointFabricDatastore::DatastoreGroupKeySecurityPolicyEnum::kUnknownEnumValue,
                         CHIP_IM_GLOBAL_STATUS(ConstraintError));
     VerifyOrReturnError(mGroupKeySetList.size() < kMaxGroupKeySet, CHIP_ERROR_NO_MEMORY);
-    VerifyOrReturnError(HasValidEpochKeys(groupKeySet), CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    VerifyOrReturnError(IsStorableGroupKeySet(groupKeySet), CHIP_IM_GLOBAL_STATUS(ConstraintError));
 
     KeySetListRecord list;
     ReturnErrorOnFailure(list.Assign(mGroupKeySetList, [](const auto & entry) { return entry.groupKeySetID; }));
@@ -2270,7 +2279,7 @@ JointFabricDatastore::UpdateGroupKeySetEntry(
                 }
             }
             VerifyOrReturnError(HasNodeSyncCapacity(syncsPerNode), CHIP_IM_GLOBAL_STATUS(Busy));
-            VerifyOrReturnError(HasValidEpochKeys(groupKeySet), CHIP_IM_GLOBAL_STATUS(ConstraintError));
+            VerifyOrReturnError(IsStorableGroupKeySet(groupKeySet), CHIP_IM_GLOBAL_STATUS(ConstraintError));
             ReturnErrorOnFailure(SaveGroupKeySet(groupKeySet));
 
             ReturnErrorOnFailure(CopyGroupKeySetWithOwnedSpans(groupKeySet, entry));

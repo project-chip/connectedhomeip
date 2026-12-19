@@ -84,7 +84,8 @@ public:
         CHIPCommand(commandName, credIssuerCmds),
         mPairingMode(mode), mNetworkType(networkType), mFilterType(filterType),
         mRemoteAddr{ IPAddress::Any, chip::Inet::InterfaceId::Null() }, mComplex_TimeZones(&mTimeZoneList),
-        mComplex_DSTOffsets(&mDSTOffsetList), mCurrentFabricRemoveCallback(OnCurrentFabricRemove, this)
+        mComplex_DSTOffsets(&mDSTOffsetList), mCurrentFabricRemoveCallback(OnCurrentFabricRemove, this),
+        mOnAnchorConnectedCallback(OnAnchorConnected, this), mOnAnchorConnectionFailureCallback(OnAnchorConnectionFailure, this)
     {
         AddArgument("node-id", 0, UINT64_MAX, &mNodeId);
         AddArgument("bypass-attestation-verifier", 0, 1, &mBypassAttestationVerifier,
@@ -352,6 +353,18 @@ private:
     chip::Callback::Callback<chip::Controller::OnCurrentFabricRemove> mCurrentFabricRemoveCallback;
 
     static void OnCurrentFabricRemove(void * context, NodeId remoteNodeId, CHIP_ERROR status);
+
+    // After commissioning the anchor, the commissioner writes the raw epoch IPK it gave in AddNOC to the anchor's
+    // Datastore as key set 0. The anchor can't fill it itself, because it keeps only the derived operational key.
+    chip::Callback::Callback<chip::OnDeviceConnected> mOnAnchorConnectedCallback;
+    chip::Callback::Callback<chip::OnDeviceConnectionFailure> mOnAnchorConnectionFailureCallback;
+
+    static void OnAnchorConnected(void * context, chip::Messaging::ExchangeManager & exchangeMgr,
+                                  const chip::SessionHandle & sessionHandle);
+    static void OnAnchorConnectionFailure(void * context, const chip::ScopedNodeId & peerId, CHIP_ERROR error);
+    static void OnAnchorIpkWritten(void * context, const chip::app::DataModel::NullObjectType & response);
+    static void OnAnchorIpkWriteFailed(void * context, CHIP_ERROR error);
+    CHIP_ERROR FinishAnchorCommissioning(NodeId nodeId);
     void PersistIcdInfo();
     CHIP_ERROR SetAnchorNodeId(NodeId value);
     NodeId GetAnchorNodeId();
