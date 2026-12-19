@@ -26,19 +26,19 @@ import matter.tlv.TlvWriter
 
 class AvAnalysisClusterPerceivedContextEvent(
   val sessionID: UInt,
-  val sourceNodeId: Optional<ULong>,
+  val sourceNodeID: Optional<ULong>,
   val sourceStartTimestamp: Optional<ULong>,
   val newIdentifiedContexts:
-    Optional<List<chip.devicecontroller.cluster.structs.AvAnalysisClusterTrackedContext>>,
+    Optional<List<chip.devicecontroller.cluster.structs.AvAnalysisClusterTrackedContextStruct>>,
   val currentIdentifiedContexts:
-    Optional<List<chip.devicecontroller.cluster.structs.AvAnalysisClusterTrackedContext>>,
+    Optional<List<chip.devicecontroller.cluster.structs.AvAnalysisClusterTrackedContextStruct>>,
   val expiredContexts:
-    Optional<List<chip.devicecontroller.cluster.structs.AvAnalysisClusterTrackedContext>>,
+    Optional<List<chip.devicecontroller.cluster.structs.AvAnalysisClusterTrackedContextStruct>>,
 ) {
   override fun toString(): String = buildString {
     append("AvAnalysisClusterPerceivedContextEvent {\n")
     append("\tsessionID : $sessionID\n")
-    append("\tsourceNodeId : $sourceNodeId\n")
+    append("\tsourceNodeID : $sourceNodeID\n")
     append("\tsourceStartTimestamp : $sourceStartTimestamp\n")
     append("\tnewIdentifiedContexts : $newIdentifiedContexts\n")
     append("\tcurrentIdentifiedContexts : $currentIdentifiedContexts\n")
@@ -50,9 +50,9 @@ class AvAnalysisClusterPerceivedContextEvent(
     tlvWriter.apply {
       startStructure(tlvTag)
       put(ContextSpecificTag(TAG_SESSION_ID), sessionID)
-      if (sourceNodeId.isPresent) {
-        val optsourceNodeId = sourceNodeId.get()
-        put(ContextSpecificTag(TAG_SOURCE_NODE_ID), optsourceNodeId)
+      if (sourceNodeID.isPresent) {
+        val optsourceNodeID = sourceNodeID.get()
+        put(ContextSpecificTag(TAG_SOURCE_NODE_ID), optsourceNodeID)
       }
       if (sourceStartTimestamp.isPresent) {
         val optsourceStartTimestamp = sourceStartTimestamp.get()
@@ -97,7 +97,7 @@ class AvAnalysisClusterPerceivedContextEvent(
     fun fromTlv(tlvTag: Tag, tlvReader: TlvReader): AvAnalysisClusterPerceivedContextEvent {
       tlvReader.enterStructure(tlvTag)
       val sessionID = tlvReader.getUInt(ContextSpecificTag(TAG_SESSION_ID))
-      val sourceNodeId =
+      val sourceNodeID =
         if (tlvReader.isNextTag(ContextSpecificTag(TAG_SOURCE_NODE_ID))) {
           Optional.of(tlvReader.getULong(ContextSpecificTag(TAG_SOURCE_NODE_ID)))
         } else {
@@ -112,14 +112,12 @@ class AvAnalysisClusterPerceivedContextEvent(
       val newIdentifiedContexts =
         if (tlvReader.isNextTag(ContextSpecificTag(TAG_NEW_IDENTIFIED_CONTEXTS))) {
           Optional.of(
-            buildList<chip.devicecontroller.cluster.structs.AvAnalysisClusterTrackedContext> {
+            buildList<chip.devicecontroller.cluster.structs.AvAnalysisClusterTrackedContextStruct> {
               tlvReader.enterArray(ContextSpecificTag(TAG_NEW_IDENTIFIED_CONTEXTS))
               while (!tlvReader.isEndOfContainer()) {
                 this.add(
-                  chip.devicecontroller.cluster.structs.AvAnalysisClusterTrackedContext.fromTlv(
-                    AnonymousTag,
-                    tlvReader,
-                  )
+                  chip.devicecontroller.cluster.structs.AvAnalysisClusterTrackedContextStruct
+                    .fromTlv(AnonymousTag, tlvReader)
                 )
               }
               tlvReader.exitContainer()
@@ -131,14 +129,12 @@ class AvAnalysisClusterPerceivedContextEvent(
       val currentIdentifiedContexts =
         if (tlvReader.isNextTag(ContextSpecificTag(TAG_CURRENT_IDENTIFIED_CONTEXTS))) {
           Optional.of(
-            buildList<chip.devicecontroller.cluster.structs.AvAnalysisClusterTrackedContext> {
+            buildList<chip.devicecontroller.cluster.structs.AvAnalysisClusterTrackedContextStruct> {
               tlvReader.enterArray(ContextSpecificTag(TAG_CURRENT_IDENTIFIED_CONTEXTS))
               while (!tlvReader.isEndOfContainer()) {
                 this.add(
-                  chip.devicecontroller.cluster.structs.AvAnalysisClusterTrackedContext.fromTlv(
-                    AnonymousTag,
-                    tlvReader,
-                  )
+                  chip.devicecontroller.cluster.structs.AvAnalysisClusterTrackedContextStruct
+                    .fromTlv(AnonymousTag, tlvReader)
                 )
               }
               tlvReader.exitContainer()
@@ -150,14 +146,12 @@ class AvAnalysisClusterPerceivedContextEvent(
       val expiredContexts =
         if (tlvReader.isNextTag(ContextSpecificTag(TAG_EXPIRED_CONTEXTS))) {
           Optional.of(
-            buildList<chip.devicecontroller.cluster.structs.AvAnalysisClusterTrackedContext> {
+            buildList<chip.devicecontroller.cluster.structs.AvAnalysisClusterTrackedContextStruct> {
               tlvReader.enterArray(ContextSpecificTag(TAG_EXPIRED_CONTEXTS))
               while (!tlvReader.isEndOfContainer()) {
                 this.add(
-                  chip.devicecontroller.cluster.structs.AvAnalysisClusterTrackedContext.fromTlv(
-                    AnonymousTag,
-                    tlvReader,
-                  )
+                  chip.devicecontroller.cluster.structs.AvAnalysisClusterTrackedContextStruct
+                    .fromTlv(AnonymousTag, tlvReader)
                 )
               }
               tlvReader.exitContainer()
@@ -171,7 +165,7 @@ class AvAnalysisClusterPerceivedContextEvent(
 
       return AvAnalysisClusterPerceivedContextEvent(
         sessionID,
-        sourceNodeId,
+        sourceNodeID,
         sourceStartTimestamp,
         newIdentifiedContexts,
         currentIdentifiedContexts,
