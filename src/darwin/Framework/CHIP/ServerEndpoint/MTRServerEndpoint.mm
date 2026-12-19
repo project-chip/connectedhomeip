@@ -17,6 +17,7 @@
 #import "MTRDefines_Internal.h"
 #import "MTRDeviceController_Internal.h"
 #import "MTRLogging_Internal.h"
+#import "MTRRegisteredServerEndpoint.h"
 #import "MTRServerCluster_Internal.h"
 #import "MTRServerEndpoint_Internal.h"
 #import "MTRUnfairLock.h"
@@ -24,20 +25,29 @@
 #import <Matter/MTRClusterConstants.h>
 #import <Matter/MTRServerEndpoint.h>
 
+#include <app/server-cluster/ServerClusterInterface.h>
+#include <data-model-providers/codedriven/CodeDrivenDataModelProvider.h>
 #include <lib/core/CHIPError.h>
 #include <lib/core/DataModelTypes.h>
+#include <lib/support/CodeUtils.h>
 #include <lib/support/SafeInt.h>
 #include <platform/LockTracker.h>
 
-// TODO: These af-types.h and attribute-storage.h and
-// endpoint-config-api.h and probably CodeUtils.h bits are a hack that should
-// eventually go away.
-#include <app/util/af-types.h>
-#include <app/util/attribute-storage.h>
-#include <app/util/endpoint-config-api.h>
-#include <lib/support/CodeUtils.h>
+#include <memory>
+#include <vector>
 
 using namespace chip;
+
+namespace {
+
+// A built-in cluster hosted on an endpoint, with the access grants that apply
+// to it. Neither changes after the endpoint is associated.
+struct MTRBuiltInServerCluster {
+    app::ServerClusterInterface * cluster;
+    NSSet<MTRAccessGrant *> * accessGrants;
+};
+
+} // anonymous namespace
 
 MTR_DIRECT_MEMBERS
 @implementation MTRServerEndpoint {
@@ -47,16 +57,14 @@ MTR_DIRECT_MEMBERS
      */
     NSMutableSet<MTRAccessGrant *> * _accessGrants;
     NSMutableArray<MTRServerCluster *> * _serverClusters;
+    std::vector<MTRBuiltInServerCluster> _builtInClusters;
     MTRDeviceController * __weak _deviceController;
-    std::unique_ptr<EmberAfCluster[]> _matterClusterMetadata;
-    EmberAfEndpointType _matterEndpointMetadata;
-    std::unique_ptr<EmberAfDeviceType[]> _matterDeviceTypes;
-    std::unique_ptr<DataVersion[]> _matterDataVersions;
+
+    // Created during association and destroyed in invalidate, both under
+    // _lock.  In between, only dereferenced on the Matter queue.
+    std::unique_ptr<MTRRegisteredServerEndpoint> _registeredEndpoint;
 
     NSSet<MTRAccessGrant *> * _matterAccessGrants;
-
-    // _endpointIndex has a value only when we have the endpoint configured.
-    std::optional<uint16_t> _endpointIndex;
 
     /**
      * _lock always protects access to all our mutable ivars (the ones that are
@@ -143,7 +151,11 @@ MTR_DIRECT_MEMBERS
 
     NSSet * grants = [_accessGrants copy];
     [deviceController asyncDispatchToMatterQueue:^{
-        self->_matterAccessGrants = grants;
+        std::lock_guard lock(self->_lock);
+        // A block that runs after invalidate finds _registeredEndpoint cleared.
+        if (self->_registeredEndpoint != nullptr) {
+            self->_matterAccessGrants = grants;
+        }
     }
                                     errorHandler:nil];
 }
@@ -177,17 +189,14 @@ MTR_DIRECT_MEMBERS
 {
     std::lock_guard lock(self->_lock);
 
-    MTRDeviceController * deviceController = _deviceController;
-    if (deviceController != nil) {
+    if (_deviceController != nil || _registeredEndpoint != nullptr) {
         MTR_LOG_ERROR("Cannot add cluster on endpoint %llu which is already in use", _endpointID.unsignedLongLongValue);
         return NO;
     }
 
-    for (MTRServerCluster * existingCluster in _serverClusters) {
-        if ([existingCluster.clusterID isEqual:serverCluster.clusterID]) {
-            MTR_LOG_ERROR("Cannot add second cluster with ID " ChipLogFormatMEI " on endpoint %llu", ChipLogValueMEI(serverCluster.clusterID.unsignedLongLongValue), _endpointID.unsignedLongLongValue);
-            return NO;
-        }
+    if ([self _hasClusterWithIDWhileLocked:static_cast<ClusterId>(serverCluster.clusterID.unsignedLongLongValue)]) {
+        MTR_LOG_ERROR("Cannot add second cluster with ID " ChipLogFormatMEI " on endpoint %llu", ChipLogValueMEI(serverCluster.clusterID.unsignedLongLongValue), _endpointID.unsignedLongLongValue);
+        return NO;
     }
 
     if (![serverCluster addToEndpoint:static_cast<EndpointId>(_endpointID.unsignedLongLongValue)]) {
@@ -198,26 +207,60 @@ MTR_DIRECT_MEMBERS
     return YES;
 }
 
-#define MTR_DECLARE_LIST_ATTRIBUTE(attrID) \
-    DECLARE_DYNAMIC_ATTRIBUTE(attrID, ARRAY, 0, 0)
+- (BOOL)_hasClusterWithIDWhileLocked:(ClusterId)clusterID
+{
+    os_unfair_lock_assert_owner(&self->_lock);
 
-static constexpr EmberAfAttributeMetadata sDescriptorAttributesMetadata[] = {
-    DECLARE_DYNAMIC_ATTRIBUTE(MTRAttributeIDTypeClusterDescriptorAttributeDeviceTypeListID, ARRAY, 0, 0),
-    DECLARE_DYNAMIC_ATTRIBUTE(MTRAttributeIDTypeClusterDescriptorAttributeServerListID, ARRAY, 0, 0),
-    DECLARE_DYNAMIC_ATTRIBUTE(MTRAttributeIDTypeClusterDescriptorAttributeClientListID, ARRAY, 0, 0),
-    DECLARE_DYNAMIC_ATTRIBUTE(MTRAttributeIDTypeClusterDescriptorAttributePartsListID, ARRAY, 0, 0),
-    DECLARE_DYNAMIC_ATTRIBUTE(MTRAttributeIDTypeGlobalAttributeFeatureMapID, BITMAP32, 4, 0),
-    DECLARE_DYNAMIC_ATTRIBUTE(MTRAttributeIDTypeGlobalAttributeClusterRevisionID, INT16U, 2, 0),
-};
+    for (MTRServerCluster * existingCluster in _serverClusters) {
+        if (existingCluster.clusterID.unsignedLongLongValue == clusterID) {
+            return YES;
+        }
+    }
 
-#undef MTR_DECLARE_LIST_ATTRIBUTE
+    for (auto & builtIn : _builtInClusters) {
+        if (builtIn.cluster->GetPaths()[0].mClusterId == clusterID) {
+            return YES;
+        }
+    }
+
+    return NO;
+}
+
+- (BOOL)addBuiltInServerCluster:(app::ServerClusterInterface &)cluster accessGrants:(NSArray<MTRAccessGrant *> *)accessGrants
+{
+    std::lock_guard lock(self->_lock);
+
+    if (_deviceController != nil || _registeredEndpoint != nullptr) {
+        MTR_LOG_ERROR("Cannot add built-in cluster on endpoint %llu which is already in use", _endpointID.unsignedLongLongValue);
+        return NO;
+    }
+
+    auto paths = cluster.GetPaths();
+    if (paths.size() != 1 || paths[0].mEndpointId != static_cast<EndpointId>(_endpointID.unsignedLongLongValue)) {
+        MTR_LOG_ERROR("Cannot add a built-in cluster that is not only on endpoint %llu", _endpointID.unsignedLongLongValue);
+        return NO;
+    }
+
+    if (paths[0].mClusterId == MTRClusterIDTypeDescriptorID) {
+        MTR_LOG_ERROR("Cannot add a built-in Descriptor cluster on endpoint %llu; the endpoint provides its own", _endpointID.unsignedLongLongValue);
+        return NO;
+    }
+
+    if ([self _hasClusterWithIDWhileLocked:paths[0].mClusterId]) {
+        MTR_LOG_ERROR("Cannot add second cluster with ID " ChipLogFormatMEI " on endpoint %llu", ChipLogValueMEI(paths[0].mClusterId), _endpointID.unsignedLongLongValue);
+        return NO;
+    }
+
+    _builtInClusters.push_back({ &cluster, [NSSet setWithArray:accessGrants] });
+    return YES;
+}
 
 - (BOOL)associateWithController:(nullable MTRDeviceController *)controller
 {
     std::lock_guard lock(self->_lock);
 
     MTRDeviceController * existingController = _deviceController;
-    if (existingController != nil) {
+    if (existingController != nil || _registeredEndpoint != nullptr) {
         MTR_LOG_ERROR("Cannot associate MTRServerEndpoint with controller %@; already associated with controller %@",
             controller.uniqueIdentifier, existingController.uniqueIdentifier);
         return NO;
@@ -236,8 +279,26 @@ static constexpr EmberAfAttributeMetadata sDescriptorAttributesMetadata[] = {
 {
     os_unfair_lock_assert_owner(&self->_lock);
 
+    // The Matter-side state is built from the clusters and their attribute
+    // lists, so neither may change after this point: addServerCluster and
+    // addBuiltInServerCluster fail once _registeredEndpoint exists, and
+    // addAttribute fails once a cluster's attributes are fixed.
     for (MTRServerCluster * cluster in _serverClusters) {
-        if (![cluster associateWithController:controller]) {
+        if (![cluster fixAttributesForAssociation]) {
+            return NO;
+        }
+    }
+
+    std::vector<app::ServerClusterInterface *> builtInClusters;
+    for (auto & builtIn : _builtInClusters) {
+        builtInClusters.push_back(builtIn.cluster);
+    }
+    _registeredEndpoint = std::make_unique<MTRRegisteredServerEndpoint>(static_cast<EndpointId>(_endpointID.unsignedLongLongValue),
+        _deviceTypes, _serverClusters, builtInClusters);
+
+    for (MTRServerCluster * cluster in _serverClusters) {
+        auto * clusterInterface = _registeredEndpoint->InterfaceForCluster(static_cast<ClusterId>(cluster.clusterID.unsignedLongLongValue));
+        if (![cluster associateWithController:controller clusterInterface:clusterInterface]) {
             return NO;
         }
     }
@@ -246,145 +307,26 @@ static constexpr EmberAfAttributeMetadata sDescriptorAttributesMetadata[] = {
     // updated on the Matter queue.
     _matterAccessGrants = [_accessGrants copy];
 
-    // _serverClusters shouldn't be able to change anymore, so we can now
-    // construct our EmberAfCluster array.
-    size_t clusterCount = _serverClusters.count;
-
-    // Figure out whether we need to synthesize a Descriptor cluster.
-    bool needsDescriptor = true;
-    for (MTRServerCluster * cluster in _serverClusters) {
-        if ([cluster.clusterID isEqual:@(MTRClusterIDTypeDescriptorID)]) {
-            needsDescriptor = false;
-            break;
-        }
-    }
-
-    if (needsDescriptor) {
-        ++clusterCount;
-    }
-
-    if (clusterCount >= 0xFF) {
-        // The ember bits don't allow this many clusters (they use 0xFF to mean
-        // "no such cluster" in various places.
-        MTR_LOG_ERROR("Unable to create endpoint with %llu clusters; it's too many",
-            static_cast<unsigned long long>(clusterCount));
-        return NO;
-    }
-
-    _matterClusterMetadata = std::make_unique<EmberAfCluster[]>(clusterCount);
-    // std::make_unique never returns null; it will try to throw an exception
-    // and likely crash on OOM.
-
-    size_t clusterIndex = 0;
-    for (; clusterIndex < _serverClusters.count; ++clusterIndex) {
-        auto * cluster = _serverClusters[clusterIndex];
-        auto & metadata = _matterClusterMetadata[clusterIndex];
-
-        metadata.clusterId = static_cast<ClusterId>(cluster.clusterID.unsignedLongLongValue);
-
-        auto attrMetadata = cluster.matterAttributeMetadata;
-        metadata.attributes = attrMetadata.data();
-        // This cast is safe because clusters check for this constraint on
-        // number of attributes.
-        metadata.attributeCount = static_cast<uint16_t>(attrMetadata.size());
-
-        metadata.clusterSize = 0; // All our attributes are external.
-
-        metadata.mask = MATTER_CLUSTER_FLAG_SERVER;
-
-        metadata.functions = nullptr; // None of our clusters, including Descriptor, uses these.
-
-        metadata.acceptedCommandList = cluster.matterAcceptedCommands;
-        metadata.generatedCommandList = cluster.matterGeneratedCommands;
-
-        metadata.eventList = nullptr;
-        metadata.eventCount = 0;
-    }
-
-    if (needsDescriptor) {
-        auto & metadata = _matterClusterMetadata[clusterIndex];
-
-        metadata.clusterId = MTRClusterIDTypeDescriptorID;
-
-        metadata.attributes = sDescriptorAttributesMetadata;
-        metadata.attributeCount = MATTER_ARRAY_SIZE(sDescriptorAttributesMetadata);
-
-        metadata.clusterSize = 0; // All our attributes are external.
-
-        metadata.mask = MATTER_CLUSTER_FLAG_SERVER;
-
-        metadata.functions = nullptr; // Descriptor does not use these.
-
-        metadata.acceptedCommandList = nullptr;
-        metadata.generatedCommandList = nullptr;
-
-        metadata.eventList = nullptr;
-        metadata.eventCount = 0;
-
-        ++clusterIndex;
-    }
-
-    _matterEndpointMetadata.cluster = _matterClusterMetadata.get();
-    // Cast is safe, because we did a range check above.
-    _matterEndpointMetadata.clusterCount = static_cast<decltype(_matterEndpointMetadata.clusterCount)>(clusterCount);
-    _matterEndpointMetadata.endpointSize = 0; // All our attributes are external.
-
-    _matterDeviceTypes = std::make_unique<EmberAfDeviceType[]>(_deviceTypes.count);
-    for (size_t index = 0; index < _deviceTypes.count; ++index) {
-        auto * deviceType = _deviceTypes[index];
-        auto & matterType = _matterDeviceTypes[index];
-
-        matterType.deviceTypeId = static_cast<DeviceTypeId>(deviceType.deviceTypeID.unsignedLongLongValue);
-        // TODO: The spec allows 16-bit revisions, but DeviceTypeEntry only
-        // supports 8-bit....
-        matterType.deviceTypeRevision = static_cast<uint8_t>(deviceType.deviceTypeRevision.unsignedLongLongValue);
-    }
-
-    _matterDataVersions = std::make_unique<DataVersion[]>(clusterCount);
-
     _deviceController = controller;
 
     MTR_LOG("Associated %@, cluster count %llu, with controller %@",
-        [self _descriptionWhileLocked], static_cast<unsigned long long>(clusterCount), controller);
+        [self _descriptionWhileLocked], static_cast<unsigned long long>(_serverClusters.count + _builtInClusters.size()), controller);
 
     return YES;
 }
 
-- (void)registerMatterEndpoint
+- (void)registerMatterEndpointWithProvider:(app::CodeDrivenDataModelProvider &)provider
 {
     assertChipStackLockedByCurrentThread();
 
-    static_assert(FIXED_ENDPOINT_COUNT == 0, "Indexing will be off");
-
-    // We can't use emberAfEndpointCount here, because that returns just the
-    // count of fixed endpoints up until the first call to
-    // emberAfSetDynamicEndpoint().
-    uint16_t possibleEndpointCount = MAX_ENDPOINT_COUNT;
-    uint16_t index = 0;
-    for (; index < possibleEndpointCount; ++index) {
-        if (emberAfEndpointFromIndex(index) == kInvalidEndpointId) {
-            break;
-        }
-    }
-
-    if (index == possibleEndpointCount) {
-        // Something is very broken.  We shouldn't have this many endpoints!
-        MTR_LOG_ERROR("We somehow ran out of endpoint slots.");
+    if (_registeredEndpoint == nullptr) {
+        MTR_LOG_ERROR("%@ cannot be registered; it is not associated with a controller", self);
         return;
     }
 
-    auto status = emberAfSetDynamicEndpoint(index, static_cast<EndpointId>(_endpointID.unsignedLongLongValue),
-        &_matterEndpointMetadata,
-        Span<DataVersion>(_matterDataVersions.get(), _matterEndpointMetadata.clusterCount),
-        Span<EmberAfDeviceType>(_matterDeviceTypes.get(), _deviceTypes.count));
-    if (status != CHIP_NO_ERROR) {
-        MTR_LOG_ERROR("Unexpected failure to define our Matter endpoint");
-    }
-
-    _endpointIndex.emplace(index);
-
-    for (MTRServerCluster * cluster in _serverClusters) {
-        [cluster registerMatterCluster];
+    CHIP_ERROR err = _registeredEndpoint->Register(provider);
+    if (err != CHIP_NO_ERROR) {
+        MTR_LOG_ERROR("Unexpected failure to define our Matter endpoint %llu: %" CHIP_ERROR_FORMAT, _endpointID.unsignedLongLongValue, err.Format());
     }
 }
 
@@ -392,18 +334,8 @@ static constexpr EmberAfAttributeMetadata sDescriptorAttributesMetadata[] = {
 {
     assertChipStackLockedByCurrentThread();
 
-    if (_endpointIndex.has_value()) {
-        // Using `kClusterShutdown` (instead of `kPermanentRemove`):
-        // Clusters that have "storage" are not used by the framework. In practice,
-        // the only clusters that are expected to appear here are Descriptor, OTA Provider
-        // and non-SDK clusters.
-        emberAfClearDynamicEndpoint(_endpointIndex.value(), MatterClusterShutdownType::kClusterShutdown);
-    }
-
-    _endpointIndex.reset();
-
-    for (MTRServerCluster * cluster in _serverClusters) {
-        [cluster unregisterMatterCluster];
+    if (_registeredEndpoint != nullptr) {
+        _registeredEndpoint->Unregister();
     }
 }
 
@@ -417,7 +349,8 @@ static constexpr EmberAfAttributeMetadata sDescriptorAttributesMetadata[] = {
 {
     os_unfair_lock_assert_owner(&self->_lock);
 
-    // Undo any work associateWithController did.
+    // Undo any work associateWithController did.  The clusters stop
+    // referencing _registeredEndpoint before it is destroyed.
     for (MTRServerCluster * cluster in _serverClusters) {
         [cluster invalidate];
     }
@@ -426,11 +359,7 @@ static constexpr EmberAfAttributeMetadata sDescriptorAttributesMetadata[] = {
     // queue after associateWithController succeeds, but we are no longer being
     // looked at from that queue, so it's safe to reset it here.
     _matterAccessGrants = [NSSet set];
-    _matterEndpointMetadata.cluster = nullptr;
-    _matterEndpointMetadata.clusterCount = 0;
-    _matterClusterMetadata.reset();
-    _matterDeviceTypes.reset();
-    _matterDataVersions.reset();
+    _registeredEndpoint.reset();
     _deviceController = nil;
 }
 
@@ -442,6 +371,13 @@ static constexpr EmberAfAttributeMetadata sDescriptorAttributesMetadata[] = {
     for (MTRServerCluster * cluster in _serverClusters) {
         if ([cluster.clusterID isEqual:clusterID]) {
             [grants addObjectsFromArray:cluster.matterAccessGrants];
+        }
+    }
+
+    for (auto & builtIn : _builtInClusters) {
+        if (builtIn.cluster->GetPaths()[0].mClusterId == clusterID.unsignedLongLongValue) {
+            [grants addObjectsFromArray:[builtIn.accessGrants allObjects]];
+            break;
         }
     }
 
