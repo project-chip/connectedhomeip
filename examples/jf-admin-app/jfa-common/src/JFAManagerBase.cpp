@@ -414,10 +414,15 @@ void JFAManagerBase::AddDefaultDatastoreEntries(const FabricInfo & fabricInfo)
     VendorId vendorId       = fabricInfo.GetVendorId();
     FabricIndex fabricIndex = fabricInfo.GetFabricIndex();
 
+    // The anchor's AdminList entry is added only once the initial Status is saved: the restore sets the Status only while
+    // that entry is missing.
+    bool statusSaved = true;
     if (!datastore.IsAdminEntryPresent(nodeId))
     {
-        LogErrorOnFailure(datastore.SetStatus(Clusters::JointFabricDatastore::DatastoreStateEnum::kPending,
-                                              static_cast<uint32_t>(System::SystemClock().GetMonotonicTimestamp().count()), 0));
+        CHIP_ERROR statusErr = datastore.SetStatus(Clusters::JointFabricDatastore::DatastoreStateEnum::kPending,
+                                                   static_cast<uint32_t>(System::SystemClock().GetMonotonicTimestamp().count()), 0);
+        LogErrorOnFailure(statusErr);
+        statusSaved = (statusErr == CHIP_NO_ERROR);
     }
 
     // Add the GroupKeySet entry (GroupKeySetID=0 is the IPK per spec 11.24.6.5).
@@ -496,8 +501,7 @@ void JFAManagerBase::AddDefaultDatastoreEntries(const FabricInfo & fabricInfo)
     addCatGroup(kAdminCATGroupId, "Default JFA Group Admin"_span, kAdminCATIdentifier);
     addCatGroup(kAnchorCATGroupId, "Default JFA Group Anchor"_span, kAnchorCATIdentifier);
 
-    // The anchor's AdminList entry is added last: SetStatus above runs only while it is missing.
-    VerifyOrReturn(!datastore.IsAdminEntryPresent(nodeId));
+    VerifyOrReturn(statusSaved && !datastore.IsAdminEntryPresent(nodeId));
 
     // Other administrators need the anchor's ICAC to cross-sign theirs.
     uint8_t icacBuffer[Credentials::kMaxDERCertLength];
