@@ -153,8 +153,68 @@ class NsdServiceFinderAndResolver implements NsdManager.DiscoveryListener {
     finish(FinishMode.FAIL);
   }
 
+  void armTimeout() {
+    synchronized (lock) {
+      if (state != State.IDLE || cancelRequested || timeoutFuture != null) {
+        return;
+      }
+    }
+
+    ScheduledFuture<?> scheduled;
+    try {
+      scheduled = timeoutScheduler.schedule(this::onTimeout, timeoutMs, TimeUnit.MILLISECONDS);
+    } catch (RejectedExecutionException e) {
+      boolean shouldRollback = false;
+      synchronized (lock) {
+        if (state == State.IDLE && !cancelRequested) {
+          state = State.FINISHED;
+          finished = true;
+          discoverySlotReleased = true;
+          shouldRollback = true;
+        }
+      }
+      if (shouldRollback) {
+        throw e;
+      }
+      return;
+    }
+
+    boolean cancelScheduled = false;
+    synchronized (lock) {
+      if (state == State.FINISHED || cancelRequested || timeoutFuture != null) {
+        cancelScheduled = true;
+      } else {
+        timeoutFuture = scheduled;
+      }
+    }
+    if (cancelScheduled && scheduled != null) {
+      scheduled.cancel(false);
+    }
+  }
+
   public void start() {
     boolean cancelledBeforeStart = false;
+    ScheduledFuture<?> existingTimeoutFuture = null;
+    synchronized (lock) {
+      if (state != State.IDLE) {
+        return;
+      }
+      if (cancelRequested) {
+        cancelledBeforeStart = true;
+      } else {
+        existingTimeoutFuture = timeoutFuture;
+      }
+    }
+    if (cancelledBeforeStart) {
+      cancel();
+      return;
+    }
+    if (existingTimeoutFuture != null
+        && existingTimeoutFuture.getDelay(TimeUnit.NANOSECONDS) <= 0L) {
+      onTimeout();
+      return;
+    }
+
     synchronized (lock) {
       if (state != State.IDLE) {
         return;
@@ -178,11 +238,13 @@ class NsdServiceFinderAndResolver implements NsdManager.DiscoveryListener {
     }
 
     boolean releaseAcquiredLock = false;
+    boolean needsTimeoutSchedule = false;
     synchronized (lock) {
       if (state == State.FINISHED || cancelRequested) {
         releaseAcquiredLock = true;
       } else {
         multicastLockAcquired = true;
+        needsTimeoutSchedule = (timeoutFuture == null);
       }
     }
     if (releaseAcquiredLock) {
@@ -193,30 +255,36 @@ class NsdServiceFinderAndResolver implements NsdManager.DiscoveryListener {
       return;
     }
 
-    ScheduledFuture<?> scheduled;
-    try {
-      scheduled = timeoutScheduler.schedule(this::onTimeout, timeoutMs, TimeUnit.MILLISECONDS);
-    } catch (RuntimeException e) {
-      failStart("Failed to schedule discovery timeout for '", e);
-      return;
-    }
-
-    boolean cancelScheduled = false;
-    synchronized (lock) {
-      if (state == State.FINISHED || cancelRequested) {
-        cancelScheduled = true;
-      } else {
-        timeoutFuture = scheduled;
+    if (needsTimeoutSchedule) {
+      ScheduledFuture<?> scheduled;
+      try {
+        scheduled = timeoutScheduler.schedule(this::onTimeout, timeoutMs, TimeUnit.MILLISECONDS);
+      } catch (RuntimeException e) {
+        failStart("Failed to schedule discovery timeout for '", e);
+        return;
       }
-    }
-    if (cancelScheduled) {
-      if (scheduled != null) {
+
+      boolean cancelScheduled = false;
+      boolean abortStart = false;
+      synchronized (lock) {
+        if (state == State.FINISHED || cancelRequested) {
+          cancelScheduled = true;
+          abortStart = true;
+        } else if (timeoutFuture != null) {
+          cancelScheduled = true;
+        } else {
+          timeoutFuture = scheduled;
+        }
+      }
+      if (cancelScheduled && scheduled != null) {
         scheduled.cancel(false);
       }
-      if (cancelRequested) {
-        cancel();
+      if (abortStart) {
+        if (cancelRequested) {
+          cancel();
+        }
+        return;
       }
-      return;
     }
 
     try {

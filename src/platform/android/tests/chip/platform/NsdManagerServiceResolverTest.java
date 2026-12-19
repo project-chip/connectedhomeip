@@ -1655,6 +1655,236 @@ public class NsdManagerServiceResolverTest {
     verifyNoInteractions(mockCallback);
   }
 
+  @Test
+  public void queuedLookupExpiresWhileQueuedNotifyingFailureAndCleaningTracking() {
+    List<NsdManager.DiscoveryListener> listeners = captureDiscoveryListeners(OPERATIONAL_TYPE);
+    List<NsdManager.DiscoveryListener> commissionableListeners =
+        captureDiscoveryListeners(COMMISSIONABLE_TYPE);
+    NsdManagerServiceResolver resolver =
+        createResolver(null, 10000L, new DirectExecutorService(), 33);
+
+    int cap = NsdManagerServiceResolver.MAX_CONCURRENT_DISCOVERIES;
+    for (int i = 0; i < cap; i++) {
+      resolver.resolve("ACTIVE-" + i, OPERATIONAL_TYPE, i + 1L, 10L, mockCallback);
+    }
+    resolver.resolve("QUEUED-OP", OPERATIONAL_TYPE, 100L, 1000L, mockCallback);
+    resolver.resolve("QUEUED-COMM", COMMISSIONABLE_TYPE, 101L, 1001L, mockCallback);
+
+    assertEquals(cap, listeners.size());
+    assertEquals(0, commissionableListeners.size());
+    assertEquals(cap, multicastLockRefCount.get());
+    assertEquals(1, resolver.activeResolverCount("QUEUED-OP"));
+    assertEquals(cap + 2, fakeScheduler.activeTaskCount());
+
+    fakeScheduler.advanceTimeMs(10000L);
+
+    // Neither queued lookup ever started discovery; both expired and notified failure.
+    assertEquals(cap, listeners.size());
+    assertEquals(0, commissionableListeners.size());
+    assertEquals(0, multicastLockRefCount.get());
+    assertEquals(0, resolver.activeResolverCount("QUEUED-OP"));
+    assertEquals(0, fakeScheduler.activeTaskCount());
+    verify(mockCallback, times(1))
+        .handleServiceResolve(
+            eq("QUEUED-OP"),
+            eq(OPERATIONAL_TYPE),
+            isNull(),
+            isNull(),
+            eq(0),
+            isNull(),
+            eq(100L),
+            eq(1000L));
+    verify(mockCallback, times(1))
+        .handleServiceResolve(
+            eq("QUEUED-COMM"),
+            eq(COMMISSIONABLE_TYPE),
+            isNull(),
+            isNull(),
+            eq(0),
+            isNull(),
+            eq(101L),
+            eq(1001L));
+  }
+
+  @Test
+  public void promotedQueuedLookupUsesRemainingTimeoutBudget() {
+    List<NsdManager.DiscoveryListener> listeners = captureDiscoveryListeners(OPERATIONAL_TYPE);
+    NsdManagerServiceResolver resolver =
+        createResolver(null, 10000L, new DirectExecutorService(), 33);
+
+    int cap = NsdManagerServiceResolver.MAX_CONCURRENT_DISCOVERIES;
+    for (int i = 0; i < cap; i++) {
+      resolver.resolve("ACTIVE-" + i, OPERATIONAL_TYPE, i + 1L, 10L, mockCallback);
+    }
+
+    fakeScheduler.advanceTimeMs(2000L);
+    resolver.resolve("QUEUED-PROMOTED", OPERATIONAL_TYPE, 200L, 2000L, mockCallback);
+    assertEquals(cap, listeners.size());
+
+    // Complete ACTIVE-0 discovery at t=5000ms so QUEUED-PROMOTED starts with 7000ms left.
+    fakeScheduler.advanceTimeMs(3000L);
+    NsdServiceInfo found0 = mockServiceInfo("ACTIVE-0", OPERATIONAL_TYPE, null, 0, null);
+    listeners.get(0).onServiceFound(found0);
+    listeners.get(0).onDiscoveryStopped(OPERATIONAL_TYPE);
+    assertEquals(cap + 1, listeners.size());
+
+    // Advance to t=11999ms (1ms before QUEUED-PROMOTED's submission-time deadline of t=12000ms).
+    fakeScheduler.advanceTimeMs(6999L);
+    assertEquals(1, resolver.activeResolverCount("QUEUED-PROMOTED"));
+    verify(mockCallback, never())
+        .handleServiceResolve(
+            eq("QUEUED-PROMOTED"), any(), any(), any(), eq(0), any(), eq(200L), eq(2000L));
+
+    // Advance 1ms to t=12000ms: QUEUED-PROMOTED must time out now, not at t=15000ms.
+    fakeScheduler.advanceTimeMs(1L);
+    assertEquals(0, resolver.activeResolverCount("QUEUED-PROMOTED"));
+    verify(mockNsdManager, times(1)).stopServiceDiscovery(listeners.get(cap));
+    verify(mockCallback, times(1))
+        .handleServiceResolve(
+            eq("QUEUED-PROMOTED"),
+            eq(OPERATIONAL_TYPE),
+            isNull(),
+            isNull(),
+            eq(0),
+            isNull(),
+            eq(200L),
+            eq(2000L));
+  }
+
+  @Test
+  public void promotedQueuedLookupAlreadyExpiredSkipsDiscoveryAndPromotesNext() {
+    List<NsdManager.DiscoveryListener> listeners = captureDiscoveryListeners(OPERATIONAL_TYPE);
+    NsdManagerServiceResolver resolver =
+        createResolver(null, 10000L, new DirectExecutorService(), 33);
+
+    int cap = NsdManagerServiceResolver.MAX_CONCURRENT_DISCOVERIES;
+    for (int i = 0; i < cap; i++) {
+      resolver.resolve("ACTIVE-" + i, OPERATIONAL_TYPE, i + 1L, 10L, mockCallback);
+    }
+    resolver.resolve("QUEUED-EXPIRED", OPERATIONAL_TYPE, 300L, 3000L, mockCallback);
+
+    // Move clock to Q1's deadline without running its scheduled timeout task yet, then queue Q2.
+    fakeScheduler.advanceClockWithoutRunningTasksMs(10000L);
+    resolver.resolve("QUEUED-FRESH", OPERATIONAL_TYPE, 301L, 3001L, mockCallback);
+
+    // Free a discovery slot: Q1 is promoted, sees getDelay <= 0, skips discovery, notifies failure,
+    // and frees the slot so Q2 starts discovery.
+    NsdServiceInfo found0 = mockServiceInfo("ACTIVE-0", OPERATIONAL_TYPE, null, 0, null);
+    listeners.get(0).onServiceFound(found0);
+    listeners.get(0).onDiscoveryStopped(OPERATIONAL_TYPE);
+
+    assertEquals(cap + 1, listeners.size());
+    assertEquals(0, resolver.activeResolverCount("QUEUED-EXPIRED"));
+    assertEquals(1, resolver.activeResolverCount("QUEUED-FRESH"));
+    verify(mockCallback, times(1))
+        .handleServiceResolve(
+            eq("QUEUED-EXPIRED"),
+            eq(OPERATIONAL_TYPE),
+            isNull(),
+            isNull(),
+            eq(0),
+            isNull(),
+            eq(300L),
+            eq(3000L));
+
+    // Confirm the newly started listener belongs to QUEUED-FRESH, not QUEUED-EXPIRED.
+    NsdServiceInfo foundFresh = mockServiceInfo("QUEUED-FRESH", OPERATIONAL_TYPE, null, 0, null);
+    listeners.get(cap).onServiceFound(foundFresh);
+    verify(mockNsdManager, times(1)).stopServiceDiscovery(listeners.get(cap));
+  }
+
+  @Test
+  public void queuedLookupCancelledBeforeExpiryCancelsTimeoutTask() {
+    List<NsdManager.DiscoveryListener> listeners = captureDiscoveryListeners(OPERATIONAL_TYPE);
+    NsdManagerServiceResolver resolver =
+        createResolver(null, 10000L, new DirectExecutorService(), 33);
+
+    int cap = NsdManagerServiceResolver.MAX_CONCURRENT_DISCOVERIES;
+    for (int i = 0; i < cap; i++) {
+      resolver.resolve("ACTIVE-" + i, OPERATIONAL_TYPE, i + 1L, 10L, mockCallback);
+    }
+    resolver.resolve("QUEUED-CANCEL", OPERATIONAL_TYPE, 400L, 4000L, mockCallback);
+    assertEquals(cap + 1, fakeScheduler.activeTaskCount());
+
+    resolver.resolveNoLongerNeeded("QUEUED-CANCEL");
+
+    assertEquals(cap, fakeScheduler.activeTaskCount());
+    assertEquals(cap, listeners.size());
+    assertEquals(0, resolver.activeResolverCount("QUEUED-CANCEL"));
+    verifyNoInteractions(mockCallback);
+  }
+
+  @Test
+  public void rejectedTimeoutScheduleForQueuedLookupRollsBackTracking() {
+    List<NsdManager.DiscoveryListener> listeners = captureDiscoveryListeners(OPERATIONAL_TYPE);
+    NsdManagerServiceResolver resolver =
+        createResolver(null, 10000L, new DirectExecutorService(), 33);
+
+    int cap = NsdManagerServiceResolver.MAX_CONCURRENT_DISCOVERIES;
+    for (int i = 0; i < cap; i++) {
+      resolver.resolve("ACTIVE-" + i, OPERATIONAL_TYPE, i + 1L, 10L, mockCallback);
+    }
+
+    fakeScheduler.setRejectSchedule(true);
+    try {
+      resolver.resolve("QUEUED-REJECTED", OPERATIONAL_TYPE, 500L, 5000L, mockCallback);
+      fail("Expected RejectedExecutionException");
+    } catch (RejectedExecutionException expected) {
+      // Expected when timeout scheduling for the queued lookup is rejected.
+    }
+    assertEquals(0, resolver.activeResolverCount("QUEUED-REJECTED"));
+    assertEquals(cap, fakeScheduler.activeTaskCount());
+    verifyNoInteractions(mockCallback);
+
+    // Subsequent queued lookup works once the scheduler accepts tasks again.
+    fakeScheduler.setRejectSchedule(false);
+    resolver.resolve("QUEUED-OK", OPERATIONAL_TYPE, 501L, 5001L, mockCallback);
+    assertEquals(1, resolver.activeResolverCount("QUEUED-OK"));
+    assertEquals(cap + 1, fakeScheduler.activeTaskCount());
+
+    NsdServiceInfo found0 = mockServiceInfo("ACTIVE-0", OPERATIONAL_TYPE, null, 0, null);
+    listeners.get(0).onServiceFound(found0);
+    listeners.get(0).onDiscoveryStopped(OPERATIONAL_TYPE);
+    assertEquals(cap + 1, listeners.size());
+    NsdServiceInfo foundOk = mockServiceInfo("QUEUED-OK", OPERATIONAL_TYPE, null, 0, null);
+    listeners.get(cap).onServiceFound(foundOk);
+    verify(mockNsdManager, times(1)).stopServiceDiscovery(listeners.get(cap));
+  }
+
+  @Test
+  public void tryAcquireResolverRefusesSlotWhenWaitBudgetExpiresEvenIfFreed() {
+    for (long remainingAfterWait : new long[] {0L, -1L}) {
+      NsdManagerServiceResolver.NsdManagerResolverAvailState availState =
+          new NsdManagerServiceResolver.NsdManagerResolverAvailState() {
+            @Override
+            long awaitNanos(long nanos) {
+              signalFree();
+              return remainingAfterWait;
+            }
+          };
+      assertTrue(availState.tryAcquireResolver(() -> false, 0L));
+
+      boolean acquired = availState.tryAcquireResolver(() -> false, 1000L);
+
+      assertFalse(
+          "Expected tryAcquireResolver to refuse slot when awaitNanos returned "
+              + remainingAfterWait,
+          acquired);
+      assertAvailStateFree(availState);
+    }
+  }
+
+  @Test
+  public void tryAcquireResolverZeroTimeProbeStillSucceedsWhenFree() {
+    NsdManagerServiceResolver.NsdManagerResolverAvailState availState =
+        new NsdManagerServiceResolver.NsdManagerResolverAvailState();
+
+    assertTrue(availState.tryAcquireResolver(() -> false, 0L));
+    assertAvailStateBusy(availState);
+    availState.signalFree();
+    assertAvailStateFree(availState);
+  }
+
   private static final class DirectExecutorService extends AbstractExecutorService {
     private boolean shutdown = false;
 
@@ -1697,6 +1927,7 @@ public class NsdManagerServiceResolverTest {
     private final Deque<Runnable> deferredCommands = new ArrayDeque<>();
     private boolean deferExecute = false;
     private boolean rejectExecute = false;
+    private boolean rejectSchedule = false;
     private Runnable onNextCancel = null;
     private boolean shutdown = false;
 
@@ -1706,6 +1937,14 @@ public class NsdManagerServiceResolverTest {
 
     synchronized void setRejectExecute(boolean rejectExecute) {
       this.rejectExecute = rejectExecute;
+    }
+
+    synchronized void setRejectSchedule(boolean rejectSchedule) {
+      this.rejectSchedule = rejectSchedule;
+    }
+
+    synchronized void advanceClockWithoutRunningTasksMs(long deltaMs) {
+      currentTimeMs += deltaMs;
     }
 
     synchronized void setOnNextCancel(Runnable onNextCancel) {
@@ -1762,6 +2001,9 @@ public class NsdManagerServiceResolverTest {
     @Override
     public synchronized ScheduledFuture<?> schedule(Runnable command, long delay, TimeUnit unit) {
       assertNotNull(command);
+      if (rejectSchedule) {
+        throw new RejectedExecutionException("schedule rejected");
+      }
       long delayMs = unit.toMillis(delay);
       FakeScheduledFuture future = new FakeScheduledFuture(command, currentTimeMs + delayMs);
       tasks.add(future);

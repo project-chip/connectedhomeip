@@ -259,6 +259,14 @@ public class NsdManagerServiceResolver implements ServiceResolver {
         rollbackFailedStart(operationalKey, serviceFinderResolver);
         throw e;
       }
+    } else {
+      // Arm the lookup timeout on submission so queue wait counts against the lookup deadline.
+      try {
+        serviceFinderResolver.armTimeout();
+      } catch (RejectedExecutionException e) {
+        rollbackFailedStart(operationalKey, serviceFinderResolver);
+        throw e;
+      }
     }
   }
 
@@ -784,18 +792,24 @@ public class NsdManagerServiceResolver implements ServiceResolver {
       }
     }
 
+    long awaitNanos(long nanos) throws InterruptedException {
+      return condition.awaitNanos(nanos);
+    }
+
     boolean tryAcquireResolver(BooleanSupplier isCancelled, long timeoutNanos) {
       lock.lock();
       try {
         long nanos = timeoutNanos;
+        boolean waited = false;
         while (busy) {
           if (isCancelled.getAsBoolean() || nanos <= 0L) {
             return false;
           }
           Log.d(TAG, "Found NsdManager Resolver busy, waiting");
-          nanos = condition.awaitNanos(nanos);
+          nanos = awaitNanos(nanos);
+          waited = true;
         }
-        if (isCancelled.getAsBoolean()) {
+        if (isCancelled.getAsBoolean() || (waited && nanos <= 0L)) {
           return false;
         }
         Log.d(TAG, "Found NsdManager Resolver free, using it and marking it as busy");
