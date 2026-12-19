@@ -582,6 +582,7 @@ TEST(JointFabricDatastoreTest, UpdateKeySetStoresKeySetThenSyncsNodeEntries)
     ASSERT_EQ(store.ForceAddNodeKeySetEntry(11, 123), CHIP_NO_ERROR);
 
     keySet.epochKey0.SetNonNull(ByteSpan(kEpochKeyB));
+    keySet.epochStartTime0.SetNonNull(static_cast<uint64_t>(1));
     delegate.deferKind = SyncKind::kNodeKeySet;
     ASSERT_EQ(store.UpdateGroupKeySetEntry(keySet), CHIP_NO_ERROR);
 
@@ -5309,7 +5310,13 @@ TEST(JointFabricDatastoreTest, UpdateKeySetZeroIsSyncedToNodes)
     ASSERT_EQ(store.AddGroupKeySetEntry(MakeKeySet(0, kEpochKeyA, 0)), CHIP_NO_ERROR);
     ASSERT_EQ(store.ForceAddNodeKeySetEntry(0, 123), CHIP_NO_ERROR);
 
-    auto updated = MakeKeySet(0, kEpochKeyB, 0);
+    // KeySetWrite rejects an EpochStartTime0 of 0, which the IPK has when it is first written with AddNOC.
+    auto unsendable = MakeKeySet(0, kEpochKeyB, 0);
+    EXPECT_EQ(store.UpdateGroupKeySetEntry(unsendable), CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    ExpectNullableByteSpanEquals(store.GetGroupKeySetList()[0].epochKey0, ByteSpan(kEpochKeyA));
+    EXPECT_TRUE(delegate.nodeKeySetSyncs.empty());
+
+    auto updated = MakeKeySet(0, kEpochKeyB, 1);
     ASSERT_EQ(store.UpdateGroupKeySetEntry(updated), CHIP_NO_ERROR);
 
     ExpectNullableByteSpanEquals(store.GetGroupKeySetList()[0].epochKey0, ByteSpan(kEpochKeyB));
