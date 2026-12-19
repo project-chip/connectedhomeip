@@ -850,8 +850,8 @@ typedef BOOL (^CommissioningSessionHandler)(NSError * _Nullable error);
 {
     [self startServerApp];
 
-    // The same device with the wrong passcode: PASE fails when the device's key confirmation does not verify. The PASE
-    // session reports CHIP_ERROR_PASE_AUTHENTICATION_FAILED, and the commissioning operation reports CHIP_ERROR_INTERNAL.
+    // The same device with the wrong passcode: PASE fails when the device's key confirmation does not verify, which both the
+    // PASE session and the commissioning operation report as CHIP_ERROR_PASE_AUTHENTICATION_FAILED.
     MTRSetupPayload * payload = [MTRSetupPayload setupPayloadWithOnboardingPayload:kOnboardingPayload error:nil];
     XCTAssertNotNil(payload);
     payload.setupPasscode = @(payload.setupPasscode.unsignedIntValue == 20202021 ? 20202022 : 20202021);
@@ -872,11 +872,10 @@ typedef BOOL (^CommissioningSessionHandler)(NSError * _Nullable error);
 
     MTRMetrics * metrics = commissioningDelegate.metrics;
     NSNumber * paseAuthenticationFailedError = @(0x39);
-    NSNumber * internalError = @(0xAC);
     XCTAssertEqualObjects([metrics metricDataForKey:@"core_dcm_pase_session_end"].errorCode, paseAuthenticationFailedError);
     XCTAssertNotNil([metrics metricDataForKey:@"dwnfw_setup_pase_session_begin"]);
     MTRMetricData * pase = [metrics metricDataForKey:@"dwnfw_setup_pase_session_end"];
-    XCTAssertEqualObjects(pase.errorCode, internalError);
+    XCTAssertEqualObjects(pase.errorCode, paseAuthenticationFailedError);
     XCTAssertGreaterThan(pase.duration.doubleValue, 0);
 }
 
