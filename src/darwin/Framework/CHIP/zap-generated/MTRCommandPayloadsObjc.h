@@ -9543,53 +9543,6 @@ MTR_PROVISIONALLY_AVAILABLE
 @property (nonatomic, strong, nullable) MTRUserInvokeToken * userInvokeToken MTR_PROVISIONALLY_AVAILABLE;
 @end
 
-MTR_PROVISIONALLY_AVAILABLE
-@interface MTRElectricalProtectionAlarmClusterModifyEnabledAlarmsParams : NSObject <NSCopying>
-
-@property (nonatomic, copy) NSNumber * _Nonnull mask MTR_PROVISIONALLY_AVAILABLE;
-/**
- * Controls whether the command is a timed command (using Timed Invoke).
- *
- * If nil (the default value), a regular invoke is done for commands that do
- * not require a timed invoke and a timed invoke with some default timed request
- * timeout is done for commands that require a timed invoke.
- *
- * If not nil, a timed invoke is done, with the provided value used as the timed
- * request timeout.  The value should be chosen small enough to provide the
- * desired security properties but large enough that it will allow a round-trip
- * from the server to the client (for the status response and actual invoke
- * request) within the timeout window.
- *
- */
-@property (nonatomic, copy, nullable) NSNumber * timedInvokeTimeoutMs;
-
-/**
- * Controls how much time, in seconds, we will allow for the server to process the command.
- *
- * The command will then time out if that much time, plus an allowance for retransmits due to network failures, passes.
- *
- * If nil, the framework will try to select an appropriate timeout value itself.
- */
-@property (nonatomic, copy, nullable) NSNumber * serverSideProcessingTimeout;
-
-/**
- * Marks the command as a user command and lets its caller cancel it while it is still queued.
- *
- * If nil (the default value), the command is queued in order with other work.  A command with expected values and
- * no token still has its wait in the queue bounded, by the default timed-interaction timeout.
- *
- * Only MTRCluster (MTRDevice-based) commands use this; MTRBaseCluster commands ignore it.  For an MTRCluster
- * backed by an XPC connection, only cancelling applies, and only until the command is submitted: after that cancel
- * returns NO and the command still runs.  The token's timeout and its place ahead of queued reads do not apply
- * over XPC.  Locally it passes only the unsent reads queued after the last other command ahead of it: a read
- * separated from it by an earlier command stays ahead.  Copies of this object share the token rather than copying
- * it, since cancelling is shared state.
- *
- * @see MTRUserInvokeToken
- */
-@property (nonatomic, strong, nullable) MTRUserInvokeToken * userInvokeToken MTR_PROVISIONALLY_AVAILABLE;
-@end
-
 MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
 @interface MTRDoorLockClusterLockDoorParams : NSObject <NSCopying>
 
@@ -13444,7 +13397,7 @@ MTR_PROVISIONALLY_AVAILABLE
 
 @property (nonatomic, copy) NSNumber * _Nonnull effectID MTR_PROVISIONALLY_AVAILABLE;
 
-@property (nonatomic, copy) NSNumber * _Nonnull speed MTR_PROVISIONALLY_AVAILABLE;
+@property (nonatomic, copy) NSNumber * _Nullable speed MTR_PROVISIONALLY_AVAILABLE;
 
 @property (nonatomic, copy) NSNumber * _Nullable colorMode MTR_PROVISIONALLY_AVAILABLE;
 
@@ -16325,7 +16278,7 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
 
 @property (nonatomic, copy) NSNumber * _Nullable queueType MTR_PROVISIONALLY_AVAILABLE;
 
-@property (nonatomic, copy) NSString * _Nullable nextUrl MTR_PROVISIONALLY_AVAILABLE;
+@property (nonatomic, copy) NSString * _Nullable nextURL MTR_PROVISIONALLY_AVAILABLE;
 /**
  * Controls whether the command is a timed command (using Timed Invoke).
  *
@@ -16478,7 +16431,7 @@ MTR_PROVISIONALLY_AVAILABLE
 
 @property (nonatomic, copy) NSNumber * _Nonnull status MTR_PROVISIONALLY_AVAILABLE;
 
-@property (nonatomic, copy) MTRContentLauncherClusterReplicationInfo * _Nullable replicationInfo MTR_PROVISIONALLY_AVAILABLE;
+@property (nonatomic, copy) MTRContentLauncherClusterReplicationInfoStruct * _Nullable replicationInfo MTR_PROVISIONALLY_AVAILABLE;
 
 /**
  * Initialize an MTRContentLauncherClusterContentReplicationResponseParams with a response-value dictionary
