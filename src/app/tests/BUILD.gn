@@ -172,6 +172,7 @@ chip_test_suite("tests") {
     "TestCommandHandlerInterfaceRegistry.cpp",
     "TestCommandInteraction.cpp",
     "TestCommandPathParams.cpp",
+    "TestCommandSender.cpp",
     "TestConcreteAttributePath.cpp",
     "TestDataModelSerialization.cpp",
     "TestDefaultOTARequestorStorage.cpp",
@@ -235,6 +236,7 @@ chip_test_suite("tests") {
     "${chip_root}/src/lib/support:test_utils",
     "${chip_root}/src/lib/support:testing",
     "${chip_root}/src/lib/support/tests:pw-test-macros",
+    "${chip_root}/src/transport/tests:helpers",
   ]
 
   if (chip_device_platform != "android") {
