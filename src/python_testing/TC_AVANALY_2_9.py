@@ -39,7 +39,7 @@
 import logging
 
 from mobly import asserts
-from TC_AVANALYTestBase import AVANALYTestBase
+from support_modules.avanaly_testbase import AVANALYTestBase
 
 import matter.clusters as Clusters
 from matter.clusters.Types import NullValue
@@ -58,7 +58,7 @@ class TC_AVANALY_2_9(MatterTestCommissionedDevice, AVANALYTestBase):
 
     def steps_TC_AVANALY_2_9(self) -> list[TestStep]:
         return [
-            TestStep(1, "Commissioning, already done", is_commissioning=True),
+            TestStep(1, "Commissioning, already done"),
             TestStep(2, "Simulate entity detection in Zone 1."),
             TestStep(
                 3,
@@ -148,7 +148,7 @@ class TC_AVANALY_2_9(MatterTestCommissionedDevice, AVANALYTestBase):
                     ],
                 }
                 if self.has_feature_remcondetect:
-                    pipe_payload_1["SourceNodeId"] = camera_node_id
+                    pipe_payload_1["SourceNodeID"] = camera_node_id
                 self.write_to_app_pipe(pipe_payload_1)
             elif not self.is_ci:
                 self.wait_for_user_input(
@@ -194,7 +194,7 @@ class TC_AVANALY_2_9(MatterTestCommissionedDevice, AVANALYTestBase):
                     ],
                 }
                 if self.has_feature_remcondetect:
-                    pipe_payload_2["SourceNodeId"] = camera_node_id
+                    pipe_payload_2["SourceNodeID"] = camera_node_id
                 self.write_to_app_pipe(pipe_payload_2)
             elif not self.is_ci:
                 self.wait_for_user_input(

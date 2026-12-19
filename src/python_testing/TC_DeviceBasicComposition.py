@@ -32,6 +32,8 @@
 #       --debug
 #     factory-reset: true
 #     quiet: true
+#     # Takes about 13 seconds.
+#     tags: [slow]
 #   run2: # tests PASE connection using manual code (12.1 only)
 #     app: ${CHIP_LOCK_APP}
 #     app-args: --discriminator 1234 --KVS kvs1
@@ -131,18 +133,7 @@
 #       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
 #     factory-reset: true
 #     quiet: true
-#   run13: # Tests against chip-rvc app
-#     app: ${CHIP_RVC_APP}
-#     app-args: --discriminator 1234 --KVS kvs1 --trace-to json:${TRACE_APP}.json
-#     script-args: >
-#       --storage-path admin_storage.json
-#       --manual-code 10054912339
-#       --PICS src/app/tests/suites/certification/ci-pics-values
-#       --trace-to json:${TRACE_TEST_JSON}.json
-#       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
-#     factory-reset: true
-#     quiet: true
-#   run14: # Tests against network-management-app
+#   run13: # Tests against network-management-app
 #     app: ${NETWORK_MANAGEMENT_APP}
 #     app-args: --discriminator 1234 --KVS kvs1 --trace-to json:${TRACE_APP}.json
 #     script-args: >
@@ -153,7 +144,7 @@
 #       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
 #     factory-reset: true
 #     quiet: true
-#   run15: # Tests against lighting-app-data-mode-no-unique-id
+#   run14: # Tests against lighting-app-data-mode-no-unique-id
 #     app: ${LIGHTING_APP_NO_UNIQUE_ID}
 #     app-args: --discriminator 1234 --KVS kvs1 --trace-to json:${TRACE_APP}.json
 #     script-args: >
@@ -164,7 +155,7 @@
 #       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
 #     factory-reset: true
 #     quiet: true
-#   run16: # Tests against all-devices-app - default (contactsensor)
+#   run15: # Tests against all-devices-app - default (contactsensor)
 #     app: ${ALL_DEVICES_APP}
 #     app-args: >
 #       --discriminator 1234
@@ -177,7 +168,7 @@
 #       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
 #     factory-reset: true
 #     quiet: true
-#   run17: # Tests against all-devices-app - on/off light
+#   run16: # Tests against all-devices-app - on/off light
 #     app: ${ALL_DEVICES_APP}
 #     app-args: >
 #       --discriminator 1234
@@ -192,7 +183,7 @@
 #       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
 #     factory-reset: true
 #     quiet: true
-#   run18: # Tests against all-devices-app - wildcard (all leaf devices)
+#   run17: # Tests against all-devices-app - wildcard (all leaf devices)
 #     app: ${ALL_DEVICES_APP}
 #     app-args: >
 #       --discriminator 1234
@@ -207,7 +198,9 @@
 #       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
 #     factory-reset: true
 #     quiet: true
-#   run19: # Tests against all-devices-app - bridged wildcard (all leaf devices bridged)
+#     # Takes about 16 seconds.
+#     tags: [slow]
+#   run18: # Tests against all-devices-app - bridged wildcard (all leaf devices bridged)
 #     app: ${ALL_DEVICES_APP}
 #     app-args: >
 #       --discriminator 1234
@@ -223,8 +216,21 @@
 #       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
 #     factory-reset: true
 #     quiet: true
-#   run20: # Tests against electrical-protection-app
+#     # Takes about 18 seconds.
+#     tags: [slow]
+#   run19: # Tests against electrical-protection-app
 #     app: ${ELECTRICAL_PROTECTION_APP}
+#     app-args: --discriminator 1234 --KVS kvs1 --trace-to json:${TRACE_APP}.json
+#     script-args: >
+#       --storage-path admin_storage.json
+#       --manual-code 10054912339
+#       --PICS src/app/tests/suites/certification/ci-pics-values
+#       --trace-to json:${TRACE_TEST_JSON}.json
+#       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
+#     factory-reset: true
+#     quiet: true
+#   run20: # Tests against camera-app
+#     app: ${CAMERA_APP}
 #     app-args: --discriminator 1234 --KVS kvs1 --trace-to json:${TRACE_APP}.json
 #     script-args: >
 #       --storage-path admin_storage.json
@@ -259,8 +265,10 @@ from matter.testing.global_attribute_ids import (AttributeIdType, ClusterIdType,
 from matter.testing.problem_notices import AttributePathLocation, ClusterPathLocation, CommandPathLocation, UnknownProblemLocation
 from matter.testing.runner import TestStep, default_matter_test_main
 from matter.testing.taglist_and_topology_test import (create_device_type_list_for_root, create_device_type_lists,
-                                                      find_tag_list_problems, find_tree_roots, flat_list_ok,
-                                                      get_direct_children_of_root, parts_list_problems, separate_endpoint_types)
+                                                      create_topology_problem, find_tag_list_problems, find_tree_roots,
+                                                      get_all_descendants, get_direct_children, parts_list_problems,
+                                                      separate_endpoint_types, validate_flat_endpoints,
+                                                      validate_parts_and_device_type_lists, validate_root_parts_list)
 from matter.tlv import uint
 
 log = logging.getLogger(__name__)
@@ -880,59 +888,46 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
         self.print_step(1, "Wildcard read of device - already done")
 
         self.print_step(2, "Verify the Descriptor cluster PartsList on endpoint 0 exactly lists all the other (non-0) endpoints on the DUT")
-        parts_list_0 = self.endpoints[0][Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList]
-        cluster_id = Clusters.Descriptor.id
-        attribute_id = Clusters.Descriptor.Attributes.PartsList.attribute_id
-        location = AttributePathLocation(endpoint_id=0, cluster_id=cluster_id, attribute_id=attribute_id)
-        if len(self.endpoints.keys()) != len(set(self.endpoints.keys())):
-            self.record_error(self.get_test_name(), location=location,
-                              problem='duplicate endpoint ids found in the returned data', spec_location="PartsList Attribute")
-            self.fail_current_test()
-
-        if len(parts_list_0) != len(set(parts_list_0)):
-            self.record_error(self.get_test_name(), location=location,
-                              problem='Duplicate endpoint ids found in the parts list on ep0', spec_location="PartsList Attribute")
-            self.fail_current_test()
-
-        expected_parts = set(self.endpoints.keys())
-        expected_parts.remove(0)
-        if set(parts_list_0) != expected_parts:
-            self.record_error(self.get_test_name(), location=location,
-                              problem='EP0 Descriptor parts list does not match the set of returned endpoints', spec_location="PartsList Attribute")
-            self.fail_current_test()
+        problems = validate_root_parts_list(self.endpoints, self.get_test_name())
+        if problems:
+            self.problems.extend(problems)
+            self.fail_current_test("Problems with root endpoint")
 
         self.print_step(
             3, "For each endpoint on the DUT (including EP 0), verify the PartsList in the Descriptor cluster on that endpoint does not include itself")
-        for endpoint_id, endpoint in self.endpoints.items():
-            if endpoint_id in endpoint[Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList]:
-                location = AttributePathLocation(endpoint_id=endpoint_id, cluster_id=cluster_id, attribute_id=attribute_id)
-                self.record_error(self.get_test_name(), location=location,
-                                  problem=f"Endpoint {endpoint_id} parts list includes itself", spec_location="PartsList Attribute")
-                self.fail_current_test()
+        problems = []
+        for ep in self.endpoints:
+            problems.extend(validate_parts_and_device_type_lists(ep, self.endpoints, self.get_test_name()))
+        if problems:
+            self.problems.extend(problems)
+            self.fail_current_test(
+                "Problems with one or more endpoints not having partsList attributes or containing themselves in their own partsList")
 
         self.print_step(4, "Separate endpoints into flat and tree style")
-        flat, tree = separate_endpoint_types(self.endpoints)
+        _, tree = separate_endpoint_types(self.endpoints)
 
         self.print_step(5, "Check for cycles in the tree endpoints")
-        part_list_errors = parts_list_problems(tree, self.endpoints)
-        if len(part_list_errors) != 0:
-            for _id in part_list_errors:
-                location = AttributePathLocation(endpoint_id=_id, cluster_id=cluster_id, attribute_id=attribute_id)
-                self.record_error(self.get_test_name(), location=location,
-                                  problem=f"Endpoint {_id} parts list includes a cycle or endpoint with multiple paths to the root or non-existent endpoint", spec_location="PartsList Attribute")
+
+        problems = []
+        for ep in tree:
+            if ep in get_all_descendants(ep, self.endpoints):
+                problems.append(create_topology_problem(
+                    ep, "Endpoint appears in its descendants, indicates a cycle", self.get_test_name()))
+        if problems:
+            self.problems.extend(problems)
             self.fail_current_test()
 
         self.print_step(6, "Check flat lists include all sub ids")
-        ok = True
-        for endpoint_id in flat:
-            # ensure that every sub-id in the parts list is included in the parent
-            if not flat_list_ok(endpoint_id, self.endpoints):
-                location = AttributePathLocation(endpoint_id=endpoint_id, cluster_id=cluster_id, attribute_id=attribute_id)
-                self.record_error(self.get_test_name(), location=location,
-                                  problem='Flat parts list does not exactly match sub-parts', spec_location='Endpoint composition')
-                ok = False
-        if not ok:
-            self.fail_current_test()
+        problems = validate_flat_endpoints(self.endpoints, self.get_test_name())
+        if problems:
+            self.problems.extend(problems)
+            self.fail_current_test("One or more problems found on flat endpoints")
+
+        # Try to create the endpoint tree and if problems arise, report them
+        problems = parts_list_problems(self.endpoints, self.get_test_name())
+        if problems:
+            self.problems.extend(problems)
+            self.fail_current_test("Problems with endpoint tree")
 
     def test_TC_PS_3_1(self):
         BRIDGED_NODE_DEVICE_TYPE_ID = 0x13
@@ -1041,11 +1036,33 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
             self.fail_current_test("power source EndpointList attribute is incorrect")
 
     def test_TC_DESC_2_2(self):
+        CONTENT_APP_DEVICE_TYPE = 0x0024
+        BRIDGED_NODE_DEVICE_TYPE = 0x0013
+        AGGREGATOR_DEVICE_TYPE = 0x000e
+
         self.print_step(0, "Wildcard read of device - already done")
 
         self.print_step(
             1, "Identify all endpoints that are roots of a tree-composition. Omit any endpoints that include the Content App device type.")
         _, tree = separate_endpoint_types(self.endpoints)
+        # remove any endpoint with content app device type
+        tree = [
+            ep for ep in tree
+            if all(
+                d.deviceType != CONTENT_APP_DEVICE_TYPE
+                for d in self.endpoints[ep][Clusters.Descriptor][Clusters.Descriptor.Attributes.DeviceTypeList]
+            )
+        ]
+
+        # Add bridged nodes that are not aggregators themselves and with non-empty PartsLists to `tree`. Unlike aggregators
+        # (whose bridged-node children carry NodeLabel), child endpoints of a bridged node need TagList disambiguation.
+        # The `find_tree_roots` works with flat endpoints.
+        for endpoint_id, endpoint in self.endpoints.items():
+            if any(d.deviceType == BRIDGED_NODE_DEVICE_TYPE for d in endpoint[Clusters.Descriptor][Clusters.Descriptor.Attributes.DeviceTypeList]) and \
+                    all(d.deviceType != AGGREGATOR_DEVICE_TYPE for d in endpoint[Clusters.Descriptor][Clusters.Descriptor.Attributes.DeviceTypeList]) and \
+                    endpoint[Clusters.Descriptor][Clusters.Descriptor.Attributes.PartsList]:
+                tree.append(endpoint_id)
+
         roots = find_tree_roots(tree, self.endpoints)
 
         self.print_step(
@@ -1068,7 +1085,7 @@ class TC_DeviceBasicComposition(BasicCompositionTests):
         record_problems(problems)
 
         self.print_step(2, "Identify all the direct children of the root node endpoint")
-        root_direct_children = get_direct_children_of_root(self.endpoints)
+        root_direct_children = get_direct_children(0, self.endpoints)
         self.print_step(
             2.1, "Go through each of the direct children of the root node and add their endpoint IDs to a list of device types based on the DeviceTypes list")
         device_types = create_device_type_list_for_root(root_direct_children, self.endpoints)

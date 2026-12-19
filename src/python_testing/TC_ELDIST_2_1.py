@@ -33,6 +33,23 @@
 #       --endpoint 1
 #     factory-reset: true
 #     quiet: true
+#   run2:
+#     app: ${ALL_DEVICES_APP}
+#     app-args: >
+#       --device electrical-surge-protector:1
+#       --discriminator 1234
+#       --KVS kvs1
+#       --trace-to json:${TRACE_APP}.json
+#     script-args: >
+#       --storage-path admin_storage.json
+#       --commissioning-method on-network
+#       --discriminator 1234
+#       --passcode 20202021
+#       --endpoint 1
+#       --trace-to json:${TRACE_TEST_JSON}.json
+#       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
+#     factory-reset: true
+#     quiet: true
 # === END CI TEST ARGUMENTS ===
 
 import logging
@@ -70,7 +87,7 @@ class TC_ELDIST_2_1(MatterTestCommissionedDevice):
         cluster = Clusters.ElectricalDistribution
         attributes = cluster.Attributes
 
-        self.step(1, "Commissioning, already done", is_commissioning=True)
+        self.step(1, "Commissioning, already done")
 
         self.step(2, "TH reads from the DUT the MaxContinuousCurrent attribute.",
                   expectation="Verify that the DUT response contains a value of type `amperage-mA` (int64) "

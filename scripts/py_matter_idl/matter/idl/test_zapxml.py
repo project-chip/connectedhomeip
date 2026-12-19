@@ -35,7 +35,8 @@ def XmlToIdl(what: str | list[str]) -> Idl:
 
     sources = []
     for idx, txt in enumerate(what):
-        sources.append(ParseSource(source=io.StringIO(txt), name=(f"Input {idx + 1}")))
+        sources.append(ParseSource(
+            source=io.StringIO(txt), name=(f"Input {idx + 1}")))
 
     return ParseXmls(sources, include_meta_data=False)
 
@@ -153,6 +154,46 @@ class TestXmlParser(unittest.TestCase):
                                              description='This is just a test: client to server',
                                              invokeacl=AccessPrivilege.ADMINISTER,
                                              qualities=CommandQuality.OPTIONAL)
+                                 ])
+                         ]))
+
+    def testAttributeQualities(self):
+        idl = XmlToIdl('''<?xml version="1.0"?>
+            <configurator>
+              <cluster>
+                <name>Test</name>
+                <code>0x1234</code>
+
+                <attribute side="server" code="1" type="INT8U" writable="false">
+                    <description>ChangesOmitted</description>
+                    <quality changeOmitted="true"/>
+                </attribute>
+                <attribute side="server" code="2" type="INT8U" writable="false">
+                    <description>Fixed</description>
+                    <quality persistence="fixed"/>
+                </attribute>
+                <attribute side="server" code="3" type="INT8U" writable="false">
+                    <description>NonVolatile</description>
+                    <quality changeOmitted="false" persistence="nonVolatile"/>
+                </attribute>
+              </cluster>
+            </configurator>
+        ''')
+        self.assertEqual(idl,
+                         Idl(clusters=[
+                             Cluster(
+                                 name='Test',
+                                 code=0x1234,
+                                 attributes=[
+                                     Attribute(definition=Field(data_type=DataType(name='INT8U'), code=1, name='ChangesOmitted'),
+                                               qualities=AttributeQuality.READABLE | AttributeQuality.CHANGES_OMITTED,
+                                               readacl=AccessPrivilege.VIEW, writeacl=AccessPrivilege.OPERATE),
+                                     Attribute(definition=Field(data_type=DataType(name='INT8U'), code=2, name='Fixed'),
+                                               qualities=AttributeQuality.READABLE | AttributeQuality.FIXED,
+                                               readacl=AccessPrivilege.VIEW, writeacl=AccessPrivilege.OPERATE),
+                                     Attribute(definition=Field(data_type=DataType(name='INT8U'), code=3, name='NonVolatile'),
+                                               qualities=AttributeQuality.READABLE,
+                                               readacl=AccessPrivilege.VIEW, writeacl=AccessPrivilege.OPERATE),
                                  ])
                          ]))
 
@@ -472,6 +513,46 @@ class TestXmlParser(unittest.TestCase):
                                              qualities=AttributeQuality.READABLE,
                                              readacl=AccessPrivilege.VIEW,
                                              writeacl=AccessPrivilege.OPERATE)])]))
+
+    def testQualitiesWithoutIdlRepresentation(self):
+        # Struct field and command qualities that the IDL cannot express are
+        # accepted without an unhandled-tag warning.
+        with self.assertNoLogs(level='WARNING'):
+            idl = XmlToIdl('''<?xml version="1.0"?>
+                <configurator>
+                  <struct name="SomeStruct">
+                    <cluster code="10" />
+                    <item fieldId="0" name="Label" type="char_string" length="64">
+                      <quality persistence="fixed"/>
+                    </item>
+                  </struct>
+                  <cluster>
+                    <name>Test</name>
+                    <code>10</code>
+                    <command source="client" code="1" name="SendLargeData" response="DefaultSuccess">
+                      <quality largeMessage="true"/>
+                      <arg name="data" type="long_octet_string" />
+                    </command>
+                  </cluster>
+                </configurator>
+            ''')
+        self.assertEqual(idl,
+                         Idl(clusters=[
+                             Cluster(name='Test', code=10,
+                                     structs=[
+                                         Struct(name='SendLargeDataRequest',
+                                                fields=[Field(data_type=DataType(name='long_octet_string'),
+                                                              code=0, name='data')],
+                                                tag=StructTag.REQUEST),
+                                         Struct(name='SomeStruct',
+                                                fields=[Field(data_type=DataType(name='char_string', max_length=64),
+                                                              code=0, name='Label')]),
+                                     ],
+                                     commands=[
+                                         Command(name='SendLargeData', code=1,
+                                                 input_param='SendLargeDataRequest', output_param='DefaultSuccess')
+                                     ])
+                         ]))
 
     def testSkipsNotProcessedFields(self):
         # Zap has extra fields that are generally not processed

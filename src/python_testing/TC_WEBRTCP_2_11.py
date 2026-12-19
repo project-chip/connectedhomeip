@@ -39,8 +39,8 @@ import logging
 import time
 
 from mobly import asserts
-from TC_WEBRTCPTestBase import WEBRTCPTestBase
-from test_plan_support import commission_if_required
+from support_modules.test_plan_support import commission_if_required
+from support_modules.webrtcp_testbase import WEBRTCPTestBase
 
 from matter.ChipDeviceCtrl import TransportPayloadCapability
 from matter.clusters import Objects, WebRTCTransportProvider
@@ -58,7 +58,7 @@ class TC_WEBRTCP_2_11(MatterTestCommissionedDevice, WEBRTCPTestBase):
 
     def steps_TC_WEBRTCP_2_11(self) -> list[TestStep]:
         return [
-            TestStep("precondition-1", commission_if_required(), is_commissioning=True),
+            TestStep("precondition-1", commission_if_required()),
             TestStep("precondition-2", "Confirm no active WebRTC sessions exist in DUT"),
             TestStep(
                 1, "TH allocates both Audio and Video streams via AudioStreamAllocate and VideoStreamAllocate commands to CameraAVStreamManagement",

@@ -22,6 +22,11 @@ CI:
       args:
           - --device
           - on-off-light
+    - name: "Test against all-devices/basic-video-player"
+      app: all-devices
+      args:
+          - --device
+          - basic-video-player
 
 name: 3.2.2. [TC-OO-2.2] Primary functionality with server as DUT
 

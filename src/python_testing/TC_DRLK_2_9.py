@@ -38,8 +38,8 @@ import logging
 import random
 import string
 
-from drlk_2_x_common import DRLK_COMMON
 from mobly import asserts
+from support_modules.drlk_2_x_common import DRLK_COMMON
 
 import matter.clusters as Clusters
 import matter.testing.matchers as matchers
@@ -58,7 +58,7 @@ class TC_DRLK_2_9(MatterTestCommissionedDevice, DRLK_COMMON):
 
     def steps_TC_DRLK_2_9(self) -> list[TestStep]:
         return [
-            TestStep("precondition", "Commissioning already done.", is_commissioning=True),
+            TestStep("precondition", "Commissioning already done."),
             TestStep("1", "TH reads NumberOfTotalUsersSupported attribute.",
                      "Verify that TH is able to read the attribute successfully."),
             TestStep("2a", "TH sends SetUser Command to DUT.", "Verify that the DUT sends SUCCESS response"),

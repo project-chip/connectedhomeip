@@ -34,7 +34,6 @@ set(PRIV_INCLUDE_DIRS_LIST
                       "${CHEF}"
                       "${CHEF}/common"
                       "${CHEF}/common/clusters"
-                      "${CMAKE_SOURCE_DIR}/main/include/"
 )
 
 set(SRC_DIRS_LIST
@@ -67,6 +66,7 @@ set(SRC_DIRS_LIST
                       "${CHEF}/common/clusters/switch/"
                       "${CHEF}/common/clusters/target-navigator/"
                       "${CHEF}/common/clusters/temperature-control/"
+                      "${CHEF}/common/clusters/thermostat/"
                       "${CHEF}/common/clusters/wake-on-lan/"
                       "${CHEF}/common/clusters/water-heater-management/"
                       "${CHEF}/common/clusters/water-heater-mode/"
@@ -89,7 +89,6 @@ set(PRIV_INCLUDE_DIRS_LIST  "${PRIV_INCLUDE_DIRS_LIST}"
                      "${CHIP_ROOT}/examples/common"
                      "${CHIP_ROOT}/examples/common/pigweed"
                      "${CHIP_ROOT}/examples/common/pigweed/esp32"
-                     "${CHIP_ROOT}/examples/common/screen-framework/include/"
                      "${CHIP_ROOT}/src/lib/support"
 )
 

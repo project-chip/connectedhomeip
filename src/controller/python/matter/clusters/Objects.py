@@ -486,6 +486,32 @@ class Globals:
             # enum value. This specific value should never be transmitted.
             kUnknownEnumValue = 7
 
+        class SemanticTagNamespaceID(MatterIntEnum):
+            kCompassDirection = 0x02
+            kCompassLocation = 0x03
+            kDirection = 0x04
+            kLevel = 0x05
+            kLocation = 0x06
+            kNumber = 0x07
+            kPosition = 0x08
+            kElectricalMeasurement = 0x0A
+            kCommodityTariffChronology = 0x0B
+            kCommodityTariffCommodity = 0x0D
+            kLaundry = 0x0E
+            kPowerSource = 0x0F
+            kCommonArea = 0x10
+            kCommonLandmark = 0x11
+            kRelativePosition = 0x12
+            kClosure = 0x44
+            kClosurePanel = 0x45
+            kClosureWindow = 0x47
+            kClosureCabinet = 0x48
+            # All received enum values that are not listed above will be mapped
+            # to kUnknownEnumValue. This is a helper enum value that should only
+            # be used by code to process how it handles receiving an unknown
+            # enum value. This specific value should never be transmitted.
+            kUnknownEnumValue = 0
+
         class SoftwareVersionCertificationStatusEnum(MatterIntEnum):
             kDevTest = 0x00
             kProvisional = 0x01
@@ -7294,7 +7320,7 @@ class NetworkCommissioning(Cluster):
             kWpaPersonal = 0x4
             kWpa2Personal = 0x8
             kWpa3Personal = 0x10
-            kWpa3MatterPdc = 0x20
+            kIeee8021x = 0x20
 
     class Structs:
         @dataclass
@@ -12971,6 +12997,21 @@ class OperationalCredentials(Cluster):
 
     class Structs:
         @dataclass
+        class CryptoProfileChainStruct(ClusterObject):
+            @ChipUtility.classproperty
+            def descriptor(cls) -> ClusterObjectDescriptor:
+                return ClusterObjectDescriptor(
+                    Fields=[
+                        ClusterObjectFieldDescriptor(Label="PAACrypto", Tag=0, Type=OperationalCredentials.Enums.AttestationCryptoProfileEnum),
+                        ClusterObjectFieldDescriptor(Label="PAICrypto", Tag=1, Type=OperationalCredentials.Enums.AttestationCryptoProfileEnum),
+                        ClusterObjectFieldDescriptor(Label="DACCrypto", Tag=2, Type=OperationalCredentials.Enums.AttestationCryptoProfileEnum),
+                    ])
+
+            PAACrypto: 'OperationalCredentials.Enums.AttestationCryptoProfileEnum' = 0
+            PAICrypto: 'OperationalCredentials.Enums.AttestationCryptoProfileEnum' = 0
+            DACCrypto: 'OperationalCredentials.Enums.AttestationCryptoProfileEnum' = 0
+
+        @dataclass
         class FabricDescriptorStruct(ClusterObject):
             @ChipUtility.classproperty
             def descriptor(cls) -> ClusterObjectDescriptor:
@@ -13019,13 +13060,11 @@ class OperationalCredentials(Cluster):
                         ClusterObjectFieldDescriptor(Label="PAASupportedProfiles", Tag=0, Type=uint),
                         ClusterObjectFieldDescriptor(Label="PAISupportedProfiles", Tag=1, Type=uint),
                         ClusterObjectFieldDescriptor(Label="DACSupportedProfiles", Tag=2, Type=uint),
-                        ClusterObjectFieldDescriptor(Label="CDSupportedProfiles", Tag=3, Type=uint),
                     ])
 
             PAASupportedProfiles: 'uint' = 0
             PAISupportedProfiles: 'uint' = 0
             DACSupportedProfiles: 'uint' = 0
-            CDSupportedProfiles: 'uint' = 0
 
     class Commands:
         @dataclass
@@ -13074,13 +13113,13 @@ class OperationalCredentials(Cluster):
                 return ClusterObjectDescriptor(
                     Fields=[
                         ClusterObjectFieldDescriptor(Label="certificateType", Tag=0, Type=OperationalCredentials.Enums.CertificateChainTypeEnum),
-                        ClusterObjectFieldDescriptor(Label="cryptoProfile", Tag=1, Type=typing.Optional[OperationalCredentials.Enums.AttestationCryptoProfileEnum]),
+                        ClusterObjectFieldDescriptor(Label="cryptoProfile", Tag=1, Type=typing.Optional[OperationalCredentials.Structs.CryptoProfileChainStruct]),
                         ClusterObjectFieldDescriptor(Label="segmentID", Tag=2, Type=typing.Optional[uint]),
                         ClusterObjectFieldDescriptor(Label="maxSegmentSize", Tag=3, Type=typing.Optional[uint]),
                     ])
 
             certificateType: OperationalCredentials.Enums.CertificateChainTypeEnum = 0
-            cryptoProfile: typing.Optional[OperationalCredentials.Enums.AttestationCryptoProfileEnum] = None
+            cryptoProfile: typing.Optional[OperationalCredentials.Structs.CryptoProfileChainStruct] = None
             segmentID: typing.Optional[uint] = None
             maxSegmentSize: typing.Optional[uint] = None
 
@@ -15364,7 +15403,6 @@ class OvenMode(Cluster):
             Fields=[
                 ClusterObjectFieldDescriptor(Label="supportedModes", Tag=0x00000000, Type=typing.List[OvenMode.Structs.ModeOptionStruct]),
                 ClusterObjectFieldDescriptor(Label="currentMode", Tag=0x00000001, Type=uint),
-                ClusterObjectFieldDescriptor(Label="coreModeTags", Tag=0x00000004, Type=typing.Optional[typing.List[uint]]),
                 ClusterObjectFieldDescriptor(Label="generatedCommandList", Tag=0x0000FFF8, Type=typing.List[uint]),
                 ClusterObjectFieldDescriptor(Label="acceptedCommandList", Tag=0x0000FFF9, Type=typing.List[uint]),
                 ClusterObjectFieldDescriptor(Label="attributeList", Tag=0x0000FFFB, Type=typing.List[uint]),
@@ -15374,7 +15412,6 @@ class OvenMode(Cluster):
 
     supportedModes: typing.List[OvenMode.Structs.ModeOptionStruct] = field(default_factory=lambda: [])
     currentMode: uint = 0
-    coreModeTags: typing.Optional[typing.List[uint]] = None
     generatedCommandList: typing.List[uint] = field(default_factory=lambda: [])
     acceptedCommandList: typing.List[uint] = field(default_factory=lambda: [])
     attributeList: typing.List[uint] = field(default_factory=lambda: [])
@@ -15411,10 +15448,6 @@ class OvenMode(Cluster):
             # be used by code to process how it handles receiving an unknown
             # enum value. This specific value should never be transmitted.
             kUnknownEnumValue = 10
-
-    class Bitmaps:
-        class Feature(IntFlag):
-            kCoreModes = 0x2
 
     class Structs:
         @dataclass
@@ -15480,22 +15513,6 @@ class OvenMode(Cluster):
             status: uint = 0
             statusText: typing.Optional[str] = None
 
-        @dataclass
-        class ChangeToModeByCoreTag(ClusterCommand):
-            cluster_id: typing.ClassVar[int] = 0x00000049
-            command_id: typing.ClassVar[int] = 0x00000002
-            is_client: typing.ClassVar[bool] = True
-            response_type: typing.ClassVar[str] = 'ChangeToModeResponse'
-
-            @ChipUtility.classproperty
-            def descriptor(cls) -> ClusterObjectDescriptor:
-                return ClusterObjectDescriptor(
-                    Fields=[
-                        ClusterObjectFieldDescriptor(Label="newModeTag", Tag=0, Type=uint),
-                    ])
-
-            newModeTag: uint = 0
-
     class Attributes:
         @dataclass
         class SupportedModes(ClusterAttributeDescriptor):
@@ -15528,22 +15545,6 @@ class OvenMode(Cluster):
                 return ClusterObjectFieldDescriptor(Type=uint)
 
             value: uint = 0
-
-        @dataclass
-        class CoreModeTags(ClusterAttributeDescriptor):
-            @ChipUtility.classproperty
-            def cluster_id(cls) -> int:
-                return 0x00000049
-
-            @ChipUtility.classproperty
-            def attribute_id(cls) -> int:
-                return 0x00000004
-
-            @ChipUtility.classproperty
-            def attribute_type(cls) -> ClusterObjectFieldDescriptor:
-                return ClusterObjectFieldDescriptor(Type=typing.Optional[typing.List[uint]])
-
-            value: typing.Optional[typing.List[uint]] = None
 
         @dataclass
         class GeneratedCommandList(ClusterAttributeDescriptor):
@@ -16197,7 +16198,6 @@ class LaundryWasherMode(Cluster):
             Fields=[
                 ClusterObjectFieldDescriptor(Label="supportedModes", Tag=0x00000000, Type=typing.List[LaundryWasherMode.Structs.ModeOptionStruct]),
                 ClusterObjectFieldDescriptor(Label="currentMode", Tag=0x00000001, Type=uint),
-                ClusterObjectFieldDescriptor(Label="coreModeTags", Tag=0x00000004, Type=typing.Optional[typing.List[uint]]),
                 ClusterObjectFieldDescriptor(Label="generatedCommandList", Tag=0x0000FFF8, Type=typing.List[uint]),
                 ClusterObjectFieldDescriptor(Label="acceptedCommandList", Tag=0x0000FFF9, Type=typing.List[uint]),
                 ClusterObjectFieldDescriptor(Label="attributeList", Tag=0x0000FFFB, Type=typing.List[uint]),
@@ -16207,7 +16207,6 @@ class LaundryWasherMode(Cluster):
 
     supportedModes: typing.List[LaundryWasherMode.Structs.ModeOptionStruct] = field(default_factory=lambda: [])
     currentMode: uint = 0
-    coreModeTags: typing.Optional[typing.List[uint]] = None
     generatedCommandList: typing.List[uint] = field(default_factory=lambda: [])
     acceptedCommandList: typing.List[uint] = field(default_factory=lambda: [])
     attributeList: typing.List[uint] = field(default_factory=lambda: [])
@@ -16235,10 +16234,6 @@ class LaundryWasherMode(Cluster):
             # cluster. As a result having kUnknownEnumValue in this enum is error
             # prone, and was removed. See
             # src/app/common/templates/config-data.yaml.
-
-    class Bitmaps:
-        class Feature(IntFlag):
-            kCoreModes = 0x2
 
     class Structs:
         @dataclass
@@ -16304,22 +16299,6 @@ class LaundryWasherMode(Cluster):
             status: uint = 0
             statusText: typing.Optional[str] = None
 
-        @dataclass
-        class ChangeToModeByCoreTag(ClusterCommand):
-            cluster_id: typing.ClassVar[int] = 0x00000051
-            command_id: typing.ClassVar[int] = 0x00000002
-            is_client: typing.ClassVar[bool] = True
-            response_type: typing.ClassVar[str] = 'ChangeToModeResponse'
-
-            @ChipUtility.classproperty
-            def descriptor(cls) -> ClusterObjectDescriptor:
-                return ClusterObjectDescriptor(
-                    Fields=[
-                        ClusterObjectFieldDescriptor(Label="newModeTag", Tag=0, Type=uint),
-                    ])
-
-            newModeTag: uint = 0
-
     class Attributes:
         @dataclass
         class SupportedModes(ClusterAttributeDescriptor):
@@ -16352,22 +16331,6 @@ class LaundryWasherMode(Cluster):
                 return ClusterObjectFieldDescriptor(Type=uint)
 
             value: uint = 0
-
-        @dataclass
-        class CoreModeTags(ClusterAttributeDescriptor):
-            @ChipUtility.classproperty
-            def cluster_id(cls) -> int:
-                return 0x00000051
-
-            @ChipUtility.classproperty
-            def attribute_id(cls) -> int:
-                return 0x00000004
-
-            @ChipUtility.classproperty
-            def attribute_type(cls) -> ClusterObjectFieldDescriptor:
-                return ClusterObjectFieldDescriptor(Type=typing.Optional[typing.List[uint]])
-
-            value: typing.Optional[typing.List[uint]] = None
 
         @dataclass
         class GeneratedCommandList(ClusterAttributeDescriptor):
@@ -16460,7 +16423,6 @@ class RefrigeratorAndTemperatureControlledCabinetMode(Cluster):
             Fields=[
                 ClusterObjectFieldDescriptor(Label="supportedModes", Tag=0x00000000, Type=typing.List[RefrigeratorAndTemperatureControlledCabinetMode.Structs.ModeOptionStruct]),
                 ClusterObjectFieldDescriptor(Label="currentMode", Tag=0x00000001, Type=uint),
-                ClusterObjectFieldDescriptor(Label="coreModeTags", Tag=0x00000004, Type=typing.Optional[typing.List[uint]]),
                 ClusterObjectFieldDescriptor(Label="generatedCommandList", Tag=0x0000FFF8, Type=typing.List[uint]),
                 ClusterObjectFieldDescriptor(Label="acceptedCommandList", Tag=0x0000FFF9, Type=typing.List[uint]),
                 ClusterObjectFieldDescriptor(Label="attributeList", Tag=0x0000FFFB, Type=typing.List[uint]),
@@ -16470,7 +16432,6 @@ class RefrigeratorAndTemperatureControlledCabinetMode(Cluster):
 
     supportedModes: typing.List[RefrigeratorAndTemperatureControlledCabinetMode.Structs.ModeOptionStruct] = field(default_factory=lambda: [])
     currentMode: uint = 0
-    coreModeTags: typing.Optional[typing.List[uint]] = None
     generatedCommandList: typing.List[uint] = field(default_factory=lambda: [])
     acceptedCommandList: typing.List[uint] = field(default_factory=lambda: [])
     attributeList: typing.List[uint] = field(default_factory=lambda: [])
@@ -16496,10 +16457,6 @@ class RefrigeratorAndTemperatureControlledCabinetMode(Cluster):
             # cluster. As a result having kUnknownEnumValue in this enum is error
             # prone, and was removed. See
             # src/app/common/templates/config-data.yaml.
-
-    class Bitmaps:
-        class Feature(IntFlag):
-            kCoreModes = 0x2
 
     class Structs:
         @dataclass
@@ -16565,22 +16522,6 @@ class RefrigeratorAndTemperatureControlledCabinetMode(Cluster):
             status: uint = 0
             statusText: typing.Optional[str] = None
 
-        @dataclass
-        class ChangeToModeByCoreTag(ClusterCommand):
-            cluster_id: typing.ClassVar[int] = 0x00000052
-            command_id: typing.ClassVar[int] = 0x00000002
-            is_client: typing.ClassVar[bool] = True
-            response_type: typing.ClassVar[str] = 'ChangeToModeResponse'
-
-            @ChipUtility.classproperty
-            def descriptor(cls) -> ClusterObjectDescriptor:
-                return ClusterObjectDescriptor(
-                    Fields=[
-                        ClusterObjectFieldDescriptor(Label="newModeTag", Tag=0, Type=uint),
-                    ])
-
-            newModeTag: uint = 0
-
     class Attributes:
         @dataclass
         class SupportedModes(ClusterAttributeDescriptor):
@@ -16613,22 +16554,6 @@ class RefrigeratorAndTemperatureControlledCabinetMode(Cluster):
                 return ClusterObjectFieldDescriptor(Type=uint)
 
             value: uint = 0
-
-        @dataclass
-        class CoreModeTags(ClusterAttributeDescriptor):
-            @ChipUtility.classproperty
-            def cluster_id(cls) -> int:
-                return 0x00000052
-
-            @ChipUtility.classproperty
-            def attribute_id(cls) -> int:
-                return 0x00000004
-
-            @ChipUtility.classproperty
-            def attribute_type(cls) -> ClusterObjectFieldDescriptor:
-                return ClusterObjectFieldDescriptor(Type=typing.Optional[typing.List[uint]])
-
-            value: typing.Optional[typing.List[uint]] = None
 
         @dataclass
         class GeneratedCommandList(ClusterAttributeDescriptor):
@@ -16913,7 +16838,6 @@ class RvcRunMode(Cluster):
             Fields=[
                 ClusterObjectFieldDescriptor(Label="supportedModes", Tag=0x00000000, Type=typing.List[RvcRunMode.Structs.ModeOptionStruct]),
                 ClusterObjectFieldDescriptor(Label="currentMode", Tag=0x00000001, Type=uint),
-                ClusterObjectFieldDescriptor(Label="coreModeTags", Tag=0x00000004, Type=typing.Optional[typing.List[uint]]),
                 ClusterObjectFieldDescriptor(Label="generatedCommandList", Tag=0x0000FFF8, Type=typing.List[uint]),
                 ClusterObjectFieldDescriptor(Label="acceptedCommandList", Tag=0x0000FFF9, Type=typing.List[uint]),
                 ClusterObjectFieldDescriptor(Label="attributeList", Tag=0x0000FFFB, Type=typing.List[uint]),
@@ -16923,7 +16847,6 @@ class RvcRunMode(Cluster):
 
     supportedModes: typing.List[RvcRunMode.Structs.ModeOptionStruct] = field(default_factory=lambda: [])
     currentMode: uint = 0
-    coreModeTags: typing.Optional[typing.List[uint]] = None
     generatedCommandList: typing.List[uint] = field(default_factory=lambda: [])
     acceptedCommandList: typing.List[uint] = field(default_factory=lambda: [])
     attributeList: typing.List[uint] = field(default_factory=lambda: [])
@@ -16968,7 +16891,6 @@ class RvcRunMode(Cluster):
 
     class Bitmaps:
         class Feature(IntFlag):
-            kCoreModes = 0x2
             kDirectModeChange = 0x100000
 
     class Structs:
@@ -17035,22 +16957,6 @@ class RvcRunMode(Cluster):
             status: uint = 0
             statusText: typing.Optional[str] = None
 
-        @dataclass
-        class ChangeToModeByCoreTag(ClusterCommand):
-            cluster_id: typing.ClassVar[int] = 0x00000054
-            command_id: typing.ClassVar[int] = 0x00000002
-            is_client: typing.ClassVar[bool] = True
-            response_type: typing.ClassVar[str] = 'ChangeToModeResponse'
-
-            @ChipUtility.classproperty
-            def descriptor(cls) -> ClusterObjectDescriptor:
-                return ClusterObjectDescriptor(
-                    Fields=[
-                        ClusterObjectFieldDescriptor(Label="newModeTag", Tag=0, Type=uint),
-                    ])
-
-            newModeTag: uint = 0
-
     class Attributes:
         @dataclass
         class SupportedModes(ClusterAttributeDescriptor):
@@ -17083,22 +16989,6 @@ class RvcRunMode(Cluster):
                 return ClusterObjectFieldDescriptor(Type=uint)
 
             value: uint = 0
-
-        @dataclass
-        class CoreModeTags(ClusterAttributeDescriptor):
-            @ChipUtility.classproperty
-            def cluster_id(cls) -> int:
-                return 0x00000054
-
-            @ChipUtility.classproperty
-            def attribute_id(cls) -> int:
-                return 0x00000004
-
-            @ChipUtility.classproperty
-            def attribute_type(cls) -> ClusterObjectFieldDescriptor:
-                return ClusterObjectFieldDescriptor(Type=typing.Optional[typing.List[uint]])
-
-            value: typing.Optional[typing.List[uint]] = None
 
         @dataclass
         class GeneratedCommandList(ClusterAttributeDescriptor):
@@ -17191,7 +17081,6 @@ class RvcCleanMode(Cluster):
             Fields=[
                 ClusterObjectFieldDescriptor(Label="supportedModes", Tag=0x00000000, Type=typing.List[RvcCleanMode.Structs.ModeOptionStruct]),
                 ClusterObjectFieldDescriptor(Label="currentMode", Tag=0x00000001, Type=uint),
-                ClusterObjectFieldDescriptor(Label="coreModeTags", Tag=0x00000004, Type=typing.Optional[typing.List[uint]]),
                 ClusterObjectFieldDescriptor(Label="generatedCommandList", Tag=0x0000FFF8, Type=typing.List[uint]),
                 ClusterObjectFieldDescriptor(Label="acceptedCommandList", Tag=0x0000FFF9, Type=typing.List[uint]),
                 ClusterObjectFieldDescriptor(Label="attributeList", Tag=0x0000FFFB, Type=typing.List[uint]),
@@ -17201,7 +17090,6 @@ class RvcCleanMode(Cluster):
 
     supportedModes: typing.List[RvcCleanMode.Structs.ModeOptionStruct] = field(default_factory=lambda: [])
     currentMode: uint = 0
-    coreModeTags: typing.Optional[typing.List[uint]] = None
     generatedCommandList: typing.List[uint] = field(default_factory=lambda: [])
     acceptedCommandList: typing.List[uint] = field(default_factory=lambda: [])
     attributeList: typing.List[uint] = field(default_factory=lambda: [])
@@ -17240,7 +17128,6 @@ class RvcCleanMode(Cluster):
 
     class Bitmaps:
         class Feature(IntFlag):
-            kCoreModes = 0x2
             kDirectModeChange = 0x100000
 
     class Structs:
@@ -17307,22 +17194,6 @@ class RvcCleanMode(Cluster):
             status: uint = 0
             statusText: typing.Optional[str] = None
 
-        @dataclass
-        class ChangeToModeByCoreTag(ClusterCommand):
-            cluster_id: typing.ClassVar[int] = 0x00000055
-            command_id: typing.ClassVar[int] = 0x00000002
-            is_client: typing.ClassVar[bool] = True
-            response_type: typing.ClassVar[str] = 'ChangeToModeResponse'
-
-            @ChipUtility.classproperty
-            def descriptor(cls) -> ClusterObjectDescriptor:
-                return ClusterObjectDescriptor(
-                    Fields=[
-                        ClusterObjectFieldDescriptor(Label="newModeTag", Tag=0, Type=uint),
-                    ])
-
-            newModeTag: uint = 0
-
     class Attributes:
         @dataclass
         class SupportedModes(ClusterAttributeDescriptor):
@@ -17355,22 +17226,6 @@ class RvcCleanMode(Cluster):
                 return ClusterObjectFieldDescriptor(Type=uint)
 
             value: uint = 0
-
-        @dataclass
-        class CoreModeTags(ClusterAttributeDescriptor):
-            @ChipUtility.classproperty
-            def cluster_id(cls) -> int:
-                return 0x00000055
-
-            @ChipUtility.classproperty
-            def attribute_id(cls) -> int:
-                return 0x00000004
-
-            @ChipUtility.classproperty
-            def attribute_type(cls) -> ClusterObjectFieldDescriptor:
-                return ClusterObjectFieldDescriptor(Type=typing.Optional[typing.List[uint]])
-
-            value: typing.Optional[typing.List[uint]] = None
 
         @dataclass
         class GeneratedCommandList(ClusterAttributeDescriptor):
@@ -17886,7 +17741,6 @@ class DishwasherMode(Cluster):
             Fields=[
                 ClusterObjectFieldDescriptor(Label="supportedModes", Tag=0x00000000, Type=typing.List[DishwasherMode.Structs.ModeOptionStruct]),
                 ClusterObjectFieldDescriptor(Label="currentMode", Tag=0x00000001, Type=uint),
-                ClusterObjectFieldDescriptor(Label="coreModeTags", Tag=0x00000004, Type=typing.Optional[typing.List[uint]]),
                 ClusterObjectFieldDescriptor(Label="generatedCommandList", Tag=0x0000FFF8, Type=typing.List[uint]),
                 ClusterObjectFieldDescriptor(Label="acceptedCommandList", Tag=0x0000FFF9, Type=typing.List[uint]),
                 ClusterObjectFieldDescriptor(Label="attributeList", Tag=0x0000FFFB, Type=typing.List[uint]),
@@ -17896,7 +17750,6 @@ class DishwasherMode(Cluster):
 
     supportedModes: typing.List[DishwasherMode.Structs.ModeOptionStruct] = field(default_factory=lambda: [])
     currentMode: uint = 0
-    coreModeTags: typing.Optional[typing.List[uint]] = None
     generatedCommandList: typing.List[uint] = field(default_factory=lambda: [])
     acceptedCommandList: typing.List[uint] = field(default_factory=lambda: [])
     attributeList: typing.List[uint] = field(default_factory=lambda: [])
@@ -17923,10 +17776,6 @@ class DishwasherMode(Cluster):
             # cluster. As a result having kUnknownEnumValue in this enum is error
             # prone, and was removed. See
             # src/app/common/templates/config-data.yaml.
-
-    class Bitmaps:
-        class Feature(IntFlag):
-            kCoreModes = 0x2
 
     class Structs:
         @dataclass
@@ -17992,22 +17841,6 @@ class DishwasherMode(Cluster):
             status: uint = 0
             statusText: typing.Optional[str] = None
 
-        @dataclass
-        class ChangeToModeByCoreTag(ClusterCommand):
-            cluster_id: typing.ClassVar[int] = 0x00000059
-            command_id: typing.ClassVar[int] = 0x00000002
-            is_client: typing.ClassVar[bool] = True
-            response_type: typing.ClassVar[str] = 'ChangeToModeResponse'
-
-            @ChipUtility.classproperty
-            def descriptor(cls) -> ClusterObjectDescriptor:
-                return ClusterObjectDescriptor(
-                    Fields=[
-                        ClusterObjectFieldDescriptor(Label="newModeTag", Tag=0, Type=uint),
-                    ])
-
-            newModeTag: uint = 0
-
     class Attributes:
         @dataclass
         class SupportedModes(ClusterAttributeDescriptor):
@@ -18040,22 +17873,6 @@ class DishwasherMode(Cluster):
                 return ClusterObjectFieldDescriptor(Type=uint)
 
             value: uint = 0
-
-        @dataclass
-        class CoreModeTags(ClusterAttributeDescriptor):
-            @ChipUtility.classproperty
-            def cluster_id(cls) -> int:
-                return 0x00000059
-
-            @ChipUtility.classproperty
-            def attribute_id(cls) -> int:
-                return 0x00000004
-
-            @ChipUtility.classproperty
-            def attribute_type(cls) -> ClusterObjectFieldDescriptor:
-                return ClusterObjectFieldDescriptor(Type=typing.Optional[typing.List[uint]])
-
-            value: typing.Optional[typing.List[uint]] = None
 
         @dataclass
         class GeneratedCommandList(ClusterAttributeDescriptor):
@@ -19170,7 +18987,6 @@ class MicrowaveOvenMode(Cluster):
             Fields=[
                 ClusterObjectFieldDescriptor(Label="supportedModes", Tag=0x00000000, Type=typing.List[MicrowaveOvenMode.Structs.ModeOptionStruct]),
                 ClusterObjectFieldDescriptor(Label="currentMode", Tag=0x00000001, Type=uint),
-                ClusterObjectFieldDescriptor(Label="coreModeTags", Tag=0x00000004, Type=typing.Optional[typing.List[uint]]),
                 ClusterObjectFieldDescriptor(Label="generatedCommandList", Tag=0x0000FFF8, Type=typing.List[uint]),
                 ClusterObjectFieldDescriptor(Label="acceptedCommandList", Tag=0x0000FFF9, Type=typing.List[uint]),
                 ClusterObjectFieldDescriptor(Label="attributeList", Tag=0x0000FFFB, Type=typing.List[uint]),
@@ -19180,7 +18996,6 @@ class MicrowaveOvenMode(Cluster):
 
     supportedModes: typing.List[MicrowaveOvenMode.Structs.ModeOptionStruct] = field(default_factory=lambda: [])
     currentMode: uint = 0
-    coreModeTags: typing.Optional[typing.List[uint]] = None
     generatedCommandList: typing.List[uint] = field(default_factory=lambda: [])
     acceptedCommandList: typing.List[uint] = field(default_factory=lambda: [])
     attributeList: typing.List[uint] = field(default_factory=lambda: [])
@@ -19206,10 +19021,6 @@ class MicrowaveOvenMode(Cluster):
             # be used by code to process how it handles receiving an unknown
             # enum value. This specific value should never be transmitted.
             kUnknownEnumValue = 10
-
-    class Bitmaps:
-        class Feature(IntFlag):
-            kCoreModes = 0x2
 
     class Structs:
         @dataclass
@@ -19272,22 +19083,6 @@ class MicrowaveOvenMode(Cluster):
                 return ClusterObjectFieldDescriptor(Type=uint)
 
             value: uint = 0
-
-        @dataclass
-        class CoreModeTags(ClusterAttributeDescriptor):
-            @ChipUtility.classproperty
-            def cluster_id(cls) -> int:
-                return 0x0000005E
-
-            @ChipUtility.classproperty
-            def attribute_id(cls) -> int:
-                return 0x00000004
-
-            @ChipUtility.classproperty
-            def attribute_type(cls) -> ClusterObjectFieldDescriptor:
-                return ClusterObjectFieldDescriptor(Type=typing.Optional[typing.List[uint]])
-
-            value: typing.Optional[typing.List[uint]] = None
 
         @dataclass
         class GeneratedCommandList(ClusterAttributeDescriptor):
@@ -27379,7 +27174,6 @@ class EnergyEvseMode(Cluster):
             Fields=[
                 ClusterObjectFieldDescriptor(Label="supportedModes", Tag=0x00000000, Type=typing.List[EnergyEvseMode.Structs.ModeOptionStruct]),
                 ClusterObjectFieldDescriptor(Label="currentMode", Tag=0x00000001, Type=uint),
-                ClusterObjectFieldDescriptor(Label="coreModeTags", Tag=0x00000004, Type=typing.Optional[typing.List[uint]]),
                 ClusterObjectFieldDescriptor(Label="generatedCommandList", Tag=0x0000FFF8, Type=typing.List[uint]),
                 ClusterObjectFieldDescriptor(Label="acceptedCommandList", Tag=0x0000FFF9, Type=typing.List[uint]),
                 ClusterObjectFieldDescriptor(Label="attributeList", Tag=0x0000FFFB, Type=typing.List[uint]),
@@ -27389,7 +27183,6 @@ class EnergyEvseMode(Cluster):
 
     supportedModes: typing.List[EnergyEvseMode.Structs.ModeOptionStruct] = field(default_factory=lambda: [])
     currentMode: uint = 0
-    coreModeTags: typing.Optional[typing.List[uint]] = None
     generatedCommandList: typing.List[uint] = field(default_factory=lambda: [])
     acceptedCommandList: typing.List[uint] = field(default_factory=lambda: [])
     attributeList: typing.List[uint] = field(default_factory=lambda: [])
@@ -27417,10 +27210,6 @@ class EnergyEvseMode(Cluster):
             # cluster. As a result having kUnknownEnumValue in this enum is error
             # prone, and was removed. See
             # src/app/common/templates/config-data.yaml.
-
-    class Bitmaps:
-        class Feature(IntFlag):
-            kCoreModes = 0x2
 
     class Structs:
         @dataclass
@@ -27486,22 +27275,6 @@ class EnergyEvseMode(Cluster):
             status: uint = 0
             statusText: typing.Optional[str] = None
 
-        @dataclass
-        class ChangeToModeByCoreTag(ClusterCommand):
-            cluster_id: typing.ClassVar[int] = 0x0000009D
-            command_id: typing.ClassVar[int] = 0x00000002
-            is_client: typing.ClassVar[bool] = True
-            response_type: typing.ClassVar[str] = 'ChangeToModeResponse'
-
-            @ChipUtility.classproperty
-            def descriptor(cls) -> ClusterObjectDescriptor:
-                return ClusterObjectDescriptor(
-                    Fields=[
-                        ClusterObjectFieldDescriptor(Label="newModeTag", Tag=0, Type=uint),
-                    ])
-
-            newModeTag: uint = 0
-
     class Attributes:
         @dataclass
         class SupportedModes(ClusterAttributeDescriptor):
@@ -27534,22 +27307,6 @@ class EnergyEvseMode(Cluster):
                 return ClusterObjectFieldDescriptor(Type=uint)
 
             value: uint = 0
-
-        @dataclass
-        class CoreModeTags(ClusterAttributeDescriptor):
-            @ChipUtility.classproperty
-            def cluster_id(cls) -> int:
-                return 0x0000009D
-
-            @ChipUtility.classproperty
-            def attribute_id(cls) -> int:
-                return 0x00000004
-
-            @ChipUtility.classproperty
-            def attribute_type(cls) -> ClusterObjectFieldDescriptor:
-                return ClusterObjectFieldDescriptor(Type=typing.Optional[typing.List[uint]])
-
-            value: typing.Optional[typing.List[uint]] = None
 
         @dataclass
         class GeneratedCommandList(ClusterAttributeDescriptor):
@@ -27642,7 +27399,6 @@ class WaterHeaterMode(Cluster):
             Fields=[
                 ClusterObjectFieldDescriptor(Label="supportedModes", Tag=0x00000000, Type=typing.List[WaterHeaterMode.Structs.ModeOptionStruct]),
                 ClusterObjectFieldDescriptor(Label="currentMode", Tag=0x00000001, Type=uint),
-                ClusterObjectFieldDescriptor(Label="coreModeTags", Tag=0x00000004, Type=typing.Optional[typing.List[uint]]),
                 ClusterObjectFieldDescriptor(Label="generatedCommandList", Tag=0x0000FFF8, Type=typing.List[uint]),
                 ClusterObjectFieldDescriptor(Label="acceptedCommandList", Tag=0x0000FFF9, Type=typing.List[uint]),
                 ClusterObjectFieldDescriptor(Label="attributeList", Tag=0x0000FFFB, Type=typing.List[uint]),
@@ -27652,7 +27408,6 @@ class WaterHeaterMode(Cluster):
 
     supportedModes: typing.List[WaterHeaterMode.Structs.ModeOptionStruct] = field(default_factory=lambda: [])
     currentMode: uint = 0
-    coreModeTags: typing.Optional[typing.List[uint]] = None
     generatedCommandList: typing.List[uint] = field(default_factory=lambda: [])
     acceptedCommandList: typing.List[uint] = field(default_factory=lambda: [])
     attributeList: typing.List[uint] = field(default_factory=lambda: [])
@@ -27679,10 +27434,6 @@ class WaterHeaterMode(Cluster):
             # cluster. As a result having kUnknownEnumValue in this enum is error
             # prone, and was removed. See
             # src/app/common/templates/config-data.yaml.
-
-    class Bitmaps:
-        class Feature(IntFlag):
-            kCoreModes = 0x2
 
     class Structs:
         @dataclass
@@ -27748,22 +27499,6 @@ class WaterHeaterMode(Cluster):
             status: uint = 0
             statusText: typing.Optional[str] = None
 
-        @dataclass
-        class ChangeToModeByCoreTag(ClusterCommand):
-            cluster_id: typing.ClassVar[int] = 0x0000009E
-            command_id: typing.ClassVar[int] = 0x00000002
-            is_client: typing.ClassVar[bool] = True
-            response_type: typing.ClassVar[str] = 'ChangeToModeResponse'
-
-            @ChipUtility.classproperty
-            def descriptor(cls) -> ClusterObjectDescriptor:
-                return ClusterObjectDescriptor(
-                    Fields=[
-                        ClusterObjectFieldDescriptor(Label="newModeTag", Tag=0, Type=uint),
-                    ])
-
-            newModeTag: uint = 0
-
     class Attributes:
         @dataclass
         class SupportedModes(ClusterAttributeDescriptor):
@@ -27796,22 +27531,6 @@ class WaterHeaterMode(Cluster):
                 return ClusterObjectFieldDescriptor(Type=uint)
 
             value: uint = 0
-
-        @dataclass
-        class CoreModeTags(ClusterAttributeDescriptor):
-            @ChipUtility.classproperty
-            def cluster_id(cls) -> int:
-                return 0x0000009E
-
-            @ChipUtility.classproperty
-            def attribute_id(cls) -> int:
-                return 0x00000004
-
-            @ChipUtility.classproperty
-            def attribute_type(cls) -> ClusterObjectFieldDescriptor:
-                return ClusterObjectFieldDescriptor(Type=typing.Optional[typing.List[uint]])
-
-            value: typing.Optional[typing.List[uint]] = None
 
         @dataclass
         class GeneratedCommandList(ClusterAttributeDescriptor):
@@ -27904,7 +27623,6 @@ class DeviceEnergyManagementMode(Cluster):
             Fields=[
                 ClusterObjectFieldDescriptor(Label="supportedModes", Tag=0x00000000, Type=typing.List[DeviceEnergyManagementMode.Structs.ModeOptionStruct]),
                 ClusterObjectFieldDescriptor(Label="currentMode", Tag=0x00000001, Type=uint),
-                ClusterObjectFieldDescriptor(Label="coreModeTags", Tag=0x00000004, Type=typing.Optional[typing.List[uint]]),
                 ClusterObjectFieldDescriptor(Label="generatedCommandList", Tag=0x0000FFF8, Type=typing.List[uint]),
                 ClusterObjectFieldDescriptor(Label="acceptedCommandList", Tag=0x0000FFF9, Type=typing.List[uint]),
                 ClusterObjectFieldDescriptor(Label="attributeList", Tag=0x0000FFFB, Type=typing.List[uint]),
@@ -27914,7 +27632,6 @@ class DeviceEnergyManagementMode(Cluster):
 
     supportedModes: typing.List[DeviceEnergyManagementMode.Structs.ModeOptionStruct] = field(default_factory=lambda: [])
     currentMode: uint = 0
-    coreModeTags: typing.Optional[typing.List[uint]] = None
     generatedCommandList: typing.List[uint] = field(default_factory=lambda: [])
     acceptedCommandList: typing.List[uint] = field(default_factory=lambda: [])
     attributeList: typing.List[uint] = field(default_factory=lambda: [])
@@ -27942,10 +27659,6 @@ class DeviceEnergyManagementMode(Cluster):
             # cluster. As a result having kUnknownEnumValue in this enum is error
             # prone, and was removed. See
             # src/app/common/templates/config-data.yaml.
-
-    class Bitmaps:
-        class Feature(IntFlag):
-            kCoreModes = 0x2
 
     class Structs:
         @dataclass
@@ -28011,22 +27724,6 @@ class DeviceEnergyManagementMode(Cluster):
             status: uint = 0
             statusText: typing.Optional[str] = None
 
-        @dataclass
-        class ChangeToModeByCoreTag(ClusterCommand):
-            cluster_id: typing.ClassVar[int] = 0x0000009F
-            command_id: typing.ClassVar[int] = 0x00000002
-            is_client: typing.ClassVar[bool] = True
-            response_type: typing.ClassVar[str] = 'ChangeToModeResponse'
-
-            @ChipUtility.classproperty
-            def descriptor(cls) -> ClusterObjectDescriptor:
-                return ClusterObjectDescriptor(
-                    Fields=[
-                        ClusterObjectFieldDescriptor(Label="newModeTag", Tag=0, Type=uint),
-                    ])
-
-            newModeTag: uint = 0
-
     class Attributes:
         @dataclass
         class SupportedModes(ClusterAttributeDescriptor):
@@ -28059,22 +27756,6 @@ class DeviceEnergyManagementMode(Cluster):
                 return ClusterObjectFieldDescriptor(Type=uint)
 
             value: uint = 0
-
-        @dataclass
-        class CoreModeTags(ClusterAttributeDescriptor):
-            @ChipUtility.classproperty
-            def cluster_id(cls) -> int:
-                return 0x0000009F
-
-            @ChipUtility.classproperty
-            def attribute_id(cls) -> int:
-                return 0x00000004
-
-            @ChipUtility.classproperty
-            def attribute_type(cls) -> ClusterObjectFieldDescriptor:
-                return ClusterObjectFieldDescriptor(Type=typing.Optional[typing.List[uint]])
-
-            value: typing.Optional[typing.List[uint]] = None
 
         @dataclass
         class GeneratedCommandList(ClusterAttributeDescriptor):
@@ -29312,23 +28993,6 @@ class ElectricalProtectionAlarm(Cluster):
             ratedShortTimeWithstandCurrent: 'typing.Optional[int]' = None
             energyAbsorptionCapability: 'typing.Optional[uint]' = None
             responseTime: 'typing.Optional[uint]' = None
-
-    class Commands:
-        @dataclass
-        class ModifyEnabledAlarms(ClusterCommand):
-            cluster_id: typing.ClassVar[int] = 0x000000A3
-            command_id: typing.ClassVar[int] = 0x00000001
-            is_client: typing.ClassVar[bool] = True
-            response_type: typing.ClassVar[typing.Optional[str]] = None
-
-            @ChipUtility.classproperty
-            def descriptor(cls) -> ClusterObjectDescriptor:
-                return ClusterObjectDescriptor(
-                    Fields=[
-                        ClusterObjectFieldDescriptor(Label="mask", Tag=0, Type=uint),
-                    ])
-
-            mask: uint = 0
 
     class Attributes:
         @dataclass
@@ -37376,9 +37040,9 @@ class Humidistat(Cluster):
     def descriptor(cls) -> ClusterObjectDescriptor:
         return ClusterObjectDescriptor(
             Fields=[
-                ClusterObjectFieldDescriptor(Label="supportedModes", Tag=0x00000000, Type=typing.List[Humidistat.Enums.ModeEnum]),
-                ClusterObjectFieldDescriptor(Label="mode", Tag=0x00000001, Type=Humidistat.Enums.ModeEnum),
-                ClusterObjectFieldDescriptor(Label="systemState", Tag=0x00000002, Type=Humidistat.Enums.SystemStateEnum),
+                ClusterObjectFieldDescriptor(Label="supportedModes", Tag=0x00000000, Type=typing.List[Humidistat.Enums.HumidistatModeEnum]),
+                ClusterObjectFieldDescriptor(Label="humidistatMode", Tag=0x00000001, Type=Humidistat.Enums.HumidistatModeEnum),
+                ClusterObjectFieldDescriptor(Label="humidistatSystemState", Tag=0x00000002, Type=Humidistat.Enums.HumidistatSystemStateEnum),
                 ClusterObjectFieldDescriptor(Label="userSetpoint", Tag=0x00000003, Type=typing.Optional[uint]),
                 ClusterObjectFieldDescriptor(Label="minSetpoint", Tag=0x00000004, Type=typing.Optional[uint]),
                 ClusterObjectFieldDescriptor(Label="maxSetpoint", Tag=0x00000005, Type=typing.Optional[uint]),
@@ -37397,9 +37061,9 @@ class Humidistat(Cluster):
                 ClusterObjectFieldDescriptor(Label="clusterRevision", Tag=0x0000FFFD, Type=uint),
             ])
 
-    supportedModes: typing.List[Humidistat.Enums.ModeEnum] = field(default_factory=lambda: [])
-    mode: Humidistat.Enums.ModeEnum = 0
-    systemState: Humidistat.Enums.SystemStateEnum = 0
+    supportedModes: typing.List[Humidistat.Enums.HumidistatModeEnum] = field(default_factory=lambda: [])
+    humidistatMode: Humidistat.Enums.HumidistatModeEnum = 0
+    humidistatSystemState: Humidistat.Enums.HumidistatSystemStateEnum = 0
     userSetpoint: typing.Optional[uint] = None
     minSetpoint: typing.Optional[uint] = None
     maxSetpoint: typing.Optional[uint] = None
@@ -37418,7 +37082,7 @@ class Humidistat(Cluster):
     clusterRevision: uint = 0
 
     class Enums:
-        class ModeEnum(MatterIntEnum):
+        class HumidistatModeEnum(MatterIntEnum):
             kHumidifier = 0x00
             kDehumidifier = 0x01
             kAuto = 0x02
@@ -37429,7 +37093,7 @@ class Humidistat(Cluster):
             # enum value. This specific value should never be transmitted.
             kUnknownEnumValue = 4
 
-        class SystemStateEnum(MatterIntEnum):
+        class HumidistatSystemStateEnum(MatterIntEnum):
             kHumidifying = 0x00
             kDehumidifying = 0x01
             kFan = 0x02
@@ -37470,7 +37134,7 @@ class Humidistat(Cluster):
                 return ClusterObjectDescriptor(
                     Fields=[
                         ClusterObjectFieldDescriptor(Label="userSetpoint", Tag=0, Type=typing.Optional[uint]),
-                        ClusterObjectFieldDescriptor(Label="mode", Tag=1, Type=typing.Optional[Humidistat.Enums.ModeEnum]),
+                        ClusterObjectFieldDescriptor(Label="humidistatMode", Tag=1, Type=typing.Optional[Humidistat.Enums.HumidistatModeEnum]),
                         ClusterObjectFieldDescriptor(Label="mistType", Tag=2, Type=typing.Optional[uint]),
                         ClusterObjectFieldDescriptor(Label="continuous", Tag=3, Type=typing.Optional[bool]),
                         ClusterObjectFieldDescriptor(Label="sleep", Tag=4, Type=typing.Optional[bool]),
@@ -37478,7 +37142,7 @@ class Humidistat(Cluster):
                     ])
 
             userSetpoint: typing.Optional[uint] = None
-            mode: typing.Optional[Humidistat.Enums.ModeEnum] = None
+            humidistatMode: typing.Optional[Humidistat.Enums.HumidistatModeEnum] = None
             mistType: typing.Optional[uint] = None
             continuous: typing.Optional[bool] = None
             sleep: typing.Optional[bool] = None
@@ -37497,12 +37161,12 @@ class Humidistat(Cluster):
 
             @ChipUtility.classproperty
             def attribute_type(cls) -> ClusterObjectFieldDescriptor:
-                return ClusterObjectFieldDescriptor(Type=typing.List[Humidistat.Enums.ModeEnum])
+                return ClusterObjectFieldDescriptor(Type=typing.List[Humidistat.Enums.HumidistatModeEnum])
 
-            value: typing.List[Humidistat.Enums.ModeEnum] = field(default_factory=lambda: [])
+            value: typing.List[Humidistat.Enums.HumidistatModeEnum] = field(default_factory=lambda: [])
 
         @dataclass
-        class Mode(ClusterAttributeDescriptor):
+        class HumidistatMode(ClusterAttributeDescriptor):
             @ChipUtility.classproperty
             def cluster_id(cls) -> int:
                 return 0x00000205
@@ -37513,12 +37177,12 @@ class Humidistat(Cluster):
 
             @ChipUtility.classproperty
             def attribute_type(cls) -> ClusterObjectFieldDescriptor:
-                return ClusterObjectFieldDescriptor(Type=Humidistat.Enums.ModeEnum)
+                return ClusterObjectFieldDescriptor(Type=Humidistat.Enums.HumidistatModeEnum)
 
-            value: Humidistat.Enums.ModeEnum = 0
+            value: Humidistat.Enums.HumidistatModeEnum = 0
 
         @dataclass
-        class SystemState(ClusterAttributeDescriptor):
+        class HumidistatSystemState(ClusterAttributeDescriptor):
             @ChipUtility.classproperty
             def cluster_id(cls) -> int:
                 return 0x00000205
@@ -37529,9 +37193,9 @@ class Humidistat(Cluster):
 
             @ChipUtility.classproperty
             def attribute_type(cls) -> ClusterObjectFieldDescriptor:
-                return ClusterObjectFieldDescriptor(Type=Humidistat.Enums.SystemStateEnum)
+                return ClusterObjectFieldDescriptor(Type=Humidistat.Enums.HumidistatSystemStateEnum)
 
-            value: Humidistat.Enums.SystemStateEnum = 0
+            value: Humidistat.Enums.HumidistatSystemStateEnum = 0
 
         @dataclass
         class UserSetpoint(ClusterAttributeDescriptor):
@@ -39855,13 +39519,13 @@ class DynamicLighting(Cluster):
                 return ClusterObjectDescriptor(
                     Fields=[
                         ClusterObjectFieldDescriptor(Label="effectID", Tag=0, Type=uint),
-                        ClusterObjectFieldDescriptor(Label="speed", Tag=1, Type=uint),
+                        ClusterObjectFieldDescriptor(Label="speed", Tag=1, Type=typing.Union[Nullable, uint]),
                         ClusterObjectFieldDescriptor(Label="colorMode", Tag=2, Type=typing.Union[Nullable, DynamicLighting.Enums.EffectColorModeEnum]),
                         ClusterObjectFieldDescriptor(Label="colorPalette", Tag=3, Type=typing.Union[Nullable, typing.List[DynamicLighting.Structs.EffectColorStruct]]),
                     ])
 
             effectID: uint = 0
-            speed: uint = 0
+            speed: typing.Union[Nullable, uint] = NullValue
             colorMode: typing.Union[Nullable, DynamicLighting.Enums.EffectColorModeEnum] = NullValue
             colorPalette: typing.Union[Nullable, typing.List[DynamicLighting.Structs.EffectColorStruct]] = NullValue
 
@@ -46119,7 +45783,7 @@ class ProximityRanging(Cluster):
                         ClusterObjectFieldDescriptor(Label="supportedRangingRoles", Tag=3, Type=uint),
                         ClusterObjectFieldDescriptor(Label="RDRCapability", Tag=4, Type=ProximityRanging.Enums.RDRCapabilityEnum),
                         ClusterObjectFieldDescriptor(Label="periodicRangingSupport", Tag=5, Type=bool),
-                        ClusterObjectFieldDescriptor(Label="maxConcurrentSessions", Tag=6, Type=typing.Optional[uint]),
+                        ClusterObjectFieldDescriptor(Label="maxConcurrentSessions", Tag=6, Type=uint),
                     ])
 
             technology: 'ProximityRanging.Enums.RangingTechEnum' = 0
@@ -46128,7 +45792,7 @@ class ProximityRanging(Cluster):
             supportedRangingRoles: 'uint' = 0
             RDRCapability: 'ProximityRanging.Enums.RDRCapabilityEnum' = 0
             periodicRangingSupport: 'bool' = False
-            maxConcurrentSessions: 'typing.Optional[uint]' = None
+            maxConcurrentSessions: 'uint' = 0
 
         @dataclass
         class RangingConstraintStruct(ClusterObject):
@@ -46138,6 +45802,7 @@ class ProximityRanging(Cluster):
                     Fields=[
                         ClusterObjectFieldDescriptor(Label="technology", Tag=0, Type=ProximityRanging.Enums.RangingTechEnum),
                         ClusterObjectFieldDescriptor(Label="role", Tag=1, Type=ProximityRanging.Enums.RangingRoleEnum),
+                        ClusterObjectFieldDescriptor(Label="BLTCSMode", Tag=2, Type=typing.Optional[ProximityRanging.Enums.BLTCSModeEnum]),
                         ClusterObjectFieldDescriptor(Label="enabled", Tag=3, Type=typing.Optional[bool]),
                         ClusterObjectFieldDescriptor(Label="minRangingInterval", Tag=4, Type=typing.Optional[uint]),
                         ClusterObjectFieldDescriptor(Label="maxSessionDuration", Tag=5, Type=typing.Optional[uint]),
@@ -46146,6 +45811,7 @@ class ProximityRanging(Cluster):
 
             technology: 'ProximityRanging.Enums.RangingTechEnum' = 0
             role: 'ProximityRanging.Enums.RangingRoleEnum' = 0
+            BLTCSMode: 'typing.Optional[ProximityRanging.Enums.BLTCSModeEnum]' = None
             enabled: 'typing.Optional[bool]' = None
             minRangingInterval: 'typing.Optional[uint]' = None
             maxSessionDuration: 'typing.Optional[uint]' = None
@@ -46892,6 +46558,14 @@ class NetworkIdentityManagement(Cluster):
     class Enums:
         class IdentityTypeEnum(MatterIntEnum):
             kEcdsa = 0x01
+            # All received enum values that are not listed above will be mapped
+            # to kUnknownEnumValue. This is a helper enum value that should only
+            # be used by code to process how it handles receiving an unknown
+            # enum value. This specific value should never be transmitted.
+            kUnknownEnumValue = 0
+
+        class StatusCodeEnum(MatterIntEnum):
+            kResponseTooLarge = 0x02
             # All received enum values that are not listed above will be mapped
             # to kUnknownEnumValue. This is a helper enum value that should only
             # be used by code to process how it handles receiving an unknown
@@ -49438,6 +49112,7 @@ class MediaPlayback(Cluster):
                         ClusterObjectFieldDescriptor(Label="artist", Tag=6, Type=typing.Union[None, Nullable, str]),
                         ClusterObjectFieldDescriptor(Label="album", Tag=7, Type=typing.Union[None, Nullable, str]),
                         ClusterObjectFieldDescriptor(Label="track", Tag=8, Type=typing.Union[None, Nullable, str]),
+                        ClusterObjectFieldDescriptor(Label="imageURL", Tag=9, Type=typing.Optional[str]),
                     ])
 
             contentType: 'MediaPlayback.Enums.MediaType' = 0
@@ -49449,6 +49124,7 @@ class MediaPlayback(Cluster):
             artist: 'typing.Union[None, Nullable, str]' = None
             album: 'typing.Union[None, Nullable, str]' = None
             track: 'typing.Union[None, Nullable, str]' = None
+            imageURL: 'typing.Optional[str]' = None
 
         @dataclass
         class PlaybackPositionStruct(ClusterObject):
@@ -50766,7 +50442,7 @@ class ContentLauncher(Cluster):
             metric: 'ContentLauncher.Enums.MetricTypeEnum' = 0
 
         @dataclass
-        class ContentAppInfo(ClusterObject):
+        class ContentAppInfoStruct(ClusterObject):
             @ChipUtility.classproperty
             def descriptor(cls) -> ClusterObjectDescriptor:
                 return ClusterObjectDescriptor(
@@ -50781,7 +50457,7 @@ class ContentLauncher(Cluster):
             data: 'str' = ""
 
         @dataclass
-        class LaunchUrlInfo(ClusterObject):
+        class LaunchURLInfoStruct(ClusterObject):
             @ChipUtility.classproperty
             def descriptor(cls) -> ClusterObjectDescriptor:
                 return ClusterObjectDescriptor(
@@ -50792,7 +50468,7 @@ class ContentLauncher(Cluster):
                         ClusterObjectFieldDescriptor(Label="contentHeaders", Tag=3, Type=typing.Union[None, Nullable, typing.List[str]]),
                         ClusterObjectFieldDescriptor(Label="offsetMillisecs", Tag=4, Type=typing.Union[None, Nullable, uint]),
                         ClusterObjectFieldDescriptor(Label="queueType", Tag=5, Type=typing.Union[None, Nullable, ContentLauncher.Enums.QueueTypeEnum]),
-                        ClusterObjectFieldDescriptor(Label="nextUrl", Tag=6, Type=typing.Union[None, Nullable, str]),
+                        ClusterObjectFieldDescriptor(Label="nextURL", Tag=6, Type=typing.Union[None, Nullable, str]),
                     ])
 
             url: 'str' = ""
@@ -50801,20 +50477,20 @@ class ContentLauncher(Cluster):
             contentHeaders: 'typing.Union[None, Nullable, typing.List[str]]' = None
             offsetMillisecs: 'typing.Union[None, Nullable, uint]' = None
             queueType: 'typing.Union[None, Nullable, ContentLauncher.Enums.QueueTypeEnum]' = None
-            nextUrl: 'typing.Union[None, Nullable, str]' = None
+            nextURL: 'typing.Union[None, Nullable, str]' = None
 
         @dataclass
-        class ReplicationInfo(ClusterObject):
+        class ReplicationInfoStruct(ClusterObject):
             @ChipUtility.classproperty
             def descriptor(cls) -> ClusterObjectDescriptor:
                 return ClusterObjectDescriptor(
                     Fields=[
-                        ClusterObjectFieldDescriptor(Label="launchUrlInfo", Tag=0, Type=typing.Union[None, Nullable, ContentLauncher.Structs.LaunchUrlInfo]),
-                        ClusterObjectFieldDescriptor(Label="contentAppInfo", Tag=1, Type=typing.Union[None, Nullable, ContentLauncher.Structs.ContentAppInfo]),
+                        ClusterObjectFieldDescriptor(Label="launchURLInfo", Tag=0, Type=typing.Union[None, Nullable, ContentLauncher.Structs.LaunchURLInfoStruct]),
+                        ClusterObjectFieldDescriptor(Label="contentAppInfo", Tag=1, Type=typing.Union[None, Nullable, ContentLauncher.Structs.ContentAppInfoStruct]),
                     ])
 
-            launchUrlInfo: 'typing.Union[None, Nullable, ContentLauncher.Structs.LaunchUrlInfo]' = None
-            contentAppInfo: 'typing.Union[None, Nullable, ContentLauncher.Structs.ContentAppInfo]' = None
+            launchURLInfo: 'typing.Union[None, Nullable, ContentLauncher.Structs.LaunchURLInfoStruct]' = None
+            contentAppInfo: 'typing.Union[None, Nullable, ContentLauncher.Structs.ContentAppInfoStruct]' = None
 
         @dataclass
         class TrackPreferenceStruct(ClusterObject):
@@ -50982,7 +50658,7 @@ class ContentLauncher(Cluster):
                         ClusterObjectFieldDescriptor(Label="contentHeaders", Tag=5, Type=typing.Union[None, Nullable, typing.List[str]]),
                         ClusterObjectFieldDescriptor(Label="offsetMillisecs", Tag=6, Type=typing.Union[None, Nullable, uint]),
                         ClusterObjectFieldDescriptor(Label="queueType", Tag=7, Type=typing.Union[None, Nullable, ContentLauncher.Enums.QueueTypeEnum]),
-                        ClusterObjectFieldDescriptor(Label="nextUrl", Tag=8, Type=typing.Union[None, Nullable, str]),
+                        ClusterObjectFieldDescriptor(Label="nextURL", Tag=8, Type=typing.Union[None, Nullable, str]),
                     ])
 
             contentURL: str = ""
@@ -50993,7 +50669,7 @@ class ContentLauncher(Cluster):
             contentHeaders: typing.Union[None, Nullable, typing.List[str]] = None
             offsetMillisecs: typing.Union[None, Nullable, uint] = None
             queueType: typing.Union[None, Nullable, ContentLauncher.Enums.QueueTypeEnum] = None
-            nextUrl: typing.Union[None, Nullable, str] = None
+            nextURL: typing.Union[None, Nullable, str] = None
 
         @dataclass
         class LauncherResponse(ClusterCommand):
@@ -51038,11 +50714,11 @@ class ContentLauncher(Cluster):
                 return ClusterObjectDescriptor(
                     Fields=[
                         ClusterObjectFieldDescriptor(Label="status", Tag=0, Type=ContentLauncher.Enums.StatusEnum),
-                        ClusterObjectFieldDescriptor(Label="replicationInfo", Tag=1, Type=typing.Union[None, Nullable, ContentLauncher.Structs.ReplicationInfo]),
+                        ClusterObjectFieldDescriptor(Label="replicationInfo", Tag=1, Type=typing.Union[None, Nullable, ContentLauncher.Structs.ReplicationInfoStruct]),
                     ])
 
             status: ContentLauncher.Enums.StatusEnum = 0
-            replicationInfo: typing.Union[None, Nullable, ContentLauncher.Structs.ReplicationInfo] = None
+            replicationInfo: typing.Union[None, Nullable, ContentLauncher.Structs.ReplicationInfoStruct] = None
 
         @dataclass
         class PlayPreset(ClusterCommand):
@@ -57027,11 +56703,12 @@ class PushAvStreamTransport(Cluster):
             kAutomation = 0x01
             kEmergency = 0x02
             kDoorbellPressed = 0x03
+            kAmbientContext = 0x04
             # All received enum values that are not listed above will be mapped
             # to kUnknownEnumValue. This is a helper enum value that should only
             # be used by code to process how it handles receiving an unknown
             # enum value. This specific value should never be transmitted.
-            kUnknownEnumValue = 4
+            kUnknownEnumValue = 5
 
     class Bitmaps:
         class Feature(IntFlag):
@@ -57360,12 +57037,12 @@ class PushAvStreamTransport(Cluster):
                 return ClusterObjectDescriptor(
                     Fields=[
                         ClusterObjectFieldDescriptor(Label="connectionID", Tag=0, Type=uint),
-                        ClusterObjectFieldDescriptor(Label="motionZones", Tag=1, Type=typing.Union[None, Nullable, typing.List[PushAvStreamTransport.Structs.TransportZoneOptionsStruct]]),
+                        ClusterObjectFieldDescriptor(Label="motionZones", Tag=1, Type=typing.Union[Nullable, typing.List[PushAvStreamTransport.Structs.TransportZoneOptionsStruct]]),
                         ClusterObjectFieldDescriptor(Label="motionSensitivity", Tag=2, Type=typing.Union[None, Nullable, uint]),
                     ])
 
             connectionID: uint = 0
-            motionZones: typing.Union[None, Nullable, typing.List[PushAvStreamTransport.Structs.TransportZoneOptionsStruct]] = None
+            motionZones: typing.Union[Nullable, typing.List[PushAvStreamTransport.Structs.TransportZoneOptionsStruct]] = NullValue
             motionSensitivity: typing.Union[None, Nullable, uint] = None
 
     class Attributes:
@@ -57844,7 +57521,7 @@ class AvAnalysis(Cluster):
             zoneIDs: 'typing.Union[None, Nullable, typing.List[uint]]' = None
 
         @dataclass
-        class TrackedContext(ClusterObject):
+        class TrackedContextStruct(ClusterObject):
             @ChipUtility.classproperty
             def descriptor(cls) -> ClusterObjectDescriptor:
                 return ClusterObjectDescriptor(
@@ -58174,12 +57851,12 @@ class AvAnalysis(Cluster):
                 return ClusterObjectDescriptor(
                     Fields=[
                         ClusterObjectFieldDescriptor(Label="sessionID", Tag=0, Type=uint),
-                        ClusterObjectFieldDescriptor(Label="sourceNodeId", Tag=1, Type=typing.Optional[uint]),
+                        ClusterObjectFieldDescriptor(Label="sourceNodeID", Tag=1, Type=typing.Optional[uint]),
                         ClusterObjectFieldDescriptor(Label="triggeredZones", Tag=2, Type=typing.Union[Nullable, typing.List[uint]]),
                     ])
 
             sessionID: uint = 0
-            sourceNodeId: typing.Optional[uint] = None
+            sourceNodeID: typing.Optional[uint] = None
             triggeredZones: typing.Union[Nullable, typing.List[uint]] = NullValue
 
         @dataclass
@@ -58197,11 +57874,11 @@ class AvAnalysis(Cluster):
                 return ClusterObjectDescriptor(
                     Fields=[
                         ClusterObjectFieldDescriptor(Label="sessionID", Tag=0, Type=uint),
-                        ClusterObjectFieldDescriptor(Label="sourceNodeId", Tag=1, Type=typing.Optional[uint]),
+                        ClusterObjectFieldDescriptor(Label="sourceNodeID", Tag=1, Type=typing.Optional[uint]),
                     ])
 
             sessionID: uint = 0
-            sourceNodeId: typing.Optional[uint] = None
+            sourceNodeID: typing.Optional[uint] = None
 
         @dataclass
         class PerceivedContext(ClusterEvent):
@@ -58218,19 +57895,19 @@ class AvAnalysis(Cluster):
                 return ClusterObjectDescriptor(
                     Fields=[
                         ClusterObjectFieldDescriptor(Label="sessionID", Tag=0, Type=uint),
-                        ClusterObjectFieldDescriptor(Label="sourceNodeId", Tag=1, Type=typing.Optional[uint]),
+                        ClusterObjectFieldDescriptor(Label="sourceNodeID", Tag=1, Type=typing.Optional[uint]),
                         ClusterObjectFieldDescriptor(Label="sourceStartTimestamp", Tag=2, Type=typing.Optional[uint]),
-                        ClusterObjectFieldDescriptor(Label="newIdentifiedContexts", Tag=3, Type=typing.Optional[typing.List[AvAnalysis.Structs.TrackedContext]]),
-                        ClusterObjectFieldDescriptor(Label="currentIdentifiedContexts", Tag=4, Type=typing.Optional[typing.List[AvAnalysis.Structs.TrackedContext]]),
-                        ClusterObjectFieldDescriptor(Label="expiredContexts", Tag=5, Type=typing.Optional[typing.List[AvAnalysis.Structs.TrackedContext]]),
+                        ClusterObjectFieldDescriptor(Label="newIdentifiedContexts", Tag=3, Type=typing.Optional[typing.List[AvAnalysis.Structs.TrackedContextStruct]]),
+                        ClusterObjectFieldDescriptor(Label="currentIdentifiedContexts", Tag=4, Type=typing.Optional[typing.List[AvAnalysis.Structs.TrackedContextStruct]]),
+                        ClusterObjectFieldDescriptor(Label="expiredContexts", Tag=5, Type=typing.Optional[typing.List[AvAnalysis.Structs.TrackedContextStruct]]),
                     ])
 
             sessionID: uint = 0
-            sourceNodeId: typing.Optional[uint] = None
+            sourceNodeID: typing.Optional[uint] = None
             sourceStartTimestamp: typing.Optional[uint] = None
-            newIdentifiedContexts: typing.Optional[typing.List[AvAnalysis.Structs.TrackedContext]] = None
-            currentIdentifiedContexts: typing.Optional[typing.List[AvAnalysis.Structs.TrackedContext]] = None
-            expiredContexts: typing.Optional[typing.List[AvAnalysis.Structs.TrackedContext]] = None
+            newIdentifiedContexts: typing.Optional[typing.List[AvAnalysis.Structs.TrackedContextStruct]] = None
+            currentIdentifiedContexts: typing.Optional[typing.List[AvAnalysis.Structs.TrackedContextStruct]] = None
+            expiredContexts: typing.Optional[typing.List[AvAnalysis.Structs.TrackedContextStruct]] = None
 
 
 @dataclass
@@ -61660,31 +61337,6 @@ class CommodityMetering(Cluster):
     attributeList: typing.List[uint] = field(default_factory=lambda: [])
     featureMap: uint = 0
     clusterRevision: uint = 0
-
-    class Enums:
-        class MeasurementTypeEnum(MatterIntEnum):
-            kUnspecified = 0x00
-            kVoltage = 0x01
-            kActiveCurrent = 0x02
-            kReactiveCurrent = 0x03
-            kApparentCurrent = 0x04
-            kActivePower = 0x05
-            kReactivePower = 0x06
-            kApparentPower = 0x07
-            kRMSVoltage = 0x08
-            kRMSCurrent = 0x09
-            kRMSPower = 0x0A
-            kFrequency = 0x0B
-            kPowerFactor = 0x0C
-            kNeutralCurrent = 0x0D
-            kElectricalEnergy = 0x0E
-            kReactiveEnergy = 0x0F
-            kApparentEnergy = 0x10
-            # All received enum values that are not listed above will be mapped
-            # to kUnknownEnumValue. This is a helper enum value that should only
-            # be used by code to process how it handles receiving an unknown
-            # enum value. This specific value should never be transmitted.
-            kUnknownEnumValue = 17
 
     class Structs:
         @dataclass

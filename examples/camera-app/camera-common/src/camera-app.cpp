@@ -27,7 +27,7 @@ using namespace chip;
 using namespace chip::app;
 using namespace chip::app::Clusters;
 using namespace chip::app::Clusters::AvAnalysis;
-using namespace chip::app::Clusters::Chime;
+using namespace chip::app::Clusters::AmbientContextSensing;
 using namespace chip::app::Clusters::PushAvStreamTransport;
 using namespace chip::app::Clusters::WebRTCTransportProvider;
 using namespace chip::app::Clusters::CameraAvStreamManagement;
@@ -43,9 +43,6 @@ CameraApp::CameraApp(chip::EndpointId aClustersEndpoint, CameraDeviceInterface *
 {
     mEndpoint     = aClustersEndpoint;
     mCameraDevice = aCameraDevice;
-
-    // Instantiate Chime Server
-    mChimeServerPtr = std::make_unique<ChimeServer>(mEndpoint, mCameraDevice->GetChimeDelegate());
 
     // Fetch all initialization parameters for CameraAVSettingsUserLevelMgmt Server
     BitFlags<CameraAvSettingsUserLevelManagement::Feature, uint32_t> avsumFeatures(
@@ -142,89 +139,35 @@ CameraApp::CameraApp(chip::EndpointId aClustersEndpoint, CameraDeviceInterface *
     {
         ChipLogError(Camera, "Failed to register AVAnalysis on endpoint %u: %" CHIP_ERROR_FORMAT, mEndpoint, err.Format());
     }
-}
 
-CHIP_ERROR CameraApp::InitializeCameraAVStreamMgmt()
-{
-    VerifyOrReturnError(mAVStreamMgmtServer.IsConstructed(), CHIP_ERROR_INCORRECT_STATE);
+    // Fetch all initialization parameters for the AmbientContextSensing Server
+    BitMask<AmbientContextSensing::Feature> ambientContextFeatures(AmbientContextSensing::Feature::kHumanActivity,
+                                                                   AmbientContextSensing::Feature::kObjectIdentification);
 
-    // Set the attribute defaults
-    if (mCameraDevice->GetCameraHALInterface().GetCameraSupportsHDR())
+    // Instantiate the AmbientContextSensing Server
+    AmbientContextSensingCluster::Config ambientContextConfig(mAmbientContextSensingTimerDelegate);
+    ambientContextConfig.WithFeatures(ambientContextFeatures);
+
+    mAmbientContextSensingServer.Create(mEndpoint, ambientContextConfig);
+
+    // The delegate must be set before registering the server
+    mAmbientContextSensingServer.Cluster().SetDelegate(&mCameraDevice->GetAmbientContextSensingDelegate());
+
+    std::vector<SemanticTagType> supportedAmbientContexts(appSupportedAmbientContexts.begin(), appSupportedAmbientContexts.end());
+    err = mAmbientContextSensingServer.Cluster().SetAmbientContextTypeSupported(
+        Span<SemanticTagType>(supportedAmbientContexts.data(), supportedAmbientContexts.size()));
+    if (err != CHIP_NO_ERROR)
     {
-        ReturnErrorOnFailure(mAVStreamMgmtServer.Cluster().SetHDRModeEnabled(mCameraDevice->GetCameraHALInterface().GetHDRMode()));
+        ChipLogError(Camera, "Failed to set supported ambient contexts on endpoint %u: %" CHIP_ERROR_FORMAT, mEndpoint,
+                     err.Format());
     }
 
-    if (mCameraDevice->GetCameraHALInterface().GetCameraSupportsSoftPrivacy())
+    err = CodegenDataModelProvider::Instance().Registry().Register(mAmbientContextSensingServer.Registration());
+    if (err != CHIP_NO_ERROR)
     {
-        ReturnErrorOnFailure(mAVStreamMgmtServer.Cluster().SetSoftRecordingPrivacyModeEnabled(
-            mCameraDevice->GetCameraHALInterface().GetSoftRecordingPrivacyModeEnabled()));
-        ReturnErrorOnFailure(mAVStreamMgmtServer.Cluster().SetSoftLivestreamPrivacyModeEnabled(
-            mCameraDevice->GetCameraHALInterface().GetSoftLivestreamPrivacyModeEnabled()));
+        ChipLogError(Camera, "Failed to register AmbientContextSensing on endpoint %u: %" CHIP_ERROR_FORMAT, mEndpoint,
+                     err.Format());
     }
-
-    if (mCameraDevice->GetCameraHALInterface().HasHardPrivacySwitch())
-    {
-        ReturnErrorOnFailure(
-            mAVStreamMgmtServer.Cluster().SetHardPrivacyModeOn(mCameraDevice->GetCameraHALInterface().GetHardPrivacyMode()));
-    }
-
-    if (mCameraDevice->GetCameraHALInterface().GetCameraSupportsNightVision())
-    {
-        ReturnErrorOnFailure(mAVStreamMgmtServer.Cluster().SetNightVision(mCameraDevice->GetCameraHALInterface().GetNightVision()));
-    }
-
-    ReturnErrorOnFailure(mAVStreamMgmtServer.Cluster().SetViewport(mCameraDevice->GetCameraHALInterface().GetViewport()));
-
-    if (mCameraDevice->GetCameraHALInterface().HasSpeaker())
-    {
-        ReturnErrorOnFailure(
-            mAVStreamMgmtServer.Cluster().SetSpeakerMuted(mCameraDevice->GetCameraHALInterface().GetSpeakerMuted()));
-        ReturnErrorOnFailure(
-            mAVStreamMgmtServer.Cluster().SetSpeakerVolumeLevel(mCameraDevice->GetCameraHALInterface().GetSpeakerVolume()));
-        ReturnErrorOnFailure(
-            mAVStreamMgmtServer.Cluster().SetSpeakerMaxLevel(mCameraDevice->GetCameraHALInterface().GetSpeakerMaxLevel()));
-        ReturnErrorOnFailure(
-            mAVStreamMgmtServer.Cluster().SetSpeakerMinLevel(mCameraDevice->GetCameraHALInterface().GetSpeakerMinLevel()));
-    }
-
-    if (mCameraDevice->GetCameraHALInterface().HasMicrophone())
-    {
-        ReturnErrorOnFailure(
-            mAVStreamMgmtServer.Cluster().SetMicrophoneMuted(mCameraDevice->GetCameraHALInterface().GetMicrophoneMuted()));
-        ReturnErrorOnFailure(
-            mAVStreamMgmtServer.Cluster().SetMicrophoneVolumeLevel(mCameraDevice->GetCameraHALInterface().GetMicrophoneVolume()));
-        ReturnErrorOnFailure(
-            mAVStreamMgmtServer.Cluster().SetMicrophoneMaxLevel(mCameraDevice->GetCameraHALInterface().GetMicrophoneMaxLevel()));
-        ReturnErrorOnFailure(
-            mAVStreamMgmtServer.Cluster().SetMicrophoneMinLevel(mCameraDevice->GetCameraHALInterface().GetMicrophoneMinLevel()));
-    }
-
-    // Video and Snapshot features are already enabled.
-    if (mCameraDevice->GetCameraHALInterface().HasLocalStorage())
-    {
-        ReturnErrorOnFailure(mAVStreamMgmtServer.Cluster().SetLocalVideoRecordingEnabled(
-            mCameraDevice->GetCameraHALInterface().GetLocalVideoRecordingEnabled()));
-        ReturnErrorOnFailure(mAVStreamMgmtServer.Cluster().SetLocalSnapshotRecordingEnabled(
-            mCameraDevice->GetCameraHALInterface().GetLocalSnapshotRecordingEnabled()));
-    }
-
-    if (mCameraDevice->GetCameraHALInterface().HasStatusLight())
-    {
-        ReturnErrorOnFailure(
-            mAVStreamMgmtServer.Cluster().SetStatusLightEnabled(mCameraDevice->GetCameraHALInterface().GetStatusLightEnabled()));
-    }
-
-    if (mCameraDevice->GetCameraHALInterface().GetCameraSupportsImageControl())
-    {
-        ReturnErrorOnFailure(
-            mAVStreamMgmtServer.Cluster().SetImageRotation(mCameraDevice->GetCameraHALInterface().GetImageRotation()));
-        ReturnErrorOnFailure(
-            mAVStreamMgmtServer.Cluster().SetImageFlipVertical(mCameraDevice->GetCameraHALInterface().GetImageFlipVertical()));
-        ReturnErrorOnFailure(
-            mAVStreamMgmtServer.Cluster().SetImageFlipHorizontal(mCameraDevice->GetCameraHALInterface().GetImageFlipHorizontal()));
-    }
-
-    return mAVStreamMgmtServer.Cluster().Init();
 }
 
 void CameraApp::CreateAndInitializeCameraAVStreamMgmt()
@@ -320,6 +263,56 @@ void CameraApp::CreateAndInitializeCameraAVStreamMgmt()
     std::vector<StreamUsageEnum> supportedStreamUsages = mCameraDevice->GetCameraHALInterface().GetSupportedStreamUsages();
     std::vector<StreamUsageEnum> streamUsagePriorities = mCameraDevice->GetCameraHALInterface().GetStreamUsagePriorities();
 
+    CameraAVStreamManagementCluster::DefaultAttributeValues defaultAttrs;
+    if (mCameraDevice->GetCameraHALInterface().GetCameraSupportsHDR())
+    {
+        defaultAttrs.hdrModeEnabled = mCameraDevice->GetCameraHALInterface().GetHDRMode();
+    }
+    if (mCameraDevice->GetCameraHALInterface().GetCameraSupportsSoftPrivacy())
+    {
+        defaultAttrs.softRecordingPrivacyModeEnabled = mCameraDevice->GetCameraHALInterface().GetSoftRecordingPrivacyModeEnabled();
+        defaultAttrs.softLivestreamPrivacyModeEnabled =
+            mCameraDevice->GetCameraHALInterface().GetSoftLivestreamPrivacyModeEnabled();
+    }
+    if (mCameraDevice->GetCameraHALInterface().HasHardPrivacySwitch())
+    {
+        defaultAttrs.hardPrivacyModeOn = mCameraDevice->GetCameraHALInterface().GetHardPrivacyMode();
+    }
+    if (mCameraDevice->GetCameraHALInterface().GetCameraSupportsNightVision())
+    {
+        defaultAttrs.nightVision = mCameraDevice->GetCameraHALInterface().GetNightVision();
+    }
+    defaultAttrs.viewport = mCameraDevice->GetCameraHALInterface().GetViewport();
+    if (mCameraDevice->GetCameraHALInterface().HasSpeaker())
+    {
+        defaultAttrs.speakerMuted       = mCameraDevice->GetCameraHALInterface().GetSpeakerMuted();
+        defaultAttrs.speakerVolumeLevel = mCameraDevice->GetCameraHALInterface().GetSpeakerVolume();
+        defaultAttrs.speakerMaxLevel    = mCameraDevice->GetCameraHALInterface().GetSpeakerMaxLevel();
+        defaultAttrs.speakerMinLevel    = mCameraDevice->GetCameraHALInterface().GetSpeakerMinLevel();
+    }
+    if (mCameraDevice->GetCameraHALInterface().HasMicrophone())
+    {
+        defaultAttrs.microphoneMuted       = mCameraDevice->GetCameraHALInterface().GetMicrophoneMuted();
+        defaultAttrs.microphoneVolumeLevel = mCameraDevice->GetCameraHALInterface().GetMicrophoneVolume();
+        defaultAttrs.microphoneMaxLevel    = mCameraDevice->GetCameraHALInterface().GetMicrophoneMaxLevel();
+        defaultAttrs.microphoneMinLevel    = mCameraDevice->GetCameraHALInterface().GetMicrophoneMinLevel();
+    }
+    if (mCameraDevice->GetCameraHALInterface().HasLocalStorage())
+    {
+        defaultAttrs.localVideoRecordingEnabled    = mCameraDevice->GetCameraHALInterface().GetLocalVideoRecordingEnabled();
+        defaultAttrs.localSnapshotRecordingEnabled = mCameraDevice->GetCameraHALInterface().GetLocalSnapshotRecordingEnabled();
+    }
+    if (mCameraDevice->GetCameraHALInterface().HasStatusLight())
+    {
+        defaultAttrs.statusLightEnabled = mCameraDevice->GetCameraHALInterface().GetStatusLightEnabled();
+    }
+    if (mCameraDevice->GetCameraHALInterface().GetCameraSupportsImageControl())
+    {
+        defaultAttrs.imageRotation       = mCameraDevice->GetCameraHALInterface().GetImageRotation();
+        defaultAttrs.imageFlipVertical   = mCameraDevice->GetCameraHALInterface().GetImageFlipVertical();
+        defaultAttrs.imageFlipHorizontal = mCameraDevice->GetCameraHALInterface().GetImageFlipHorizontal();
+    }
+
     // Instantiate the CameraAVStreamMgmt Server
     CameraAVStreamManagementCluster::InitArguments args{ .delegate                = mCameraDevice->GetCameraAVStreamMgmtDelegate(),
                                                          .endpointId              = mEndpoint,
@@ -338,7 +331,8 @@ void CameraApp::CreateAndInitializeCameraAVStreamMgmt()
                                                          .snapshotCapabilities         = std::move(snapshotCapabilities),
                                                          .maxNetworkBandwidth          = maxNetworkBandwidth,
                                                          .supportedStreamUsages        = std::move(supportedStreamUsages),
-                                                         .streamUsagePriorities        = std::move(streamUsagePriorities) };
+                                                         .streamUsagePriorities        = std::move(streamUsagePriorities),
+                                                         .defaultAttributeValues       = defaultAttrs };
     mAVStreamMgmtServer.Create(std::move(args));
 
     CHIP_ERROR err = CodegenDataModelProvider::Instance().Registry().Register(mAVStreamMgmtServer.Registration());
@@ -347,19 +341,13 @@ void CameraApp::CreateAndInitializeCameraAVStreamMgmt()
         ChipLogError(Camera, "Failed to register CameraAVStreamManagementServer on endpoint %u: %" CHIP_ERROR_FORMAT, mEndpoint,
                      err.Format());
     }
-
-    err = InitializeCameraAVStreamMgmt();
-    if (err != CHIP_NO_ERROR)
-    {
-        ChipLogError(Camera, "Failed to initialize CameraAVStreamManagementServer on endpoint %u: %" CHIP_ERROR_FORMAT, mEndpoint,
-                     err.Format());
-    }
 }
 
 void CameraApp::InitCameraDeviceClusters()
 {
     // Initialize Cluster Servers
-    mWebRTCTransportProviderServer.Create(mEndpoint, mCameraDevice->GetWebRTCProviderDelegate());
+    mWebRTCTransportProviderServer.Create(mEndpoint, mCameraDevice->GetWebRTCProviderDelegate(),
+                                          Server::GetInstance().GetFabricTable());
     CHIP_ERROR err = CodegenDataModelProvider::Instance().Registry().Register(mWebRTCTransportProviderServer.Registration());
     if (err != CHIP_NO_ERROR)
     {
@@ -367,21 +355,19 @@ void CameraApp::InitCameraDeviceClusters()
                      err.Format());
     }
 
+    // PushAvStreamTransport::SetDelegate() immediately restores persisted transports (the cluster is already started;
+    // see CodegenIntegration.h). Restore depends on both of the following being set up before SetDelegate():
+    // 1. AV Stream Management: loads persisted video and audio streams used by restored transports.
+    // 2. TLS delegates: used to load each restored transport's endpoint and certificates.
     CreateAndInitializeCameraAVStreamMgmt();
-
-    // Only init PushAV once AVSM is init
-    Clusters::PushAvStreamTransport::SetDelegate(mEndpoint, &(mCameraDevice->GetPushAVTransportDelegate()));
-
     Clusters::PushAvStreamTransport::SetTLSClientManagementDelegate(mEndpoint,
                                                                     &Clusters::TlsClientManagementCommandDelegate::GetInstance());
-
     Clusters::PushAvStreamTransport::SetTLSCertificateManagementDelegate(
         mEndpoint, &Clusters::TlsCertificateManagementCommandDelegate::GetInstance());
+    Clusters::PushAvStreamTransport::SetDelegate(mEndpoint, &(mCameraDevice->GetPushAVTransportDelegate()));
 
     // Set the WebRTCTransportProvider server in the manager
     mCameraDevice->SetWebRTCTransportProvider(&mWebRTCTransportProviderServer.Cluster());
-
-    TEMPORARY_RETURN_IGNORED mChimeServerPtr->Init();
 
     TEMPORARY_RETURN_IGNORED mAVSettingsUserLevelMgmtServer.Cluster().Init();
 
@@ -420,6 +406,13 @@ void CameraApp::ShutdownCameraDeviceClusters()
         ChipLogError(Camera, "AVAnalysis Server unregister error: %" CHIP_ERROR_FORMAT, err.Format());
     }
     mAVAnalysisServer.Destroy();
+
+    err = CodegenDataModelProvider::Instance().Registry().Unregister(&mAmbientContextSensingServer.Cluster());
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(Camera, "AmbientContextSensing Server unregister error: %" CHIP_ERROR_FORMAT, err.Format());
+    }
+    mAmbientContextSensingServer.Destroy();
 }
 
 static constexpr EndpointId kCameraEndpointId = 1;

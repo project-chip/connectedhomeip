@@ -67,6 +67,14 @@ _available_devices = [
     "AMBIENT_CONTEXT_SENSOR",
   ],
   [
+    "basic-video-player",
+    "BASIC_VIDEO_PLAYER",
+  ],
+  [
+    "battery-storage",
+    "BATTERY_STORAGE",
+  ],
+  [
     "bridged-node",
     "BRIDGED_NODE",
   ],
@@ -77,6 +85,14 @@ _available_devices = [
   [
     "closure",
     "CLOSURE",
+  ],
+  [
+    "closure-controller",
+    "CLOSURE_CONTROLLER",
+  ],
+  [
+    "color-dimmer-switch",
+    "COLOR_DIMMER_SWITCH",
   ],
   [
     "color-temperature-light",
@@ -107,6 +123,10 @@ _available_devices = [
     "DIMMABLE_PLUG_IN_UNIT",
   ],
   [
+    "dimmer-switch",
+    "DIMMER_SWITCH",
+  ],
+  [
     "dishwasher",
     "DISHWASHER",
   ],
@@ -115,8 +135,16 @@ _available_devices = [
     "DOORBELL",
   ],
   [
+    "electrical-energy-tariff",
+    "ELECTRICAL_ENERGY_TARIFF",
+  ],
+  [
     "electrical-sensor",
     "ELECTRICAL_SENSOR",
+  ],
+  [
+    "electrical-surge-protector",
+    "ELECTRICAL_SURGE_PROTECTOR",
   ],
   [
     "extended-color-light",
@@ -139,12 +167,20 @@ _available_devices = [
     "GENERIC_SWITCH",
   ],
   [
+    "heat-pump",
+    "HEAT_PUMP",
+  ],
+  [
     "humidity-conditioner",
     "HUMIDITY_CONDITIONER",
   ],
   [
     "humidity-sensor",
     "HUMIDITY_SENSOR",
+  ],
+  [
+    "irrigation-system",
+    "IRRIGATION_SYSTEM",
   ],
   [
     "laundry-dryer",
@@ -195,6 +231,10 @@ _available_devices = [
     "ON_OFF_PLUG_IN_UNIT",
   ],
   [
+    "on-off-sensor",
+    "ON_OFF_SENSOR",
+  ],
+  [
     "oven",
     "OVEN",
   ],
@@ -235,6 +275,10 @@ _available_devices = [
     "SOIL_SENSOR",
   ],
   [
+    "solar-power",
+    "SOLAR_POWER",
+  ],
+  [
     "speaker",
     "SPEAKER",
   ],
@@ -243,12 +287,24 @@ _available_devices = [
     "TEMPERATURE_SENSOR",
   ],
   [
+    "thermostat",
+    "THERMOSTAT",
+  ],
+  [
+    "thermostat-controller",
+    "THERMOSTAT_CONTROLLER",
+  ],
+  [
     "thread-border-router",
     "THREAD_BORDER_ROUTER",
   ],
   [
     "water-freeze-detector",
     "WATER_FREEZE_DETECTOR",
+  ],
+  [
+    "water-heater",
+    "WATER_HEATER",
   ],
   [
     "water-leak-detector",
@@ -262,6 +318,11 @@ _available_devices = [
   [
     "window-covering",
     "WINDOW_COVERING",
+  ],
+
+  [
+    "window-covering-controller",
+    "WINDOW_COVERING_CONTROLLER",
   ],
 ]
 

@@ -33,7 +33,7 @@
 
 import logging
 
-from TC_AUDIOCONTROLTestBase import AUDIOCONTROLTestBase
+from support_modules.audiocontrol_testbase import AUDIOCONTROLTestBase
 
 import matter.clusters as Clusters
 from matter.clusters.Types import NullValue
@@ -59,7 +59,7 @@ class TC_AUDIOCONTROL_2_6(MatterTestCommissionedDevice, AUDIOCONTROLTestBase):
 
     def steps_TC_AUDIOCONTROL_2_6(self) -> list[TestStep]:
         return [
-            TestStep(1, "Commissioning, already done", is_commissioning=True),
+            TestStep(1, "Commissioning, already done"),
             TestStep("2a", "TH reads MinDeviceVolume attribute.", "Record as minDeviceVolume."),
             TestStep("2b", "TH reads MaxDeviceVolume attribute.", "Record as maxDeviceVolume."),
             TestStep("2c", "TH reads MaxUserVolume attribute.",

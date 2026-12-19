@@ -62,9 +62,7 @@ Davis, CA 95616, USA
     <revision revision="1" summary="Initial revision"/>
   </revisionHistory>
   <clusterIds>
-    <clusterId id="0x0205" name="Humidistat">
-      <provisionalConform/>
-    </clusterId>
+    <clusterId id="0x0205" name="Humidistat"/>
   </clusterIds>
   <classification hierarchy="base" role="application" picsCode="HSTAT" scope="Endpoint"/>
   <features>
@@ -112,7 +110,7 @@ Davis, CA 95616, USA
     </feature>
   </features>
   <dataTypes>
-    <enum name="ModeEnum">
+    <enum name="HumidistatModeEnum">
       <item value="0" name="Humidifier" summary="Humidity is being increased">
         <mandatoryConform>
           <feature name="HUM"/>
@@ -134,7 +132,7 @@ Davis, CA 95616, USA
         </mandatoryConform>
       </item>
     </enum>
-    <enum name="SystemStateEnum">
+    <enum name="HumidistatSystemStateEnum">
       <item value="0" name="Humidifying" summary="Humidity is being increased">
         <mandatoryConform>
           <feature name="HUM"/>
@@ -169,20 +167,23 @@ Davis, CA 95616, USA
   </dataTypes>
   <attributes>
     <attribute id="0x0000" name="SupportedModes" type="list">
-      <entry type="ModeEnum"/>
+      <entry type="HumidistatModeEnum"/>
       <access read="true" readPrivilege="view"/>
       <quality persistence="fixed"/>
       <mandatoryConform/>
       <constraint>
-        <maxCount value="4"/>
+        <countBetween>
+          <from value="1"/>
+          <to value="4"/>
+        </countBetween>
       </constraint>
     </attribute>
-    <attribute id="0x0001" name="Mode" type="ModeEnum">
+    <attribute id="0x0001" name="HumidistatMode" type="HumidistatModeEnum">
       <access read="true" write="true" readPrivilege="view" writePrivilege="operate"/>
       <quality persistence="nonVolatile"/>
       <mandatoryConform/>
     </attribute>
-    <attribute id="0x0002" name="SystemState" type="SystemStateEnum">
+    <attribute id="0x0002" name="HumidistatSystemState" type="HumidistatSystemStateEnum">
       <access read="true" readPrivilege="view"/>
       <quality persistence="nonVolatile"/>
       <mandatoryConform/>
@@ -246,7 +247,7 @@ Davis, CA 95616, USA
       </mandatoryConform>
       <constraint>
         <between>
-          <from value="0"/>
+          <from value="1"/>
           <to value="100"/>
         </between>
       </constraint>
@@ -277,10 +278,16 @@ Davis, CA 95616, USA
     </attribute>
     <attribute id="0x0008" name="MistType" type="MistTypeBitmap">
       <access read="true" write="true" readPrivilege="view" writePrivilege="operate"/>
-      <quality nullable="true" persistence="nonVolatile"/>
+      <quality persistence="nonVolatile"/>
       <mandatoryConform>
         <feature name="HUM"/>
       </mandatoryConform>
+      <constraint>
+        <between>
+          <from value="1"/>
+          <to value="3"/>
+        </between>
+      </constraint>
     </attribute>
     <attribute id="0x0009" name="Continuous" type="bool">
       <access read="true" write="true" readPrivilege="view" writePrivilege="operate"/>
@@ -326,11 +333,14 @@ Davis, CA 95616, USA
           <desc/>
         </constraint>
       </field>
-      <field id="1" name="Mode" type="ModeEnum">
+      <field id="1" name="HumidistatMode" type="HumidistatModeEnum">
         <optionalConform/>
       </field>
       <field id="2" name="MistType" type="MistTypeBitmap">
         <optionalConform/>
+        <constraint>
+          <desc/>
+        </constraint>
       </field>
       <field id="3" name="Continuous" type="bool">
         <optionalConform/>

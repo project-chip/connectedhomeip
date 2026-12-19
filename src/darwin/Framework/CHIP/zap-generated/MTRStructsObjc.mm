@@ -3131,6 +3131,39 @@ NS_ASSUME_NONNULL_BEGIN
 }
 @end
 
+@implementation MTROperationalCredentialsClusterCryptoProfileChainStruct
+- (instancetype)init
+{
+    if (self = [super init]) {
+
+        _paaCrypto = @(0);
+
+        _paiCrypto = @(0);
+
+        _dacCrypto = @(0);
+    }
+    return self;
+}
+
+- (id)copyWithZone:(NSZone * _Nullable)zone
+{
+    auto other = [[MTROperationalCredentialsClusterCryptoProfileChainStruct alloc] init];
+
+    other.paaCrypto = self.paaCrypto;
+    other.paiCrypto = self.paiCrypto;
+    other.dacCrypto = self.dacCrypto;
+
+    return other;
+}
+
+- (NSString *)description
+{
+    NSString * descriptionString = [NSString stringWithFormat:@"<%@: paaCrypto:%@; paiCrypto:%@; dacCrypto:%@; >", NSStringFromClass([self class]), _paaCrypto, _paiCrypto, _dacCrypto];
+    return descriptionString;
+}
+
+@end
+
 @implementation MTROperationalCredentialsClusterFabricDescriptorStruct
 - (instancetype)init
 {
@@ -3258,8 +3291,6 @@ NS_ASSUME_NONNULL_BEGIN
         _paiSupportedProfiles = @(0);
 
         _dacSupportedProfiles = @(0);
-
-        _cdSupportedProfiles = @(0);
     }
     return self;
 }
@@ -3271,14 +3302,13 @@ NS_ASSUME_NONNULL_BEGIN
     other.paaSupportedProfiles = self.paaSupportedProfiles;
     other.paiSupportedProfiles = self.paiSupportedProfiles;
     other.dacSupportedProfiles = self.dacSupportedProfiles;
-    other.cdSupportedProfiles = self.cdSupportedProfiles;
 
     return other;
 }
 
 - (NSString *)description
 {
-    NSString * descriptionString = [NSString stringWithFormat:@"<%@: paaSupportedProfiles:%@; paiSupportedProfiles:%@; dacSupportedProfiles:%@; cdSupportedProfiles:%@; >", NSStringFromClass([self class]), _paaSupportedProfiles, _paiSupportedProfiles, _dacSupportedProfiles, _cdSupportedProfiles];
+    NSString * descriptionString = [NSString stringWithFormat:@"<%@: paaSupportedProfiles:%@; paiSupportedProfiles:%@; dacSupportedProfiles:%@; >", NSStringFromClass([self class]), _paaSupportedProfiles, _paiSupportedProfiles, _dacSupportedProfiles];
     return descriptionString;
 }
 
@@ -9848,7 +9878,7 @@ NS_ASSUME_NONNULL_BEGIN
 
         _periodicRangingSupport = @(0);
 
-        _maxConcurrentSessions = nil;
+        _maxConcurrentSessions = @(0);
     }
     return self;
 }
@@ -9885,6 +9915,8 @@ NS_ASSUME_NONNULL_BEGIN
 
         _role = @(0);
 
+        _bltcsMode = nil;
+
         _enabled = nil;
 
         _minRangingInterval = nil;
@@ -9902,6 +9934,7 @@ NS_ASSUME_NONNULL_BEGIN
 
     other.technology = self.technology;
     other.role = self.role;
+    other.bltcsMode = self.bltcsMode;
     other.enabled = self.enabled;
     other.minRangingInterval = self.minRangingInterval;
     other.maxSessionDuration = self.maxSessionDuration;
@@ -9912,7 +9945,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (NSString *)description
 {
-    NSString * descriptionString = [NSString stringWithFormat:@"<%@: technology:%@; role:%@; enabled:%@; minRangingInterval:%@; maxSessionDuration:%@; maxRangingInstances:%@; >", NSStringFromClass([self class]), _technology, _role, _enabled, _minRangingInterval, _maxSessionDuration, _maxRangingInstances];
+    NSString * descriptionString = [NSString stringWithFormat:@"<%@: technology:%@; role:%@; bltcsMode:%@; enabled:%@; minRangingInterval:%@; maxSessionDuration:%@; maxRangingInstances:%@; >", NSStringFromClass([self class]), _technology, _role, _bltcsMode, _enabled, _minRangingInterval, _maxSessionDuration, _maxRangingInstances];
     return descriptionString;
 }
 
@@ -10749,6 +10782,8 @@ NS_ASSUME_NONNULL_BEGIN
         _album = nil;
 
         _track = nil;
+
+        _imageURL = nil;
     }
     return self;
 }
@@ -10766,13 +10801,14 @@ NS_ASSUME_NONNULL_BEGIN
     other.artist = self.artist;
     other.album = self.album;
     other.track = self.track;
+    other.imageURL = self.imageURL;
 
     return other;
 }
 
 - (NSString *)description
 {
-    NSString * descriptionString = [NSString stringWithFormat:@"<%@: contentType:%@; title:%@; show:%@; season:%@; episode:%@; provider:%@; artist:%@; album:%@; track:%@; >", NSStringFromClass([self class]), _contentType, _title, _show, _season, _episode, _provider, _artist, _album, _track];
+    NSString * descriptionString = [NSString stringWithFormat:@"<%@: contentType:%@; title:%@; show:%@; season:%@; episode:%@; provider:%@; artist:%@; album:%@; track:%@; imageURL:%@; >", NSStringFromClass([self class]), _contentType, _title, _show, _season, _episode, _provider, _artist, _album, _track, _imageURL];
     return descriptionString;
 }
 
@@ -10946,7 +10982,7 @@ NS_ASSUME_NONNULL_BEGIN
 @dynamic metric;
 @end
 
-@implementation MTRContentLauncherClusterContentAppInfo
+@implementation MTRContentLauncherClusterContentAppInfoStruct
 - (instancetype)init
 {
     if (self = [super init]) {
@@ -10962,7 +10998,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (id)copyWithZone:(NSZone * _Nullable)zone
 {
-    auto other = [[MTRContentLauncherClusterContentAppInfo alloc] init];
+    auto other = [[MTRContentLauncherClusterContentAppInfoStruct alloc] init];
 
     other.contentAppVendorID = self.contentAppVendorID;
     other.contentAppProductID = self.contentAppProductID;
@@ -10979,7 +11015,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @end
 
-@implementation MTRContentLauncherClusterLaunchUrlInfo
+@implementation MTRContentLauncherClusterLaunchURLInfoStruct
 - (instancetype)init
 {
     if (self = [super init]) {
@@ -10996,14 +11032,14 @@ NS_ASSUME_NONNULL_BEGIN
 
         _queueType = nil;
 
-        _nextUrl = nil;
+        _nextURL = nil;
     }
     return self;
 }
 
 - (id)copyWithZone:(NSZone * _Nullable)zone
 {
-    auto other = [[MTRContentLauncherClusterLaunchUrlInfo alloc] init];
+    auto other = [[MTRContentLauncherClusterLaunchURLInfoStruct alloc] init];
 
     other.url = self.url;
     other.data = self.data;
@@ -11011,25 +11047,25 @@ NS_ASSUME_NONNULL_BEGIN
     other.contentHeaders = self.contentHeaders;
     other.offsetMillisecs = self.offsetMillisecs;
     other.queueType = self.queueType;
-    other.nextUrl = self.nextUrl;
+    other.nextURL = self.nextURL;
 
     return other;
 }
 
 - (NSString *)description
 {
-    NSString * descriptionString = [NSString stringWithFormat:@"<%@: url:%@; data:%@; contentType:%@; contentHeaders:%@; offsetMillisecs:%@; queueType:%@; nextUrl:%@; >", NSStringFromClass([self class]), _url, _data, _contentType, _contentHeaders, _offsetMillisecs, _queueType, _nextUrl];
+    NSString * descriptionString = [NSString stringWithFormat:@"<%@: url:%@; data:%@; contentType:%@; contentHeaders:%@; offsetMillisecs:%@; queueType:%@; nextURL:%@; >", NSStringFromClass([self class]), _url, _data, _contentType, _contentHeaders, _offsetMillisecs, _queueType, _nextURL];
     return descriptionString;
 }
 
 @end
 
-@implementation MTRContentLauncherClusterReplicationInfo
+@implementation MTRContentLauncherClusterReplicationInfoStruct
 - (instancetype)init
 {
     if (self = [super init]) {
 
-        _launchUrlInfo = nil;
+        _launchURLInfo = nil;
 
         _contentAppInfo = nil;
     }
@@ -11038,9 +11074,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (id)copyWithZone:(NSZone * _Nullable)zone
 {
-    auto other = [[MTRContentLauncherClusterReplicationInfo alloc] init];
+    auto other = [[MTRContentLauncherClusterReplicationInfoStruct alloc] init];
 
-    other.launchUrlInfo = self.launchUrlInfo;
+    other.launchURLInfo = self.launchURLInfo;
     other.contentAppInfo = self.contentAppInfo;
 
     return other;
@@ -11048,7 +11084,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (NSString *)description
 {
-    NSString * descriptionString = [NSString stringWithFormat:@"<%@: launchUrlInfo:%@; contentAppInfo:%@; >", NSStringFromClass([self class]), _launchUrlInfo, _contentAppInfo];
+    NSString * descriptionString = [NSString stringWithFormat:@"<%@: launchURLInfo:%@; contentAppInfo:%@; >", NSStringFromClass([self class]), _launchURLInfo, _contentAppInfo];
     return descriptionString;
 }
 
@@ -13119,7 +13155,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @end
 
-@implementation MTRAVAnalysisClusterTrackedContext
+@implementation MTRAVAnalysisClusterTrackedContextStruct
 - (instancetype)init
 {
     if (self = [super init]) {
@@ -13141,7 +13177,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (id)copyWithZone:(NSZone * _Nullable)zone
 {
-    auto other = [[MTRAVAnalysisClusterTrackedContext alloc] init];
+    auto other = [[MTRAVAnalysisClusterTrackedContextStruct alloc] init];
 
     other.identifiedContextID = self.identifiedContextID;
     other.identifiedContext = self.identifiedContext;
@@ -13168,7 +13204,7 @@ NS_ASSUME_NONNULL_BEGIN
 
         _sessionID = @(0);
 
-        _sourceNodeId = nil;
+        _sourceNodeID = nil;
 
         _triggeredZones = nil;
     }
@@ -13180,7 +13216,7 @@ NS_ASSUME_NONNULL_BEGIN
     auto other = [[MTRAVAnalysisClusterAnalysisSessionStartEvent alloc] init];
 
     other.sessionID = self.sessionID;
-    other.sourceNodeId = self.sourceNodeId;
+    other.sourceNodeID = self.sourceNodeID;
     other.triggeredZones = self.triggeredZones;
 
     return other;
@@ -13188,7 +13224,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (NSString *)description
 {
-    NSString * descriptionString = [NSString stringWithFormat:@"<%@: sessionID:%@; sourceNodeId:%@; triggeredZones:%@; >", NSStringFromClass([self class]), _sessionID, _sourceNodeId, _triggeredZones];
+    NSString * descriptionString = [NSString stringWithFormat:@"<%@: sessionID:%@; sourceNodeID:%@; triggeredZones:%@; >", NSStringFromClass([self class]), _sessionID, _sourceNodeID, _triggeredZones];
     return descriptionString;
 }
 
@@ -13201,7 +13237,7 @@ NS_ASSUME_NONNULL_BEGIN
 
         _sessionID = @(0);
 
-        _sourceNodeId = nil;
+        _sourceNodeID = nil;
     }
     return self;
 }
@@ -13211,14 +13247,14 @@ NS_ASSUME_NONNULL_BEGIN
     auto other = [[MTRAVAnalysisClusterAnalysisSessionEndEvent alloc] init];
 
     other.sessionID = self.sessionID;
-    other.sourceNodeId = self.sourceNodeId;
+    other.sourceNodeID = self.sourceNodeID;
 
     return other;
 }
 
 - (NSString *)description
 {
-    NSString * descriptionString = [NSString stringWithFormat:@"<%@: sessionID:%@; sourceNodeId:%@; >", NSStringFromClass([self class]), _sessionID, _sourceNodeId];
+    NSString * descriptionString = [NSString stringWithFormat:@"<%@: sessionID:%@; sourceNodeID:%@; >", NSStringFromClass([self class]), _sessionID, _sourceNodeID];
     return descriptionString;
 }
 
@@ -13231,7 +13267,7 @@ NS_ASSUME_NONNULL_BEGIN
 
         _sessionID = @(0);
 
-        _sourceNodeId = nil;
+        _sourceNodeID = nil;
 
         _sourceStartTimestamp = nil;
 
@@ -13249,7 +13285,7 @@ NS_ASSUME_NONNULL_BEGIN
     auto other = [[MTRAVAnalysisClusterPerceivedContextEvent alloc] init];
 
     other.sessionID = self.sessionID;
-    other.sourceNodeId = self.sourceNodeId;
+    other.sourceNodeID = self.sourceNodeID;
     other.sourceStartTimestamp = self.sourceStartTimestamp;
     other.newIdentifiedContexts = self.newIdentifiedContexts;
     other.currentIdentifiedContexts = self.currentIdentifiedContexts;
@@ -13260,7 +13296,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (NSString *)description
 {
-    NSString * descriptionString = [NSString stringWithFormat:@"<%@: sessionID:%@; sourceNodeId:%@; sourceStartTimestamp:%@; newIdentifiedContexts:%@; currentIdentifiedContexts:%@; expiredContexts:%@; >", NSStringFromClass([self class]), _sessionID, _sourceNodeId, _sourceStartTimestamp, _newIdentifiedContexts, _currentIdentifiedContexts, _expiredContexts];
+    NSString * descriptionString = [NSString stringWithFormat:@"<%@: sessionID:%@; sourceNodeID:%@; sourceStartTimestamp:%@; newIdentifiedContexts:%@; currentIdentifiedContexts:%@; expiredContexts:%@; >", NSStringFromClass([self class]), _sessionID, _sourceNodeID, _sourceStartTimestamp, _newIdentifiedContexts, _currentIdentifiedContexts, _expiredContexts];
     return descriptionString;
 }
 

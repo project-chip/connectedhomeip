@@ -39,7 +39,7 @@
 import logging
 
 from mobly import asserts
-from TC_AVANALYTestBase import AVANALYTestBase
+from support_modules.avanaly_testbase import AVANALYTestBase
 
 import matter.clusters as Clusters
 from matter.clusters.Types import NullValue
@@ -59,7 +59,7 @@ class TC_AVANALY_2_6(MatterTestCommissionedDevice, AVANALYTestBase):
     def steps_TC_AVANALY_2_6(self) -> list[TestStep]:
         """Returns the list of test steps for TC-AVANALY-2.6."""
         return [
-            TestStep(1, "Commissioning, already done", is_commissioning=True),
+            TestStep(1, "Commissioning, already done"),
             TestStep(2, "TH enables a context trigger. Verify success response."),
             TestStep(3, "Simulate the detection of the enabled ambient context on the DUT."),
             TestStep(
@@ -117,7 +117,7 @@ class TC_AVANALY_2_6(MatterTestCommissionedDevice, AVANALYTestBase):
             self.step(3)
             start_payload = {"Name": "AvAnalysisSessionStart"}
             if self.has_feature_remcondetect:
-                start_payload["SourceNodeId"] = camera_node_id
+                start_payload["SourceNodeID"] = camera_node_id
             if self.matter_test_config.pipe_name:
                 self.write_to_app_pipe(start_payload)
             elif not self.is_ci:
@@ -137,11 +137,11 @@ class TC_AVANALY_2_6(MatterTestCommissionedDevice, AVANALYTestBase):
                 asserts.assert_in(start_event_data.triggeredZones, [NullValue, None],
                                   "TriggeredZones should be null when configured for entire frame")
                 if self.has_feature_remcondetect:
-                    asserts.assert_is_not_none(start_event_data.sourceNodeId,
+                    asserts.assert_is_not_none(start_event_data.sourceNodeID,
                                                "SourceNodeID must be present when REMCONDETECT is supported")
-                    asserts.assert_equal(start_event_data.sourceNodeId, camera_node_id,
-                                         f"SourceNodeID ({start_event_data.sourceNodeId}) must match source camera NodeID ({camera_node_id})")
-                    source_node_id = start_event_data.sourceNodeId
+                    asserts.assert_equal(start_event_data.sourceNodeID, camera_node_id,
+                                         f"SourceNodeID ({start_event_data.sourceNodeID}) must match source camera NodeID ({camera_node_id})")
+                    source_node_id = start_event_data.sourceNodeID
             else:
                 log.info("CI mode: skipping blocking event wait in Step 4")
                 session_id = 0
@@ -150,7 +150,7 @@ class TC_AVANALY_2_6(MatterTestCommissionedDevice, AVANALYTestBase):
             self.step(5)
             end_payload = {"Name": "AvAnalysisSessionEnd", "SessionId": session_id}
             if self.has_feature_remcondetect:
-                end_payload["SourceNodeId"] = camera_node_id
+                end_payload["SourceNodeID"] = camera_node_id
             if self.matter_test_config.pipe_name:
                 self.write_to_app_pipe(end_payload)
             elif not self.is_ci:
@@ -166,10 +166,10 @@ class TC_AVANALY_2_6(MatterTestCommissionedDevice, AVANALYTestBase):
                 asserts.assert_equal(end_event_data.sessionID, session_id,
                                      f"SessionID in AnalysisSessionEnd ({end_event_data.sessionID}) does not match AnalysisSessionStart ({session_id})")
                 if self.has_feature_remcondetect:
-                    asserts.assert_is_not_none(end_event_data.sourceNodeId,
+                    asserts.assert_is_not_none(end_event_data.sourceNodeID,
                                                "SourceNodeID must be present when REMCONDETECT is supported")
-                    asserts.assert_equal(end_event_data.sourceNodeId, source_node_id,
-                                         f"SourceNodeID in AnalysisSessionEnd ({end_event_data.sourceNodeId}) does not match Step 4 ({source_node_id})")
+                    asserts.assert_equal(end_event_data.sourceNodeID, source_node_id,
+                                         f"SourceNodeID in AnalysisSessionEnd ({end_event_data.sourceNodeID}) does not match Step 4 ({source_node_id})")
             else:
                 log.info("CI mode: skipping blocking event wait in Step 6")
 

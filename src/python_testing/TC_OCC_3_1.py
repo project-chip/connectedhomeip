@@ -33,7 +33,7 @@
 #     quiet: true
 #   run2:
 #     app: ${ALL_DEVICES_APP}
-#     app-args: --device occupancy-sensor --discriminator 1234 --KVS kvs1
+#     app-args: --device occupancy-sensor --discriminator 1234 --KVS kvs1 --app-pipe /tmp/occ_3_1_fifo
 #     script-args: >
 #       --storage-path admin_storage.json
 #       --commissioning-method on-network
@@ -43,6 +43,8 @@
 #       --trace-to json:${TRACE_TEST_JSON}.json
 #       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
 #       --endpoint 1
+#       --app-pipe /tmp/occ_3_1_fifo
+#       --bool-arg simulate_occupancy:true
 #     factory-reset: true
 #     quiet: true
 # === END CI TEST ARGUMENTS ===
@@ -92,7 +94,7 @@ class TC_OCC_3_1(MatterTestCommissionedDevice):
 
     def steps_TC_OCC_3_1(self) -> list[TestStep]:
         return [
-            TestStep(1, "Commission DUT to TH.", is_commissioning=True),
+            TestStep(1, "Commission DUT to TH."),
             TestStep(2, "TH reads AttributeList attribute."),
             TestStep(3, "If HoldTime attribute is supported, TH writes HoldTime attribute to 10 sec on DUT."),
             TestStep(4, "If HoldTime attribute is supported, TH reads HoldTime attribute."),

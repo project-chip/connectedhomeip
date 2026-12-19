@@ -645,6 +645,70 @@ TEST_F(TestCommissioningWindowManager, TestEnhancedWindowDoesNotAdvertiseOverWiF
 
     ResetDirtyFlags();
 }
+
+// Closing a PAF session cancels the window's publish instance. Only the window's own publish, while it
+// waits for PASE, is replaced; a PASE attempt in progress, from its PBKDFParamRequest on, republishes
+// through its own failure path.
+// The test environment cannot publish, so a republish leaves the publish id undefined.
+TEST_F(TestCommissioningWindowManager, ClosedWiFiPAFSessionReplacesThePublishOnlyWhileWaitingForPASE)
+{
+    System::Clock::Internal::RAIIMockClock clock;
+    CommissioningWindowManager & commissionMgr = Server::GetInstance().GetCommissioningWindowManager();
+    chip::Testing::CommissioningWindowManagerTestAccess access(&commissionMgr);
+    constexpr uint32_t kWindowPublishId = 5;
+
+    ASSERT_SUCCESS(commissionMgr.OpenBasicCommissioningWindow());
+    ASSERT_TRUE(access.IsWiFiPAF());
+
+    access.SetPublishId(kWindowPublishId);
+    access.OnWiFiPAFPublisherSessionClosed(kWindowPublishId + 1);
+    EXPECT_EQ(access.GetPublishId(), kWindowPublishId);
+
+    access.SetPublishId(0);
+    access.OnWiFiPAFPublisherSessionClosed(0);
+    EXPECT_EQ(access.GetPublishId(), 0u);
+    access.SetPublishId(kWindowPublishId);
+
+    // A PBKDFParamRequest has been received, but the PASE session has not started yet.
+    PayloadHeader payloadHeader;
+    Messaging::ExchangeDelegate * pairingDelegate = nullptr;
+    ASSERT_SUCCESS(commissionMgr.OnUnsolicitedMessageReceived(payloadHeader, pairingDelegate));
+    access.OnWiFiPAFPublisherSessionClosed(kWindowPublishId);
+    EXPECT_EQ(access.GetPublishId(), kWindowPublishId);
+
+    commissionMgr.OnSessionEstablishmentStarted();
+    access.OnWiFiPAFPublisherSessionClosed(kWindowPublishId);
+    EXPECT_EQ(access.GetPublishId(), kWindowPublishId);
+
+    // The PASE deadline has passed, but its timeout has not run yet.
+    clock.AdvanceMonotonic(System::Clock::Seconds64(61));
+    access.OnWiFiPAFPublisherSessionClosed(kWindowPublishId);
+    EXPECT_EQ(access.GetPublishId(), kWindowPublishId);
+
+    commissionMgr.OnSessionEstablishmentError(CHIP_ERROR_TIMEOUT);
+    access.SetPublishId(kWindowPublishId);
+    access.OnWiFiPAFPublisherSessionClosed(kWindowPublishId);
+    EXPECT_EQ(access.GetPublishId(), WiFiPAF::kUndefinedWiFiPafSessionId);
+
+    access.SetPublishId(kWindowPublishId);
+    ASSERT_SUCCESS(commissionMgr.OnUnsolicitedMessageReceived(payloadHeader, pairingDelegate));
+    commissionMgr.OnExchangeCreationFailed(pairingDelegate);
+    access.OnWiFiPAFPublisherSessionClosed(kWindowPublishId);
+    EXPECT_EQ(access.GetPublishId(), WiFiPAF::kUndefinedWiFiPafSessionId);
+    commissionMgr.CloseCommissioningWindow();
+
+    ASSERT_SUCCESS(commissionMgr.OpenBasicCommissioningWindow());
+    access.SetPublishId(kWindowPublishId);
+    access.OnWiFiPAFPublisherSessionClosed(kWindowPublishId);
+    EXPECT_EQ(access.GetPublishId(), WiFiPAF::kUndefinedWiFiPafSessionId);
+
+    commissionMgr.CloseCommissioningWindow();
+    access.SetPublishId(kWindowPublishId);
+    access.OnWiFiPAFPublisherSessionClosed(kWindowPublishId);
+    EXPECT_EQ(access.GetPublishId(), kWindowPublishId);
+
+    ResetDirtyFlags();
+}
 #endif // CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
 
 TEST_F(TestCommissioningWindowManager, RevokeCommissioningClearsPASESession)
@@ -852,6 +916,44 @@ TEST_F(TestCommissioningWindowManager, TestShellCloseCommissioningWindowNotOpen)
     EXPECT_EQ(RunDeviceShellSubcommand("closecommissioningwindow"), CHIP_NO_ERROR);
     EXPECT_FALSE(commissionMgr.IsCommissioningWindowOpen());
     commissionMgr.CloseCommissioningWindow();
+}
+
+TEST_F(TestCommissioningWindowManager, TestStandaloneCommissioningWindowManager)
+{
+    CommissioningWindowManager standaloneMgr;
+    FabricTable fabricTable;
+    FailSafeContext failSafeContext;
+#if CONFIG_NETWORK_LAYER_BLE
+    Ble::BleLayer bleLayer;
+#endif
+
+    // Before Init(), opening a commissioning window must fail with CHIP_ERROR_INCORRECT_STATE.
+    EXPECT_EQ(standaloneMgr.OpenBasicCommissioningWindow(), CHIP_ERROR_INCORRECT_STATE);
+    EXPECT_FALSE(standaloneMgr.IsCommissioningWindowOpen());
+
+    standaloneMgr.Init({
+        .fabricTable = fabricTable, .sessionManager = GetSecureSessionManager(), .exchangeManager = GetExchangeManager(),
+        .failSafeContext = failSafeContext,
+#if CONFIG_NETWORK_LAYER_BLE
+        .bleLayer = bleLayer,
+#endif
+    });
+
+    // Arming the injected FailSafeContext (while Server's FailSafeContext remains disarmed)
+    // must prevent the standalone manager from opening a commissioning window.
+    ASSERT_FALSE(Server::GetInstance().GetFailSafeContext().IsFailSafeArmed());
+    ASSERT_EQ(failSafeContext.ArmFailSafe(kUndefinedFabricIndex, System::Clock::Seconds16(60)), CHIP_NO_ERROR);
+    EXPECT_EQ(standaloneMgr.OpenBasicCommissioningWindow(), CHIP_ERROR_INCORRECT_STATE);
+    EXPECT_FALSE(standaloneMgr.IsCommissioningWindowOpen());
+
+    // Disarming the injected FailSafeContext allows opening and closing the window cleanly.
+    failSafeContext.DisarmFailSafe();
+    EXPECT_EQ(standaloneMgr.OpenBasicCommissioningWindow(), CHIP_NO_ERROR);
+    EXPECT_TRUE(standaloneMgr.IsCommissioningWindowOpen());
+
+    standaloneMgr.CloseCommissioningWindow();
+    EXPECT_FALSE(standaloneMgr.IsCommissioningWindowOpen());
+    standaloneMgr.Shutdown();
 }
 
 } // namespace

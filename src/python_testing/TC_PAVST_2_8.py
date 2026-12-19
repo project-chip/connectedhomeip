@@ -38,8 +38,8 @@
 # === END CI TEST ARGUMENTS ===
 
 from mobly import asserts
-from TC_PAVSTI_Utils import PAVSTIUtils, PushAvServerProcess, SupportedIngestInterface
-from TC_PAVSTTestBase import PAVSTTestBase
+from support_modules.pavst_testbase import PAVSTTestBase
+from support_modules.pavsti_utils import PAVSTIUtils, PushAvServerProcess, SupportedIngestInterface
 
 import matter.clusters as Clusters
 from matter.clusters.Types import Nullable
@@ -78,7 +78,7 @@ class TC_PAVST_2_8(MatterTestCommissionedDevice, PAVSTTestBase, PAVSTIUtils):
 
     def steps_TC_PAVST_2_8(self) -> list[TestStep]:
         return [
-            TestStep("precondition", "Commissioning, already done", is_commissioning=True),
+            TestStep("precondition", "Commissioning, already done"),
             TestStep(
                 1,
                 "TH1 executes step 1-5 of TC-PAVST-2.3 to allocate a PushAV transport.",

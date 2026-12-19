@@ -21,20 +21,6 @@
 # === BEGIN CI TEST ARGUMENTS ===
 # test-runner-runs:
 #   run1:
-#     app: ${AIR_PURIFIER_APP}
-#     app-args: --discriminator 1234 --KVS kvs1 --trace_file json:${TRACE_APP}.json
-#     script-args: >
-#       --storage-path admin_storage.json
-#       --commissioning-method on-network
-#       --discriminator 1234
-#       --passcode 20202021
-#       --int-arg pixit_fan_start_time:1
-#       --endpoint 1
-#       --trace-to json:${TRACE_TEST_JSON}.json
-#       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
-#     factory-reset: true
-#     quiet: true
-#   run2:
 #     app: ${ALL_DEVICES_APP}
 #     app-args: --discriminator 1234 --KVS kvs1 --device fan
 #     script-args: >
@@ -106,7 +92,7 @@ class TC_FAN_4_1(MatterTestCommissionedDevice):
                 ]
 
     def steps_TC_FAN_4_1(self):
-        steps = [TestStep(1, "TH Commissions DUT.", is_commissioning=True),
+        steps = [TestStep(1, "TH Commissions DUT."),
                  TestStep(2, "TH subscribes to the Fan control cluster", "SUCCESS"),
                  TestStep(3, "TH reads the supported fan modes", "SUCCESS"),
                  TestStep(4, "If SPD is supported, TH reads SpeedMax", "SUCCESS"),

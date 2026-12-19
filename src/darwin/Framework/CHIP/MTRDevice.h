@@ -149,8 +149,11 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * Adds a delegate to receive asynchronous callbacks about the device, and limit attribute and/or event reports to a specific set of paths.
  *
  * interestedPathsForAttributes may contain either MTRClusterPath or MTRAttributePath to specify interested clusters and attributes, or NSNumber for endpoints.
+ * It may also contain MTRAttributeRequestPath, whose nil fields are wildcards; for example, one attribute of one cluster on every endpoint.
  *
  * interestedPathsForEvents may contain either MTRClusterPath or MTREventPath to specify interested clusters and events, or NSNumber for endpoints.
+ *
+ * Every field of an interested path is matched: an MTRClusterPath matches reports for that cluster on that endpoint only, and an MTRAttributePath or MTREventPath matches reports for exactly that endpoint, cluster and attribute or event. An NSNumber matches every report on that endpoint.
  *
  * For both interested paths arguments, if nil is specified, then no filter will be applied.
  *
@@ -170,6 +173,8 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * for the attribute, whether because the device does not implement it or
  * because the subscription priming read has not yet gotten to this attribute,
  * nil will be returned.
+ *
+ * The returned value is not fabric-filtered, and params.filterByFabric is ignored.
  *
  * TODO: Need to fully document that this returns "the system's best guess" of attribute values.
  *

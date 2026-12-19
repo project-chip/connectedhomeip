@@ -41,7 +41,7 @@
 # === END CI TEST ARGUMENTS ===
 
 from mobly import asserts
-from TC_EWATERHTRBase import EWATERHTRBase
+from support_modules.ewaterhtr_testbase import EWATERHTRBase
 
 import matter.clusters as Clusters
 from matter.testing.decorators import async_test_body
@@ -62,8 +62,7 @@ class TC_EWATERHTR_2_3(MatterTestCommissionedDevice, EWATERHTRBase):
 
     def steps_TC_EWATERHTR_2_3(self) -> list[TestStep]:
         return [
-            TestStep("1", "Commission DUT to TH (can be skipped if done in a preceding test)",
-                     is_commissioning=True),
+            TestStep("1", "Commission DUT to TH (can be skipped if done in a preceding test)"),
             TestStep("2", "Set up a subscription to all WaterHeaterManagement cluster events"),
             TestStep("3", "TH reads TestEventTriggersEnabled attribute from General Diagnostics Cluster",
                      "Value has to be 1 (True)"),

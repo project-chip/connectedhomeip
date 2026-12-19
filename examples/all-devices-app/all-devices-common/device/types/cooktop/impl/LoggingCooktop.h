@@ -21,7 +21,7 @@
 
 namespace chip::app {
 
-class LoggingCookSurfacePart : public CookSurfacePart, public Clusters::OnOffDelegate, public Clusters::IdentifyDelegate
+class LoggingCookSurfacePart : public Clusters::OnOffDelegate, public Clusters::IdentifyDelegate, public CookSurfacePart
 {
 public:
     LoggingCookSurfacePart(TimerDelegate & timerDelegate, const char * name);
@@ -41,11 +41,15 @@ private:
     const char * mName;
 };
 
-class LoggingCooktop : public Cooktop
+class LoggingCooktop : public Clusters::OnOffDelegate, public Cooktop
 {
 public:
     explicit LoggingCooktop(TimerDelegate & timerDelegate);
     ~LoggingCooktop() override = default;
+
+    // OnOffDelegate
+    void OnOnOffChanged(bool on) override;
+    void OnOffStartup(bool on) override;
 
     LoggingCookSurfacePart & Surface1() { return mSurface1; }
     LoggingCookSurfacePart & Surface2() { return mSurface2; }

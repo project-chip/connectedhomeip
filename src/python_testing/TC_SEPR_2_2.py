@@ -33,6 +33,7 @@
 #       --discriminator 1234
 #       --passcode 20202021
 #       --hex-arg enableKey:000102030405060708090a0b0c0d0e0f
+#       --PICS src/app/tests/suites/certification/ci-pics-values
 #       --endpoint 1
 #       --trace-to json:${TRACE_TEST_JSON}.json
 #       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
@@ -44,7 +45,7 @@
 
 
 from mobly import asserts
-from TC_SEPRTestBase import CommodityPriceTestBaseHelper
+from support_modules.sepr_testbase import CommodityPriceTestBaseHelper
 
 import matter.clusters as Clusters
 from matter.clusters.Types import NullValue
@@ -72,8 +73,7 @@ class TC_SEPR_2_2(CommodityPriceTestBaseHelper, MatterTestCommissionedDevice):
     def steps_TC_SEPR_2_2(self) -> list[TestStep]:
         """Execute the test steps."""
         return [
-            TestStep("1", "Commission DUT to TH (can be skipped if done in a preceding test).",
-                     is_commissioning=True),
+            TestStep("1", "Commission DUT to TH (can be skipped if done in a preceding test)."),
             TestStep("2", "Set up a subscription to all CommodityPrice cluster events"),
             TestStep("3", "TH reads TestEventTriggersEnabled attribute from General Diagnostics Cluster",
                      "Value has to be 1 (True)"),
@@ -97,11 +97,10 @@ class TC_SEPR_2_2(CommodityPriceTestBaseHelper, MatterTestCommissionedDevice):
                         - verify that the Components field is included. It may be an empty list but shall have no more than 10 entries.
                              Each entry shall have a valid value of Price (Money), Source (a valid TariffPriceTypeEnum), it may include an optional Description (a string of max length 32) and may include an optional TariffComponentID (unsigned integer value)."""),
             TestStep("6", "TH sends TestEventTrigger command to General Diagnostics Cluster on Endpoint 0 with EnableKey field set to PIXIT.SEPR.TESTEVENT_TRIGGERKEY and EventTrigger field set to PIXIT.SEPR.TESTEVENTTRIGGER for Price Update Test Event",
-                     """Verify DUT responds w/ status SUCCESS(0x00) and event SEPR.S.E0000(PriceChange) sent.
-                        Store the event's CurrentPrice field as NewCurrentPrice.
-                        Verify that CurrentPrice is a CommodityPriceStruct or is null."""),
+                     """Verify DUT responds w/ status SUCCESS(0x00).
+                        If SEPR.S.E00(PriceChange) is supported, verify that the PriceChange event is sent, store its CurrentPrice field as NewCurrentPrice and verify that it is a CommodityPriceStruct or is null."""),
             TestStep("6a", "TH reads CurrentPrice attribute.",
-                     "Verify that the DUT response contains a CommodityPriceStruct value. Verify that the value matches the NewCurrentPrice from step 6."),
+                     "Verify that the DUT response contains a CommodityPriceStruct value. If SEPR.S.E00(PriceChange) is supported, verify that the value matches the NewCurrentPrice from step 6."),
             TestStep("7", "TH sends command GetDetailedPriceRequest with Details=CommodityPriceDetailBitmap.Description set to True, and Components set to False.",
                      """Verify that the DUT response contains GetDetailedPriceResponse with CurrentPrice is a CommodityPriceStruct or is null. If not null:
                         - verify that the PeriodStart is in the past.
@@ -185,29 +184,32 @@ class TC_SEPR_2_2(CommodityPriceTestBaseHelper, MatterTestCommissionedDevice):
         self.step("6")
         # TH sends TestEventTrigger command to General Diagnostics Cluster on Endpoint 0 with EnableKey field set to PIXIT.SEPR.TESTEVENT_TRIGGERKEY
         # and EventTrigger field set to PIXIT.SEPR.TESTEVENTTRIGGER for Price Update Test Event
-        # Verify DUT responds w/ status SUCCESS(0x00) and event SEPR.S.E0000(PriceChange) sent.
-        # Store the event's CurrentPrice field as NewCurrentPrice.
-        # Verify that CurrentPrice is a CommodityPriceStruct or is null
+        # Verify DUT responds w/ status SUCCESS(0x00).
+        # If SEPR.S.E00(PriceChange) is supported, verify that the PriceChange event is sent, store its
+        # CurrentPrice field as NewCurrentPrice and verify that it is a CommodityPriceStruct or is null.
         await self.send_test_event_trigger_price_update()
 
-        event_data = events_callback.wait_for_event_report(
-            Clusters.CommodityPrice.Events.PriceChange)
+        # The PriceChange event has optional conformance, so only a DUT that declares it must send it.
+        price_change_supported = self.check_pics("SEPR.S.E00")
+        if price_change_supported:
+            event_data = events_callback.wait_for_event_report(
+                Clusters.CommodityPrice.Events.PriceChange)
 
-        details = 0  # In an event we should not have any description or components
-        newCurrentPrice = event_data.currentPrice
-        if newCurrentPrice is not NullValue:
-            asserts.assert_true(isinstance(
-                newCurrentPrice, cluster.Structs.CommodityPriceStruct), "val must be of type CommodityPriceStruct")
+            details = 0  # In an event we should not have any description or components
+            newCurrentPrice = event_data.currentPrice
+            if newCurrentPrice is not NullValue:
+                asserts.assert_true(isinstance(
+                    newCurrentPrice, cluster.Structs.CommodityPriceStruct), "val must be of type CommodityPriceStruct")
 
-            # The other aspects of this verification are handled by the helper
-            self.check_CommodityPriceStruct(cluster=cluster,
-                                            struct=newCurrentPrice,
-                                            details=details)
+                # The other aspects of this verification are handled by the helper
+                self.check_CommodityPriceStruct(cluster=cluster,
+                                                struct=newCurrentPrice,
+                                                details=details)
 
         self.step("6a")
         # TH reads CurrentPrice attribute.
         # Verify that the DUT response contains a CommodityPriceStruct value.
-        # Verify that the value matches the NewCurrentPrice from step 6
+        # If SEPR.S.E00(PriceChange) is supported, verify that the value matches the NewCurrentPrice from step 6
         val = await self.read_single_attribute_check_success(endpoint=endpoint, cluster=cluster,
                                                              attribute=cluster.Attributes.CurrentPrice)
         if val is not NullValue:
@@ -215,7 +217,8 @@ class TC_SEPR_2_2(CommodityPriceTestBaseHelper, MatterTestCommissionedDevice):
                 val, cluster.Structs.CommodityPriceStruct), "val must be of type CommodityPriceStruct")
             self.check_CommodityPriceStruct(cluster=cluster, struct=val)
 
-        asserts.assert_equal(val, newCurrentPrice, "CurrentPrice is not equal to NewCurrentPrice")
+        if price_change_supported:
+            asserts.assert_equal(val, newCurrentPrice, "CurrentPrice is not equal to NewCurrentPrice")
 
         self.step("7")
         # TH sends command GetDetailedPriceRequest with Details=CommodityPriceDetailBitmap.Description set to True,

@@ -20,6 +20,7 @@
 #include <app/reporting/reporting.h>
 #include <app/server-cluster/AttributeListBuilder.h>
 #include <app/util/util.h>
+#include <clusters/AvAnalysis/Metadata.h>
 #include <lib/core/CHIPSafeCasts.h>
 #include <lib/support/DefaultStorageKeyAllocator.h>
 #include <protocols/interaction_model/StatusCode.h>
@@ -63,6 +64,8 @@ DataModel::ActionReturnStatus AvAnalysisCluster::ReadAttribute(const DataModel::
     {
     case Attributes::FeatureMap::Id:
         return aEncoder.Encode(mLogic.mFeatures);
+    case Attributes::ClusterRevision::Id:
+        return aEncoder.Encode(AvAnalysis::kRevision);
     case Attributes::SupportedAmbientContexts::Id:
         return mLogic.ReadAndEncodeSupportedAmbientContexts(aEncoder);
     case Attributes::ActiveAmbientContextTriggers::Id:
@@ -175,19 +178,20 @@ CHIP_ERROR AvAnalysisCluster::AnalysisSessionStart(uint16_t & aSessionId, DataMo
 
 CHIP_ERROR
 AvAnalysisCluster::InitialTriggeringContextDetected(
-    uint16_t aSessionId, const std::vector<AvAnalysis::Structs::TrackedContext::Type> & aTriggeringContext)
+    uint16_t aSessionId, const std::vector<AvAnalysis::Structs::TrackedContextStruct::Type> & aTriggeringContext)
 {
     return mLogic.InitialTriggeringContextDetected(aSessionId, aTriggeringContext, mContext);
 }
 
 CHIP_ERROR AvAnalysisCluster::NewContextDetected(uint16_t aSessionId,
-                                                 const std::vector<AvAnalysis::Structs::TrackedContext::Type> & aNewContext)
+                                                 const std::vector<AvAnalysis::Structs::TrackedContextStruct::Type> & aNewContext)
 {
     return mLogic.NewContextDetected(aSessionId, aNewContext, mContext);
 }
 
-CHIP_ERROR AvAnalysisCluster::ContextNoLongerDetected(uint16_t aSessionId,
-                                                      const std::vector<AvAnalysis::Structs::TrackedContext::Type> & aOldContext)
+CHIP_ERROR
+AvAnalysisCluster::ContextNoLongerDetected(uint16_t aSessionId,
+                                           const std::vector<AvAnalysis::Structs::TrackedContextStruct::Type> & aOldContext)
 {
     return mLogic.ContextNoLongerDetected(aSessionId, aOldContext, mContext);
 }

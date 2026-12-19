@@ -50,6 +50,7 @@ amebad
 amebaiot
 AmebaZ
 amebaz2
+AMOLED
 ANC
 announcementReason
 AnnounceOTAProvider
@@ -126,6 +127,7 @@ babaf
 backend
 backends
 backlight
+backtick
 backticks
 backtrace
 backwards
@@ -179,11 +181,13 @@ BroadcastReceiver
 BromateConcentrationMeasurement
 BromodichloromethaneConcentrationMeasurement
 BromoformConcentrationMeasurement
+BSP
 bt
 btmgmt
 BTN
 BTP
 btvirt
+buildable
 BuildKit
 buildwithmatter
 buildX
@@ -282,10 +286,12 @@ COAP
 codeaurora
 codebase
 codec
+Codecov
 codegen
 CodeGenerator
 CodeLab
 codelabs
+CodeQL
 ColorControl
 Combinators
 Comcast
@@ -323,6 +329,7 @@ ContentApp's
 ContentAppPlatform
 ContentLaunch
 ContentLauncher
+ContentQueueing
 contrib
 controllee
 conv
@@ -671,6 +678,7 @@ getters
 GH
 ghcr
 ghp
+gids
 githubusercontent
 gitignore
 glibc
@@ -789,6 +797,7 @@ InteractionModelVersion
 interop
 Interoperable
 introvideos
+invariants
 InvokeCommandRequests
 InvokeCommandResponse
 IoT
@@ -1005,6 +1014,7 @@ Mockito
 ModeSelect
 modprobe
 Modustoolbox
+Mosaico
 moveMode
 MoveToHue
 MoveToLevel
@@ -1104,11 +1114,13 @@ OpenSSL
 OpenThread
 OpenThreadDemo
 openweave
+OpenWrt
 OperationalCredentials
 operationalDataset
 operationalstate
 opkg
 OPTIGA
+optionals
 optionMask
 optionOverride
 optionsMask
@@ -1141,6 +1153,7 @@ otatesting
 otaURL
 OTBR
 otcli
+OTG
 OU
 outform
 outgoingCommands
@@ -1471,6 +1484,7 @@ StartScan
 startsWith
 StatusCode
 stderr
+stdin
 stdlib
 stdout
 sterm
@@ -1518,6 +1532,7 @@ sysconfdir
 SysConfig
 sysctl
 sysdeps
+syslog
 SYSROOT
 sysroots
 systemctl
@@ -1602,6 +1617,8 @@ TotalVolatileOrganicCompoundsConcentrationMeasurement
 TPK
 trackAlloc
 trackFree
+tradeoff
+tradeoffs
 transcoder
 TransferSession
 transitionTime
@@ -1629,6 +1646,8 @@ TXD
 txt
 uargument
 UART
+UBSan
+ubus
 UDC
 udcport
 udhcpc
@@ -1637,6 +1656,7 @@ UDPEndPoint
 udpPort
 ug
 ui
+uids
 uint
 ULA
 Ultrafast
@@ -1804,3 +1824,14 @@ zigbeealliance
 zigbeethread
 zsdk
 ZXing
+preflight
+xhigh
+AdminList
+CATs
+CSR
+ICACCSRResponse
+JFA
+JFC
+NOCs
+NodeList
+unfinalized

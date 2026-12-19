@@ -21,19 +21,6 @@
 # === BEGIN CI TEST ARGUMENTS ===
 # test-runner-runs:
 #   run1:
-#     app: ${AIR_PURIFIER_APP}
-#     app-args: --discriminator 1234 --KVS kvs1 --trace_file json:${TRACE_APP}.json
-#     script-args: >
-#       --storage-path admin_storage.json
-#       --commissioning-method on-network
-#       --discriminator 1234
-#       --passcode 20202021
-#       --trace-to json:${TRACE_TEST_JSON}.json
-#       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
-#       --timeout 600
-#     factory-reset: true
-#     quiet: true
-#   run2:
 #     app: ${ALL_DEVICES_APP}
 #     app-args: --discriminator 1234 --KVS kvs1 --device fan
 #     script-args: >
@@ -48,6 +35,8 @@
 #       --timeout 600
 #     factory-reset: true
 #     quiet: true
+#     # Takes about 11 seconds.
+#     tags: [slow]
 # === END CI TEST ARGUMENTS ===
 
 import logging
@@ -89,7 +78,7 @@ class TC_FAN_3_1(MatterTestCommissionedDevice):
         return "[TC-FAN-3.1] Mandatory functionality with DUT as Server"
 
     def steps_TC_FAN_3_1(self):
-        return [TestStep(1, "[FC] Commissioning already done.", is_commissioning=True),
+        return [TestStep(1, "[FC] Commissioning already done."),
                 TestStep(2, "[FC] TH reads the FanModeSequence attribute from the DUT. This attribute specifies the available fan modes.",
                          "Verify that the DUT response contains a FanModeSequenceEnum and store."),
                 TestStep(3, "[FC] TH checks the DUT for support of the MultiSpeed feature.",
