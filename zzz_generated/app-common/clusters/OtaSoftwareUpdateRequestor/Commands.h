@@ -90,7 +90,7 @@ struct DecodableType
 public:
     static constexpr CommandId GetCommandId() { return Commands::AnnounceOTAProvider::Id; }
     static constexpr ClusterId GetClusterId() { return Clusters::OtaSoftwareUpdateRequestor::Id; }
-    static constexpr bool kIsFabricScoped = false;
+    static constexpr bool kIsFabricScoped = true;
 
     chip::NodeId providerNodeID               = static_cast<chip::NodeId>(0);
     chip::VendorId vendorID                   = static_cast<chip::VendorId>(0);
@@ -98,7 +98,7 @@ public:
     Optional<chip::ByteSpan> metadataForNode;
     chip::EndpointId endpoint = static_cast<chip::EndpointId>(0);
 
-    CHIP_ERROR Decode(TLV::TLVReader & reader);
+    CHIP_ERROR Decode(TLV::TLVReader & reader, FabricIndex aAccessingFabricIndex);
 };
 }; // namespace AnnounceOTAProvider
 } // namespace Commands
