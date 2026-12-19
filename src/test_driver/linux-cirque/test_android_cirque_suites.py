@@ -22,6 +22,7 @@ import logging
 import os
 import re
 import shlex
+import shutil
 import socket
 import struct
 import subprocess
@@ -2080,6 +2081,60 @@ class AndroidTvCastingFixesTest(unittest.TestCase):
 class AndroidCirqueSharedBaseTest(unittest.TestCase):
     """Covers helper/AndroidCirqueTestBase.py dataclasses, pure helpers, and mock contracts."""
 
+    def test_check_android_preconditions_uses_container_cli_for_inspect_and_errors(self):
+        base_env = {
+            k: v for k, v in os.environ.items() if k not in ('CONTAINER_CLI', 'CIRQUE_CONTAINER_RUNTIME')
+        }
+        image = 'cirque-android-runner:latest'
+
+        # 1. CONTAINER_CLI=' podman ' with missing image prints podman build hint.
+        seen_cmds = []
+
+        def _missing_runner(cmd, **_kwargs):
+            seen_cmds.append(cmd)
+            return subprocess.CompletedProcess(cmd, 1)
+
+        stderr_buf = io.StringIO()
+        with mock.patch.object(BASE_MOD.os.path, 'exists', return_value=True), \
+                mock.patch.dict(os.environ, dict(base_env, CONTAINER_CLI=' podman '), clear=True), \
+                mock.patch.object(BASE_MOD.sys, 'stderr', stderr_buf):
+            ok = BASE_MOD.check_android_preconditions(runner_image=image, run_fn=_missing_runner)
+        self.assertFalse(ok)
+        self.assertEqual(seen_cmds, [['podman', 'image', 'inspect', image]])
+        self.assertIn(f'podman build -t {image}', stderr_buf.getvalue())
+        self.assertNotIn('docker build', stderr_buf.getvalue())
+
+        # 2. CIRQUE_CONTAINER_RUNTIME='podman' + whitespace CONTAINER_CLI='  ' + FileNotFoundError.
+        seen_cmds.clear()
+
+        def _not_found_runner(cmd, **_kwargs):
+            seen_cmds.append(cmd)
+            raise FileNotFoundError('podman not found')
+
+        stderr_buf = io.StringIO()
+        with mock.patch.object(BASE_MOD.os.path, 'exists', return_value=True), \
+                mock.patch.dict(
+                    os.environ,
+                    dict(base_env, CONTAINER_CLI='  ', CIRQUE_CONTAINER_RUNTIME='podman'),
+                    clear=True,
+        ), \
+                mock.patch.object(BASE_MOD.sys, 'stderr', stderr_buf):
+            ok = BASE_MOD.check_android_preconditions(runner_image=image, run_fn=_not_found_runner)
+        self.assertFalse(ok)
+        self.assertEqual(seen_cmds, [['podman', 'image', 'inspect', image]])
+        self.assertIn('Precondition failed: podman image inspect failed:', stderr_buf.getvalue())
+
+        # 3. Isolated default falls back to docker.
+        seen_cmds.clear()
+        stderr_buf = io.StringIO()
+        with mock.patch.object(BASE_MOD.os.path, 'exists', return_value=True), \
+                mock.patch.dict(os.environ, base_env, clear=True), \
+                mock.patch.object(BASE_MOD.sys, 'stderr', stderr_buf):
+            ok = BASE_MOD.check_android_preconditions(runner_image=image, run_fn=_missing_runner)
+        self.assertFalse(ok)
+        self.assertEqual(seen_cmds, [['docker', 'image', 'inspect', image]])
+        self.assertIn(f'docker build -t {image}', stderr_buf.getvalue())
+
     def test_domain_dataclasses_preserve_tuple_unpacking_and_immutability(self):
         tr = BASE_MOD.ToggleReadResult(toggle_ok=True, read_ok=False)
         t_ok, r_ok = tr
@@ -3527,66 +3582,114 @@ class ReviewHardeningRegressionTest(unittest.TestCase):
             self.assertTrue(res.succeeded)
             fb_mock.assert_called_once()
 
+        self.assertIs(WIFI_MOD.DEVICE_CONFIG['device1'].get('wifi_accept_ra'), False)
         wifi_harness = WIFI_MOD.TestAndroidBleWiFiMobileDevice({})
         wifi_harness.logger = logging.getLogger('test_wifi_ra_guard')
         wifi_cmds = []
         wifi_harness.execute_device_cmd = lambda _d, c: (wifi_cmds.append(c), {'return_code': '0', 'output': ''})[1]
         wifi_harness._isolate_eth0_and_start_avahi('emu1', ['dev1'])
         ra_cmd = next(c for c in wifi_cmds if 'accept_ra' in c)
-        self.assertNotIn('sleep 0.3', ra_cmd)
-        self.assertNotIn('while true', ra_cmd)
-        self.assertIn('while sleep 2', ra_cmd)
-        self.assertIn('/tmp/wlan0_ra_guard.pid', ra_cmd)
+        for forbidden in (
+            'nohup',
+            'while sleep',
+            'while true',
+            'sleep 0.3',
+            '/tmp/wlan0_ra_guard.pid',
+            'read -r',
+            '/proc/sys/',
+        ):
+            self.assertNotIn(forbidden, ra_cmd)
 
         outer_argv = shlex.split(ra_cmd)
         self.assertEqual(len(outer_argv), 3)
         self.assertEqual(outer_argv[:2], ['sh', '-c'])
-        outer_script = outer_argv[2]
-        subprocess.run(['sh', '-n', '-c', outer_script], check=True)
+        ra_setup = outer_argv[2]
+        self.assertIn('ip -6 addr flush dev wlan0 scope global dynamic', ra_setup)
+        self.assertIsNone(
+            re.search(r'ip -6 addr flush dev wlan0 scope global(?!\s+dynamic\b)', ra_setup),
+            f'Unexpected unscoped global IPv6 flush in ra_setup: {ra_setup}',
+        )
 
-        outer_tokens = shlex.split(outer_script)
-        nohup_idx = outer_tokens.index('nohup')
-        self.assertEqual(outer_tokens[nohup_idx + 1: nohup_idx + 3], ['sh', '-c'])
-        ra_loop = outer_tokens[nohup_idx + 3]
-        self.assertIn('if [ "$ra" != "0" ]; then', ra_loop)
-        subprocess.run(['sh', '-n', '-c', ra_loop], check=True)
+        shells = []
+        seen_realpaths = set()
+        for shell_name in ('dash', 'bash', 'sh'):
+            shell_path = shutil.which(shell_name)
+            if shell_path:
+                resolved = os.path.realpath(shell_path)
+                if resolved not in seen_realpaths:
+                    seen_realpaths.add(resolved)
+                    shells.append(shell_path)
+        self.assertTrue(shells, 'Expected at least one POSIX shell (dash/bash/sh)')
 
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            ra_file = os.path.join(tmp_dir, 'accept_ra')
-            self.assertIn('/proc/sys/net/ipv6/conf/wlan0/accept_ra', ra_loop)
-            probe_loop = ra_loop.replace('/proc/sys/net/ipv6/conf/wlan0/accept_ra', ra_file)
+        static_ula = 'inet6 fd11:22::ff:fe00:20b/64 scope global nodad'
+        dynamic_slaac = 'inet6 fd11:22::a1b2:c3d4/64 scope global dynamic mngtmpaddr'
+        link_local = 'inet6 fe80::ff:fe00:20b/64 scope link'
+        expected_sysctls = (
+            'net.ipv6.conf.vwifi_phy.disable_ipv6=1',
+            'net.ipv6.conf.all.accept_ra=0',
+            'net.ipv6.conf.default.accept_ra=0',
+            'net.ipv6.conf.default.autoconf=0',
+            'net.ipv6.conf.wlan0.accept_ra=0',
+            'net.ipv6.conf.wlan0.autoconf=0',
+        )
 
-            sleep_marker = os.path.join(tmp_dir, 'slept_once')
-            sysctl_log = os.path.join(tmp_dir, 'sysctl.log')
-            for name, body in (
-                (
-                    'sleep',
-                    f'#!/bin/sh\nif [ -f {shlex.quote(sleep_marker)} ]; then exit 1; fi\n'
-                    f': > {shlex.quote(sleep_marker)}\n',
-                ),
-                ('sysctl', f'#!/bin/sh\nprintf "%s\\n" "$*" >> {shlex.quote(sysctl_log)}\n'),
-                ('ip', '#!/bin/sh\nexit 0\n'),
-            ):
-                stub_path = os.path.join(tmp_dir, name)
-                with open(stub_path, 'w', encoding='utf-8') as stub_f:
-                    stub_f.write(body)
-                os.chmod(stub_path, 0o755)
+        for shell in shells:
+            subprocess.run([shell, '-n', '-c', ra_setup], check=True)
+            for sysctl_readonly in (False, True):
+                with tempfile.TemporaryDirectory() as tmp_dir:
+                    sysctl_log = os.path.join(tmp_dir, 'sysctl.log')
+                    ip_log = os.path.join(tmp_dir, 'ip.log')
+                    addr_state = os.path.join(tmp_dir, 'wlan0_addrs.txt')
+                    with open(addr_state, 'w', encoding='utf-8') as addr_f:
+                        addr_f.write(f'{static_ula}\n{dynamic_slaac}\n{link_local}\n')
 
-            env = {**os.environ, 'PATH': f'{tmp_dir}:{os.environ.get("PATH", "")}'}
-            with open(ra_file, 'w', encoding='utf-8'):
-                pass
-            proc_empty = subprocess.run(['sh', '-c', probe_loop], env=env, capture_output=True, text=True, check=True)
-            self.assertEqual(proc_empty.stderr, '')
-            with open(sysctl_log, encoding='utf-8') as log_f:
-                self.assertIn('net.ipv6.conf.wlan0.accept_ra=0', log_f.read())
+                    sysctl_exit = (
+                        'echo "sysctl: setting key: Read-only file system" >&2\nexit 255\n'
+                        if sysctl_readonly
+                        else 'exit 0\n'
+                    )
+                    q_state = shlex.quote(addr_state)
+                    q_tmp = shlex.quote(f'{addr_state}.tmp')
+                    ip_body = (
+                        f'#!/bin/sh\nprintf "%s\\n" "$*" >> {shlex.quote(ip_log)}\n'
+                        'if [ "$1" = "-6" ] && [ "$2" = "addr" ] && [ "$3" = "flush" ]'
+                        ' && [ "$4" = "dev" ] && [ "$5" = "wlan0" ]; then\n'
+                        '  if [ "$6" = "scope" ] && [ "$7" = "global" ] && [ "$8" = "dynamic" ]; then\n'
+                        f'    awk \'!/scope global dynamic/\' {q_state} > {q_tmp} && mv {q_tmp} {q_state}\n'
+                        '  elif [ "$6" = "scope" ] && [ "$7" = "global" ]; then\n'
+                        f'    awk \'!/scope global/\' {q_state} > {q_tmp} && mv {q_tmp} {q_state}\n'
+                        '  fi\n'
+                        'fi\n'
+                        'exit 0\n'
+                    )
+                    for name, body in (
+                        ('sysctl', f'#!/bin/sh\nprintf "%s\\n" "$*" >> {shlex.quote(sysctl_log)}\n{sysctl_exit}'),
+                        ('ip', ip_body),
+                    ):
+                        stub_path = os.path.join(tmp_dir, name)
+                        with open(stub_path, 'w', encoding='utf-8') as stub_f:
+                            stub_f.write(body)
+                        os.chmod(stub_path, 0o755)
 
-            os.remove(sleep_marker)
-            os.remove(sysctl_log)
-            with open(ra_file, 'w', encoding='utf-8') as ra_f:
-                ra_f.write('0\n')
-            proc_zero = subprocess.run(['sh', '-c', probe_loop], env=env, capture_output=True, text=True, check=True)
-            self.assertEqual(proc_zero.stderr, '')
-            self.assertFalse(os.path.exists(sysctl_log))
+                    env = {**os.environ, 'PATH': f'{tmp_dir}:{os.environ.get("PATH", "")}'}
+                    proc = subprocess.run([shell, '-c', ra_setup], env=env, capture_output=True, text=True, check=True)
+                    self.assertEqual(proc.stderr, '', f'Unexpected stderr under {shell} (ro={sysctl_readonly})')
+
+                    with open(sysctl_log, encoding='utf-8') as log_f:
+                        sysctl_text = log_f.read()
+                    for key_val in expected_sysctls:
+                        self.assertIn(key_val, sysctl_text)
+
+                    with open(ip_log, encoding='utf-8') as ip_f:
+                        ip_text = ip_f.read()
+                    self.assertIn('-6 addr flush dev wlan0 scope global dynamic', ip_text)
+                    self.assertIn('addr flush dev vwifi_phy', ip_text)
+
+                    with open(addr_state, encoding='utf-8') as addr_f:
+                        remaining = addr_f.read().splitlines()
+                    self.assertIn(static_ula, remaining)
+                    self.assertIn(link_local, remaining)
+                    self.assertNotIn(dynamic_slaac, remaining)
 
     def test_tv_mdns_unbound_unregister_without_remove_and_nsd_conflict_rename(self):
         listener = 'chip.platform.NsdManagerServiceResolver$ActiveRegistration$1@9ab12cd'
