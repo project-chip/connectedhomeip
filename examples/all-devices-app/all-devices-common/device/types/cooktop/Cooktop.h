@@ -54,7 +54,7 @@ private:
 class Cooktop : public DeviceInterface
 {
 public:
-    Cooktop();
+    Cooktop(TimerDelegate & timerDelegate, Clusters::OnOffDelegate & onOffDelegate);
     ~Cooktop() override = default;
 
     CHIP_ERROR Register(EndpointIdAllocator & allocator, CodeDrivenDataModelProvider & provider,
@@ -62,13 +62,17 @@ public:
     void Unregister(CodeDrivenDataModelProvider & provider) override;
 
     EndpointId GetEndpointId() const { return mEndpointId; }
+    Clusters::OnOffCluster & OnOffCluster() { return mOnOffCluster.Cluster(); }
 
 protected:
     virtual CHIP_ERROR RegisterParts(EndpointIdAllocator & allocator, CodeDrivenDataModelProvider & provider) = 0;
     virtual void UnregisterParts(CodeDrivenDataModelProvider & provider)                                      = 0;
 
 private:
+    TimerDelegate & mTimerDelegate;
+    Clusters::OnOffDelegate & mOnOffDelegate;
     EndpointId mEndpointId = kInvalidEndpointId;
+    LazyRegisteredServerCluster<Clusters::OnOffCluster> mOnOffCluster;
 };
 
 } // namespace chip::app
