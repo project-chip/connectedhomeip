@@ -38,8 +38,10 @@ import javax.annotation.Nullable;
 /** Controller to interact with the CHIP device. */
 public class ChipDeviceController {
   private static final String TAG = ChipDeviceController.class.getSimpleName();
+  private final Object bleConnectionLock = new Object();
   private long deviceControllerPtr;
   private int connectionId;
+  private long bleDeviceId;
   private CompletionListener completionListener;
   private ScanNetworksListener scanNetworksListener;
   private NOCChainIssuer nocChainIssuer;
@@ -67,6 +69,16 @@ public class ChipDeviceController {
       throw new NullPointerException("params cannot be null");
     }
     deviceControllerPtr = newDeviceController(params);
+  }
+
+  ChipDeviceController(long deviceControllerPtr) {
+    this.deviceControllerPtr = deviceControllerPtr;
+  }
+
+  int getConnectionId() {
+    synchronized (bleConnectionLock) {
+      return connectionId;
+    }
   }
 
   public void setCompletionListener(CompletionListener listener) {
@@ -263,28 +275,23 @@ public class ChipDeviceController {
       long deviceId,
       long setupPincode,
       @Nonnull CommissionParameters params) {
-    if (connectionId == 0) {
-      connectionId = connId;
+    if (!acquireBleConnection(connId, deviceId)) {
+      return;
+    }
 
-      if (connectionId == 0) {
-        Log.e(TAG, "Failed to add Bluetooth connection.");
-        completionListener.onError(new Exception("Failed to add Bluetooth connection."));
-        return;
-      }
-
-      Log.d(TAG, "Bluetooth connection added with ID: " + connectionId);
-      Log.d(TAG, "Pairing device with ID: " + deviceId);
+    Log.d(TAG, "Pairing device with ID: " + deviceId);
+    try {
       pairDeviceThroughBLE(
           deviceControllerPtr,
           deviceId,
-          connectionId,
+          connId,
           setupPincode,
           params.getCsrNonce(),
           params.getNetworkCredentials(),
           params.getICDRegistrationInfo());
-    } else {
-      Log.e(TAG, "Bluetooth connection already in use.");
-      completionListener.onError(new Exception("Bluetooth connection already in use."));
+    } catch (Throwable t) {
+      releaseBluetoothGatt(connId);
+      throw t;
     }
   }
 
@@ -481,21 +488,16 @@ public class ChipDeviceController {
   }
 
   public void establishPaseConnection(long deviceId, int connId, long setupPincode) {
-    if (connectionId == 0) {
-      connectionId = connId;
+    if (!acquireBleConnection(connId, deviceId)) {
+      return;
+    }
 
-      if (connectionId == 0) {
-        Log.e(TAG, "Failed to add Bluetooth connection.");
-        completionListener.onError(new Exception("Failed to add Bluetooth connection."));
-        return;
-      }
-
-      Log.d(TAG, "Bluetooth connection added with ID: " + connectionId);
-      Log.d(TAG, "Establishing PASE connection with ID: " + deviceId);
+    Log.d(TAG, "Establishing PASE connection with ID: " + deviceId);
+    try {
       establishPaseConnection(deviceControllerPtr, deviceId, connId, setupPincode);
-    } else {
-      Log.e(TAG, "Bluetooth connection already in use.");
-      completionListener.onError(new Exception("Bluetooth connection already in use."));
+    } catch (Throwable t) {
+      releaseBluetoothGatt(connId);
+      throw t;
     }
   }
 
@@ -655,7 +657,13 @@ public class ChipDeviceController {
    * @param deviceId The remote device Id.
    */
   public void stopDevicePairing(long deviceId) {
-    stopDevicePairing(deviceControllerPtr, deviceId);
+    boolean succeeded = false;
+    try {
+      stopDevicePairing(deviceControllerPtr, deviceId);
+      succeeded = true;
+    } finally {
+      releaseBleConnectionForDevice(deviceId, succeeded);
+    }
   }
 
   /**
@@ -747,12 +755,16 @@ public class ChipDeviceController {
   }
 
   public void onPairingComplete(long errorCode) {
+    if (errorCode != 0) {
+      releaseBluetoothGatt(0);
+    }
     if (completionListener != null) {
       completionListener.onPairingComplete(errorCode);
     }
   }
 
   public void onCommissioningComplete(long nodeId, long errorCode) {
+    releaseBluetoothGatt(0);
     if (completionListener != null) {
       completionListener.onCommissioningComplete(nodeId, errorCode);
     }
@@ -808,23 +820,31 @@ public class ChipDeviceController {
   }
 
   public void onNotifyChipConnectionClosed(int connId) {
-    connectionId = 0;
-
-    Log.d(TAG, "Calling onNotifyChipConnectionClosed()");
-    completionListener.onNotifyChipConnectionClosed();
+    if (releaseBluetoothGatt(connId)) {
+      Log.d(TAG, "Calling onNotifyChipConnectionClosed()");
+      if (completionListener != null) {
+        completionListener.onNotifyChipConnectionClosed();
+      }
+    } else {
+      Log.d(
+          TAG,
+          "Skipped calling onNotifyChipConnectionClosed(). Connection has already been closed.");
+    }
   }
 
   public void onCloseBleComplete(int connId) {
     if (releaseBluetoothGatt(connId)) {
       Log.d(TAG, "Calling onCloseBleComplete()");
-      completionListener.onCloseBleComplete();
+      if (completionListener != null) {
+        completionListener.onCloseBleComplete();
+      }
     } else {
       Log.d(TAG, "Skipped calling onCloseBleComplete(). Connection has already been closed.");
     }
   }
 
   public void onError(Throwable error) {
-    completionListener.onError(error);
+    notifyError(error);
   }
 
   public void onICDRegistrationInfoRequired() {
@@ -846,18 +866,69 @@ public class ChipDeviceController {
   }
 
   public void close() {
-    releaseBluetoothGatt(connectionId);
+    releaseBluetoothGatt(0);
+    if (deviceControllerPtr != 0) {
+      closeBleConnection(deviceControllerPtr);
+    }
+  }
+
+  private void notifyError(Throwable error) {
+    if (completionListener != null) {
+      completionListener.onError(error);
+    }
+  }
+
+  private boolean acquireBleConnection(int connId, long deviceId) {
+    String errorMessage = null;
+    synchronized (bleConnectionLock) {
+      if (connectionId != 0) {
+        errorMessage = "Bluetooth connection already in use.";
+      } else if (connId == 0) {
+        errorMessage = "Failed to add Bluetooth connection.";
+      } else {
+        connectionId = connId;
+        bleDeviceId = deviceId;
+      }
+    }
+    if (errorMessage != null) {
+      Log.e(TAG, errorMessage);
+      notifyError(new Exception(errorMessage));
+      return false;
+    }
+    Log.d(TAG, "Bluetooth connection added with ID: " + connId);
+    return true;
   }
 
   private boolean releaseBluetoothGatt(int connId) {
-    if (connectionId == 0) {
-      return false;
+    int releasedConnId;
+    synchronized (bleConnectionLock) {
+      if (connectionId == 0) {
+        return false;
+      }
+      if (connId != 0 && connectionId != connId) {
+        return false;
+      }
+      releasedConnId = connectionId;
+      connectionId = 0;
+      bleDeviceId = 0;
     }
 
-    Log.d(TAG, "Closing GATT and removing connection for " + connId);
-
-    connectionId = 0;
+    Log.d(TAG, "Closing GATT and removing connection for " + releasedConnId);
     return true;
+  }
+
+  private void releaseBleConnectionForDevice(long deviceId, boolean forceRelease) {
+    int releasedConnId = 0;
+    synchronized (bleConnectionLock) {
+      if (connectionId != 0 && (forceRelease || bleDeviceId == deviceId)) {
+        releasedConnId = connectionId;
+        connectionId = 0;
+        bleDeviceId = 0;
+      }
+    }
+    if (releasedConnId != 0) {
+      Log.d(TAG, "Closing GATT and removing connection for " + releasedConnId);
+    }
   }
 
   public String getIpAddress(long deviceId) {
@@ -1645,7 +1716,11 @@ public class ChipDeviceController {
   }
 
   public void shutdownCommissioning() {
-    shutdownCommissioning(deviceControllerPtr);
+    try {
+      shutdownCommissioning(deviceControllerPtr);
+    } finally {
+      releaseBluetoothGatt(0);
+    }
   }
 
   public static native byte[] validateAndExtractCSR(byte[] csrElements, byte[] csrNonce);
@@ -1670,7 +1745,7 @@ public class ChipDeviceController {
   private native void setICDCheckInDelegate(
       long deviceControllerPtr, ICDCheckInDelegateWrapper delegate);
 
-  private native void pairDeviceThroughBLE(
+  native void pairDeviceThroughBLE(
       long deviceControllerPtr,
       long deviceId,
       int connectionId,
@@ -1707,7 +1782,7 @@ public class ChipDeviceController {
       @Nullable NetworkCredentials networkCredentials,
       @Nullable ICDRegistrationInfo icdRegistrationInfo);
 
-  private native void establishPaseConnection(
+  native void establishPaseConnection(
       long deviceControllerPtr, long deviceId, int connId, long setupPincode);
 
   private native void establishPaseConnectionByAddress(
@@ -1734,7 +1809,9 @@ public class ChipDeviceController {
   private native void continueCommissioningAfterConnectNetworkRequest(
       long deviceControllerPtr, long remoteDeviceId);
 
-  private native void stopDevicePairing(long deviceControllerPtr, long deviceId);
+  native void stopDevicePairing(long deviceControllerPtr, long deviceId);
+
+  native void closeBleConnection(long deviceControllerPtr);
 
   private native long getDeviceBeingCommissionedPointer(long deviceControllerPtr, long nodeId);
 
@@ -1826,7 +1903,7 @@ public class ChipDeviceController {
 
   private native int getFabricIndex(long deviceControllerPtr);
 
-  private native void shutdownCommissioning(long deviceControllerPtr);
+  native void shutdownCommissioning(long deviceControllerPtr);
 
   private native void startDnssd(long deviceControllerPtr);
 

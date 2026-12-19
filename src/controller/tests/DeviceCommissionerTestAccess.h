@@ -101,7 +101,26 @@ public:
         const auto & parameters = mCommissioner->mRendezvousParametersForPASEEstablishment;
         return parameters.has_value() ? parameters->GetConnectionObject() : BLE_CONNECTION_UNINITIALIZED;
     }
+
+    bool HasBleCommissionee() const { return GetBleCommissionee() != nullptr; }
+
+    CommissioneeDeviceProxy * GetBleCommissionee() const
+    {
+        return mCommissioner->FindCommissioneeDevice(Transport::PeerAddress::BLE());
+    }
 #endif
+
+    CHIP_ERROR CompletePASEForTest(uint16_t localSessionId = 1, uint16_t peerSessionId = 1)
+    {
+        auto * device = mCommissioner->mDeviceInPASEEstablishment;
+        VerifyOrReturnError(device != nullptr, CHIP_ERROR_INCORRECT_STATE);
+        SessionHolder holder;
+        ReturnErrorOnFailure(mCommissioner->mSystemState->SessionMgr()->InjectPaseSessionWithTestKey(
+            holder, localSessionId, device->GetDeviceId(), peerSessionId, mCommissioner->GetFabricIndex(), device->GetPeerAddress(),
+            CryptoContext::SessionRole::kInitiator));
+        mCommissioner->OnSessionEstablished(holder.Get().Value());
+        return CHIP_NO_ERROR;
+    }
 
     static CHIP_ERROR VerifyNetworkClientIdentity(ByteSpan clientIdentity, ByteSpan possessionSignature, ByteSpan nonce,
                                                   Credentials::MutableCertificateKeyId outClientIdentifier)

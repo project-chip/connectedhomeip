@@ -77,8 +77,10 @@ jobs:
               #       support test classes.
               run: |
                  $JAVA_HOME/bin/java \
-                   -cp 'third_party/java_deps/artifacts/*:out/linux-x64-tests/lib/src/controller/java/*' \
+                   -Djava.library.path=out/linux-x64-tests/lib/jni \
+                   -cp 'third_party/java_deps/artifacts/*:out/linux-x64-tests/lib/src/controller/java/*:out/linux-x64-tests/lib/third_party/java_deps/stub_src/*' \
                    org.junit.runner.JUnitCore       \
+                   chip.devicecontroller.ChipDeviceControllerBleConnectionTest \
                    matter.tlv.TlvWriterTest           \
                    matter.tlv.TlvReadWriteTest        \
                    matter.tlv.TlvReaderTest           \

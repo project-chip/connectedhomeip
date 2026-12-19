@@ -17,6 +17,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -67,6 +68,7 @@ public:
     int mCloseConnectionCalls                   = 0;
     unsigned mCancelConnectionCalls             = 0;
     BLE_CONNECTION_OBJECT mLastClosedConnection = BLE_CONNECTION_UNINITIALIZED;
+    std::function<void(BLE_CONNECTION_OBJECT)> mOnCloseConnection;
 
     static void SetUpTestSuite()
     {
@@ -88,6 +90,7 @@ public:
         mCloseConnectionCalls         = 0;
         mCancelConnectionCalls        = 0;
         mLastClosedConnection         = BLE_CONNECTION_UNINITIALIZED;
+        mOnCloseConnection            = nullptr;
         ASSERT_EQ(Init(this, this, this, &DeviceLayer::SystemLayer()), CHIP_NO_ERROR);
         mBleTransport = this;
     }
@@ -190,6 +193,12 @@ public:
     {
         mCloseConnectionCalls++;
         mLastClosedConnection = connObj;
+        if (mOnCloseConnection)
+        {
+            auto callback      = std::move(mOnCloseConnection);
+            mOnCloseConnection = nullptr;
+            callback(connObj);
+        }
         return CHIP_NO_ERROR;
     }
     uint16_t GetMTU(BLE_CONNECTION_OBJECT) const override { return 0; }
@@ -721,6 +730,66 @@ TEST_F(TestBleLayer, NewConnectionByDiscriminatorsEmptySpan)
     auto OnError   = [](void * appState, CHIP_ERROR err) {};
 
     EXPECT_EQ(NewBleConnectionByDiscriminators(discriminatorsSpan, this, OnSuccess, OnError), CHIP_ERROR_INVALID_ARGUMENT);
+}
+
+TEST_F(TestBleLayer, ReentrantCloseAllBleConnectionsDoesNotDoubleClose)
+{
+    const auto connObj = GetConnectionObject();
+    ASSERT_EQ(NewBleConnectionByObject(connObj), CHIP_NO_ERROR);
+    ASSERT_EQ(mOnBleConnectionCompleteCalls, 1);
+
+    mOnCloseConnection = [this](BLE_CONNECTION_OBJECT) { CloseAllBleConnections(); };
+    CloseAllBleConnections();
+
+    EXPECT_EQ(mCloseConnectionCalls, 1);
+    EXPECT_EQ(mLastClosedConnection, connObj);
+}
+
+TEST_F(TestBleLayer, ReentrantNewConnectionDuringCloseConnectionReusesFreedSlot)
+{
+    BLE_CONNECTION_OBJECT firstConnObj = BLE_CONNECTION_UNINITIALIZED;
+    for (size_t i = 0; i < BLE_LAYER_NUM_BLE_ENDPOINTS; i++)
+    {
+        const auto connObj = GetConnectionObject();
+        if (i == 0)
+        {
+            firstConnObj = connObj;
+        }
+        ASSERT_EQ(NewBleConnectionByObject(connObj), CHIP_NO_ERROR);
+    }
+    ASSERT_EQ(mOnBleConnectionCompleteCalls, static_cast<int>(BLE_LAYER_NUM_BLE_ENDPOINTS));
+    ASSERT_EQ(mOnBleConnectionErrorCalls, 0);
+
+    const auto freshConnObj = GetConnectionObject();
+    mOnCloseConnection      = [this, freshConnObj](BLE_CONNECTION_OBJECT) {
+        EXPECT_EQ(NewBleConnectionByObject(freshConnObj), CHIP_NO_ERROR);
+    };
+
+    CloseBleConnection(firstConnObj);
+
+    EXPECT_EQ(mCloseConnectionCalls, 1);
+    EXPECT_EQ(mLastClosedConnection, firstConnObj);
+    EXPECT_EQ(mOnBleConnectionCompleteCalls, static_cast<int>(BLE_LAYER_NUM_BLE_ENDPOINTS) + 1);
+    EXPECT_EQ(mOnBleConnectionErrorCalls, 0);
+
+    CloseAllBleConnections();
+    EXPECT_EQ(mCloseConnectionCalls, static_cast<int>(BLE_LAYER_NUM_BLE_ENDPOINTS) + 1);
+}
+
+TEST_F(TestBleLayer, HasActiveBleConnectionTracksEndpointLifecycle)
+{
+    EXPECT_FALSE(HasActiveBleConnection(BLE_CONNECTION_UNINITIALIZED));
+
+    const auto connObj  = GetConnectionObject();
+    const auto otherObj = GetConnectionObject();
+    EXPECT_FALSE(HasActiveBleConnection(connObj));
+
+    ASSERT_EQ(NewBleConnectionByObject(connObj), CHIP_NO_ERROR);
+    EXPECT_TRUE(HasActiveBleConnection(connObj));
+    EXPECT_FALSE(HasActiveBleConnection(otherObj));
+
+    CloseBleConnection(connObj);
+    EXPECT_FALSE(HasActiveBleConnection(connObj));
 }
 
 }; // namespace Ble
