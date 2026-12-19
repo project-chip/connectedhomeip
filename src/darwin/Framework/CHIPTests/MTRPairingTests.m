@@ -1295,6 +1295,11 @@ typedef BOOL (^CommissioningSessionHandler)(NSError * _Nullable error);
             [triggerExpectation fulfill];
         } errorHandler:nil];
     });
+    // Remove the callback even when a failure ends the test early, so it
+    // cannot fire during later tests.
+    [self addTeardownBlock:^{
+        MTRSetLogCallback(0, nil);
+    }];
 
     XCTestExpectation * expectation = [self expectationWithDescription:@"Commissioning Complete"];
     __auto_type * controllerDelegate = [[MTRPairingTestControllerDelegate alloc] initWithExpectation:expectation
