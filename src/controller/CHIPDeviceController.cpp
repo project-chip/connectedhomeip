@@ -605,7 +605,7 @@ void DeviceCommissioner::Shutdown()
     WiFiPAF::WiFiPAFLayer::GetWiFiPAFLayer().Shutdown();
 #endif
 
-    mRunCommissioningAfterConnection = false;
+    mPendingCommissioning = PendingCommissioning::kNone;
 
     // Release everything from the commissionee device pool here.
     // Make sure to use ReleaseCommissioneeDevice so we don't keep dangling
@@ -897,9 +897,10 @@ CHIP_ERROR DeviceCommissioner::EstablishPASEConnection(NodeId remoteDeviceId, Re
     if (current != nullptr)
     {
         VerifyOrExit(current != mDeviceBeingCommissioned, err = CHIP_ERROR_INCORRECT_STATE);
-        VerifyOrExit(peerAddress.GetTransportType() != Transport::Type::kBle ||
-                         (mCommissioningStage == CommissioningStage::kSecurePairing && !mRunCommissioningAfterConnection),
-                     err = CHIP_ERROR_INCORRECT_STATE);
+        VerifyOrExit(
+            peerAddress.GetTransportType() != Transport::Type::kBle ||
+                (mCommissioningStage == CommissioningStage::kSecurePairing && mPendingCommissioning != PendingCommissioning::kBle),
+            err = CHIP_ERROR_INCORRECT_STATE);
 
 #if CONFIG_NETWORK_LAYER_BLE
         // If the caller supplies an explicit BLE connection object that is not already backing an
@@ -947,9 +948,10 @@ CHIP_ERROR DeviceCommissioner::EstablishPASEConnection(NodeId remoteDeviceId, Re
         VerifyOrExit(mState == State::Initialized, err = CHIP_ERROR_INCORRECT_STATE);
         VerifyOrExit(mDeviceInPASEEstablishment == nullptr, err = CHIP_ERROR_INCORRECT_STATE);
         VerifyOrExit(FindCommissioneeDevice(peerAddress) == nullptr, err = CHIP_ERROR_INCORRECT_STATE);
-        VerifyOrExit(peerAddress.GetTransportType() != Transport::Type::kBle ||
-                         (mCommissioningStage == CommissioningStage::kSecurePairing && !mRunCommissioningAfterConnection),
-                     err = CHIP_ERROR_INCORRECT_STATE);
+        VerifyOrExit(
+            peerAddress.GetTransportType() != Transport::Type::kBle ||
+                (mCommissioningStage == CommissioningStage::kSecurePairing && mPendingCommissioning != PendingCommissioning::kBle),
+            err = CHIP_ERROR_INCORRECT_STATE);
     }
 
     device = mCommissioneeDevicePool.CreateObject();
@@ -1063,16 +1065,22 @@ void DeviceCommissioner::OnDiscoveredDeviceOverBleSuccess(void * appState, BLE_C
         self->mRendezvousParametersForDeviceDiscoveredOverBle = RendezvousParameters();
 
         // Clear before releasing so a re-entrant attempt during BLE close cannot
-        // inherit or lose the pending commissioning flag.
-        const bool runCommissioning            = self->mRunCommissioningAfterConnection;
-        self->mRunCommissioningAfterConnection = false;
+        // inherit or lose the pending commissioning state.
+        const PendingCommissioning pendingCommissioning = self->mPendingCommissioning;
+        self->mPendingCommissioning                     = PendingCommissioning::kNone;
         self->ReleaseCommissioneeDevice(device);
         CHIP_ERROR err = self->EstablishPASEConnection(remoteId, params);
-        if (err == CHIP_NO_ERROR && runCommissioning && self->mDeviceInPASEEstablishment != nullptr)
+        if (err == CHIP_NO_ERROR && pendingCommissioning == PendingCommissioning::kBle &&
+            self->mDeviceInPASEEstablishment != nullptr)
         {
-            self->mRunCommissioningAfterConnection = true;
+            self->mPendingCommissioning = PendingCommissioning::kBle;
         }
         LogErrorOnFailure(err);
+        if (err != CHIP_NO_ERROR && self->mState == State::Initialized && self->mDeviceInPASEEstablishment == nullptr &&
+            self->mPairingDelegate != nullptr)
+        {
+            self->mPairingDelegate->OnPairingComplete(err, std::nullopt, std::nullopt);
+        }
     }
 }
 
@@ -1083,7 +1091,7 @@ void DeviceCommissioner::OnDiscoveredDeviceOverBleError(void * appState, CHIP_ER
 
     if (nullptr != device && device->GetDeviceTransportType() == Transport::Type::kBle)
     {
-        self->mRunCommissioningAfterConnection = false;
+        self->mPendingCommissioning = PendingCommissioning::kNone;
         self->ReleaseCommissioneeDevice(device);
         self->mRendezvousParametersForDeviceDiscoveredOverBle = RendezvousParameters();
 
@@ -1111,15 +1119,21 @@ void DeviceCommissioner::OnWiFiPAFSubscribeComplete(void * appState)
 
         self->mRendezvousParametersForDeviceDiscoveredOverWiFiPAF = RendezvousParameters();
 
-        const bool runCommissioning            = self->mRunCommissioningAfterConnection;
-        self->mRunCommissioningAfterConnection = false;
+        const PendingCommissioning pendingCommissioning = self->mPendingCommissioning;
+        self->mPendingCommissioning                     = PendingCommissioning::kNone;
         self->ReleaseCommissioneeDevice(device);
         CHIP_ERROR err = self->EstablishPASEConnection(remoteId, params);
-        if (err == CHIP_NO_ERROR && runCommissioning && self->mDeviceInPASEEstablishment != nullptr)
+        if (err == CHIP_NO_ERROR && pendingCommissioning == PendingCommissioning::kNonBle &&
+            self->mDeviceInPASEEstablishment != nullptr)
         {
-            self->mRunCommissioningAfterConnection = true;
+            self->mPendingCommissioning = PendingCommissioning::kNonBle;
         }
         LogErrorOnFailure(err);
+        if (err != CHIP_NO_ERROR && self->mState == State::Initialized && self->mDeviceInPASEEstablishment == nullptr &&
+            self->mPairingDelegate != nullptr)
+        {
+            self->mPairingDelegate->OnPairingComplete(err, std::nullopt, std::nullopt);
+        }
     }
 }
 
@@ -1132,7 +1146,7 @@ void DeviceCommissioner::OnWiFiPAFSubscribeError(void * appState, CHIP_ERROR err
     {
         ChipLogError(Controller, "WiFi-PAF: Subscription Error, id = %" PRIu64 ", err = %" CHIP_ERROR_FORMAT, device->GetDeviceId(),
                      err.Format());
-        self->mRunCommissioningAfterConnection = false;
+        self->mPendingCommissioning = PendingCommissioning::kNone;
         self->ReleaseCommissioneeDevice(device);
         self->mRendezvousParametersForDeviceDiscoveredOverWiFiPAF = RendezvousParameters();
         if (self->mPairingDelegate != nullptr)
@@ -1190,7 +1204,8 @@ CHIP_ERROR DeviceCommissioner::Commission(NodeId remoteDeviceId)
     }
     else
     {
-        mRunCommissioningAfterConnection = true;
+        mPendingCommissioning = (device->GetDeviceTransportType() == Transport::Type::kBle) ? PendingCommissioning::kBle
+                                                                                            : PendingCommissioning::kNonBle;
     }
     return CHIP_NO_ERROR;
 }
@@ -1292,7 +1307,7 @@ CHIP_ERROR DeviceCommissioner::StopPairing(NodeId remoteDeviceId)
     // If we're still in the process of discovering the device, just stop the SetUpCodePairer
     if (mSetUpCodePairer.StopPairing(remoteDeviceId))
     {
-        mRunCommissioningAfterConnection = false;
+        mPendingCommissioning = PendingCommissioning::kNone;
         OnSessionEstablishmentError(CHIP_ERROR_CANCELLED);
         return CHIP_NO_ERROR;
     }
@@ -1310,7 +1325,7 @@ CHIP_ERROR DeviceCommissioner::StopPairing(NodeId remoteDeviceId)
     {
         if (device == mDeviceInPASEEstablishment)
         {
-            mRunCommissioningAfterConnection = false;
+            mPendingCommissioning = PendingCommissioning::kNone;
         }
         ReleaseCommissioneeDevice(device);
     }
@@ -1389,7 +1404,7 @@ void DeviceCommissioner::RendezvousCleanup(CHIP_ERROR status)
 {
     if (mDeviceInPASEEstablishment != nullptr)
     {
-        mRunCommissioningAfterConnection = false;
+        mPendingCommissioning = PendingCommissioning::kNone;
         // Release the commissionee device. For BLE, this is stored,
         // for IP commissioning, we have taken a reference to the
         // operational node to send the completion command.
@@ -1406,7 +1421,7 @@ void DeviceCommissioner::OnSessionEstablishmentError(CHIP_ERROR err)
 {
     MATTER_LOG_METRIC_END(kMetricDeviceCommissionerPASESession, err);
 
-    mRunCommissioningAfterConnection = false;
+    mPendingCommissioning = PendingCommissioning::kNone;
     mRendezvousParametersForPASEEstablishment.reset();
 
     if (mPairingDelegate != nullptr)
@@ -1475,9 +1490,9 @@ void DeviceCommissioner::OnSessionEstablished(const SessionHandle & session)
         mPairingDelegate->OnPairingComplete(CHIP_NO_ERROR, paseParameters, std::nullopt);
     }
 
-    if (mRunCommissioningAfterConnection)
+    if (mPendingCommissioning != PendingCommissioning::kNone)
     {
-        mRunCommissioningAfterConnection = false;
+        mPendingCommissioning = PendingCommissioning::kNone;
         MATTER_LOG_METRIC_BEGIN(kMetricDeviceCommissionerCommission);
         ReturnAndLogOnFailure(mDefaultCommissioner->StartCommissioning(this, device), Controller, "Failed to start commissioning");
     }
@@ -2260,8 +2275,9 @@ void DeviceCommissioner::CloseBleConnection()
     // Only release when commissioning is idle so operational stages (e.g. kICDSendStayActive,
     // kSendComplete) do not keep a dangling BLE proxy pointer in AutoCommissioner.
     CommissioneeDeviceProxy * current = FindCommissioneeDevice(Transport::PeerAddress::BLE());
-    if (current != nullptr && mCommissioningStage == CommissioningStage::kSecurePairing && !mRunCommissioningAfterConnection &&
-        mDeviceBeingCommissioned == nullptr && current != mDeviceInPASEEstablishment)
+    if (current != nullptr && mCommissioningStage == CommissioningStage::kSecurePairing &&
+        mPendingCommissioning != PendingCommissioning::kBle && mDeviceBeingCommissioned == nullptr &&
+        current != mDeviceInPASEEstablishment)
     {
         // ReleaseCommissioneeDevice() calls CloseAllBleConnections() for BLE proxies, so avoid
         // a second CloseAllBleConnections() that could close a connection opened re-entrantly.

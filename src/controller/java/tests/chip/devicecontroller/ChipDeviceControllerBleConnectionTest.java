@@ -370,6 +370,154 @@ public final class ChipDeviceControllerBleConnectionTest {
   }
 
   @Test
+  public void closeCallbacks_deliveredOnceAfterCommissioningCompleteClearsConnectionId() {
+    // After a network-setup failure, onCommissioningComplete clears connectionId=0 while native
+    // retains the BLE link. A subsequent close() triggers onCloseBleComplete(1), which must still
+    // notify the listener once while rejecting duplicate close callbacks.
+    controller.pairDeviceThroughBLE(
+        null, 1, DEVICE_ID, SETUP_PIN_CODE, emptyCommissionParameters());
+    controller.onCommissioningComplete(DEVICE_ID, 50L);
+    assertEquals(0, controller.getConnectionId());
+
+    // Calling close() when connectionId is already 0 must not wipe pendingCloseConnectionId.
+    controller.close();
+    assertEquals(1, controller.closeBleConnectionCalls);
+
+    controller.onCloseBleComplete(1);
+    assertEquals(1, listener.closeBleCompleteCount);
+
+    // Duplicate close callbacks for connId=1 must be dropped.
+    controller.onCloseBleComplete(1);
+    controller.onNotifyChipConnectionClosed(1);
+    assertEquals(1, listener.closeBleCompleteCount);
+    assertEquals(0, listener.notifyChipConnectionClosedCount);
+
+    // Same when onNotifyChipConnectionClosed arrives first after onCommissioningComplete.
+    controller.pairDeviceThroughBLE(
+        null, 2, DEVICE_ID, SETUP_PIN_CODE, emptyCommissionParameters());
+    controller.onCommissioningComplete(DEVICE_ID, 50L);
+    assertEquals(0, controller.getConnectionId());
+
+    controller.onNotifyChipConnectionClosed(2);
+    assertEquals(1, listener.notifyChipConnectionClosedCount);
+
+    controller.onNotifyChipConnectionClosed(2);
+    controller.onCloseBleComplete(2);
+    assertEquals(1, listener.notifyChipConnectionClosedCount);
+    assertEquals(1, listener.closeBleCompleteCount);
+  }
+
+  @Test
+  public void close_passesGenerationAndFencesPausedPairAndEstablishPase() {
+    // Simulate close() winning between acquireBleConnection() and native StackLock entry for
+    // pairDeviceThroughBLE(): close() closes generation 1, so native pairDeviceThroughBLE(gen=1)
+    // throws CHIP_ERROR_CANCELLED and leaves connectionId cleared while gen=2 succeeds.
+    controller.onPairDeviceAction =
+        () -> {
+          controller.close();
+          assertEquals(0, controller.getConnectionId());
+        };
+    try {
+      controller.pairDeviceThroughBLE(
+          null, 1, DEVICE_ID, SETUP_PIN_CODE, emptyCommissionParameters());
+      fail("Expected ChipDeviceControllerException");
+    } catch (ChipDeviceControllerException expected) {
+      assertEquals(0x74L, expected.errorCode);
+    }
+    assertEquals(0, controller.getConnectionId());
+    assertEquals(Arrays.asList(1L), controller.pairBleGenerations);
+    assertEquals(Arrays.asList(1L), controller.closedGenerations);
+
+    // Subsequent attempt gets generation 2 (> closedGeneration 1) and succeeds.
+    controller.pairDeviceThroughBLE(
+        null, 2, DEVICE_ID, SETUP_PIN_CODE, emptyCommissionParameters());
+    assertEquals(2, controller.getConnectionId());
+    assertEquals(Arrays.asList(1L, 2L), controller.pairBleGenerations);
+    controller.onCommissioningComplete(DEVICE_ID, 0L);
+
+    // Same race for establishPaseConnection(): close() wins before native entry for generation 3.
+    controller.onEstablishPaseAction =
+        () -> {
+          controller.close();
+          assertEquals(0, controller.getConnectionId());
+        };
+    try {
+      controller.establishPaseConnection(DEVICE_ID, 3, SETUP_PIN_CODE);
+      fail("Expected ChipDeviceControllerException");
+    } catch (ChipDeviceControllerException expected) {
+      assertEquals(0x74L, expected.errorCode);
+    }
+    assertEquals(0, controller.getConnectionId());
+    assertEquals(Arrays.asList(3L), controller.establishPaseGenerations);
+    assertEquals(Arrays.asList(1L, 3L), controller.closedGenerations);
+
+    // Generation 4 (> closedGeneration 3) succeeds.
+    controller.establishPaseConnection(DEVICE_ID, 4, SETUP_PIN_CODE);
+    assertEquals(4, controller.getConnectionId());
+    assertEquals(Arrays.asList(3L, 4L), controller.establishPaseGenerations);
+  }
+
+  @Test
+  public void nativeJni_closeBleConnectionFencesClosedGeneration() {
+    ChipDeviceController nativeController =
+        new ChipDeviceController(
+            ControllerParams.newBuilder().setControllerVendorId(0xFFF4).build());
+    try {
+      long ptr = nativeController.getDeviceControllerPtr();
+      assertTrue(ptr != 0L);
+
+      // Mark generation 1 closed in native AndroidDeviceControllerWrapper.
+      nativeController.closeBleConnection(ptr, 1L);
+
+      // A paused pairDeviceThroughBLE for generation 1 must fail with CHIP_ERROR_CANCELLED (0x74).
+      try {
+        nativeController.pairDeviceThroughBLE(
+            ptr, DEVICE_ID, 1, SETUP_PIN_CODE, null, null, null, 1L);
+        fail("Expected ChipDeviceControllerException");
+      } catch (ChipDeviceControllerException expected) {
+        assertEquals(0x74L, expected.errorCode);
+      }
+
+      // A paused establishPaseConnection for generation 1 must also fail with CHIP_ERROR_CANCELLED.
+      try {
+        nativeController.establishPaseConnection(ptr, DEVICE_ID, 1, SETUP_PIN_CODE, 1L);
+        fail("Expected ChipDeviceControllerException");
+      } catch (ChipDeviceControllerException expected) {
+        assertEquals(0x74L, expected.errorCode);
+      }
+
+      // Generation 2 is newer than closed generation 1 and must NOT fail with CHIP_ERROR_CANCELLED
+      // (use invalid pincode so native returns CHIP_ERROR_INVALID_ARGUMENT 0x2f right after fence).
+      try {
+        nativeController.establishPaseConnection(ptr, DEVICE_ID, 2, -1L, 2L);
+        fail("Expected ChipDeviceControllerException");
+      } catch (ChipDeviceControllerException expected) {
+        assertEquals(0x2fL, expected.errorCode);
+      }
+
+      // If close() runs during ApplyNetworkCredentials (while StackLock is unlocked), the second
+      // fence check before Controller()->PairDevice() must reject generation 2 with CANCELLED.
+      NetworkCredentials closingCredentials =
+          new NetworkCredentials() {
+            @Override
+            public WiFiCredentials getWiFiCredentials() {
+              nativeController.closeBleConnection(ptr, 2L);
+              return null;
+            }
+          };
+      try {
+        nativeController.pairDeviceThroughBLE(
+            ptr, DEVICE_ID, 2, SETUP_PIN_CODE, null, closingCredentials, null, 2L);
+        fail("Expected ChipDeviceControllerException");
+      } catch (ChipDeviceControllerException expected) {
+        assertEquals(0x74L, expected.errorCode);
+      }
+    } finally {
+      nativeController.shutdownCommissioning();
+    }
+  }
+
+  @Test
   public void nullCompletionListener_doesNotThrowOnBleErrorsAndCallbacks() {
     controller.setCompletionListener(null);
 
@@ -405,7 +553,11 @@ public final class ChipDeviceControllerBleConnectionTest {
 
   private static final class TestChipDeviceController extends ChipDeviceController {
     final List<Integer> pairBleCalls = new ArrayList<>();
+    final List<Long> pairBleGenerations = new ArrayList<>();
     final List<Integer> establishPaseCalls = new ArrayList<>();
+    final List<Long> establishPaseGenerations = new ArrayList<>();
+    final List<Long> closedGenerations = new ArrayList<>();
+    long closedBleGeneration = 0L;
     int closeBleConnectionCalls = 0;
     boolean throwOnPairDevice = false;
     boolean throwOnEstablishPase = false;
@@ -413,6 +565,8 @@ public final class ChipDeviceControllerBleConnectionTest {
     boolean stopDevicePairingReturnsBle = false;
     boolean throwOnCloseBleConnection = false;
     boolean throwOnShutdownCommissioning = false;
+    Runnable onPairDeviceAction = null;
+    Runnable onEstablishPaseAction = null;
     Runnable onStopDevicePairingAction = null;
     Runnable onCloseBleConnectionAction = null;
 
@@ -428,8 +582,18 @@ public final class ChipDeviceControllerBleConnectionTest {
         long setupPincode,
         @Nullable byte[] csrNonce,
         @Nullable NetworkCredentials networkCredentials,
-        @Nullable ICDRegistrationInfo icdRegistrationInfo) {
+        @Nullable ICDRegistrationInfo icdRegistrationInfo,
+        long bleAttemptGeneration) {
       pairBleCalls.add(connectionId);
+      pairBleGenerations.add(bleAttemptGeneration);
+      if (onPairDeviceAction != null) {
+        Runnable action = onPairDeviceAction;
+        onPairDeviceAction = null;
+        action.run();
+      }
+      if (bleAttemptGeneration > 0 && bleAttemptGeneration <= closedBleGeneration) {
+        throw new ChipDeviceControllerException(0x74L, "Cancelled");
+      }
       if (throwOnPairDevice) {
         throw new ChipDeviceControllerException(11L, "No memory");
       }
@@ -437,8 +601,21 @@ public final class ChipDeviceControllerBleConnectionTest {
 
     @Override
     void establishPaseConnection(
-        long deviceControllerPtr, long deviceId, int connId, long setupPincode) {
+        long deviceControllerPtr,
+        long deviceId,
+        int connId,
+        long setupPincode,
+        long bleAttemptGeneration) {
       establishPaseCalls.add(connId);
+      establishPaseGenerations.add(bleAttemptGeneration);
+      if (onEstablishPaseAction != null) {
+        Runnable action = onEstablishPaseAction;
+        onEstablishPaseAction = null;
+        action.run();
+      }
+      if (bleAttemptGeneration > 0 && bleAttemptGeneration <= closedBleGeneration) {
+        throw new ChipDeviceControllerException(0x74L, "Cancelled");
+      }
       if (throwOnEstablishPase) {
         throw new ChipDeviceControllerException(11L, "No memory");
       }
@@ -458,8 +635,12 @@ public final class ChipDeviceControllerBleConnectionTest {
     }
 
     @Override
-    void closeBleConnection(long deviceControllerPtr) {
+    void closeBleConnection(long deviceControllerPtr, long closedGeneration) {
       closeBleConnectionCalls++;
+      closedGenerations.add(closedGeneration);
+      if (closedGeneration > closedBleGeneration) {
+        closedBleGeneration = closedGeneration;
+      }
       if (onCloseBleConnectionAction != null) {
         Runnable action = onCloseBleConnectionAction;
         onCloseBleConnectionAction = null;

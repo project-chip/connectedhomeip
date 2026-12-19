@@ -222,6 +222,17 @@ public:
 
     void StopDnssd();
 
+    // Accessed only under chip::DeviceLayer::StackLock.
+    void MarkBleGenerationClosed(uint64_t generation)
+    {
+        if (generation > mClosedBleGeneration)
+        {
+            mClosedBleGeneration = generation;
+        }
+    }
+
+    bool IsBleGenerationClosed(uint64_t generation) const { return generation != 0 && generation <= mClosedBleGeneration; }
+
 private:
     struct CredentialsNeededCallbackContext
     {
@@ -299,7 +310,8 @@ private:
     uint32_t mActiveModeDuration  = 0;
     uint16_t mActiveModeThreshold = 0;
     chip::Controller::CommissioningParameters mCommissioningParameter;
-    bool mIsInitialized = false;
+    uint64_t mClosedBleGeneration = 0;
+    bool mIsInitialized           = false;
     AndroidDeviceControllerWrapper(ChipDeviceControllerPtr controller,
 #ifdef JAVA_MATTER_CONTROLLER_TEST
                                    ExampleOperationalCredentialsIssuerPtr opCredsIssuer

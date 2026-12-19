@@ -87,7 +87,7 @@ using namespace chip::Crypto;
 
 static void PairDevice(JNIEnv * env, AndroidDeviceControllerWrapper * wrapper, chip::NodeId deviceId,
                        RendezvousParameters & rendezvousParams, jbyteArray csrNonce, jobject networkCredentials,
-                       jobject icdRegistrationInfo);
+                       jobject icdRegistrationInfo, uint64_t bleAttemptGeneration = 0);
 static void * IOThreadMain(void * arg);
 static CHIP_ERROR StopIOThread();
 static CHIP_ERROR N2J_PaseVerifierParams(JNIEnv * env, jlong setupPincode, jbyteArray pakeVerifier, jobject & outParams);
@@ -666,12 +666,19 @@ exit:
 
 JNI_METHOD(void, pairDeviceThroughBLE)
 (JNIEnv * env, jobject self, jlong handle, jlong deviceId, jint connObj, jlong pinCode, jbyteArray csrNonce,
- jobject networkCredentials, jobject icdRegistrationInfo)
+ jobject networkCredentials, jobject icdRegistrationInfo, jlong bleAttemptGeneration)
 {
     chip::DeviceLayer::StackLock lock;
     AndroidDeviceControllerWrapper * wrapper = AndroidDeviceControllerWrapper::FromJNIHandle(handle);
 
     ChipLogProgress(Controller, "pairDevice() called with device ID, connection object, and pincode");
+
+    const uint64_t attemptGen = bleAttemptGeneration > 0 ? static_cast<uint64_t>(bleAttemptGeneration) : 0;
+    if (wrapper->IsBleGenerationClosed(attemptGen))
+    {
+        JniReferences::GetInstance().ThrowError(env, sChipDeviceControllerExceptionCls, CHIP_ERROR_CANCELLED);
+        return;
+    }
 
     if (!chip::CanCastTo<uint32_t>(pinCode))
     {
@@ -687,12 +694,12 @@ JNI_METHOD(void, pairDeviceThroughBLE)
                                                 .SetPeerAddress(Transport::PeerAddress::BLE());
 
     PairDevice(env, wrapper, static_cast<chip::NodeId>(deviceId), rendezvousParams, csrNonce, networkCredentials,
-               icdRegistrationInfo);
+               icdRegistrationInfo, attemptGen);
 }
 
 static void PairDevice(JNIEnv * env, AndroidDeviceControllerWrapper * wrapper, chip::NodeId deviceId,
                        RendezvousParameters & rendezvousParams, jbyteArray csrNonce, jobject networkCredentials,
-                       jobject icdRegistrationInfo)
+                       jobject icdRegistrationInfo, uint64_t bleAttemptGeneration)
 {
     CHIP_ERROR err = CHIP_NO_ERROR;
 
@@ -724,6 +731,14 @@ static void PairDevice(JNIEnv * env, AndroidDeviceControllerWrapper * wrapper, c
     if (wrapper->GetDeviceAttestationDelegateBridge() != nullptr)
     {
         commissioningParams.SetDeviceAttestationDelegate(wrapper->GetDeviceAttestationDelegateBridge());
+    }
+
+    // ApplyNetworkCredentials and ApplyICDRegistrationInfo temporarily release StackLock;
+    // re-check the close fence before starting native BLE pairing.
+    if (wrapper->IsBleGenerationClosed(bleAttemptGeneration))
+    {
+        JniReferences::GetInstance().ThrowError(env, sChipDeviceControllerExceptionCls, CHIP_ERROR_CANCELLED);
+        return;
     }
 
     err = wrapper->Controller()->PairDevice(deviceId, rendezvousParams, commissioningParams);
@@ -883,11 +898,19 @@ JNI_METHOD(void, pairDeviceWithCode)
     }
 }
 
-JNI_METHOD(void, establishPaseConnection)(JNIEnv * env, jobject self, jlong handle, jlong deviceId, jint connObj, jlong pinCode)
+JNI_METHOD(void, establishPaseConnection)
+(JNIEnv * env, jobject self, jlong handle, jlong deviceId, jint connObj, jlong pinCode, jlong bleAttemptGeneration)
 {
     chip::DeviceLayer::StackLock lock;
     CHIP_ERROR err                           = CHIP_NO_ERROR;
     AndroidDeviceControllerWrapper * wrapper = AndroidDeviceControllerWrapper::FromJNIHandle(handle);
+
+    const uint64_t attemptGen = bleAttemptGeneration > 0 ? static_cast<uint64_t>(bleAttemptGeneration) : 0;
+    if (wrapper->IsBleGenerationClosed(attemptGen))
+    {
+        JniReferences::GetInstance().ThrowError(env, sChipDeviceControllerExceptionCls, CHIP_ERROR_CANCELLED);
+        return;
+    }
 
     if (!chip::CanCastTo<uint32_t>(pinCode))
     {
@@ -1515,11 +1538,16 @@ JNI_METHOD(jboolean, stopDevicePairing)(JNIEnv * env, jobject self, jlong handle
     return isBleDevice ? JNI_TRUE : JNI_FALSE;
 }
 
-JNI_METHOD(void, closeBleConnection)(JNIEnv * env, jobject self, jlong handle)
+JNI_METHOD(void, closeBleConnection)(JNIEnv * env, jobject self, jlong handle, jlong closedGeneration)
 {
     chip::DeviceLayer::StackLock lock;
     AndroidDeviceControllerWrapper * wrapper = AndroidDeviceControllerWrapper::FromJNIHandle(handle);
     VerifyOrReturn(wrapper != nullptr, ChipLogError(Controller, "wrapper is null in closeBleConnection"));
+
+    if (closedGeneration > 0)
+    {
+        wrapper->MarkBleGenerationClosed(static_cast<uint64_t>(closedGeneration));
+    }
 
 #if CONFIG_NETWORK_LAYER_BLE
     ChipLogProgress(Controller, "closeBleConnection() called");
