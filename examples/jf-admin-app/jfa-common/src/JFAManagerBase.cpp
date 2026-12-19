@@ -453,7 +453,7 @@ void JFAManagerBase::AddDefaultDatastoreEntries(const FabricInfo & fabricInfo)
     // ForceAddGroup bypasses the CAT restrictions, because the JFA default groups use the Admin and Anchor CATs.
     // The anchor's AdminList entry is added last: RestoreJointFabricState only adds these entries while it is missing.
     CATValues nocCats;
-    if (CHIP_ERROR catsErr = mServer->GetFabricTable().FetchCATs(fabricIndex, nocCats); catsErr != CHIP_NO_ERROR)
+    if (CHIP_ERROR catsErr = mServer->GetFabricTable().FetchCATs(fabricInfo.GetFabricIndex(), nocCats); catsErr != CHIP_NO_ERROR)
     {
         ChipLogError(JointFabric, "AddDefaultDatastoreEntries: FetchCATs failed: %" CHIP_ERROR_FORMAT, catsErr.Format());
         return;
@@ -482,7 +482,7 @@ void JFAManagerBase::AddDefaultDatastoreEntries(const FabricInfo & fabricInfo)
     // Other administrators need the anchor's ICAC to cross-sign theirs.
     uint8_t icacBuffer[Credentials::kMaxDERCertLength];
     MutableByteSpan icac(icacBuffer);
-    if (CHIP_ERROR icacErr = mServer->GetFabricTable().FetchICACert(fabricIndex, icac); icacErr != CHIP_NO_ERROR)
+    if (CHIP_ERROR icacErr = mServer->GetFabricTable().FetchICACert(fabricInfo.GetFabricIndex(), icac); icacErr != CHIP_NO_ERROR)
     {
         ChipLogError(JointFabric, "AddDefaultDatastoreEntries: FetchICACert failed: %" CHIP_ERROR_FORMAT, icacErr.Format());
         icac.reduce_size(0);
