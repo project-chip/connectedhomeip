@@ -605,6 +605,8 @@ void DeviceCommissioner::Shutdown()
     WiFiPAF::WiFiPAFLayer::GetWiFiPAFLayer().Shutdown();
 #endif
 
+    mRunCommissioningAfterConnection = false;
+
     // Release everything from the commissionee device pool here.
     // Make sure to use ReleaseCommissioneeDevice so we don't keep dangling
     // pointers to the device objects.
@@ -1060,8 +1062,17 @@ void DeviceCommissioner::OnDiscoveredDeviceOverBleSuccess(void * appState, BLE_C
         params.SetConnectionObject(connObj);
         self->mRendezvousParametersForDeviceDiscoveredOverBle = RendezvousParameters();
 
+        // Clear before releasing so a re-entrant attempt during BLE close cannot
+        // inherit or lose the pending commissioning flag.
+        const bool runCommissioning            = self->mRunCommissioningAfterConnection;
+        self->mRunCommissioningAfterConnection = false;
         self->ReleaseCommissioneeDevice(device);
-        LogErrorOnFailure(self->EstablishPASEConnection(remoteId, params));
+        CHIP_ERROR err = self->EstablishPASEConnection(remoteId, params);
+        if (err == CHIP_NO_ERROR && runCommissioning && self->mDeviceInPASEEstablishment != nullptr)
+        {
+            self->mRunCommissioningAfterConnection = true;
+        }
+        LogErrorOnFailure(err);
     }
 }
 
@@ -1072,6 +1083,7 @@ void DeviceCommissioner::OnDiscoveredDeviceOverBleError(void * appState, CHIP_ER
 
     if (nullptr != device && device->GetDeviceTransportType() == Transport::Type::kBle)
     {
+        self->mRunCommissioningAfterConnection = false;
         self->ReleaseCommissioneeDevice(device);
         self->mRendezvousParametersForDeviceDiscoveredOverBle = RendezvousParameters();
 
@@ -1098,8 +1110,16 @@ void DeviceCommissioner::OnWiFiPAFSubscribeComplete(void * appState)
         auto params   = self->mRendezvousParametersForDeviceDiscoveredOverWiFiPAF;
 
         self->mRendezvousParametersForDeviceDiscoveredOverWiFiPAF = RendezvousParameters();
+
+        const bool runCommissioning            = self->mRunCommissioningAfterConnection;
+        self->mRunCommissioningAfterConnection = false;
         self->ReleaseCommissioneeDevice(device);
-        LogErrorOnFailure(self->EstablishPASEConnection(remoteId, params));
+        CHIP_ERROR err = self->EstablishPASEConnection(remoteId, params);
+        if (err == CHIP_NO_ERROR && runCommissioning && self->mDeviceInPASEEstablishment != nullptr)
+        {
+            self->mRunCommissioningAfterConnection = true;
+        }
+        LogErrorOnFailure(err);
     }
 }
 
@@ -1112,6 +1132,7 @@ void DeviceCommissioner::OnWiFiPAFSubscribeError(void * appState, CHIP_ERROR err
     {
         ChipLogError(Controller, "WiFi-PAF: Subscription Error, id = %" PRIu64 ", err = %" CHIP_ERROR_FORMAT, device->GetDeviceId(),
                      err.Format());
+        self->mRunCommissioningAfterConnection = false;
         self->ReleaseCommissioneeDevice(device);
         self->mRendezvousParametersForDeviceDiscoveredOverWiFiPAF = RendezvousParameters();
         if (self->mPairingDelegate != nullptr)
@@ -1287,6 +1308,10 @@ CHIP_ERROR DeviceCommissioner::StopPairing(NodeId remoteDeviceId)
     }
     else
     {
+        if (device == mDeviceInPASEEstablishment)
+        {
+            mRunCommissioningAfterConnection = false;
+        }
         ReleaseCommissioneeDevice(device);
     }
     return CHIP_NO_ERROR;
@@ -1364,6 +1389,7 @@ void DeviceCommissioner::RendezvousCleanup(CHIP_ERROR status)
 {
     if (mDeviceInPASEEstablishment != nullptr)
     {
+        mRunCommissioningAfterConnection = false;
         // Release the commissionee device. For BLE, this is stored,
         // for IP commissioning, we have taken a reference to the
         // operational node to send the completion command.
@@ -1380,6 +1406,7 @@ void DeviceCommissioner::OnSessionEstablishmentError(CHIP_ERROR err)
 {
     MATTER_LOG_METRIC_END(kMetricDeviceCommissionerPASESession, err);
 
+    mRunCommissioningAfterConnection = false;
     mRendezvousParametersForPASEEstablishment.reset();
 
     if (mPairingDelegate != nullptr)

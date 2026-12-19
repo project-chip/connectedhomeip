@@ -117,6 +117,25 @@ public:
     }
 #endif
 
+#if CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
+    // Puts a Wi-Fi PAF discovery attempt in flight without calling wpa_supplicant over D-Bus.
+    CHIP_ERROR BeginWiFiPAFDiscoveryForTest(NodeId nodeId, const RendezvousParameters & params)
+    {
+        VerifyOrReturnError(mCommissioner->mDeviceInPASEEstablishment == nullptr, CHIP_ERROR_INCORRECT_STATE);
+        auto * device = mCommissioner->mCommissioneeDevicePool.CreateObject();
+        VerifyOrReturnError(device != nullptr, CHIP_ERROR_NO_MEMORY);
+        mCommissioner->mDeviceInPASEEstablishment = device;
+        device->Init(mCommissioner->GetControllerDeviceInitParams(), nodeId, Transport::PeerAddress::WiFiPAF(nodeId));
+        device->UpdateDeviceData(params.GetPeerAddress(), params.GetMRPConfig());
+        mCommissioner->mRendezvousParametersForDeviceDiscoveredOverWiFiPAF = params;
+        return CHIP_NO_ERROR;
+    }
+
+    void FailWiFiPAFSubscribe(CHIP_ERROR error) { Controller::DeviceCommissioner::OnWiFiPAFSubscribeError(mCommissioner, error); }
+
+    void CompleteWiFiPAFSubscribe() { Controller::DeviceCommissioner::OnWiFiPAFSubscribeComplete(mCommissioner); }
+#endif
+
     CHIP_ERROR CompletePASEForTest(uint16_t localSessionId = 1, uint16_t peerSessionId = 1)
     {
         auto * device = mCommissioner->mDeviceInPASEEstablishment;
