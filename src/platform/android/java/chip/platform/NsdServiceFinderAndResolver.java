@@ -328,23 +328,24 @@ class NsdServiceFinderAndResolver implements NsdManager.DiscoveryListener {
         final String hostName = host.getHostName();
         final String address = host.getHostAddress();
         final int port = serviceInfo.getPort();
-        callbackExecutor.execute(() -> {
-          // TODO: Find out if DNS-SD results for Android should contain interface ID
-          chipMdnsCallback.handleServiceResolve(
-              serviceName,
-              // Use the target service type since the resolved service info sometimes
-              // appends a "." at the front likely because it is trying to strip the
-              // service name out of it and something is missed.
-              // The target service type should be effectively the same as
-              // the resolved service info.
-              NsdServiceFinderAndResolver.this.targetServiceType,
-              hostName,
-              address,
-              port,
-              serviceInfo.getAttributes(),
-              callbackHandle,
-              contextHandle);
-        });
+        callbackExecutor.execute(
+            () -> {
+              // TODO: Find out if DNS-SD results for Android should contain interface ID
+              chipMdnsCallback.handleServiceResolve(
+                  serviceName,
+                  // Use the target service type since the resolved service info sometimes
+                  // appends a "." at the front likely because it is trying to strip the
+                  // service name out of it and something is missed.
+                  // The target service type should be effectively the same as
+                  // the resolved service info.
+                  NsdServiceFinderAndResolver.this.targetServiceType,
+                  hostName,
+                  address,
+                  port,
+                  serviceInfo.getAttributes(),
+                  callbackHandle,
+                  contextHandle);
+            });
       }
     };
   }
@@ -466,22 +467,23 @@ class NsdServiceFinderAndResolver implements NsdManager.DiscoveryListener {
   }
 
   private void postResolveFailure(@Nullable String serviceName) {
-    callbackExecutor.execute(() -> {
-      chipMdnsCallback.handleServiceResolve(
-          serviceName,
-          // Use the target service type since the resolved service info sometimes
-          // appends a "." at the front likely because it is trying to strip the
-          // service name out of it and something is missed.
-          // The target service type should be effectively the same as
-          // the resolved service info.
-          NsdServiceFinderAndResolver.this.targetServiceType,
-          null,
-          null,
-          0,
-          null,
-          callbackHandle,
-          contextHandle);
-    });
+    callbackExecutor.execute(
+        () -> {
+          chipMdnsCallback.handleServiceResolve(
+              serviceName,
+              // Use the target service type since the resolved service info sometimes
+              // appends a "." at the front likely because it is trying to strip the
+              // service name out of it and something is missed.
+              // The target service type should be effectively the same as
+              // the resolved service info.
+              NsdServiceFinderAndResolver.this.targetServiceType,
+              null,
+              null,
+              0,
+              null,
+              callbackHandle,
+              contextHandle);
+        });
   }
 
   private boolean stopServiceDiscoverySafely() {

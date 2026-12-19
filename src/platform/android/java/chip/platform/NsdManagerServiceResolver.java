@@ -168,11 +168,12 @@ public class NsdManagerServiceResolver implements ServiceResolver {
   }
 
   private static ExecutorService createDefaultResolveExecutor() {
-    return Executors.newSingleThreadExecutor(r -> {
-      Thread t = new Thread(r, "chip-nsd-resolve");
-      t.setDaemon(true);
-      return t;
-    });
+    return Executors.newSingleThreadExecutor(
+        r -> {
+          Thread t = new Thread(r, "chip-nsd-resolve");
+          t.setDaemon(true);
+          return t;
+        });
   }
 
   private static ScheduledExecutorService createDefaultTimeoutScheduler() {
@@ -238,19 +239,20 @@ public class NsdManagerServiceResolver implements ServiceResolver {
       addActiveResolver(activeKey, serviceFinderResolver);
     }
 
-    mResolveExecutorService.execute(() -> {
-      if (serviceFinderResolver.isFinished()) {
-        return;
-      }
-      if (nsdManagerResolverAvailState != null) {
-        nsdManagerResolverAvailState.acquireResolver();
-        if (!serviceFinderResolver.markResolverAcquired()) {
-          nsdManagerResolverAvailState.signalFree();
-          return;
-        }
-      }
-      serviceFinderResolver.start();
-    });
+    mResolveExecutorService.execute(
+        () -> {
+          if (serviceFinderResolver.isFinished()) {
+            return;
+          }
+          if (nsdManagerResolverAvailState != null) {
+            nsdManagerResolverAvailState.acquireResolver();
+            if (!serviceFinderResolver.markResolverAcquired()) {
+              nsdManagerResolverAvailState.signalFree();
+              return;
+            }
+          }
+          serviceFinderResolver.start();
+        });
   }
 
   @Override

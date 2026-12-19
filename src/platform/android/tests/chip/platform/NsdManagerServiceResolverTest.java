@@ -88,19 +88,21 @@ public class NsdManagerServiceResolverTest {
 
   private static MulticastLock createRefCountedMulticastLock(AtomicInteger refCount) {
     MulticastLock lock = mock(MulticastLock.class);
-    doAnswer(invocation -> {
-          refCount.incrementAndGet();
-          return null;
-        })
+    doAnswer(
+            invocation -> {
+              refCount.incrementAndGet();
+              return null;
+            })
         .when(lock)
         .acquire();
-    doAnswer(invocation -> {
-          int remaining = refCount.decrementAndGet();
-          if (remaining < 0) {
-            throw new RuntimeException("MulticastLock under-locked");
-          }
-          return null;
-        })
+    doAnswer(
+            invocation -> {
+              int remaining = refCount.decrementAndGet();
+              if (remaining < 0) {
+                throw new RuntimeException("MulticastLock under-locked");
+              }
+              return null;
+            })
         .when(lock)
         .release();
     when(lock.isHeld()).thenAnswer(invocation -> refCount.get() > 0);
@@ -238,11 +240,12 @@ public class NsdManagerServiceResolverTest {
     NsdManagerServiceResolver resolver =
         createResolver(null, 45000L, new DirectExecutorService(), 33);
 
-    doAnswer(invocation -> {
-          NsdManager.DiscoveryListener l = invocation.getArgument(0);
-          l.onDiscoveryStopped(OPERATIONAL_TYPE);
-          return null;
-        })
+    doAnswer(
+            invocation -> {
+              NsdManager.DiscoveryListener l = invocation.getArgument(0);
+              l.onDiscoveryStopped(OPERATIONAL_TYPE);
+              return null;
+            })
         .when(mockNsdManager)
         .stopServiceDiscovery(any());
 
@@ -402,16 +405,17 @@ public class NsdManagerServiceResolverTest {
       List<NsdManager.DiscoveryListener> listeners =
           Collections.synchronizedList(new ArrayList<>());
 
-      doAnswer(invocation -> {
-            NsdManager.DiscoveryListener l = invocation.getArgument(2);
-            listeners.add(l);
-            if (listeners.size() == 1) {
-              firstDiscoveryStarted.countDown();
-            } else if (listeners.size() == 2) {
-              secondDiscoveryStarted.countDown();
-            }
-            return null;
-          })
+      doAnswer(
+              invocation -> {
+                NsdManager.DiscoveryListener l = invocation.getArgument(2);
+                listeners.add(l);
+                if (listeners.size() == 1) {
+                  firstDiscoveryStarted.countDown();
+                } else if (listeners.size() == 2) {
+                  secondDiscoveryStarted.countDown();
+                }
+                return null;
+              })
           .when(mockNsdManager)
           .discoverServices(eq(OPERATIONAL_TYPE), eq(NsdManager.PROTOCOL_DNS_SD), any());
 
@@ -453,11 +457,12 @@ public class NsdManagerServiceResolverTest {
       CountDownLatch firstDiscoveryStarted = new CountDownLatch(1);
       List<NsdManager.DiscoveryListener> listeners =
           Collections.synchronizedList(new ArrayList<>());
-      doAnswer(invocation -> {
-            listeners.add(invocation.getArgument(2));
-            firstDiscoveryStarted.countDown();
-            return null;
-          })
+      doAnswer(
+              invocation -> {
+                listeners.add(invocation.getArgument(2));
+                firstDiscoveryStarted.countDown();
+                return null;
+              })
           .when(mockNsdManager)
           .discoverServices(eq(OPERATIONAL_TYPE), eq(NsdManager.PROTOCOL_DNS_SD), any());
 
@@ -904,10 +909,11 @@ public class NsdManagerServiceResolverTest {
         createResolver(null, 45000L, new DirectExecutorService(), 33);
 
     List<NsdManager.DiscoveryListener> listeners = new ArrayList<>();
-    doAnswer(invocation -> {
-          listeners.add(invocation.getArgument(2));
-          return null;
-        })
+    doAnswer(
+            invocation -> {
+              listeners.add(invocation.getArgument(2));
+              return null;
+            })
         .when(mockNsdManager)
         .discoverServices(eq(OPERATIONAL_TYPE), eq(NsdManager.PROTOCOL_DNS_SD), any());
 
@@ -961,10 +967,11 @@ public class NsdManagerServiceResolverTest {
         createResolver(null, 45000L, new DirectExecutorService(), 33);
 
     List<NsdManager.DiscoveryListener> listeners = new ArrayList<>();
-    doAnswer(invocation -> {
-          listeners.add(invocation.getArgument(2));
-          return null;
-        })
+    doAnswer(
+            invocation -> {
+              listeners.add(invocation.getArgument(2));
+              return null;
+            })
         .when(mockNsdManager)
         .discoverServices(eq(OPERATIONAL_TYPE), eq(NsdManager.PROTOCOL_DNS_SD), any());
 
@@ -1015,10 +1022,11 @@ public class NsdManagerServiceResolverTest {
         createResolver(null, 45000L, new DirectExecutorService(), 33);
 
     List<NsdManager.DiscoveryListener> listeners = new ArrayList<>();
-    doAnswer(invocation -> {
-          listeners.add(invocation.getArgument(2));
-          return null;
-        })
+    doAnswer(
+            invocation -> {
+              listeners.add(invocation.getArgument(2));
+              return null;
+            })
         .when(mockNsdManager)
         .discoverServices(eq(OPERATIONAL_TYPE), eq(NsdManager.PROTOCOL_DNS_SD), any());
 
