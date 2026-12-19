@@ -3849,6 +3849,10 @@ static void OnBrowse(DNSServiceRef serviceRef, DNSServiceFlags flags, uint32_t i
     XCTAssertGreaterThan(detailCount, 0);
     XCTAssertEqualObjects(otherLinesCopy, @[]);
 
+    // Reset our commissionee.
+    __auto_type * baseDevice = [MTRBaseDevice deviceWithNodeID:deviceID controller:controller];
+    ResetCommissionee(baseDevice, queue, self, kTimeoutInSeconds);
+
     [controller shutdown];
     XCTAssertFalse([controller isRunning]);
 }
