@@ -570,6 +570,7 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
         // 1. Confirm that a Node Information Entry exists for the given NodeID, and if not, return NOT_FOUND.
         // 2. Set the Node Information Entry's state to Pending.
         ReturnErrorOnFailure(SetNode(mRefreshingNodeId, Clusters::JointFabricDatastore::DatastoreStateEnum::kPending));
+        NotifyNodeListChanged();
 
         // Request endpoints from the device's Descriptor cluster and transition to the
         // kRefreshingEndpoints state. The delegate call is asynchronous and will invoke

@@ -1897,6 +1897,30 @@ TEST(JointFabricDatastoreTest, RefreshKeepsBindingsOnBindingFetchFailure)
                              [](const auto & call) { return call.second == SyncKind::kBindingList; }));
 }
 
+// A refresh that leaves a Committed node Pending reports the NodeList change.
+TEST(JointFabricDatastoreTest, RefreshThatFailsReportsTheNodeAsPending)
+{
+    StoredDatastore store;
+    TrackingDelegate delegate;
+    DummyListener listener;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+    ASSERT_EQ(NodeState(store, 123), State::kCommitted);
+
+    EndpointEntryType endpoint;
+    endpoint.nodeID     = 123;
+    endpoint.endpointID = 1;
+    delegate.endpointsToFetch.push_back(endpoint);
+    delegate.fetchBindingListResult = CHIP_ERROR_WRONG_TLV_TYPE;
+
+    store.AddListener(listener);
+    static_cast<void>(store.RefreshNode(123));
+    EXPECT_EQ(NodeState(store, 123), State::kPending);
+    EXPECT_TRUE(listener.mNotified);
+    store.RemoveListener(listener);
+}
+
 // An endpoint without a Binding cluster has no bindings to merge, so the node is still committed.
 TEST(JointFabricDatastoreTest, RefreshCommitsNodeWhenEndpointHasNoBindingCluster)
 {
