@@ -302,6 +302,9 @@ public:
     static constexpr size_t kMaxEndpointGroupIDEntries = CHIP_CONFIG_JFDS_MAX_ENDPOINT_GROUP_ID_ENTRIES;
     static constexpr size_t kMaxEndpointBindingEntries = CHIP_CONFIG_JFDS_MAX_ENDPOINT_BINDING_ENTRIES;
     static constexpr size_t kMaxACLEntries             = CHIP_CONFIG_JFDS_MAX_ACL_ENTRIES;
+    // Bounds a walk of the stored node list. It does not depend on kMaxNodes, so that a node list stored by a build
+    // with a higher limit still loads.
+    static constexpr size_t kMaxStoredNodeListLength = UINT16_MAX;
 
     static JointFabricDatastore & GetInstance()
     {
@@ -829,7 +832,7 @@ private:
         }
 
         NodeEntryRecord record(list.firstEntry);
-        for (size_t i = 0; i < kMaxNodes && record.entry.nodeID != kUndefinedNodeId; ++i)
+        for (size_t i = 0; i < kMaxStoredNodeListLength && record.entry.nodeID != kUndefinedNodeId; ++i)
         {
             VerifyOrReturn(record.Load(mStorageDelegate) == CHIP_NO_ERROR);
             err = record.Delete(mStorageDelegate);

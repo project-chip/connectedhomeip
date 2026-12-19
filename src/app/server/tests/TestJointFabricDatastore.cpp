@@ -5078,4 +5078,43 @@ TEST(JointFabricDatastoreTest, RefreshStopsWhenBindingListIsFull)
     EXPECT_EQ(NodeState(store, 123), State::kPending);
 }
 
+TEST(JointFabricDatastoreTest, RefreshReplacesABindingInAFullList)
+{
+    StoredDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    ASSERT_EQ(store.TestAddEndpointEntry(1, 123, "ep"_span), CHIP_NO_ERROR);
+    EndpointEntryType endpoint;
+    endpoint.nodeID     = 123;
+    endpoint.endpointID = 1;
+    delegate.endpointsToFetch.push_back(endpoint);
+
+    BindingEntryType stale;
+    stale.nodeID     = 123;
+    stale.endpointID = 1;
+    stale.listID     = 9;
+    stale.binding.group.SetValue(10);
+    stale.statusEntry.state = State::kCommitted;
+    store.GetEndpointBindingList().push_back({ stale });
+    FillBindingList(store);
+
+    BindingEntryType held;
+    held.nodeID     = 123;
+    held.endpointID = 1;
+    held.binding.node.SetValue(0x2000);
+    held.binding.endpoint.SetValue(2);
+    delegate.bindingsToFetch.push_back(held);
+
+    ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+
+    const auto & bindings = store.GetEndpointBindingList();
+    EXPECT_EQ(bindings.size(), JointFabricDatastore::kMaxEndpointBindingEntries);
+    const auto isNode123 = [](const auto & entry) { return entry.nodeID == 123; };
+    ASSERT_EQ(std::count_if(bindings.begin(), bindings.end(), isNode123), 1);
+    const auto & adopted = *std::find_if(bindings.begin(), bindings.end(), isNode123);
+    EXPECT_TRUE(adopted.binding.node.HasValue());
+    EXPECT_FALSE(adopted.binding.group.HasValue());
+}
+
 } // namespace
