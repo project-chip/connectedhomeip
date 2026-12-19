@@ -218,6 +218,29 @@ std::vector<Clusters::JointFabricDatastore::Structs::DatastoreEndpointBindingEnt
 ApplyBindingEdit(const std::vector<Clusters::JointFabricDatastore::Structs::DatastoreEndpointBindingEntryStruct::Type> & current,
                  const Clusters::JointFabricDatastore::Structs::DatastoreEndpointBindingEntryStruct::Type & entry);
 
+/// The ListID after `id`. ListIDs wrap from UINT16_MAX to `first`.
+inline uint16_t NextListId(uint16_t id, uint16_t first)
+{
+    return id == UINT16_MAX ? first : static_cast<uint16_t>(id + 1);
+}
+
+/// Sets `id` to the first ListID from `start` on, wrapping, for which `inUse` returns false. Returns false if every ListID
+/// is in use. A ListID is therefore reused only after all the others have been given out.
+template <typename InUse>
+bool FindFreeListId(uint16_t start, uint16_t first, InUse && inUse, uint16_t & id)
+{
+    id = start < first ? first : start;
+    for (uint32_t remaining = static_cast<uint32_t>(UINT16_MAX - first) + 1; remaining > 0; --remaining)
+    {
+        if (!inUse(id))
+        {
+            return true;
+        }
+        id = NextListId(id, first);
+    }
+    return false;
+}
+
 } // namespace detail
 
 enum RefreshState
@@ -836,30 +859,35 @@ private:
     {
         VerifyOrReturn(mStorageDelegate != nullptr);
 
-        // The lists are deleted before their entries, so that an interrupted clear leaves no dangling ID.
-        for (const StorageKeyName & key : { DefaultStorageKeyAllocator::JointFabricDatastoreAdminList(),
-                                            DefaultStorageKeyAllocator::JointFabricDatastoreKeySetList(),
-                                            DefaultStorageKeyAllocator::JointFabricDatastoreAnchor() })
+        // A list is deleted before its entries, and its entries only once it is gone, so that no stored list names a
+        // missing entry.
+        DeleteStoredKey(DefaultStorageKeyAllocator::JointFabricDatastoreAnchor());
+        if (DeleteStoredKey(DefaultStorageKeyAllocator::JointFabricDatastoreAdminList()))
         {
-            DeleteStoredKey(key);
+            for (const auto & entry : mAdminEntries)
+            {
+                DeleteStoredKey(DefaultStorageKeyAllocator::JointFabricDatastoreAdminEntry(entry.nodeID));
+            }
         }
-        for (const auto & entry : mAdminEntries)
+        if (DeleteStoredKey(DefaultStorageKeyAllocator::JointFabricDatastoreKeySetList()))
         {
-            DeleteStoredKey(DefaultStorageKeyAllocator::JointFabricDatastoreAdminEntry(entry.nodeID));
-        }
-        for (const auto & entry : mGroupKeySetList)
-        {
-            DeleteStoredKey(DefaultStorageKeyAllocator::JointFabricDatastoreKeySetEntry(entry.groupKeySetID));
+            for (const auto & entry : mGroupKeySetList)
+            {
+                DeleteStoredKey(DefaultStorageKeyAllocator::JointFabricDatastoreKeySetEntry(entry.groupKeySetID));
+            }
         }
     }
 
-    void DeleteStoredKey(const StorageKeyName & key)
+    // Returns true if the key is gone.
+    bool DeleteStoredKey(const StorageKeyName & key)
     {
         CHIP_ERROR err = mStorageDelegate->SyncDeleteKeyValue(key.KeyName());
         if (err != CHIP_NO_ERROR && err != CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
         {
             ChipLogError(JointFabric, "Failed to delete %s: %" CHIP_ERROR_FORMAT, key.KeyName(), err.Format());
+            return false;
         }
+        return true;
     }
 
     /**
@@ -869,7 +897,13 @@ private:
     void ClearAllRecords()
     {
         DeleteStoredRecords();
+        ClearMemory();
+        DeleteStoredNodeList();
+    }
 
+    // Clears the in-memory state without touching storage.
+    void ClearMemory()
+    {
         // Erasing the secret-bearing maps destroys the self-zeroizing EpochKeyStorage / ICAC buffers,
         // wiping their contents.
         mGroupKeySetStorage.clear();
@@ -905,8 +939,6 @@ private:
         mAnchorFabricIndex        = kUndefinedFabricIndex;
         mDatastoreStatusEntry     = Clusters::JointFabricDatastore::Structs::DatastoreStatusEntryStruct::Type{};
         mNextListId               = kFirstListId;
-
-        DeleteStoredNodeList();
     }
 
     // Persisted: mGroupKeySetList and mAdminEntries. TODO: persist the other lists.

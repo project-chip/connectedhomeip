@@ -5,6 +5,7 @@
 #include <lib/support/TestPersistentStorageDelegate.h>
 #include <protocols/interaction_model/StatusCode.h>
 #include <pw_unit_test/framework.h>
+#include <set>
 
 #include <array>
 #include <map>
@@ -3966,6 +3967,50 @@ TEST(JointFabricDatastoreTest, UpdateGroupSplitsMixedEntryOnPermissionChange)
     EXPECT_EQ(FindAcl(store, 123, 5)->statusEntry.state, State::kCommitted);
 }
 
+// The split's ListID is allocated before any change, so a failed allocation leaves the group and its ACL entries as they were.
+TEST(JointFabricDatastoreTest, UpdateGroupSplitThatCannotGetAListIdChangesNothing)
+{
+    StoredDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    SetUpCatGroup(store);
+    const NodeId catSubject = NodeIdFromCASEAuthTag(0x2345'0001);
+    SeedAcl(store, 123, 5, Privilege::kOperate, AuthMode::kCase, { catSubject, 0xDEADBEEF }, State::kCommitted);
+
+    store.mStorage.AddPoisonKey(DefaultStorageKeyAllocator::JointFabricDatastoreAnchor().KeyName());
+    EXPECT_NE(UpdateCatGroup(store, std::nullopt, std::nullopt, Privilege::kManage), CHIP_NO_ERROR);
+
+    ASSERT_EQ(store.GetNodeACLList().size(), 1u);
+    EXPECT_EQ(store.GetNodeACLList()[0].ACLEntry.privilege, Privilege::kOperate);
+    EXPECT_TRUE(store.GetNodeACLList()[0].ACLEntry.subjects == (std::vector<uint64_t>{ catSubject, 0xDEADBEEF }));
+    EXPECT_EQ(store.GetNodeACLList()[0].statusEntry.state, State::kCommitted);
+    ASSERT_EQ(store.GetGroupEntries().size(), 1u);
+    EXPECT_EQ(store.GetGroupEntries()[0].groupPermission, Privilege::kOperate);
+    EXPECT_TRUE(delegate.syncCalls.empty());
+}
+
+// The ACL write replaces the node's whole list, so an entry that cannot be adopted for lack of a ListID ends the refresh.
+TEST(JointFabricDatastoreTest, RefreshEndsWhenAnAdoptedAclCannotGetAListId)
+{
+    StoredDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+
+    datastore::ACLEntryStruct held;
+    held.ACLEntry.privilege = Privilege::kAdminister;
+    held.ACLEntry.authMode  = AuthMode::kCase;
+    held.ACLEntry.subjects  = { 0x2222 };
+    delegate.aclListToFetch.push_back(held);
+
+    store.mStorage.AddPoisonKey(DefaultStorageKeyAllocator::JointFabricDatastoreAnchor().KeyName());
+    ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+
+    EXPECT_TRUE(delegate.aclListSyncs.empty());
+    EXPECT_TRUE(store.GetNodeACLList().empty());
+    EXPECT_EQ(NodeState(store, 123), State::kPending);
+}
+
 // An entry being removed is left as it is. Splitting it would add the group's subjects back to the node in a new entry
 // that the removal does not cover.
 TEST(JointFabricDatastoreTest, UpdateGroupDoesNotSplitEntryBeingRemoved)
@@ -5139,6 +5184,48 @@ TEST(JointFabricDatastorePersistenceTest, InitRejectsMissingAdminEntry)
 
     JointFabricDatastore reloaded;
     EXPECT_EQ(reloaded.Init(&storage), CHIP_ERROR_INTEGRITY_CHECK_FAILED);
+}
+
+// A failed Init keeps nothing it loaded, so Init can be retried once storage is repaired.
+TEST(JointFabricDatastorePersistenceTest, FailedInitCanBeRetried)
+{
+    chip::TestPersistentStorageDelegate storage;
+    {
+        JointFabricDatastore store;
+        ASSERT_EQ(store.Init(&storage), CHIP_NO_ERROR);
+        ASSERT_EQ(store.AddAdmin(MakeAdmin(0x10, "admin-a"_span, ByteSpan())), CHIP_NO_ERROR);
+        ASSERT_EQ(store.AddAdmin(MakeAdmin(0x20, "admin-b"_span, ByteSpan())), CHIP_NO_ERROR);
+    }
+    const auto secondAdminKey = DefaultStorageKeyAllocator::JointFabricDatastoreAdminEntry(0x20);
+    uint8_t saved[256];
+    uint16_t savedSize = sizeof(saved);
+    ASSERT_EQ(storage.SyncGetKeyValue(secondAdminKey.KeyName(), saved, savedSize), CHIP_NO_ERROR);
+    ASSERT_EQ(storage.SyncDeleteKeyValue(secondAdminKey.KeyName()), CHIP_NO_ERROR);
+
+    JointFabricDatastore reloaded;
+    EXPECT_EQ(reloaded.Init(&storage), CHIP_ERROR_INTEGRITY_CHECK_FAILED);
+    EXPECT_TRUE(reloaded.GetAdminEntries().empty());
+
+    ASSERT_EQ(storage.SyncSetKeyValue(secondAdminKey.KeyName(), saved, savedSize), CHIP_NO_ERROR);
+    ASSERT_EQ(reloaded.Init(&storage), CHIP_NO_ERROR);
+    EXPECT_EQ(reloaded.GetAdminEntries().size(), 2u);
+}
+
+TEST(JointFabricDatastoreTest, ListIdsWrapAndSkipIdsInUse)
+{
+    constexpr uint16_t kFirst = 1;
+    std::set<uint16_t> used{ UINT16_MAX, kFirst, 2 };
+    auto inUse = [&used](uint16_t id) { return used.count(id) != 0; };
+
+    uint16_t id = 0;
+    ASSERT_TRUE(chip::app::detail::FindFreeListId(UINT16_MAX - 1, kFirst, inUse, id));
+    EXPECT_EQ(id, UINT16_MAX - 1);
+    ASSERT_TRUE(chip::app::detail::FindFreeListId(UINT16_MAX, kFirst, inUse, id));
+    EXPECT_EQ(id, 3u);
+    EXPECT_EQ(chip::app::detail::NextListId(UINT16_MAX, kFirst), kFirst);
+
+    auto allInUse = [](uint16_t) { return true; };
+    EXPECT_FALSE(chip::app::detail::FindFreeListId(kFirst, kFirst, allInUse, id));
 }
 
 } // namespace

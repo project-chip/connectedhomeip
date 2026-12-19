@@ -649,6 +649,7 @@ CHIP_ERROR JointFabricDatastore::Init(PersistentStorageDelegate * storageDelegat
     if (err != CHIP_NO_ERROR)
     {
         ChipLogError(JointFabric, "Failed to load the datastore: %" CHIP_ERROR_FORMAT, err.Format());
+        ClearMemory();
         mStorageDelegate = nullptr;
     }
     return err;
@@ -1334,10 +1335,11 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                                 newEntry.nodeID     = mRefreshingNodeId;
                                 newEntry.endpointID = endpointBinding.endpointID;
                                 newEntry.binding    = endpointBinding.binding;
-                                if (GenerateAndAssignAUniqueListID(newEntry.listID) != CHIP_NO_ERROR)
+                                // The Binding write replaces the node's whole list, so an entry left out would be removed.
+                                if (CHIP_ERROR idErr = GenerateAndAssignAUniqueListID(newEntry.listID); idErr != CHIP_NO_ERROR)
                                 {
-                                    // Unable to generate a unique List ID; skip this entry.
-                                    continue;
+                                    FinishRefresh(idErr);
+                                    return;
                                 }
                                 newEntry.statusEntry.state = Clusters::JointFabricDatastore::DatastoreStateEnum::kCommitted;
 
@@ -1879,9 +1881,10 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                                 continue;
                             }
                             datastore::ACLEntryStruct readded;
-                            if (GenerateAndAssignAUniqueListID(readded.listID) != CHIP_NO_ERROR)
+                            if (CHIP_ERROR idErr = GenerateAndAssignAUniqueListID(readded.listID); idErr != CHIP_NO_ERROR)
                             {
-                                continue;
+                                FinishRefresh(idErr);
+                                return;
                             }
                             readded.nodeID             = mRefreshingNodeId;
                             readded.ACLEntry.authMode  = acl.ACLEntry.authMode;
@@ -1939,9 +1942,11 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                         }
 
                         datastore::ACLEntryStruct newEntry;
-                        if (GenerateAndAssignAUniqueListID(newEntry.listID) != CHIP_NO_ERROR)
+                        // The ACL write replaces the node's whole list, so an entry left out would be removed.
+                        if (CHIP_ERROR idErr = GenerateAndAssignAUniqueListID(newEntry.listID); idErr != CHIP_NO_ERROR)
                         {
-                            continue;
+                            FinishRefresh(idErr);
+                            return;
                         }
                         newEntry.nodeID             = mRefreshingNodeId;
                         newEntry.ACLEntry.authMode  = acl.ACLEntry.authMode;
@@ -2621,6 +2626,14 @@ JointFabricDatastore::UpdateGroup(const Clusters::JointFabricDatastore::Commands
     }
     VerifyOrReturnError(HasNodeSyncCapacity(syncsPerNode), CHIP_IM_GLOBAL_STATUS(Busy));
 
+    // Allocated before any change, so that a failure leaves the datastore as it was and the command can be retried.
+    std::vector<uint16_t> splitListIds(splits);
+    for (auto & listId : splitListIds)
+    {
+        ReturnErrorOnFailure(GenerateAndAssignAUniqueListID(listId));
+    }
+    auto nextSplitListId = splitListIds.begin();
+
     CHIP_ERROR firstErr = CHIP_NO_ERROR;
     auto recordFirst    = [&firstErr](CHIP_ERROR err) {
         if (firstErr == CHIP_NO_ERROR)
@@ -2767,7 +2780,7 @@ JointFabricDatastore::UpdateGroup(const Clusters::JointFabricDatastore::Commands
             updatedAcls.emplace_back(acl.nodeID, acl.listID);
             if (groupEntry.has_value())
             {
-                ReturnErrorOnFailure(GenerateAndAssignAUniqueListID(groupEntry->listID));
+                groupEntry->listID = *nextSplitListId++;
                 updatedAcls.emplace_back(groupEntry->nodeID, groupEntry->listID);
                 mACLEntries.push_back(std::move(*groupEntry));
             }
@@ -2995,13 +3008,21 @@ CHIP_ERROR JointFabricDatastore::RemoveGroupIDFromEndpointForNode(NodeId nodeId,
 // ListIDs are never given twice, so a stale remove from another Administrator can't remove a different entry.
 CHIP_ERROR JointFabricDatastore::GenerateAndAssignAUniqueListID(uint16_t & listId)
 {
-    VerifyOrReturnError(mNextListId != UINT16_MAX, CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
+    auto inUse = [this](uint16_t id) {
+        auto matches = [id](const auto & entry) { return entry.listID == id; };
+        return std::any_of(mACLEntries.begin(), mACLEntries.end(), matches) ||
+            std::any_of(mEndpointBindingEntries.begin(), mEndpointBindingEntries.end(), matches) ||
+            std::any_of(mBindingTombstones.begin(), mBindingTombstones.end(), matches);
+    };
+    uint16_t id;
+    VerifyOrReturnError(detail::FindFreeListId(mNextListId, kFirstListId, inUse, id), CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
 
     AnchorRecord record = CurrentAnchorRecord();
-    record.nextListId   = static_cast<uint16_t>(mNextListId + 1);
+    record.nextListId   = detail::NextListId(id, kFirstListId);
     ReturnErrorOnFailure(SaveAnchorRecord(record));
 
-    listId = mNextListId++;
+    listId      = id;
+    mNextListId = record.nextListId;
     return CHIP_NO_ERROR;
 }
 
