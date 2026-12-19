@@ -66,7 +66,9 @@ public:
     int mOnBleConnectionCompleteCalls           = 0;
     int mOnBleConnectionErrorCalls              = 0;
     int mCloseConnectionCalls                   = 0;
+    int mUnsubscribeCalls                       = 0;
     unsigned mCancelConnectionCalls             = 0;
+    BLEEndPoint * mLastEndPoint                 = nullptr;
     BLE_CONNECTION_OBJECT mLastClosedConnection = BLE_CONNECTION_UNINITIALIZED;
     std::function<void(BLE_CONNECTION_OBJECT)> mOnCloseConnection;
 
@@ -88,7 +90,9 @@ public:
         mOnBleConnectionCompleteCalls = 0;
         mOnBleConnectionErrorCalls    = 0;
         mCloseConnectionCalls         = 0;
+        mUnsubscribeCalls             = 0;
         mCancelConnectionCalls        = 0;
+        mLastEndPoint                 = nullptr;
         mLastClosedConnection         = BLE_CONNECTION_UNINITIALIZED;
         mOnCloseConnection            = nullptr;
         ASSERT_EQ(Init(this, this, this, &DeviceLayer::SystemLayer()), CHIP_NO_ERROR);
@@ -171,7 +175,11 @@ public:
     ///
     // Implementation of BleLayerDelegate
 
-    void OnBleConnectionComplete(BLEEndPoint * endpoint) override { mOnBleConnectionCompleteCalls++; }
+    void OnBleConnectionComplete(BLEEndPoint * endpoint) override
+    {
+        mOnBleConnectionCompleteCalls++;
+        mLastEndPoint = endpoint;
+    }
     void OnBleConnectionError(CHIP_ERROR err) override { mOnBleConnectionErrorCalls++; }
     void OnEndPointConnectComplete(BLEEndPoint * endPoint, CHIP_ERROR err) override {}
     void OnEndPointMessageReceived(BLEEndPoint * endPoint, System::PacketBufferHandle && msg) override {}
@@ -187,6 +195,7 @@ public:
     }
     CHIP_ERROR UnsubscribeCharacteristic(BLE_CONNECTION_OBJECT, const ChipBleUUID *, const ChipBleUUID *) override
     {
+        mUnsubscribeCalls++;
         return CHIP_NO_ERROR;
     }
     CHIP_ERROR CloseConnection(BLE_CONNECTION_OBJECT connObj) override
@@ -737,12 +746,53 @@ TEST_F(TestBleLayer, ReentrantCloseAllBleConnectionsDoesNotDoubleClose)
     const auto connObj = GetConnectionObject();
     ASSERT_EQ(NewBleConnectionByObject(connObj), CHIP_NO_ERROR);
     ASSERT_EQ(mOnBleConnectionCompleteCalls, 1);
+    ASSERT_NE(mLastEndPoint, nullptr);
+
+    // Drive the handshake through GATT subscribe so Abort() enters the pending-unsubscribe state
+    // before CloseAllBleConnections() calls Free().
+    ASSERT_EQ(mLastEndPoint->StartConnect(), CHIP_NO_ERROR);
+    ASSERT_TRUE(HandleWriteConfirmation(connObj, &CHIP_BLE_SVC_ID, &CHIP_BLE_CHAR_1_UUID));
 
     mOnCloseConnection = [this](BLE_CONNECTION_OBJECT) { CloseAllBleConnections(); };
     CloseAllBleConnections();
 
+    EXPECT_EQ(mUnsubscribeCalls, 1);
     EXPECT_EQ(mCloseConnectionCalls, 1);
     EXPECT_EQ(mLastClosedConnection, connObj);
+}
+
+TEST_F(TestBleLayer, CloseAllBleConnectionsDoesNotFreeReusedSlotPendingUnsubscribe)
+{
+    const auto firstConnObj = GetConnectionObject();
+    ASSERT_EQ(NewBleConnectionByObject(firstConnObj), CHIP_NO_ERROR);
+    BLEEndPoint * firstEndPoint = mLastEndPoint;
+    ASSERT_NE(firstEndPoint, nullptr);
+
+    const auto freshConnObj     = GetConnectionObject();
+    BLEEndPoint * freshEndPoint = nullptr;
+    mOnCloseConnection          = [this, freshConnObj, &freshEndPoint](BLE_CONNECTION_OBJECT) {
+        EXPECT_EQ(NewBleConnectionByObject(freshConnObj), CHIP_NO_ERROR);
+        freshEndPoint = mLastEndPoint;
+        if (freshEndPoint == nullptr)
+        {
+            return;
+        }
+        EXPECT_EQ(freshEndPoint->StartConnect(), CHIP_NO_ERROR);
+        EXPECT_TRUE(HandleWriteConfirmation(freshConnObj, &CHIP_BLE_SVC_ID, &CHIP_BLE_CHAR_1_UUID));
+        freshEndPoint->Close();
+        EXPECT_TRUE(freshEndPoint->IsUnsubscribePending());
+    };
+
+    CloseAllBleConnections();
+
+    ASSERT_EQ(freshEndPoint, firstEndPoint);
+    EXPECT_EQ(mCloseConnectionCalls, 1);
+    EXPECT_EQ(mLastClosedConnection, firstConnObj);
+    EXPECT_TRUE(freshEndPoint->IsUnsubscribePending());
+
+    CloseBleConnection(freshConnObj);
+    EXPECT_EQ(mCloseConnectionCalls, 2);
+    EXPECT_EQ(mLastClosedConnection, freshConnObj);
 }
 
 TEST_F(TestBleLayer, ReentrantNewConnectionDuringCloseConnectionReusesFreedSlot)
@@ -785,10 +835,22 @@ TEST_F(TestBleLayer, HasActiveBleConnectionTracksEndpointLifecycle)
     EXPECT_FALSE(HasActiveBleConnection(connObj));
 
     ASSERT_EQ(NewBleConnectionByObject(connObj), CHIP_NO_ERROR);
+    ASSERT_NE(mLastEndPoint, nullptr);
     EXPECT_TRUE(HasActiveBleConnection(connObj));
     EXPECT_FALSE(HasActiveBleConnection(otherObj));
 
+    ASSERT_EQ(mLastEndPoint->StartConnect(), CHIP_NO_ERROR);
+    ASSERT_TRUE(HandleWriteConfirmation(connObj, &CHIP_BLE_SVC_ID, &CHIP_BLE_CHAR_1_UUID));
+    EXPECT_TRUE(HasActiveBleConnection(connObj));
+
+    mLastEndPoint->Close();
+    EXPECT_EQ(mLastEndPoint->mState, BLEEndPoint::kState_Closed);
+    EXPECT_TRUE(mLastEndPoint->IsUnsubscribePending());
+    EXPECT_EQ(mCloseConnectionCalls, 0);
+    EXPECT_FALSE(HasActiveBleConnection(connObj));
+
     CloseBleConnection(connObj);
+    EXPECT_EQ(mCloseConnectionCalls, 1);
     EXPECT_FALSE(HasActiveBleConnection(connObj));
 }
 

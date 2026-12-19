@@ -191,6 +191,50 @@ public final class ChipDeviceControllerBleConnectionTest {
   }
 
   @Test
+  public void close_holdsConnectionIdDuringNativeCloseAndPreservesReentrantRetry() {
+    controller.pairDeviceThroughBLE(
+        null, 1, DEVICE_ID, SETUP_PIN_CODE, emptyCommissionParameters());
+    listener.onCloseBleCompleteAction =
+        () -> {
+          assertEquals(0, controller.getConnectionId());
+          controller.pairDeviceThroughBLE(
+              null, 2, DEVICE_ID, SETUP_PIN_CODE, emptyCommissionParameters());
+        };
+    controller.onCloseBleConnectionAction =
+        () -> {
+          assertEquals(1, controller.getConnectionId());
+          controller.pairDeviceThroughBLE(
+              null, 2, OTHER_DEVICE_ID, SETUP_PIN_CODE, emptyCommissionParameters());
+          assertEquals(1, controller.getConnectionId());
+          controller.onCloseBleComplete(1);
+        };
+
+    controller.close();
+
+    assertEquals(1, listener.closeBleCompleteCount);
+    assertEquals(1, listener.errors.size());
+    assertTrue(listener.errors.get(0).getMessage().contains("already in use"));
+    assertEquals(2, controller.getConnectionId());
+    assertEquals(Arrays.asList(1, 2), controller.pairBleCalls);
+  }
+
+  @Test
+  public void close_clearsConnectionIdEvenIfNativeThrows() {
+    controller.pairDeviceThroughBLE(
+        null, 1, DEVICE_ID, SETUP_PIN_CODE, emptyCommissionParameters());
+    controller.throwOnCloseBleConnection = true;
+
+    try {
+      controller.close();
+      fail("Expected ChipDeviceControllerException");
+    } catch (ChipDeviceControllerException expected) {
+      assertEquals(3L, expected.errorCode);
+    }
+
+    assertEquals(0, controller.getConnectionId());
+  }
+
+  @Test
   public void stopDevicePairing_clearsConnectionIdOnSuccessAndMatchingDeviceThrowOnly() {
     controller.pairDeviceThroughBLE(
         null, 1, DEVICE_ID, SETUP_PIN_CODE, emptyCommissionParameters());
@@ -221,6 +265,59 @@ public final class ChipDeviceControllerBleConnectionTest {
   }
 
   @Test
+  public void stopDevicePairing_doesNotClearConnectionIdWhenUnrelatedNonBleDeviceSucceeds() {
+    controller.pairDeviceThroughBLE(
+        null, 1, DEVICE_ID, SETUP_PIN_CODE, emptyCommissionParameters());
+
+    controller.stopDevicePairing(OTHER_DEVICE_ID);
+
+    assertEquals(1, controller.getConnectionId());
+  }
+
+  @Test
+  public void stopDevicePairing_clearsConnectionIdWhenNativeStopsRemappedBleDevice() {
+    controller.pairDeviceThroughBLE(
+        null, 1, DEVICE_ID, SETUP_PIN_CODE, emptyCommissionParameters());
+    controller.stopDevicePairingReturnsBle = true;
+
+    controller.stopDevicePairing(OTHER_DEVICE_ID);
+
+    assertEquals(0, controller.getConnectionId());
+  }
+
+  @Test
+  public void stopDevicePairing_preservesReentrantRetryFromCompletionCallback() {
+    controller.pairDeviceThroughBLE(
+        null, 1, DEVICE_ID, SETUP_PIN_CODE, emptyCommissionParameters());
+    listener.onCommissioningCompleteAction =
+        () -> {
+          assertEquals(0, controller.getConnectionId());
+          controller.pairDeviceThroughBLE(
+              null, 2, DEVICE_ID, SETUP_PIN_CODE, emptyCommissionParameters());
+        };
+    controller.onStopDevicePairingAction = () -> controller.onCommissioningComplete(DEVICE_ID, 50L);
+
+    controller.stopDevicePairing(DEVICE_ID);
+
+    assertEquals(2, controller.getConnectionId());
+
+    // Even if a re-entrant retry reuses the same connection ID, the outer finally must keep it.
+    listener.onCommissioningCompleteAction =
+        () -> {
+          assertEquals(0, controller.getConnectionId());
+          controller.pairDeviceThroughBLE(
+              null, 2, DEVICE_ID, SETUP_PIN_CODE, emptyCommissionParameters());
+        };
+    controller.onStopDevicePairingAction = () -> controller.onCommissioningComplete(DEVICE_ID, 50L);
+
+    controller.stopDevicePairing(DEVICE_ID);
+
+    assertEquals(2, controller.getConnectionId());
+    assertEquals(Arrays.asList(1, 2, 2), controller.pairBleCalls);
+    assertTrue(listener.errors.isEmpty());
+  }
+
+  @Test
   public void shutdownCommissioning_clearsConnectionIdEvenIfNativeThrows() {
     controller.pairDeviceThroughBLE(
         null, 1, DEVICE_ID, SETUP_PIN_CODE, emptyCommissionParameters());
@@ -244,6 +341,14 @@ public final class ChipDeviceControllerBleConnectionTest {
     controller.pairDeviceThroughBLE(
         null, 2, DEVICE_ID, SETUP_PIN_CODE, emptyCommissionParameters());
     assertEquals(2, controller.getConnectionId());
+
+    controller.onCloseBleComplete(0);
+    assertEquals(2, controller.getConnectionId());
+    assertEquals(0, listener.closeBleCompleteCount);
+
+    controller.onNotifyChipConnectionClosed(0);
+    assertEquals(2, controller.getConnectionId());
+    assertEquals(0, listener.notifyChipConnectionClosedCount);
 
     controller.onCloseBleComplete(1);
     assertEquals(2, controller.getConnectionId());
@@ -305,7 +410,11 @@ public final class ChipDeviceControllerBleConnectionTest {
     boolean throwOnPairDevice = false;
     boolean throwOnEstablishPase = false;
     boolean throwOnStopDevicePairing = false;
+    boolean stopDevicePairingReturnsBle = false;
+    boolean throwOnCloseBleConnection = false;
     boolean throwOnShutdownCommissioning = false;
+    Runnable onStopDevicePairingAction = null;
+    Runnable onCloseBleConnectionAction = null;
 
     TestChipDeviceController(long deviceControllerPtr) {
       super(deviceControllerPtr);
@@ -336,15 +445,29 @@ public final class ChipDeviceControllerBleConnectionTest {
     }
 
     @Override
-    void stopDevicePairing(long deviceControllerPtr, long deviceId) {
+    boolean stopDevicePairing(long deviceControllerPtr, long deviceId) {
+      if (onStopDevicePairingAction != null) {
+        Runnable action = onStopDevicePairingAction;
+        onStopDevicePairingAction = null;
+        action.run();
+      }
       if (throwOnStopDevicePairing) {
         throw new ChipDeviceControllerException(3L, "Incorrect state");
       }
+      return stopDevicePairingReturnsBle;
     }
 
     @Override
     void closeBleConnection(long deviceControllerPtr) {
       closeBleConnectionCalls++;
+      if (onCloseBleConnectionAction != null) {
+        Runnable action = onCloseBleConnectionAction;
+        onCloseBleConnectionAction = null;
+        action.run();
+      }
+      if (throwOnCloseBleConnection) {
+        throw new ChipDeviceControllerException(3L, "Incorrect state");
+      }
     }
 
     @Override
@@ -368,6 +491,7 @@ public final class ChipDeviceControllerBleConnectionTest {
     int notifyChipConnectionClosedCount = 0;
     Runnable onPairingCompleteAction = null;
     Runnable onCommissioningCompleteAction = null;
+    Runnable onCloseBleCompleteAction = null;
 
     @Override
     public void onConnectDeviceComplete() {}
@@ -414,6 +538,11 @@ public final class ChipDeviceControllerBleConnectionTest {
     @Override
     public void onCloseBleComplete() {
       closeBleCompleteCount++;
+      if (onCloseBleCompleteAction != null) {
+        Runnable action = onCloseBleCompleteAction;
+        onCloseBleCompleteAction = null;
+        action.run();
+      }
     }
 
     @Override

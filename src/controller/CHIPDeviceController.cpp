@@ -753,6 +753,13 @@ CHIP_ERROR DeviceCommissioner::PairDevice(NodeId remoteDeviceId, RendezvousParam
     if (errorCode != CHIP_NO_ERROR && mDeviceInPASEEstablishment != nullptr &&
         mDeviceInPASEEstablishment->GetDeviceId() == remoteDeviceId)
     {
+        // Clear pending PASE state and close the metric before ReleaseCommissioneeDevice(),
+        // which may unlock StackLock on Android and allow a re-entrant PASE attempt.
+        MATTER_LOG_METRIC_END(kMetricDeviceCommissionerPASESession, errorCode);
+        mRendezvousParametersForPASEEstablishment.reset();
+#if CONFIG_NETWORK_LAYER_BLE
+        mRendezvousParametersForDeviceDiscoveredOverBle = RendezvousParameters();
+#endif
         ReleaseCommissioneeDevice(mDeviceInPASEEstablishment);
     }
     VerifyOrDoWithMetric(kMetricDeviceCommissionerCommission, CHIP_NO_ERROR == errorCode, errorCode);
@@ -814,6 +821,13 @@ CHIP_ERROR DeviceCommissioner::PairDevice(NodeId remoteDeviceId, RendezvousParam
     if (errorCode != CHIP_NO_ERROR && mDeviceInPASEEstablishment != nullptr &&
         mDeviceInPASEEstablishment->GetDeviceId() == remoteDeviceId)
     {
+        // Clear pending PASE state and close the metric before ReleaseCommissioneeDevice(),
+        // which may unlock StackLock on Android and allow a re-entrant PASE attempt.
+        MATTER_LOG_METRIC_END(kMetricDeviceCommissionerPASESession, errorCode);
+        mRendezvousParametersForPASEEstablishment.reset();
+#if CONFIG_NETWORK_LAYER_BLE
+        mRendezvousParametersForDeviceDiscoveredOverBle = RendezvousParameters();
+#endif
         ReleaseCommissioneeDevice(mDeviceInPASEEstablishment);
     }
     VerifyOrDoWithMetric(kMetricDeviceCommissionerCommission, CHIP_NO_ERROR == errorCode, errorCode);
@@ -882,7 +896,7 @@ CHIP_ERROR DeviceCommissioner::EstablishPASEConnection(NodeId remoteDeviceId, Re
     {
         VerifyOrExit(current != mDeviceBeingCommissioned, err = CHIP_ERROR_INCORRECT_STATE);
         VerifyOrExit(peerAddress.GetTransportType() != Transport::Type::kBle ||
-                         mCommissioningStage == CommissioningStage::kSecurePairing,
+                         (mCommissioningStage == CommissioningStage::kSecurePairing && !mRunCommissioningAfterConnection),
                      err = CHIP_ERROR_INCORRECT_STATE);
 
 #if CONFIG_NETWORK_LAYER_BLE
@@ -930,6 +944,10 @@ CHIP_ERROR DeviceCommissioner::EstablishPASEConnection(NodeId remoteDeviceId, Re
         // so re-verify state before allocating a new commissionee.
         VerifyOrExit(mState == State::Initialized, err = CHIP_ERROR_INCORRECT_STATE);
         VerifyOrExit(mDeviceInPASEEstablishment == nullptr, err = CHIP_ERROR_INCORRECT_STATE);
+        VerifyOrExit(FindCommissioneeDevice(peerAddress) == nullptr, err = CHIP_ERROR_INCORRECT_STATE);
+        VerifyOrExit(peerAddress.GetTransportType() != Transport::Type::kBle ||
+                         (mCommissioningStage == CommissioningStage::kSecurePairing && !mRunCommissioningAfterConnection),
+                     err = CHIP_ERROR_INCORRECT_STATE);
     }
 
     device = mCommissioneeDevicePool.CreateObject();
@@ -942,6 +960,7 @@ CHIP_ERROR DeviceCommissioner::EstablishPASEConnection(NodeId remoteDeviceId, Re
 #if CONFIG_NETWORK_LAYER_BLE
     if (params.GetPeerAddress().GetTransportType() == Transport::Type::kBle)
     {
+        VerifyOrExit(mSystemState != nullptr && mSystemState->BleLayer() != nullptr, err = CHIP_ERROR_INCORRECT_STATE);
         if (params.HasConnectionObject())
         {
             SuccessOrExit(err = mSystemState->BleLayer()->NewBleConnectionByObject(params.GetConnectionObject()));
@@ -2214,8 +2233,8 @@ void DeviceCommissioner::CloseBleConnection()
     // Only release when commissioning is idle so operational stages (e.g. kICDSendStayActive,
     // kSendComplete) do not keep a dangling BLE proxy pointer in AutoCommissioner.
     CommissioneeDeviceProxy * current = FindCommissioneeDevice(Transport::PeerAddress::BLE());
-    if (current != nullptr && mCommissioningStage == CommissioningStage::kSecurePairing && mDeviceBeingCommissioned == nullptr &&
-        current != mDeviceInPASEEstablishment)
+    if (current != nullptr && mCommissioningStage == CommissioningStage::kSecurePairing && !mRunCommissioningAfterConnection &&
+        mDeviceBeingCommissioned == nullptr && current != mDeviceInPASEEstablishment)
     {
         // ReleaseCommissioneeDevice() calls CloseAllBleConnections() for BLE proxies, so avoid
         // a second CloseAllBleConnections() that could close a connection opened re-entrantly.
@@ -3845,15 +3864,18 @@ void DeviceCommissioner::PerformCommissioningStep(DeviceProxy * proxy, Commissio
                         params.GetCompletionStatus().err.AsString());
     }
 
-    if (mPairingDelegate)
-    {
-        mPairingDelegate->OnCommissioningStageStart(PeerId(GetCompressedFabricId(), proxy->GetDeviceId()), step);
-    }
-
+    // Publish the active stage and proxy before notifying the delegate, because
+    // OnCommissioningStageStart may unlock StackLock and re-enter the commissioner.
     mCommissioningStepTimeout = timeout;
     mCommissioningStage       = step;
     mCommissioningDelegate    = delegate;
     mDeviceBeingCommissioned  = proxy;
+
+    if (mPairingDelegate)
+    {
+        mPairingDelegate->OnCommissioningStageStart(PeerId(GetCompressedFabricId(), proxy->GetDeviceId()), step);
+        VerifyOrReturn(mState == State::Initialized && mDeviceBeingCommissioned == proxy && mCommissioningStage == step);
+    }
 
     // TODO: Extend timeouts to the DAC and Opcert requests.
     // TODO(cecille): We probably want something better than this for breadcrumbs.

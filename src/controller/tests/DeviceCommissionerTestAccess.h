@@ -95,11 +95,18 @@ public:
 
     void FailPASE(CHIP_ERROR error) { mCommissioner->OnSessionEstablishmentError(error); }
 
+    bool HasPASERendezvousParameters() const { return mCommissioner->mRendezvousParametersForPASEEstablishment.has_value(); }
+
 #if CONFIG_NETWORK_LAYER_BLE
     BLE_CONNECTION_OBJECT GetPASEConnectionObject() const
     {
         const auto & parameters = mCommissioner->mRendezvousParametersForPASEEstablishment;
         return parameters.has_value() ? parameters->GetConnectionObject() : BLE_CONNECTION_UNINITIALIZED;
+    }
+
+    bool HasBleDiscoveryRendezvousParameters() const
+    {
+        return mCommissioner->mRendezvousParametersForDeviceDiscoveredOverBle.HasSetupPINCode();
     }
 
     bool HasBleCommissionee() const { return GetBleCommissionee() != nullptr; }

@@ -307,6 +307,8 @@ void BleLayer::CloseAllBleConnections()
         // If end point was initialized, and has not since been freed...
         if (elem->mBle != nullptr)
         {
+            BLE_CONNECTION_OBJECT connObj = elem->mConnObj;
+
             // If end point hasn't already been closed...
             if (elem->mState != BLEEndPoint::kState_Closed)
             {
@@ -316,7 +318,7 @@ void BleLayer::CloseAllBleConnections()
 
             // If end point was closed, but is still waiting for GATT unsubscribe to complete, free it anyway.
             // This cancels the unsubscribe timer (plus all the end point's other timers).
-            if (elem->mBle != nullptr && elem->IsUnsubscribePending())
+            if (elem->mBle != nullptr && elem->ConnectionObjectIs(connObj) && elem->IsUnsubscribePending())
             {
                 elem->Free();
             }

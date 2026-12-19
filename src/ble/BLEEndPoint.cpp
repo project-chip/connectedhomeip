@@ -447,7 +447,7 @@ void BLEEndPoint::ReleaseBleConnection(BleLayer * ble, BLE_CONNECTION_OBJECT con
         if (autoClose)
         {
             ChipLogProgress(Ble, "Auto-closing end point's BLE connection.");
-            TEMPORARY_RETURN_IGNORED ble->mPlatformDelegate->CloseConnection(connObj);
+            LogErrorOnFailure(ble->mPlatformDelegate->CloseConnection(connObj));
         }
         else
         {
