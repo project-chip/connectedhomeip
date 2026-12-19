@@ -97,7 +97,9 @@ bool VerifyAdministrator(CommandHandler * commandObj, const ConcreteCommandPath 
 CHIP_ERROR JointFabricDatastoreAttrAccess::Read(const ConcreteReadAttributePath & aPath, AttributeValueEncoder & aEncoder)
 {
     VerifyOrDie(aPath.mClusterId == JointFabricDatastoreCluster::Id);
-    VerifyOrReturnError(IsAccessAllowed(aEncoder.GetSubjectDescriptor()), CHIP_IM_GLOBAL_STATUS(UnsupportedAccess));
+    // A denied path expanded from a wildcard is left out of the report, as for an ACL denial.
+    VerifyOrReturnError(IsAccessAllowed(aEncoder.GetSubjectDescriptor()),
+                        aPath.mExpanded ? CHIP_IM_GLOBAL_STATUS(UnsupportedRead) : CHIP_IM_GLOBAL_STATUS(UnsupportedAccess));
 
     switch (aPath.mAttributeId)
     {
