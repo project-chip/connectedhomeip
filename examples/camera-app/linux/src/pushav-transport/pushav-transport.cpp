@@ -440,6 +440,13 @@ bool PushAVTransport::HandleTriggerDetected(
     uint64_t expectedGeneration = 0;
     {
         std::lock_guard<std::mutex> lock(mRecorderMutex);
+        // No clip starts during privacy, so a trigger then must not change the activation or blind period state.
+        if (mPausedForPrivacy.load())
+        {
+            ChipLogProgress(Camera, "PushAVTransport[%u] paused for privacy, ignoring trigger", mConnectionID);
+            return false;
+        }
+
         // Blind duration is considered in case of motion event only
         if (!mPreviousActivationByManualTrigger && !isManualTrigger &&
             InBlindPeriod(mBlindStartTime, mClipInfo.mBlindDurationS, now))
@@ -530,6 +537,11 @@ bool PushAVTransport::HandleTriggerDetected(
     }
 
     std::lock_guard<std::mutex> lock(mRecorderMutex);
+    if (mPausedForPrivacy.load())
+    {
+        ChipLogProgress(Camera, "PushAVTransport[%u] paused for privacy, ignoring trigger", mConnectionID);
+        return false;
+    }
     // Re-check state after the unlocked sink-reset window so a concurrent trigger restart, status change, or modify does
     // not cause us to destroy a newly started live recorder or emit a spurious extra session.
     if (mRecordingGeneration != expectedGeneration)
@@ -551,6 +563,11 @@ bool PushAVTransport::HandleTriggerDetected(
 void PushAVTransport::StartRecordingAndStreamingLocked()
 {
     VerifyOrReturn(mRecorder != nullptr && mUploader != nullptr);
+    if (mPausedForPrivacy.load())
+    {
+        ChipLogProgress(Camera, "PushAVTransport[%u] paused for privacy, not starting a recording", mConnectionID);
+        return;
+    }
     ++mRecordingGeneration;
 
     if (mRecorder->GetRecorderStatus() || mRecorder->mDeinitializeRecorder.load())
@@ -630,16 +647,21 @@ void PushAVTransport::LoadPersistedSessionNumber()
 CHIP_ERROR PushAVTransport::ClearPersistedSessionNumber()
 {
     mSessionNumber.store(0);
-    VerifyOrReturnError(CanPersistSessionNumber(), CHIP_NO_ERROR);
+    return ClearPersistedSessionNumber(mEndpointId, mConnectionID);
+}
 
-    CHIP_ERROR err = KeyValueStoreMgr().Delete(SessionNumberKey(mEndpointId, mConnectionID).KeyName());
+CHIP_ERROR PushAVTransport::ClearPersistedSessionNumber(chip::EndpointId endpointId, uint16_t connectionID)
+{
+    VerifyOrReturnError(endpointId != chip::kInvalidEndpointId, CHIP_NO_ERROR);
+
+    CHIP_ERROR err = KeyValueStoreMgr().Delete(SessionNumberKey(endpointId, connectionID).KeyName());
     if (err == CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
     {
         return CHIP_NO_ERROR;
     }
     if (err != CHIP_NO_ERROR)
     {
-        ChipLogError(Camera, "Transport[%u] Failed to delete SessionNumber: %" CHIP_ERROR_FORMAT, mConnectionID, err.Format());
+        ChipLogError(Camera, "Transport[%u] Failed to delete SessionNumber: %" CHIP_ERROR_FORMAT, connectionID, err.Format());
     }
     return err;
 }
@@ -936,16 +958,66 @@ void PushAVTransport::SetTransportStatus(TransportStatusEnum status)
     }
 }
 
+void PushAVTransport::SetPausedForPrivacy(bool paused)
+{
+    if (mPausedForPrivacy.load() == paused)
+    {
+        return;
+    }
+
+    if (paused)
+    {
+        ChipLogProgress(Camera, "PushAVTransport[%u] paused for privacy", mConnectionID);
+        std::lock_guard<std::mutex> lock(mRecorderMutex);
+        ++mRecordingGeneration;
+        mPausedForPrivacy.store(true);
+        mStreaming.store(false);
+        UpdateSendFlags();
+        // A motion trigger from before privacy must not start a recording after it.
+        mClipInfo.mActivationTime = std::chrono::steady_clock::time_point();
+        if (mRecorder != nullptr)
+        {
+            mRecorder.reset();
+            InitializeRecorder();
+        }
+        mCurrentActivationByManualTrigger = false;
+        mActivationReason                 = chip::NullOptional;
+        return;
+    }
+
+    ChipLogProgress(Camera, "PushAVTransport[%u] resumed after privacy", mConnectionID);
+    mPausedForPrivacy.store(false);
+    if (mTransportStatus.load() != TransportStatusEnum::kActive || mTransportTriggerType != TransportTriggerTypeEnum::kContinuous)
+    {
+        return;
+    }
+
+    // Reset transport sink state outside mRecorderMutex so lock ordering remains mConnectionsMutex -> mBufferMutex ->
+    // mRecorderMutex.
+    if (mManager != nullptr)
+    {
+        mManager->ResetTransportSinkStateForTransport(this);
+    }
+
+    std::lock_guard<std::mutex> lock(mRecorderMutex);
+    InitializeRecorder();
+    mCurrentActivationByManualTrigger  = false;
+    mActivationReason                  = chip::NullOptional;
+    mClipInfo.mMotionDetectedDurationS = 0;
+    mClipInfo.mElapsedTimeS            = 0;
+    StartRecordingAndStreamingLocked();
+}
+
 void PushAVTransport::UpdateSendFlags()
 {
-    bool canSend = mStreaming.load() && (mTransportStatus.load() == TransportStatusEnum::kActive);
+    bool canSend = IsStreaming();
     mCanSendVideo.store(canSend && mClipInfo.mHasVideo);
     mCanSendAudio.store(canSend && mClipInfo.mHasAudio);
 }
 
 bool PushAVTransport::IsStreaming() const
 {
-    return mStreaming.load() && (mTransportStatus.load() == TransportStatusEnum::kActive);
+    return mStreaming.load() && (mTransportStatus.load() == TransportStatusEnum::kActive) && !mPausedForPrivacy.load();
 }
 
 void PushAVTransport::PushPacketToRecorder(const chip::ByteSpan & data, int64_t timestampMs, bool isVideo)

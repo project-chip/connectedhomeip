@@ -146,6 +146,13 @@ class PushAvServerProcess(Subprocess):
         """
         self._post_json(endpoint=f"/streams/{stream_id}/expectedTrackNames", data={"expected_track_names": expected_track_names})
 
+    def get_upload_count(self, stream_id: str) -> int:
+        """Return how many files have been uploaded to a stream, whether or not the server accepted them as valid."""
+        for stream in self._get_json("/streams")["streams"]:
+            if str(stream["id"]) == str(stream_id):
+                return len(stream["valid_uploads"]) + len(stream["error_uploads"])
+        raise KeyError(f"Push AV server has no stream {stream_id}")
+
 
 class PAVSTIUtils:
     """Utils for Push AV TC's TLS requirements."""
