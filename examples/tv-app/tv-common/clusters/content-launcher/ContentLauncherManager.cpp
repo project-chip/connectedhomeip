@@ -246,10 +246,10 @@ void ContentLauncherManager::HandleLaunchUrlRequest(CommandResponseHelper<Launch
         ChipLogProgress(Zcl, "ContentLauncherManager::HandleLaunchUrlRequest OffsetMillisecs=%" PRIu32,
                         request.offsetMillisecs.Value().Value());
     }
-    if (request.nextUrl.HasValue() && !request.nextUrl.Value().IsNull())
+    if (request.nextURL.HasValue() && !request.nextURL.Value().IsNull())
     {
         ChipLogProgress(Zcl, "ContentLauncherManager::HandleLaunchUrlRequest NextURL provided (%u bytes)",
-                        static_cast<unsigned>(request.nextUrl.Value().Value().size()));
+                        static_cast<unsigned>(request.nextURL.Value().Value().size()));
     }
     if (request.contentHeaders.HasValue() && !request.contentHeaders.Value().IsNull())
     {
@@ -287,7 +287,7 @@ void ContentLauncherManager::HandleContentReplicationRequest(CommandResponseHelp
     launchUrlInfo.url = entry.replicationUrl;
 
     ReplicationInfoType replicationInfo;
-    replicationInfo.launchUrlInfo.SetValue(chip::app::DataModel::MakeNullable(launchUrlInfo));
+    replicationInfo.launchURLInfo.SetValue(chip::app::DataModel::MakeNullable(launchUrlInfo));
 
     response.status = ContentLauncher::StatusEnum::kSuccess;
     response.replicationInfo.SetValue(chip::app::DataModel::MakeNullable(replicationInfo));

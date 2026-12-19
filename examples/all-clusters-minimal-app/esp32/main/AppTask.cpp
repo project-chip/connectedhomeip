@@ -17,13 +17,8 @@
  */
 
 #include "AppTask.h"
-#include "Button.h"
-#include "DeviceWithDisplay.h"
 #include "Globals.h"
 #include "LEDWidget.h"
-#if CONFIG_HAVE_DISPLAY
-#include "ScreenManager.h"
-#endif
 #include "driver/gpio.h"
 #include "esp_idf_version.h"
 #include "esp_log.h"
@@ -93,16 +88,10 @@ CHIP_ERROR AppTask::Init()
     // Our second LED doesn't map to any physical LEDs so far, just to virtual
     // "LED"s on devices with screens.
     statusLED2.Init(GPIO_NUM_MAX);
-    bluetoothLED.Init();
-    wifiLED.Init();
-    pairingWindowLED.Init();
 
     // Print QR Code URL
     PrintOnboardingCodes(chip::RendezvousInformationFlags(CONFIG_RENDEZVOUS_MODE));
 
-#if CONFIG_HAVE_DISPLAY
-    InitDeviceDisplay();
-#endif
     return err;
 }
 
@@ -162,39 +151,4 @@ void AppTask::DispatchEvent(AppEvent * aEvent)
     {
         ESP_LOGI(TAG, "Event received with no handler. Dropping event.");
     }
-}
-
-void AppTask::ButtonEventHandler(uint8_t btnIdx, uint8_t btnAction)
-{
-    AppEvent button_event             = {};
-    button_event.mType                = AppEvent::kEventType_Button;
-    button_event.mButtonEvent.mPinNo  = btnIdx;
-    button_event.mButtonEvent.mAction = btnAction;
-
-    if (btnAction == APP_BUTTON_PRESSED)
-    {
-        button_event.mHandler = ButtonPressedAction;
-        sAppTask.PostEvent(&button_event);
-    }
-}
-
-void AppTask::ButtonPressedAction(AppEvent * aEvent)
-{
-#if CONFIG_DEVICE_TYPE_M5STACK
-    uint32_t io_num = aEvent->mButtonEvent.mPinNo;
-    int level       = gpio_get_level((gpio_num_t) io_num);
-    if (level == 0)
-    {
-        bool woken = WakeDisplay();
-        if (woken)
-        {
-            return;
-        }
-        // Button 1 is connected to the pin 39
-        // Button 2 is connected to the pin 38
-        // Button 3 is connected to the pin 37
-        // So we use 40 - io_num to map the pin number to button number
-        ScreenManager::ButtonPressed(40 - io_num);
-    }
-#endif
 }
