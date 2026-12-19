@@ -8873,15 +8873,20 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     // Recovery has to come from the watched session, not from the node being seen advertising.
     delegate.ignoreOperationalAdvertisements = YES;
 
+    // Wait for the subscription to be established, not for the end of its priming report: the node sends its
+    // SubscribeResponse after that report, and if it is still on its way when the session is marked defunct below, it
+    // recovers the session before the test means it to.
     XCTestExpectation * subscribed = [self expectationWithDescription:@"Subscription established"];
-    delegate.onReportEnd = ^{
-        [subscribed fulfill];
+    delegate.onInternalStateTransition = ^(NSUInteger state) {
+        if (state == MTRInternalDeviceStateInitialSubscriptionEstablished) {
+            [subscribed fulfill];
+        }
     };
 
     __auto_type * device = [MTRDevice deviceWithNodeID:@(kDeviceId2) controller:controller];
     [device setDelegate:delegate queue:queue];
     [self waitForExpectations:@[ subscribed ] timeout:60];
-    delegate.onReportEnd = nil;
+    delegate.onInternalStateTransition = nil;
 
     // With the node suspended and the subscription's session defunct, a new subscription needs a new CASE session, and its
     // Sigma1 goes unanswered.
@@ -8987,15 +8992,18 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
     delegate.ignoreOperationalAdvertisements = YES;
 
+    // As above, wait for the subscription itself, so the node's SubscribeResponse cannot recover the session below.
     XCTestExpectation * subscribed = [self expectationWithDescription:@"Subscription established"];
-    delegate.onReportEnd = ^{
-        [subscribed fulfill];
+    delegate.onInternalStateTransition = ^(NSUInteger state) {
+        if (state == MTRInternalDeviceStateInitialSubscriptionEstablished) {
+            [subscribed fulfill];
+        }
     };
 
     __auto_type * device = [MTRDevice deviceWithNodeID:@(kDeviceId2) controller:controller];
     [device setDelegate:delegate queue:queue];
     [self waitForExpectations:@[ subscribed ] timeout:60];
-    delegate.onReportEnd = nil;
+    delegate.onInternalStateTransition = nil;
 
     XCTAssertTrue([app suspend]);
     suspended = YES;
