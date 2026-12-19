@@ -85,7 +85,9 @@ void MTROperationalBrowser::EnsureBrowse()
         return;
     }
 
-    mAddedInstanceNames = [[NSMutableSet alloc] init];
+    mAdvertisedInstances = [[NSMutableDictionary alloc] init];
+    mInstancesToNotify = [[NSMutableSet alloc] init];
+    mInstancesRemovedSinceNotified = [[NSMutableSet alloc] init];
 
     mInitialized = true;
 
@@ -102,7 +104,9 @@ void MTROperationalBrowser::StopBrowse()
 {
     ChipLogProgress(Controller, "%p stopping persistent operational browse", this);
     if (mInitialized) {
-        mAddedInstanceNames = nil;
+        mAdvertisedInstances = nil;
+        mInstancesToNotify = nil;
+        mInstancesRemovedSinceNotified = nil;
         DNSServiceRefDeallocate(mBrowseRef);
         mInitialized = false;
     }
@@ -129,34 +133,72 @@ void MTROperationalBrowser::OnBrowse(DNSServiceRef aServiceRef, DNSServiceFlags 
         return;
     }
 
-    auto * newInstanceName = [NSString stringWithUTF8String:aName];
-    if (!(aFlags & kDNSServiceFlagsAdd)) {
-        MTR_LOG("Matter operational instance advertisement removed: '%@'\n", newInstanceName);
-        // Make sure that we don't notify about things that appear and then disappear.
-        [self->mAddedInstanceNames removeObject:newInstanceName];
-        return;
+    auto * instanceName = [NSString stringWithUTF8String:aName];
+    auto * advertisedWhere = [NSString stringWithFormat:@"%" PRIu32 "/%s", aInterfaceId, StringOrNullMarker(aDomain)];
+    NSMutableSet<NSString *> * advertisedOn = self->mAdvertisedInstances[instanceName];
+    chip::PeerId peerIdForName;
+    if (chip::Dnssd::ExtractIdFromInstanceName(aName, &peerIdForName) != CHIP_NO_ERROR) {
+        // Not a Matter operational instance name: nothing to track, but this doesn't return early
+        // because if kDNSServiceFlagsMoreComing is not set there's work to be done below.
+        MTR_LOG_ERROR("Ignoring invalid Matter operational instance name: '%@'", instanceName);
+    } else if (aFlags & kDNSServiceFlagsAdd) {
+        MTR_LOG("Matter operational instance advertised: '%@' on %@", instanceName, advertisedWhere);
+        // One advertisement is reported once per interface and domain we browse. Only an Add with no earlier
+        // Add, or with a removal since the last notification, means the node may be back.
+        if (advertisedOn == nil) {
+            advertisedOn = [[NSMutableSet alloc] init];
+            self->mAdvertisedInstances[instanceName] = advertisedOn;
+            [self->mInstancesToNotify addObject:instanceName];
+        } else if ([self->mInstancesRemovedSinceNotified containsObject:instanceName]) {
+            [self->mInstancesToNotify addObject:instanceName];
+        }
+        [self->mInstancesRemovedSinceNotified removeObject:instanceName];
+        [advertisedOn addObject:advertisedWhere];
+    } else {
+        MTR_LOG("Matter operational instance advertisement removed: '%@' on %@", instanceName, advertisedWhere);
+        // A removal for a location we were never told about changes nothing.
+        if ([advertisedOn containsObject:advertisedWhere]) {
+            [advertisedOn removeObject:advertisedWhere];
+            if (advertisedOn.count == 0) {
+                [self->mAdvertisedInstances removeObjectForKey:instanceName];
+                // Make sure that we don't notify about things that appear and then disappear.
+                [self->mInstancesToNotify removeObject:instanceName];
+                // A later Add finds no entry and is reported anyway, so no removal record is needed.
+                [self->mInstancesRemovedSinceNotified removeObject:instanceName];
+            } else {
+                [self->mInstancesRemovedSinceNotified addObject:instanceName];
+            }
+        }
     }
-
-    [self->mAddedInstanceNames addObject:newInstanceName];
 
     if (aFlags & kDNSServiceFlagsMoreComing) {
         // Just wait for those other notifications, so we coalesce everything.
         return;
     }
 
-    for (NSString * instanceName in self->mAddedInstanceNames) {
+    for (NSString * instanceToNotify in self->mInstancesToNotify) {
+        // This notification covers any removal earlier in the batch.
+        [self->mInstancesRemovedSinceNotified removeObject:instanceToNotify];
+
         chip::PeerId peerId;
-        CHIP_ERROR err = chip::Dnssd::ExtractIdFromInstanceName(instanceName.UTF8String, &peerId);
+        CHIP_ERROR err = chip::Dnssd::ExtractIdFromInstanceName(instanceToNotify.UTF8String, &peerId);
         if (err != CHIP_NO_ERROR) {
-            ChipLogError(Controller, "Invalid instance name: '%@'\n", instanceName);
+            ChipLogError(Controller, "Invalid instance name: '%@'\n", instanceToNotify);
             continue;
         }
 
-        ChipLogProgress(Controller, "Notifying controller factory about new operational instance: '%@'", instanceName);
+        ChipLogProgress(Controller, "Notifying controller factory about new operational instance: '%@'", instanceToNotify);
         [self->mDeviceControllerFactory operationalInstanceAdded:peerId];
     }
-    [self->mAddedInstanceNames removeAllObjects];
+    [self->mInstancesToNotify removeAllObjects];
 }
+
+#ifdef DEBUG
+void MTROperationalBrowser::UnitTestInjectBrowseResult(DNSServiceFlags aFlags, uint32_t aInterfaceId, const char * aName, const char * aDomain)
+{
+    OnBrowse(mBrowseRef, aFlags, aInterfaceId, kDNSServiceErr_NoError, aName, kOperationalType, aDomain, this);
+}
+#endif
 
 MTROperationalBrowser::~MTROperationalBrowser()
 {

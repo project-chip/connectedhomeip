@@ -68,7 +68,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 
 } // namespace DimensionStruct
 
-namespace ContentAppInfo {
+namespace ContentAppInfoStruct {
 CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 {
     DataModel::WrappedStructEncoder encoder{ aWriter, aTag };
@@ -105,9 +105,9 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
     }
 }
 
-} // namespace ContentAppInfo
+} // namespace ContentAppInfoStruct
 
-namespace LaunchUrlInfo {
+namespace LaunchURLInfoStruct {
 CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 {
     DataModel::WrappedStructEncoder encoder{ aWriter, aTag };
@@ -117,7 +117,7 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
     encoder.Encode(to_underlying(Fields::kContentHeaders), contentHeaders);
     encoder.Encode(to_underlying(Fields::kOffsetMillisecs), offsetMillisecs);
     encoder.Encode(to_underlying(Fields::kQueueType), queueType);
-    encoder.Encode(to_underlying(Fields::kNextUrl), nextUrl);
+    encoder.Encode(to_underlying(Fields::kNextURL), nextURL);
     return encoder.Finalize();
 }
 
@@ -155,22 +155,22 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         {
             err = DataModel::Decode(reader, queueType);
         }
-        else if (__context_tag == to_underlying(Fields::kNextUrl))
+        else if (__context_tag == to_underlying(Fields::kNextURL))
         {
-            err = DataModel::Decode(reader, nextUrl);
+            err = DataModel::Decode(reader, nextURL);
         }
 
         ReturnErrorOnFailure(err);
     }
 }
 
-} // namespace LaunchUrlInfo
+} // namespace LaunchURLInfoStruct
 
-namespace ReplicationInfo {
+namespace ReplicationInfoStruct {
 CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 {
     DataModel::WrappedStructEncoder encoder{ aWriter, aTag };
-    encoder.Encode(to_underlying(Fields::kLaunchUrlInfo), launchUrlInfo);
+    encoder.Encode(to_underlying(Fields::kLaunchURLInfo), launchURLInfo);
     encoder.Encode(to_underlying(Fields::kContentAppInfo), contentAppInfo);
     return encoder.Finalize();
 }
@@ -185,9 +185,9 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
         ReturnErrorOnFailure(err);
 
-        if (__context_tag == to_underlying(Fields::kLaunchUrlInfo))
+        if (__context_tag == to_underlying(Fields::kLaunchURLInfo))
         {
-            err = DataModel::Decode(reader, launchUrlInfo);
+            err = DataModel::Decode(reader, launchURLInfo);
         }
         else if (__context_tag == to_underlying(Fields::kContentAppInfo))
         {
@@ -198,7 +198,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
     }
 }
 
-} // namespace ReplicationInfo
+} // namespace ReplicationInfoStruct
 
 namespace TrackPreferenceStruct {
 CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const

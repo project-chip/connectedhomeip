@@ -134,8 +134,27 @@ def compress_lzma_firmware(input_file, output_file):
 
 
 # Clean up merged.bin from previous build
-if os.path.exists('merged.bin'):
+if os.path.lexists('merged.bin'):
     os.remove('merged.bin')
+
+# Without MCUboot, the firmware must end before the first reserved partition.
+if not build_conf.getboolean('CONFIG_BOOTLOADER_MCUBOOT'):
+    sys.path.append(os.path.join(ZEPHYR_BASE, 'scripts/dts/python-devicetree/src'))
+    from devicetree import dtlib
+
+    flash = dtlib.DT('zephyr.dts').label2node['flash']
+    limit = flash.props['reg'].to_nums()[1]
+    for partition in flash.nodes['partitions'].nodes.values():
+        status = partition.props.get('status')
+        if status is not None and status.to_string() != 'okay':
+            continue
+        if set(partition.labels) & {'boot_partition', 'slot0_partition', 'slot0_matter_partition', 'slot1_partition'}:
+            continue
+        limit = min(limit, partition.props['reg'].to_nums()[0])
+
+    size = os.path.getsize('zephyr.bin')
+    if size > limit:
+        raise ValueError(f'zephyr.bin ({size} bytes) exceeds available flash space ({limit} bytes). Check the flash layout.')
 
 # Telink W91 dual-core SoC binary operations
 if build_conf.getboolean('CONFIG_SOC_RISCV_TELINK_W91'):

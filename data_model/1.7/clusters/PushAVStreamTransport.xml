@@ -84,16 +84,10 @@ Davis, CA 95616, USA
         <mandatoryConform/>
       </item>
       <item value="1" name="Interface2DASH" summary="CMAF Interface-2 Mode with DASH Support">
-        <otherwiseConform>
-          <provisionalConform/>
-          <mandatoryConform/>
-        </otherwiseConform>
+        <mandatoryConform/>
       </item>
       <item value="2" name="Interface2HLS" summary="CMAF Interface-2 Mode with HLS Support">
-        <otherwiseConform>
-          <provisionalConform/>
-          <mandatoryConform/>
-        </otherwiseConform>
+        <mandatoryConform/>
       </item>
     </enum>
     <enum name="ContainerFormatEnum">

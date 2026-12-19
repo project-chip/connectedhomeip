@@ -71,14 +71,7 @@ constexpr std::array<DataModel::AttributeEntry, 3> kMandatoryMetadata = {
 
 } // namespace Attributes
 
-namespace Commands {
-
-namespace ModifyEnabledAlarms {
-inline constexpr DataModel::AcceptedCommandEntry kMetadataEntry(ModifyEnabledAlarms::Id, BitFlags<DataModel::CommandQualityFlags>(),
-                                                                Access::Privilege::kOperate);
-} // namespace ModifyEnabledAlarms
-
-} // namespace Commands
+namespace Commands {} // namespace Commands
 
 namespace Events {
 namespace Notify {
