@@ -4913,6 +4913,14 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
 
             NSArray * expectedValue = _expectedValueCache[attributePath];
 
+            // A report that matches the expected value confirms it, so retire it now: delegates already saw this value, and
+            // a later report that differs is the device's own change, not an intermediate state to hide.
+            BOOL confirmedExpectedValue = NO;
+            if (expectedValue && [self _attributeDataValue:attributeDataValue isEqualToDataValue:expectedValue[MTRDeviceExpectedValueFieldValueIndex]]) {
+                _expectedValueCache[attributePath] = nil;
+                confirmedExpectedValue = YES;
+            }
+
             // Report the attribute if a read would get a changed value.  This happens
             // when our cached value changes and no expected value exists.
             if (readCacheValueChanged && !expectedValue) {
@@ -4926,7 +4934,10 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
                 // If an expected value exists, the attribute will not be reported at this time.
                 // When the expected value interval expires, the correct value will be reported,
                 // if needed.
-                if (expectedValue) {
+                if (confirmedExpectedValue) {
+                    ++expectedValuePresentCount;
+                    MTR_LOG_DEBUG("%@ report %@ value %@ filtered - matches expected value, which is retired", self, attributePath, attributeDataValue);
+                } else if (expectedValue) {
                     ++expectedValuePresentCount;
                     MTR_LOG_DEBUG("%@ report %@ value %@ filtered - expected value still present", self, attributePath, attributeDataValue);
                 } else {
