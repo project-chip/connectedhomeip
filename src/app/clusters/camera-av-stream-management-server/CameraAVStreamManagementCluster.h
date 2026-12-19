@@ -809,7 +809,8 @@ private:
     std::vector<AudioStreamStruct> mAllocatedAudioStreams;
     std::vector<SnapshotStreamStruct> mAllocatedSnapshotStreams;
 
-    // Utility function to set and persist attributes
+    // Utility function to set and persist attributes. A value that cannot be persisted is not applied, so a retry with the
+    // same value writes it again and notifies the delegate.
     template <typename T>
     CHIP_ERROR SetAttributeIfDifferent(T & currentValue, const T & newValue, AttributeId attributeId, bool shouldPersist = true)
     {

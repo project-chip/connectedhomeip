@@ -178,7 +178,7 @@ std::optional<DataModel::ActionReturnStatus> OTARequestorCluster::InvokeCommand(
         VerifyOrReturnError(handler != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
 
         OtaSoftwareUpdateRequestor::Commands::AnnounceOTAProvider::DecodableType data;
-        ReturnErrorOnFailure(data.Decode(input_arguments));
+        ReturnErrorOnFailure(data.Decode(input_arguments, handler->GetAccessingFabricIndex()));
 
         auto & metadataForNode = data.metadataForNode;
         VerifyOrReturnError(!metadataForNode.HasValue() || metadataForNode.Value().size() <= kMaxMetadataLen,
