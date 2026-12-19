@@ -92,6 +92,7 @@ CodeDrivenClusters:
     - Air Quality
     - Ambient Context Sensing
     - Ambient Sensing Union
+    - Application Basic
     - Audio Control
     - Basic Information
     - Binding
@@ -105,6 +106,7 @@ CodeDrivenClusters:
     - Closure Dimension
     - Commissioner Control
     - Commissioning Proxy
+    - Commodity Metering
     - Commodity Price
     - Descriptor
     - Device Energy Management
@@ -171,6 +173,7 @@ CodeDrivenClusters:
     - Switch
     - TLS Certificate Management
     - TLS Client Management
+    - Target Navigator
     - Temperature Control
     - Temperature Measurement
     - Thermostat

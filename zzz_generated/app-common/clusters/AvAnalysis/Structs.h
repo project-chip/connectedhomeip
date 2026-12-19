@@ -94,7 +94,7 @@ public:
 };
 
 } // namespace ContextTriggerStruct
-namespace TrackedContext {
+namespace TrackedContextStruct {
 enum class Fields : uint8_t
 {
     kIdentifiedContextID = 0,
@@ -124,7 +124,7 @@ public:
 
 using DecodableType = Type;
 
-} // namespace TrackedContext
+} // namespace TrackedContextStruct
 } // namespace Structs
 } // namespace AvAnalysis
 } // namespace Clusters

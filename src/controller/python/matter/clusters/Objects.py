@@ -486,7 +486,7 @@ class Globals:
             # enum value. This specific value should never be transmitted.
             kUnknownEnumValue = 7
 
-        class SemanticTagNamespaceId(MatterIntEnum):
+        class SemanticTagNamespaceID(MatterIntEnum):
             kCompassDirection = 0x02
             kCompassLocation = 0x03
             kDirection = 0x04
@@ -496,7 +496,7 @@ class Globals:
             kPosition = 0x08
             kElectricalMeasurement = 0x0A
             kCommodityTariffChronology = 0x0B
-            kCommodityTariffDirection = 0x0D
+            kCommodityTariffCommodity = 0x0D
             kLaundry = 0x0E
             kPowerSource = 0x0F
             kCommonArea = 0x10
@@ -28994,23 +28994,6 @@ class ElectricalProtectionAlarm(Cluster):
             energyAbsorptionCapability: 'typing.Optional[uint]' = None
             responseTime: 'typing.Optional[uint]' = None
 
-    class Commands:
-        @dataclass
-        class ModifyEnabledAlarms(ClusterCommand):
-            cluster_id: typing.ClassVar[int] = 0x000000A3
-            command_id: typing.ClassVar[int] = 0x00000001
-            is_client: typing.ClassVar[bool] = True
-            response_type: typing.ClassVar[typing.Optional[str]] = None
-
-            @ChipUtility.classproperty
-            def descriptor(cls) -> ClusterObjectDescriptor:
-                return ClusterObjectDescriptor(
-                    Fields=[
-                        ClusterObjectFieldDescriptor(Label="mask", Tag=0, Type=uint),
-                    ])
-
-            mask: uint = 0
-
     class Attributes:
         @dataclass
         class Mask(ClusterAttributeDescriptor):
@@ -39536,13 +39519,13 @@ class DynamicLighting(Cluster):
                 return ClusterObjectDescriptor(
                     Fields=[
                         ClusterObjectFieldDescriptor(Label="effectID", Tag=0, Type=uint),
-                        ClusterObjectFieldDescriptor(Label="speed", Tag=1, Type=uint),
+                        ClusterObjectFieldDescriptor(Label="speed", Tag=1, Type=typing.Union[Nullable, uint]),
                         ClusterObjectFieldDescriptor(Label="colorMode", Tag=2, Type=typing.Union[Nullable, DynamicLighting.Enums.EffectColorModeEnum]),
                         ClusterObjectFieldDescriptor(Label="colorPalette", Tag=3, Type=typing.Union[Nullable, typing.List[DynamicLighting.Structs.EffectColorStruct]]),
                     ])
 
             effectID: uint = 0
-            speed: uint = 0
+            speed: typing.Union[Nullable, uint] = NullValue
             colorMode: typing.Union[Nullable, DynamicLighting.Enums.EffectColorModeEnum] = NullValue
             colorPalette: typing.Union[Nullable, typing.List[DynamicLighting.Structs.EffectColorStruct]] = NullValue
 
@@ -45800,7 +45783,7 @@ class ProximityRanging(Cluster):
                         ClusterObjectFieldDescriptor(Label="supportedRangingRoles", Tag=3, Type=uint),
                         ClusterObjectFieldDescriptor(Label="RDRCapability", Tag=4, Type=ProximityRanging.Enums.RDRCapabilityEnum),
                         ClusterObjectFieldDescriptor(Label="periodicRangingSupport", Tag=5, Type=bool),
-                        ClusterObjectFieldDescriptor(Label="maxConcurrentSessions", Tag=6, Type=typing.Optional[uint]),
+                        ClusterObjectFieldDescriptor(Label="maxConcurrentSessions", Tag=6, Type=uint),
                     ])
 
             technology: 'ProximityRanging.Enums.RangingTechEnum' = 0
@@ -45809,7 +45792,7 @@ class ProximityRanging(Cluster):
             supportedRangingRoles: 'uint' = 0
             RDRCapability: 'ProximityRanging.Enums.RDRCapabilityEnum' = 0
             periodicRangingSupport: 'bool' = False
-            maxConcurrentSessions: 'typing.Optional[uint]' = None
+            maxConcurrentSessions: 'uint' = 0
 
         @dataclass
         class RangingConstraintStruct(ClusterObject):
@@ -45819,6 +45802,7 @@ class ProximityRanging(Cluster):
                     Fields=[
                         ClusterObjectFieldDescriptor(Label="technology", Tag=0, Type=ProximityRanging.Enums.RangingTechEnum),
                         ClusterObjectFieldDescriptor(Label="role", Tag=1, Type=ProximityRanging.Enums.RangingRoleEnum),
+                        ClusterObjectFieldDescriptor(Label="BLTCSMode", Tag=2, Type=typing.Optional[ProximityRanging.Enums.BLTCSModeEnum]),
                         ClusterObjectFieldDescriptor(Label="enabled", Tag=3, Type=typing.Optional[bool]),
                         ClusterObjectFieldDescriptor(Label="minRangingInterval", Tag=4, Type=typing.Optional[uint]),
                         ClusterObjectFieldDescriptor(Label="maxSessionDuration", Tag=5, Type=typing.Optional[uint]),
@@ -45827,6 +45811,7 @@ class ProximityRanging(Cluster):
 
             technology: 'ProximityRanging.Enums.RangingTechEnum' = 0
             role: 'ProximityRanging.Enums.RangingRoleEnum' = 0
+            BLTCSMode: 'typing.Optional[ProximityRanging.Enums.BLTCSModeEnum]' = None
             enabled: 'typing.Optional[bool]' = None
             minRangingInterval: 'typing.Optional[uint]' = None
             maxSessionDuration: 'typing.Optional[uint]' = None
@@ -46573,6 +46558,14 @@ class NetworkIdentityManagement(Cluster):
     class Enums:
         class IdentityTypeEnum(MatterIntEnum):
             kEcdsa = 0x01
+            # All received enum values that are not listed above will be mapped
+            # to kUnknownEnumValue. This is a helper enum value that should only
+            # be used by code to process how it handles receiving an unknown
+            # enum value. This specific value should never be transmitted.
+            kUnknownEnumValue = 0
+
+        class StatusCodeEnum(MatterIntEnum):
+            kResponseTooLarge = 0x02
             # All received enum values that are not listed above will be mapped
             # to kUnknownEnumValue. This is a helper enum value that should only
             # be used by code to process how it handles receiving an unknown
@@ -49119,6 +49112,7 @@ class MediaPlayback(Cluster):
                         ClusterObjectFieldDescriptor(Label="artist", Tag=6, Type=typing.Union[None, Nullable, str]),
                         ClusterObjectFieldDescriptor(Label="album", Tag=7, Type=typing.Union[None, Nullable, str]),
                         ClusterObjectFieldDescriptor(Label="track", Tag=8, Type=typing.Union[None, Nullable, str]),
+                        ClusterObjectFieldDescriptor(Label="imageURL", Tag=9, Type=typing.Optional[str]),
                     ])
 
             contentType: 'MediaPlayback.Enums.MediaType' = 0
@@ -49130,6 +49124,7 @@ class MediaPlayback(Cluster):
             artist: 'typing.Union[None, Nullable, str]' = None
             album: 'typing.Union[None, Nullable, str]' = None
             track: 'typing.Union[None, Nullable, str]' = None
+            imageURL: 'typing.Optional[str]' = None
 
         @dataclass
         class PlaybackPositionStruct(ClusterObject):
@@ -50447,7 +50442,7 @@ class ContentLauncher(Cluster):
             metric: 'ContentLauncher.Enums.MetricTypeEnum' = 0
 
         @dataclass
-        class ContentAppInfo(ClusterObject):
+        class ContentAppInfoStruct(ClusterObject):
             @ChipUtility.classproperty
             def descriptor(cls) -> ClusterObjectDescriptor:
                 return ClusterObjectDescriptor(
@@ -50462,7 +50457,7 @@ class ContentLauncher(Cluster):
             data: 'str' = ""
 
         @dataclass
-        class LaunchUrlInfo(ClusterObject):
+        class LaunchURLInfoStruct(ClusterObject):
             @ChipUtility.classproperty
             def descriptor(cls) -> ClusterObjectDescriptor:
                 return ClusterObjectDescriptor(
@@ -50473,7 +50468,7 @@ class ContentLauncher(Cluster):
                         ClusterObjectFieldDescriptor(Label="contentHeaders", Tag=3, Type=typing.Union[None, Nullable, typing.List[str]]),
                         ClusterObjectFieldDescriptor(Label="offsetMillisecs", Tag=4, Type=typing.Union[None, Nullable, uint]),
                         ClusterObjectFieldDescriptor(Label="queueType", Tag=5, Type=typing.Union[None, Nullable, ContentLauncher.Enums.QueueTypeEnum]),
-                        ClusterObjectFieldDescriptor(Label="nextUrl", Tag=6, Type=typing.Union[None, Nullable, str]),
+                        ClusterObjectFieldDescriptor(Label="nextURL", Tag=6, Type=typing.Union[None, Nullable, str]),
                     ])
 
             url: 'str' = ""
@@ -50482,20 +50477,20 @@ class ContentLauncher(Cluster):
             contentHeaders: 'typing.Union[None, Nullable, typing.List[str]]' = None
             offsetMillisecs: 'typing.Union[None, Nullable, uint]' = None
             queueType: 'typing.Union[None, Nullable, ContentLauncher.Enums.QueueTypeEnum]' = None
-            nextUrl: 'typing.Union[None, Nullable, str]' = None
+            nextURL: 'typing.Union[None, Nullable, str]' = None
 
         @dataclass
-        class ReplicationInfo(ClusterObject):
+        class ReplicationInfoStruct(ClusterObject):
             @ChipUtility.classproperty
             def descriptor(cls) -> ClusterObjectDescriptor:
                 return ClusterObjectDescriptor(
                     Fields=[
-                        ClusterObjectFieldDescriptor(Label="launchUrlInfo", Tag=0, Type=typing.Union[None, Nullable, ContentLauncher.Structs.LaunchUrlInfo]),
-                        ClusterObjectFieldDescriptor(Label="contentAppInfo", Tag=1, Type=typing.Union[None, Nullable, ContentLauncher.Structs.ContentAppInfo]),
+                        ClusterObjectFieldDescriptor(Label="launchURLInfo", Tag=0, Type=typing.Union[None, Nullable, ContentLauncher.Structs.LaunchURLInfoStruct]),
+                        ClusterObjectFieldDescriptor(Label="contentAppInfo", Tag=1, Type=typing.Union[None, Nullable, ContentLauncher.Structs.ContentAppInfoStruct]),
                     ])
 
-            launchUrlInfo: 'typing.Union[None, Nullable, ContentLauncher.Structs.LaunchUrlInfo]' = None
-            contentAppInfo: 'typing.Union[None, Nullable, ContentLauncher.Structs.ContentAppInfo]' = None
+            launchURLInfo: 'typing.Union[None, Nullable, ContentLauncher.Structs.LaunchURLInfoStruct]' = None
+            contentAppInfo: 'typing.Union[None, Nullable, ContentLauncher.Structs.ContentAppInfoStruct]' = None
 
         @dataclass
         class TrackPreferenceStruct(ClusterObject):
@@ -50663,7 +50658,7 @@ class ContentLauncher(Cluster):
                         ClusterObjectFieldDescriptor(Label="contentHeaders", Tag=5, Type=typing.Union[None, Nullable, typing.List[str]]),
                         ClusterObjectFieldDescriptor(Label="offsetMillisecs", Tag=6, Type=typing.Union[None, Nullable, uint]),
                         ClusterObjectFieldDescriptor(Label="queueType", Tag=7, Type=typing.Union[None, Nullable, ContentLauncher.Enums.QueueTypeEnum]),
-                        ClusterObjectFieldDescriptor(Label="nextUrl", Tag=8, Type=typing.Union[None, Nullable, str]),
+                        ClusterObjectFieldDescriptor(Label="nextURL", Tag=8, Type=typing.Union[None, Nullable, str]),
                     ])
 
             contentURL: str = ""
@@ -50674,7 +50669,7 @@ class ContentLauncher(Cluster):
             contentHeaders: typing.Union[None, Nullable, typing.List[str]] = None
             offsetMillisecs: typing.Union[None, Nullable, uint] = None
             queueType: typing.Union[None, Nullable, ContentLauncher.Enums.QueueTypeEnum] = None
-            nextUrl: typing.Union[None, Nullable, str] = None
+            nextURL: typing.Union[None, Nullable, str] = None
 
         @dataclass
         class LauncherResponse(ClusterCommand):
@@ -50719,11 +50714,11 @@ class ContentLauncher(Cluster):
                 return ClusterObjectDescriptor(
                     Fields=[
                         ClusterObjectFieldDescriptor(Label="status", Tag=0, Type=ContentLauncher.Enums.StatusEnum),
-                        ClusterObjectFieldDescriptor(Label="replicationInfo", Tag=1, Type=typing.Union[None, Nullable, ContentLauncher.Structs.ReplicationInfo]),
+                        ClusterObjectFieldDescriptor(Label="replicationInfo", Tag=1, Type=typing.Union[None, Nullable, ContentLauncher.Structs.ReplicationInfoStruct]),
                     ])
 
             status: ContentLauncher.Enums.StatusEnum = 0
-            replicationInfo: typing.Union[None, Nullable, ContentLauncher.Structs.ReplicationInfo] = None
+            replicationInfo: typing.Union[None, Nullable, ContentLauncher.Structs.ReplicationInfoStruct] = None
 
         @dataclass
         class PlayPreset(ClusterCommand):
@@ -57526,7 +57521,7 @@ class AvAnalysis(Cluster):
             zoneIDs: 'typing.Union[None, Nullable, typing.List[uint]]' = None
 
         @dataclass
-        class TrackedContext(ClusterObject):
+        class TrackedContextStruct(ClusterObject):
             @ChipUtility.classproperty
             def descriptor(cls) -> ClusterObjectDescriptor:
                 return ClusterObjectDescriptor(
@@ -57856,12 +57851,12 @@ class AvAnalysis(Cluster):
                 return ClusterObjectDescriptor(
                     Fields=[
                         ClusterObjectFieldDescriptor(Label="sessionID", Tag=0, Type=uint),
-                        ClusterObjectFieldDescriptor(Label="sourceNodeId", Tag=1, Type=typing.Optional[uint]),
+                        ClusterObjectFieldDescriptor(Label="sourceNodeID", Tag=1, Type=typing.Optional[uint]),
                         ClusterObjectFieldDescriptor(Label="triggeredZones", Tag=2, Type=typing.Union[Nullable, typing.List[uint]]),
                     ])
 
             sessionID: uint = 0
-            sourceNodeId: typing.Optional[uint] = None
+            sourceNodeID: typing.Optional[uint] = None
             triggeredZones: typing.Union[Nullable, typing.List[uint]] = NullValue
 
         @dataclass
@@ -57879,11 +57874,11 @@ class AvAnalysis(Cluster):
                 return ClusterObjectDescriptor(
                     Fields=[
                         ClusterObjectFieldDescriptor(Label="sessionID", Tag=0, Type=uint),
-                        ClusterObjectFieldDescriptor(Label="sourceNodeId", Tag=1, Type=typing.Optional[uint]),
+                        ClusterObjectFieldDescriptor(Label="sourceNodeID", Tag=1, Type=typing.Optional[uint]),
                     ])
 
             sessionID: uint = 0
-            sourceNodeId: typing.Optional[uint] = None
+            sourceNodeID: typing.Optional[uint] = None
 
         @dataclass
         class PerceivedContext(ClusterEvent):
@@ -57900,19 +57895,19 @@ class AvAnalysis(Cluster):
                 return ClusterObjectDescriptor(
                     Fields=[
                         ClusterObjectFieldDescriptor(Label="sessionID", Tag=0, Type=uint),
-                        ClusterObjectFieldDescriptor(Label="sourceNodeId", Tag=1, Type=typing.Optional[uint]),
+                        ClusterObjectFieldDescriptor(Label="sourceNodeID", Tag=1, Type=typing.Optional[uint]),
                         ClusterObjectFieldDescriptor(Label="sourceStartTimestamp", Tag=2, Type=typing.Optional[uint]),
-                        ClusterObjectFieldDescriptor(Label="newIdentifiedContexts", Tag=3, Type=typing.Optional[typing.List[AvAnalysis.Structs.TrackedContext]]),
-                        ClusterObjectFieldDescriptor(Label="currentIdentifiedContexts", Tag=4, Type=typing.Optional[typing.List[AvAnalysis.Structs.TrackedContext]]),
-                        ClusterObjectFieldDescriptor(Label="expiredContexts", Tag=5, Type=typing.Optional[typing.List[AvAnalysis.Structs.TrackedContext]]),
+                        ClusterObjectFieldDescriptor(Label="newIdentifiedContexts", Tag=3, Type=typing.Optional[typing.List[AvAnalysis.Structs.TrackedContextStruct]]),
+                        ClusterObjectFieldDescriptor(Label="currentIdentifiedContexts", Tag=4, Type=typing.Optional[typing.List[AvAnalysis.Structs.TrackedContextStruct]]),
+                        ClusterObjectFieldDescriptor(Label="expiredContexts", Tag=5, Type=typing.Optional[typing.List[AvAnalysis.Structs.TrackedContextStruct]]),
                     ])
 
             sessionID: uint = 0
-            sourceNodeId: typing.Optional[uint] = None
+            sourceNodeID: typing.Optional[uint] = None
             sourceStartTimestamp: typing.Optional[uint] = None
-            newIdentifiedContexts: typing.Optional[typing.List[AvAnalysis.Structs.TrackedContext]] = None
-            currentIdentifiedContexts: typing.Optional[typing.List[AvAnalysis.Structs.TrackedContext]] = None
-            expiredContexts: typing.Optional[typing.List[AvAnalysis.Structs.TrackedContext]] = None
+            newIdentifiedContexts: typing.Optional[typing.List[AvAnalysis.Structs.TrackedContextStruct]] = None
+            currentIdentifiedContexts: typing.Optional[typing.List[AvAnalysis.Structs.TrackedContextStruct]] = None
+            expiredContexts: typing.Optional[typing.List[AvAnalysis.Structs.TrackedContextStruct]] = None
 
 
 @dataclass
@@ -61342,31 +61337,6 @@ class CommodityMetering(Cluster):
     attributeList: typing.List[uint] = field(default_factory=lambda: [])
     featureMap: uint = 0
     clusterRevision: uint = 0
-
-    class Enums:
-        class MeasurementTypeEnum(MatterIntEnum):
-            kUnspecified = 0x00
-            kVoltage = 0x01
-            kActiveCurrent = 0x02
-            kReactiveCurrent = 0x03
-            kApparentCurrent = 0x04
-            kActivePower = 0x05
-            kReactivePower = 0x06
-            kApparentPower = 0x07
-            kRMSVoltage = 0x08
-            kRMSCurrent = 0x09
-            kRMSPower = 0x0A
-            kFrequency = 0x0B
-            kPowerFactor = 0x0C
-            kNeutralCurrent = 0x0D
-            kElectricalEnergy = 0x0E
-            kReactiveEnergy = 0x0F
-            kApparentEnergy = 0x10
-            # All received enum values that are not listed above will be mapped
-            # to kUnknownEnumValue. This is a helper enum value that should only
-            # be used by code to process how it handles receiving an unknown
-            # enum value. This specific value should never be transmitted.
-            kUnknownEnumValue = 17
 
     class Structs:
         @dataclass
