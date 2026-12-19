@@ -115,6 +115,7 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
     encoder.Encode(to_underlying(Fields::kArtist), artist);
     encoder.Encode(to_underlying(Fields::kAlbum), album);
     encoder.Encode(to_underlying(Fields::kTrack), track);
+    encoder.Encode(to_underlying(Fields::kImageURL), imageURL);
     return encoder.Finalize();
 }
 
@@ -163,6 +164,10 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         else if (__context_tag == to_underlying(Fields::kTrack))
         {
             err = DataModel::Decode(reader, track);
+        }
+        else if (__context_tag == to_underlying(Fields::kImageURL))
+        {
+            err = DataModel::Decode(reader, imageURL);
         }
 
         ReturnErrorOnFailure(err);

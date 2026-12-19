@@ -1,1 +1,1 @@
-2 : enable OT_POSIX_INSTALL_EXTERNAL_ROUTES in ot-br-posix build
+3 : rebuild with current ot-br-posix and retry apt fetches

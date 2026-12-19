@@ -355,16 +355,16 @@ void CameraApp::InitCameraDeviceClusters()
                      err.Format());
     }
 
+    // PushAvStreamTransport::SetDelegate() immediately restores persisted transports (the cluster is already started;
+    // see CodegenIntegration.h). Restore depends on both of the following being set up before SetDelegate():
+    // 1. AV Stream Management: loads persisted video and audio streams used by restored transports.
+    // 2. TLS delegates: used to load each restored transport's endpoint and certificates.
     CreateAndInitializeCameraAVStreamMgmt();
-
-    // Only init PushAV once AVSM is init
-    Clusters::PushAvStreamTransport::SetDelegate(mEndpoint, &(mCameraDevice->GetPushAVTransportDelegate()));
-
     Clusters::PushAvStreamTransport::SetTLSClientManagementDelegate(mEndpoint,
                                                                     &Clusters::TlsClientManagementCommandDelegate::GetInstance());
-
     Clusters::PushAvStreamTransport::SetTLSCertificateManagementDelegate(
         mEndpoint, &Clusters::TlsCertificateManagementCommandDelegate::GetInstance());
+    Clusters::PushAvStreamTransport::SetDelegate(mEndpoint, &(mCameraDevice->GetPushAVTransportDelegate()));
 
     // Set the WebRTCTransportProvider server in the manager
     mCameraDevice->SetWebRTCTransportProvider(&mWebRTCTransportProviderServer.Cluster());

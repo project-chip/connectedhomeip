@@ -8393,7 +8393,7 @@ public static class ChimeClusterChimeStartedPlayingEvent {
 }
 public static class AvAnalysisClusterAnalysisSessionStartEvent {
   public Integer sessionID;
-  public Optional<Long> sourceNodeId;
+  public Optional<Long> sourceNodeID;
   public @Nullable ArrayList<Integer> triggeredZones;
   private static final long SESSION_ID_ID = 0L;
   private static final long SOURCE_NODE_ID_ID = 1L;
@@ -8401,18 +8401,18 @@ public static class AvAnalysisClusterAnalysisSessionStartEvent {
 
   public AvAnalysisClusterAnalysisSessionStartEvent(
     Integer sessionID,
-    Optional<Long> sourceNodeId,
+    Optional<Long> sourceNodeID,
     @Nullable ArrayList<Integer> triggeredZones
   ) {
     this.sessionID = sessionID;
-    this.sourceNodeId = sourceNodeId;
+    this.sourceNodeID = sourceNodeID;
     this.triggeredZones = triggeredZones;
   }
 
   public StructType encodeTlv() {
     ArrayList<StructElement> values = new ArrayList<>();
     values.add(new StructElement(SESSION_ID_ID, new UIntType(sessionID)));
-    values.add(new StructElement(SOURCE_NODE_ID_ID, sourceNodeId.<BaseTLVType>map((nonOptionalsourceNodeId) -> new UIntType(nonOptionalsourceNodeId)).orElse(new EmptyType())));
+    values.add(new StructElement(SOURCE_NODE_ID_ID, sourceNodeID.<BaseTLVType>map((nonOptionalsourceNodeID) -> new UIntType(nonOptionalsourceNodeID)).orElse(new EmptyType())));
     values.add(new StructElement(TRIGGERED_ZONES_ID, triggeredZones != null ? ArrayType.generateArrayType(triggeredZones, (elementtriggeredZones) -> new UIntType(elementtriggeredZones)) : new NullType()));
 
     return new StructType(values);
@@ -8423,7 +8423,7 @@ public static class AvAnalysisClusterAnalysisSessionStartEvent {
       return null;
     }
     Integer sessionID = null;
-    Optional<Long> sourceNodeId = Optional.empty();
+    Optional<Long> sourceNodeID = Optional.empty();
     @Nullable ArrayList<Integer> triggeredZones = null;
     for (StructElement element: ((StructType)tlvValue).value()) {
       if (element.contextTagNum() == SESSION_ID_ID) {
@@ -8434,7 +8434,7 @@ public static class AvAnalysisClusterAnalysisSessionStartEvent {
       } else if (element.contextTagNum() == SOURCE_NODE_ID_ID) {
         if (element.value(BaseTLVType.class).type() == TLVType.UInt) {
           UIntType castingValue = element.value(UIntType.class);
-          sourceNodeId = Optional.of(castingValue.value(Long.class));
+          sourceNodeID = Optional.of(castingValue.value(Long.class));
         }
       } else if (element.contextTagNum() == TRIGGERED_ZONES_ID) {
         if (element.value(BaseTLVType.class).type() == TLVType.Array) {
@@ -8445,7 +8445,7 @@ public static class AvAnalysisClusterAnalysisSessionStartEvent {
     }
     return new AvAnalysisClusterAnalysisSessionStartEvent(
       sessionID,
-      sourceNodeId,
+      sourceNodeID,
       triggeredZones
     );
   }
@@ -8457,8 +8457,8 @@ public static class AvAnalysisClusterAnalysisSessionStartEvent {
     output.append("\tsessionID: ");
     output.append(sessionID);
     output.append("\n");
-    output.append("\tsourceNodeId: ");
-    output.append(sourceNodeId);
+    output.append("\tsourceNodeID: ");
+    output.append(sourceNodeID);
     output.append("\n");
     output.append("\ttriggeredZones: ");
     output.append(triggeredZones);
@@ -8469,22 +8469,22 @@ public static class AvAnalysisClusterAnalysisSessionStartEvent {
 }
 public static class AvAnalysisClusterAnalysisSessionEndEvent {
   public Integer sessionID;
-  public Optional<Long> sourceNodeId;
+  public Optional<Long> sourceNodeID;
   private static final long SESSION_ID_ID = 0L;
   private static final long SOURCE_NODE_ID_ID = 1L;
 
   public AvAnalysisClusterAnalysisSessionEndEvent(
     Integer sessionID,
-    Optional<Long> sourceNodeId
+    Optional<Long> sourceNodeID
   ) {
     this.sessionID = sessionID;
-    this.sourceNodeId = sourceNodeId;
+    this.sourceNodeID = sourceNodeID;
   }
 
   public StructType encodeTlv() {
     ArrayList<StructElement> values = new ArrayList<>();
     values.add(new StructElement(SESSION_ID_ID, new UIntType(sessionID)));
-    values.add(new StructElement(SOURCE_NODE_ID_ID, sourceNodeId.<BaseTLVType>map((nonOptionalsourceNodeId) -> new UIntType(nonOptionalsourceNodeId)).orElse(new EmptyType())));
+    values.add(new StructElement(SOURCE_NODE_ID_ID, sourceNodeID.<BaseTLVType>map((nonOptionalsourceNodeID) -> new UIntType(nonOptionalsourceNodeID)).orElse(new EmptyType())));
 
     return new StructType(values);
   }
@@ -8494,7 +8494,7 @@ public static class AvAnalysisClusterAnalysisSessionEndEvent {
       return null;
     }
     Integer sessionID = null;
-    Optional<Long> sourceNodeId = Optional.empty();
+    Optional<Long> sourceNodeID = Optional.empty();
     for (StructElement element: ((StructType)tlvValue).value()) {
       if (element.contextTagNum() == SESSION_ID_ID) {
         if (element.value(BaseTLVType.class).type() == TLVType.UInt) {
@@ -8504,13 +8504,13 @@ public static class AvAnalysisClusterAnalysisSessionEndEvent {
       } else if (element.contextTagNum() == SOURCE_NODE_ID_ID) {
         if (element.value(BaseTLVType.class).type() == TLVType.UInt) {
           UIntType castingValue = element.value(UIntType.class);
-          sourceNodeId = Optional.of(castingValue.value(Long.class));
+          sourceNodeID = Optional.of(castingValue.value(Long.class));
         }
       }
     }
     return new AvAnalysisClusterAnalysisSessionEndEvent(
       sessionID,
-      sourceNodeId
+      sourceNodeID
     );
   }
 
@@ -8521,8 +8521,8 @@ public static class AvAnalysisClusterAnalysisSessionEndEvent {
     output.append("\tsessionID: ");
     output.append(sessionID);
     output.append("\n");
-    output.append("\tsourceNodeId: ");
-    output.append(sourceNodeId);
+    output.append("\tsourceNodeID: ");
+    output.append(sourceNodeID);
     output.append("\n");
     output.append("}\n");
     return output.toString();
@@ -8530,11 +8530,11 @@ public static class AvAnalysisClusterAnalysisSessionEndEvent {
 }
 public static class AvAnalysisClusterPerceivedContextEvent {
   public Integer sessionID;
-  public Optional<Long> sourceNodeId;
+  public Optional<Long> sourceNodeID;
   public Optional<Long> sourceStartTimestamp;
-  public Optional<ArrayList<ChipStructs.AvAnalysisClusterTrackedContext>> newIdentifiedContexts;
-  public Optional<ArrayList<ChipStructs.AvAnalysisClusterTrackedContext>> currentIdentifiedContexts;
-  public Optional<ArrayList<ChipStructs.AvAnalysisClusterTrackedContext>> expiredContexts;
+  public Optional<ArrayList<ChipStructs.AvAnalysisClusterTrackedContextStruct>> newIdentifiedContexts;
+  public Optional<ArrayList<ChipStructs.AvAnalysisClusterTrackedContextStruct>> currentIdentifiedContexts;
+  public Optional<ArrayList<ChipStructs.AvAnalysisClusterTrackedContextStruct>> expiredContexts;
   private static final long SESSION_ID_ID = 0L;
   private static final long SOURCE_NODE_ID_ID = 1L;
   private static final long SOURCE_START_TIMESTAMP_ID = 2L;
@@ -8544,14 +8544,14 @@ public static class AvAnalysisClusterPerceivedContextEvent {
 
   public AvAnalysisClusterPerceivedContextEvent(
     Integer sessionID,
-    Optional<Long> sourceNodeId,
+    Optional<Long> sourceNodeID,
     Optional<Long> sourceStartTimestamp,
-    Optional<ArrayList<ChipStructs.AvAnalysisClusterTrackedContext>> newIdentifiedContexts,
-    Optional<ArrayList<ChipStructs.AvAnalysisClusterTrackedContext>> currentIdentifiedContexts,
-    Optional<ArrayList<ChipStructs.AvAnalysisClusterTrackedContext>> expiredContexts
+    Optional<ArrayList<ChipStructs.AvAnalysisClusterTrackedContextStruct>> newIdentifiedContexts,
+    Optional<ArrayList<ChipStructs.AvAnalysisClusterTrackedContextStruct>> currentIdentifiedContexts,
+    Optional<ArrayList<ChipStructs.AvAnalysisClusterTrackedContextStruct>> expiredContexts
   ) {
     this.sessionID = sessionID;
-    this.sourceNodeId = sourceNodeId;
+    this.sourceNodeID = sourceNodeID;
     this.sourceStartTimestamp = sourceStartTimestamp;
     this.newIdentifiedContexts = newIdentifiedContexts;
     this.currentIdentifiedContexts = currentIdentifiedContexts;
@@ -8561,7 +8561,7 @@ public static class AvAnalysisClusterPerceivedContextEvent {
   public StructType encodeTlv() {
     ArrayList<StructElement> values = new ArrayList<>();
     values.add(new StructElement(SESSION_ID_ID, new UIntType(sessionID)));
-    values.add(new StructElement(SOURCE_NODE_ID_ID, sourceNodeId.<BaseTLVType>map((nonOptionalsourceNodeId) -> new UIntType(nonOptionalsourceNodeId)).orElse(new EmptyType())));
+    values.add(new StructElement(SOURCE_NODE_ID_ID, sourceNodeID.<BaseTLVType>map((nonOptionalsourceNodeID) -> new UIntType(nonOptionalsourceNodeID)).orElse(new EmptyType())));
     values.add(new StructElement(SOURCE_START_TIMESTAMP_ID, sourceStartTimestamp.<BaseTLVType>map((nonOptionalsourceStartTimestamp) -> new UIntType(nonOptionalsourceStartTimestamp)).orElse(new EmptyType())));
     values.add(new StructElement(NEW_IDENTIFIED_CONTEXTS_ID, newIdentifiedContexts.<BaseTLVType>map((nonOptionalnewIdentifiedContexts) -> ArrayType.generateArrayType(nonOptionalnewIdentifiedContexts, (elementnonOptionalnewIdentifiedContexts) -> elementnonOptionalnewIdentifiedContexts.encodeTlv())).orElse(new EmptyType())));
     values.add(new StructElement(CURRENT_IDENTIFIED_CONTEXTS_ID, currentIdentifiedContexts.<BaseTLVType>map((nonOptionalcurrentIdentifiedContexts) -> ArrayType.generateArrayType(nonOptionalcurrentIdentifiedContexts, (elementnonOptionalcurrentIdentifiedContexts) -> elementnonOptionalcurrentIdentifiedContexts.encodeTlv())).orElse(new EmptyType())));
@@ -8575,11 +8575,11 @@ public static class AvAnalysisClusterPerceivedContextEvent {
       return null;
     }
     Integer sessionID = null;
-    Optional<Long> sourceNodeId = Optional.empty();
+    Optional<Long> sourceNodeID = Optional.empty();
     Optional<Long> sourceStartTimestamp = Optional.empty();
-    Optional<ArrayList<ChipStructs.AvAnalysisClusterTrackedContext>> newIdentifiedContexts = Optional.empty();
-    Optional<ArrayList<ChipStructs.AvAnalysisClusterTrackedContext>> currentIdentifiedContexts = Optional.empty();
-    Optional<ArrayList<ChipStructs.AvAnalysisClusterTrackedContext>> expiredContexts = Optional.empty();
+    Optional<ArrayList<ChipStructs.AvAnalysisClusterTrackedContextStruct>> newIdentifiedContexts = Optional.empty();
+    Optional<ArrayList<ChipStructs.AvAnalysisClusterTrackedContextStruct>> currentIdentifiedContexts = Optional.empty();
+    Optional<ArrayList<ChipStructs.AvAnalysisClusterTrackedContextStruct>> expiredContexts = Optional.empty();
     for (StructElement element: ((StructType)tlvValue).value()) {
       if (element.contextTagNum() == SESSION_ID_ID) {
         if (element.value(BaseTLVType.class).type() == TLVType.UInt) {
@@ -8589,7 +8589,7 @@ public static class AvAnalysisClusterPerceivedContextEvent {
       } else if (element.contextTagNum() == SOURCE_NODE_ID_ID) {
         if (element.value(BaseTLVType.class).type() == TLVType.UInt) {
           UIntType castingValue = element.value(UIntType.class);
-          sourceNodeId = Optional.of(castingValue.value(Long.class));
+          sourceNodeID = Optional.of(castingValue.value(Long.class));
         }
       } else if (element.contextTagNum() == SOURCE_START_TIMESTAMP_ID) {
         if (element.value(BaseTLVType.class).type() == TLVType.UInt) {
@@ -8599,23 +8599,23 @@ public static class AvAnalysisClusterPerceivedContextEvent {
       } else if (element.contextTagNum() == NEW_IDENTIFIED_CONTEXTS_ID) {
         if (element.value(BaseTLVType.class).type() == TLVType.Array) {
           ArrayType castingValue = element.value(ArrayType.class);
-          newIdentifiedContexts = Optional.of(castingValue.map((elementcastingValue) -> ChipStructs.AvAnalysisClusterTrackedContext.decodeTlv(elementcastingValue)));
+          newIdentifiedContexts = Optional.of(castingValue.map((elementcastingValue) -> ChipStructs.AvAnalysisClusterTrackedContextStruct.decodeTlv(elementcastingValue)));
         }
       } else if (element.contextTagNum() == CURRENT_IDENTIFIED_CONTEXTS_ID) {
         if (element.value(BaseTLVType.class).type() == TLVType.Array) {
           ArrayType castingValue = element.value(ArrayType.class);
-          currentIdentifiedContexts = Optional.of(castingValue.map((elementcastingValue) -> ChipStructs.AvAnalysisClusterTrackedContext.decodeTlv(elementcastingValue)));
+          currentIdentifiedContexts = Optional.of(castingValue.map((elementcastingValue) -> ChipStructs.AvAnalysisClusterTrackedContextStruct.decodeTlv(elementcastingValue)));
         }
       } else if (element.contextTagNum() == EXPIRED_CONTEXTS_ID) {
         if (element.value(BaseTLVType.class).type() == TLVType.Array) {
           ArrayType castingValue = element.value(ArrayType.class);
-          expiredContexts = Optional.of(castingValue.map((elementcastingValue) -> ChipStructs.AvAnalysisClusterTrackedContext.decodeTlv(elementcastingValue)));
+          expiredContexts = Optional.of(castingValue.map((elementcastingValue) -> ChipStructs.AvAnalysisClusterTrackedContextStruct.decodeTlv(elementcastingValue)));
         }
       }
     }
     return new AvAnalysisClusterPerceivedContextEvent(
       sessionID,
-      sourceNodeId,
+      sourceNodeID,
       sourceStartTimestamp,
       newIdentifiedContexts,
       currentIdentifiedContexts,
@@ -8630,8 +8630,8 @@ public static class AvAnalysisClusterPerceivedContextEvent {
     output.append("\tsessionID: ");
     output.append(sessionID);
     output.append("\n");
-    output.append("\tsourceNodeId: ");
-    output.append(sourceNodeId);
+    output.append("\tsourceNodeID: ");
+    output.append(sourceNodeID);
     output.append("\n");
     output.append("\tsourceStartTimestamp: ");
     output.append(sourceStartTimestamp);

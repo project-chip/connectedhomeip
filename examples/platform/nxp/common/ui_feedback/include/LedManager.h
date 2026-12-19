@@ -23,7 +23,6 @@
 #include "LedWidgetInterface.h"
 #include "UserInterfaceFeedback.h"
 
-#include <app/util/attribute-storage.h>
 #include <platform/CHIPDeviceLayer.h>
 
 using namespace chip::NXP::App;
