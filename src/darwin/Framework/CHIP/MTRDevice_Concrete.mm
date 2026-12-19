@@ -2014,7 +2014,11 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 
     std::lock_guard lock(_lock);
 
-    [self _changeState:MTRDeviceStateReachable];
+    // Every report on a live subscription comes through here, so the device is
+    // usually Reachable already.
+    if (_state != MTRDeviceStateReachable) {
+        [self _changeState:MTRDeviceStateReachable];
+    }
 
     // Given the framework requests a minimum subscription keep alive time of devices, this callback is not expected to happen more often than that
     BOOL shouldCallDelegate = NO;
@@ -3457,14 +3461,14 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
                                        self.lastSubscriptionActiveTime = [NSDate now];
                                    }
 
-                                   MTR_LOG("%@ got report begin", self);
+                                   MTR_LOG_DEBUG("%@ got report begin", self);
                                    [self _handleReportBegin];
                                },
                                ^(void) {
                                    mtr_strongify(self);
                                    VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason subscription report end called back with nil MTRDevice"));
 
-                                   MTR_LOG("%@ got report end", self);
+                                   MTR_LOG_DEBUG("%@ got report end", self);
                                    dispatch_async(self.queue, ^{
                                        mtr_strongify(self);
                                        VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason subscription report end async to device queue called back with nil MTRDevice"));

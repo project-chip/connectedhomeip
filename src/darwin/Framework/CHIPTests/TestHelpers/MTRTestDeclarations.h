@@ -89,6 +89,10 @@ MTR_TESTABLE_DIRECT_MEMBERS
 - (void)_handleResubscriptionNeededWithDelay:(NSNumber *)resubscriptionDelayMs;
 // Must be called on the Matter queue.
 - (void)nodeMayBeAdvertisingOperational;
+// Must be called on the Matter queue.
+- (void)_handleUnsolicitedMessageFromPublisher;
+// Must be called on the Matter queue.
+- (void)_handleSubscriptionError:(NSError *)error;
 - (void)_handleReportBegin;
 - (void)_handleAttributeReport:(NSArray<NSDictionary<NSString *, id> *> *)attributeReport fromSubscription:(BOOL)isFromSubscription;
 - (void)_handleReportEnd;
