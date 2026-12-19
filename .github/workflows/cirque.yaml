@@ -439,6 +439,85 @@ jobs:
                   ls -lh \
                     out/debug/linux_x64_gcc/obj/src/controller/python/matter-controller-wheels/*.whl \
                     out/debug/linux_x64_gcc/obj/src/python_testing/matter_testing_infrastructure/matter-testing._build_wheel/matter_testing-*.whl
+            - name: Build Binaries (Local ACT fallback)
+              if: ${{ env.ACT }}
+              run: |
+                  if compgen -G "/tmp/cirque-linux-artifacts/cirque-linux-*.tar" > /dev/null; then
+                    for archive in /tmp/cirque-linux-artifacts/cirque-linux-*.tar; do
+                      tar -xf "$archive"
+                    done
+                  fi
+                  EXPECTED_BINS=(
+                    out/debug/linux_x64_gcc/chip-echo-requester
+                    out/debug/linux_x64_gcc/chip-echo-responder
+                    out/debug/linux_x64_gcc/chip-im-initiator
+                    out/debug/linux_x64_gcc/chip-im-responder
+                    out/debug/lit_icd/lit-icd-app
+                    out/debug/standalone/chip-all-clusters-app
+                    out/debug/tv-app/chip-tv-app
+                    out/debug/tv-casting-app/chip-tv-casting-app
+                  )
+                  CONTROLLER_WHEEL_GLOB="out/debug/linux_x64_gcc/obj/src/controller/python/matter-controller-wheels/*.whl"
+                  TESTING_WHEEL_GLOB="out/debug/linux_x64_gcc/obj/src/python_testing/matter_testing_infrastructure/matter-testing._build_wheel/matter_testing-*.whl"
+                  need_build=0
+                  for bin in "${EXPECTED_BINS[@]}"; do
+                    if [[ ! -x "$bin" ]]; then
+                      need_build=1
+                      break
+                    fi
+                  done
+                  if ! compgen -G "$CONTROLLER_WHEEL_GLOB" > /dev/null || ! compgen -G "$TESTING_WHEEL_GLOB" > /dev/null; then
+                    need_build=1
+                  fi
+                  if [[ "$need_build" -ne 0 ]]; then
+                    BUILD_IMAGE="ghcr.io/project-chip/chip-build-cirque:222"
+                    if command -v podman >/dev/null 2>&1 && podman info >/dev/null 2>&1; then
+                      podman_userns=()
+                      if [[ "$(id -u)" -ne 0 ]]; then
+                        podman_userns=(--userns=keep-id)
+                      fi
+                      podman image inspect "$BUILD_IMAGE" >/dev/null 2>&1 || podman pull "$BUILD_IMAGE"
+                      podman run --rm "${podman_userns[@]}" \
+                        -e GITHUB_ACTION_RUN=1 \
+                        -e HOME=/tmp \
+                        -w "$PWD" \
+                        -v "$PWD:$PWD" \
+                        "$BUILD_IMAGE" \
+                        sh -c " \
+                          set -e \
+                          && git config --global --add safe.directory '*' \
+                          && rm -rf .environment \
+                          && bash scripts/bootstrap.sh \
+                          && scripts/build/gn_gen_cirque.sh \
+                          && rm -rf .environment \
+                        "
+                    elif command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+                      DOCKER_RUN_VERSION="${BUILD_IMAGE##*:}" \
+                        integrations/docker/images/stage-2/chip-build-cirque/run.sh \
+                        --env GITHUB_ACTION_RUN=1 \
+                        -- sh -c " \
+                          set -e \
+                          && git config --global --add safe.directory '*' \
+                          && rm -rf .environment \
+                          && bash scripts/bootstrap.sh \
+                          && scripts/build/gn_gen_cirque.sh \
+                          && rm -rf .environment \
+                          && chown -R $(id -u):$(id -g) out \
+                          && { [ ! -d .ccache ] || chown -R $(id -u):$(id -g) .ccache; } \
+                        "
+                    else
+                      echo "ERROR: Neither podman nor docker is available to build Linux Cirque binaries under ACT." >&2
+                      exit 1
+                    fi
+                  fi
+                  for bin in "${EXPECTED_BINS[@]}"; do
+                    test -x "$bin"
+                  done
+                  compgen -G "$CONTROLLER_WHEEL_GLOB" > /dev/null
+                  compgen -G "$TESTING_WHEEL_GLOB" > /dev/null
+                  ls -lh \
+                    out/debug/linux_x64_gcc/obj/src/controller/python/matter-controller-wheels/*.whl \
+                    out/debug/linux_x64_gcc/obj/src/python_testing/matter_testing_infrastructure/matter-testing._build_wheel/matter_testing-*.whl
             - name: Run Tests (Rootless Podman)
               env:
                 LOG_DIR: /tmp/cirque_test_output

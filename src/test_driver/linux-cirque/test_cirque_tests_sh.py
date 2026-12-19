@@ -879,6 +879,53 @@ exit 0
             )
             self.assertEqual(cirque_env.get("CONTAINER_CLI"), "podman")
 
+            cirque_steps = [
+                step for step in jobs["cirque"].get("steps", [])
+                if isinstance(step, dict)
+            ]
+            cirque_step_names = [step.get("name") for step in cirque_steps]
+            extract_name = "Extract Linux Cirque binaries"
+            act_name = "Build Binaries (Local ACT fallback)"
+            run_name = "Run Tests (Rootless Podman)"
+            self.assertIn(extract_name, cirque_step_names)
+            self.assertIn(act_name, cirque_step_names)
+            self.assertIn(run_name, cirque_step_names)
+            extract_idx = cirque_step_names.index(extract_name)
+            act_idx = cirque_step_names.index(act_name)
+            run_idx = cirque_step_names.index(run_name)
+            self.assertLess(extract_idx, act_idx)
+            self.assertLess(act_idx, run_idx)
+            self.assertEqual(
+                cirque_steps[extract_idx].get("if"), "${{ !env.ACT }}"
+            )
+            act_step = cirque_steps[act_idx]
+            self.assertEqual(act_step.get("if"), "${{ env.ACT }}")
+            act_run = act_step.get("run", "")
+            build_image = jobs["cirque_build_linux"]["container"]["image"]
+            self.assertIn(build_image, act_run)
+            self.assertIn("--userns=keep-id", act_run)
+            self.assertIn(
+                "/tmp/cirque-linux-artifacts/cirque-linux-*.tar", act_run
+            )
+            self.assertIn("scripts/build/gn_gen_cirque.sh", act_run)
+            self.assertIn("matter-controller-wheels/*.whl", act_run)
+            self.assertIn("matter_testing-*.whl", act_run)
+            for expected_bin in (
+                "out/debug/linux_x64_gcc/chip-echo-requester",
+                "out/debug/linux_x64_gcc/chip-echo-responder",
+                "out/debug/linux_x64_gcc/chip-im-initiator",
+                "out/debug/linux_x64_gcc/chip-im-responder",
+                "out/debug/lit_icd/lit-icd-app",
+                "out/debug/standalone/chip-all-clusters-app",
+                "out/debug/tv-app/chip-tv-app",
+                "out/debug/tv-casting-app/chip-tv-casting-app",
+            ):
+                self.assertIn(expected_bin, act_run)
+            act_syntax = subprocess.run(
+                [BASH_BIN, "-n"], input=act_run, text=True, capture_output=True
+            )
+            self.assertEqual(act_syntax.returncode, 0, act_syntax.stderr)
+
             android_steps = {
                 step.get("name"): step.get("run", "")
                 for step in jobs["cirque_android"].get("steps", [])
@@ -900,6 +947,23 @@ exit 0
             )[0]
             self.assertIn("CIRQUE_CONTAINER_RUNTIME: podman", cirque_section)
             self.assertIn("CONTAINER_CLI: podman", cirque_section)
+            extract_marker = "- name: Extract Linux Cirque binaries\n"
+            act_marker = (
+                "- name: Build Binaries (Local ACT fallback)\n"
+                "              if: ${{ env.ACT }}\n"
+            )
+            run_marker = "- name: Run Tests (Rootless Podman)\n"
+            self.assertIn(extract_marker, cirque_section)
+            self.assertIn(act_marker, cirque_section)
+            self.assertIn(run_marker, cirque_section)
+            self.assertLess(
+                cirque_section.index(extract_marker),
+                cirque_section.index(act_marker),
+            )
+            self.assertLess(
+                cirque_section.index(act_marker),
+                cirque_section.index(run_marker),
+            )
 
             android_section = content.split("\n    cirque_android:\n", 1)[1]
             self.assertGreaterEqual(
