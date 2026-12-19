@@ -394,8 +394,10 @@ public:
      * Initial attribute values (used as defaults when no persisted value exists in storage).
      *
      * Startup() validates defaults for enabled features (`viewport` under Feature::kVideo,
-     * `imageRotation` under OptionalAttribute::kImageRotation, and speaker/microphone
-     * min/max/volume levels under Feature::kSpeaker and Feature::kAudio). Callers with
+     * `imageRotation` under OptionalAttribute::kImageRotation, speaker/microphone
+     * min/max/volume levels under Feature::kSpeaker and Feature::kAudio, and the
+     * `nightVision`, `nightVisionIllum`, and `statusLightBrightness` enum values under
+     * their feature or optional attribute). Callers with
      * Feature::kVideo enabled must populate a valid `viewport`.
      */
     struct DefaultAttributeValues

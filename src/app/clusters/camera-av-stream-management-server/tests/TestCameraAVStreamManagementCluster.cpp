@@ -269,7 +269,6 @@ public:
         return Protocols::InteractionModel::Status::Success;
     }
 
-    /** @brief Priority changes require no simulated hardware action in this delegate. */
     void OnStreamUsagePrioritiesChanged() override {}
 
     void OnAttributeChanged(AttributeId attributeId) override { changedAttributes.push_back(attributeId); }
@@ -745,48 +744,50 @@ TEST_F(TestCameraAVStreamManagementCluster, TestRejectUnknownNightVisionValues)
     AttributePersistence persistence(mClusterTester.GetTestContext().AttributePersistenceProvider());
     for (const auto & attribute : attributes)
     {
-        ASSERT_EQ((mServer.*attribute.setter)(TriStateAutoEnum::kOn), CHIP_NO_ERROR);
+        ASSERT_EQ((mServer.*attribute.setter)(TriStateAutoEnum::kOff), CHIP_NO_ERROR);
         mClusterTester.GetDirtyList().clear();
-        const auto callbackCount = mMockDelegate.GetAttributeChangedCount();
+        mMockDelegate.changedAttributes.clear();
         const ConcreteAttributePath path(kTestEndpointId, CameraAvStreamManagement::Id, attribute.id);
 
         constexpr uint8_t kInvalidWrites[] = { 3, 255 };
         for (uint8_t value : kInvalidWrites)
         {
             EXPECT_EQ(mClusterTester.WriteAttribute(attribute.id, value), CHIP_IM_GLOBAL_STATUS(ConstraintError));
-            EXPECT_EQ((mServer.*attribute.getter)(), TriStateAutoEnum::kOn);
+            EXPECT_EQ((mServer.*attribute.getter)(), TriStateAutoEnum::kOff);
         }
 
         constexpr uint8_t kInvalidSetterValues[] = { 3, 4, 255 };
         for (uint8_t value : kInvalidSetterValues)
         {
             EXPECT_EQ((mServer.*attribute.setter)(static_cast<TriStateAutoEnum>(value)), CHIP_IM_GLOBAL_STATUS(ConstraintError));
-            EXPECT_EQ((mServer.*attribute.getter)(), TriStateAutoEnum::kOn);
+            EXPECT_EQ((mServer.*attribute.getter)(), TriStateAutoEnum::kOff);
         }
 
         uint8_t storedValue = 0;
         ASSERT_TRUE(persistence.LoadNativeEndianValue(path, storedValue, static_cast<uint8_t>(0)));
-        EXPECT_EQ(storedValue, to_underlying(TriStateAutoEnum::kOn));
+        EXPECT_EQ(storedValue, to_underlying(TriStateAutoEnum::kOff));
         EXPECT_TRUE(mClusterTester.GetDirtyList().empty());
-        EXPECT_EQ(mMockDelegate.GetAttributeChangedCount(), callbackCount);
+        EXPECT_TRUE(mMockDelegate.changedAttributes.empty());
 
-        EXPECT_EQ(mClusterTester.WriteAttribute(attribute.id, TriStateAutoEnum::kOff), CHIP_NO_ERROR);
-        EXPECT_EQ((mServer.*attribute.getter)(), TriStateAutoEnum::kOff);
+        EXPECT_EQ(mClusterTester.WriteAttribute(attribute.id, TriStateAutoEnum::kOn), CHIP_NO_ERROR);
+        EXPECT_EQ((mServer.*attribute.getter)(), TriStateAutoEnum::kOn);
         EXPECT_TRUE(mClusterTester.IsAttributeDirty(attribute.id));
-        EXPECT_EQ(mMockDelegate.GetAttributeChangedCount(), callbackCount + 1);
+        EXPECT_EQ(mMockDelegate.changedAttributes, (std::vector<AttributeId>{ attribute.id }));
     }
 }
 
 TEST_F(TestCameraAVStreamManagementCluster, TestNightVisionPersistenceValidation)
 {
-    using Getter = TriStateAutoEnum (CameraAVStreamManagementCluster::*)() const;
+    using Getter        = TriStateAutoEnum (CameraAVStreamManagementCluster::*)() const;
+    const auto defaults = MakeInitArguments(mMockDelegate).defaultAttributeValues;
     const struct
     {
         AttributeId id;
         Getter getter;
+        TriStateAutoEnum defaultValue;
     } attributes[] = {
-        { Attributes::NightVision::Id, &CameraAVStreamManagementCluster::GetNightVision },
-        { Attributes::NightVisionIllum::Id, &CameraAVStreamManagementCluster::GetNightVisionIllum },
+        { Attributes::NightVision::Id, &CameraAVStreamManagementCluster::GetNightVision, defaults.nightVision },
+        { Attributes::NightVisionIllum::Id, &CameraAVStreamManagementCluster::GetNightVisionIllum, defaults.nightVisionIllum },
     };
     constexpr uint8_t kStoredValues[] = { 0, 1, 2, 3, 4, 255 };
 
@@ -803,11 +804,10 @@ TEST_F(TestCameraAVStreamManagementCluster, TestNightVisionPersistenceValidation
             CameraAVStreamManagementCluster server(MakeInitArguments(delegate));
             ASSERT_EQ(server.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
             auto shutdown = MakeDefer([&] { server.Shutdown(ClusterShutdownType::kClusterShutdown); });
-            ASSERT_EQ(server.Init(), CHIP_NO_ERROR);
 
             const TriStateAutoEnum expected = storedValue <= to_underlying(TriStateAutoEnum::kAuto)
                 ? static_cast<TriStateAutoEnum>(storedValue)
-                : TriStateAutoEnum::kOn;
+                : attribute.defaultValue;
             EXPECT_EQ((server.*attribute.getter)(), expected);
 
             uint8_t persistedValue = 0;
@@ -1056,7 +1056,6 @@ TEST_F(TestCameraAVStreamManagementCluster, TestReadWriteStatusLightEnabled)
     EXPECT_TRUE(statusLightEnabled);
 }
 
-/** @brief Known brightness values must round-trip through attribute writes and reads. */
 TEST_F(TestCameraAVStreamManagementCluster, TestReadWriteStatusLightBrightness)
 {
     Attributes::StatusLightBrightness::TypeInfo::Type statusLightBrightness = Globals::ThreeLevelAutoEnum::kAuto;
@@ -1082,15 +1081,12 @@ TEST_F(TestCameraAVStreamManagementCluster, TestReadWriteStatusLightBrightness)
               CHIP_NO_ERROR); // Restore default
 }
 
-/**
- * @brief Undefined raw TLV writes must be rejected after enum decoding without changing state or notifying consumers.
- */
 TEST_F(TestCameraAVStreamManagementCluster, TestRejectUnknownStatusLightBrightnessWrite)
 {
     ASSERT_EQ(mClusterTester.WriteAttribute(Attributes::StatusLightBrightness::Id, Globals::ThreeLevelAutoEnum::kHigh),
               CHIP_NO_ERROR);
     mClusterTester.GetDirtyList().clear();
-    const auto callbackCount = mMockDelegate.GetAttributeChangedCount();
+    mMockDelegate.changedAttributes.clear();
     AttributePersistence persistence(mClusterTester.GetTestContext().AttributePersistenceProvider());
     const ConcreteAttributePath path(kTestEndpointId, CameraAvStreamManagement::Id, Attributes::StatusLightBrightness::Id);
 
@@ -1108,24 +1104,21 @@ TEST_F(TestCameraAVStreamManagementCluster, TestRejectUnknownStatusLightBrightne
         ASSERT_TRUE(persistence.LoadNativeEndianValue(path, storedValue, static_cast<uint8_t>(0)));
         EXPECT_EQ(storedValue, to_underlying(Globals::ThreeLevelAutoEnum::kHigh));
         EXPECT_TRUE(mClusterTester.GetDirtyList().empty());
-        EXPECT_EQ(mMockDelegate.GetAttributeChangedCount(), callbackCount);
+        EXPECT_TRUE(mMockDelegate.changedAttributes.empty());
     }
 
     EXPECT_EQ(mClusterTester.WriteAttribute(Attributes::StatusLightBrightness::Id, Globals::ThreeLevelAutoEnum::kLow),
               CHIP_NO_ERROR);
     EXPECT_EQ(mServer.GetStatusLightBrightness(), Globals::ThreeLevelAutoEnum::kLow);
     EXPECT_TRUE(mClusterTester.IsAttributeDirty(Attributes::StatusLightBrightness::Id));
-    EXPECT_EQ(mMockDelegate.GetAttributeChangedCount(), callbackCount + 1);
+    EXPECT_EQ(mMockDelegate.changedAttributes, (std::vector<AttributeId>{ Attributes::StatusLightBrightness::Id }));
 }
 
-/**
- * @brief The application setter must reject both the unknown sentinel and undefined enum casts without side effects.
- */
 TEST_F(TestCameraAVStreamManagementCluster, TestRejectUnknownStatusLightBrightnessSetter)
 {
     ASSERT_EQ(mServer.SetStatusLightBrightness(Globals::ThreeLevelAutoEnum::kHigh), CHIP_NO_ERROR);
     mClusterTester.GetDirtyList().clear();
-    const auto callbackCount = mMockDelegate.GetAttributeChangedCount();
+    mMockDelegate.changedAttributes.clear();
     AttributePersistence persistence(mClusterTester.GetTestContext().AttributePersistenceProvider());
     const ConcreteAttributePath path(kTestEndpointId, CameraAvStreamManagement::Id, Attributes::StatusLightBrightness::Id);
 
@@ -1140,18 +1133,15 @@ TEST_F(TestCameraAVStreamManagementCluster, TestRejectUnknownStatusLightBrightne
         ASSERT_TRUE(persistence.LoadNativeEndianValue(path, storedValue, static_cast<uint8_t>(0)));
         EXPECT_EQ(storedValue, to_underlying(Globals::ThreeLevelAutoEnum::kHigh));
         EXPECT_TRUE(mClusterTester.GetDirtyList().empty());
-        EXPECT_EQ(mMockDelegate.GetAttributeChangedCount(), callbackCount);
+        EXPECT_TRUE(mMockDelegate.changedAttributes.empty());
     }
 
     EXPECT_EQ(mServer.SetStatusLightBrightness(Globals::ThreeLevelAutoEnum::kLow), CHIP_NO_ERROR);
     EXPECT_EQ(mServer.GetStatusLightBrightness(), Globals::ThreeLevelAutoEnum::kLow);
     EXPECT_TRUE(mClusterTester.IsAttributeDirty(Attributes::StatusLightBrightness::Id));
-    EXPECT_EQ(mMockDelegate.GetAttributeChangedCount(), callbackCount + 1);
+    EXPECT_EQ(mMockDelegate.changedAttributes, (std::vector<AttributeId>{ Attributes::StatusLightBrightness::Id }));
 }
 
-/**
- * @brief Fresh cluster instances must load valid stored brightness values and retain Medium for invalid records.
- */
 TEST_F(TestCameraAVStreamManagementCluster, TestStatusLightBrightnessPersistenceValidation)
 {
     const struct
@@ -1172,13 +1162,11 @@ TEST_F(TestCameraAVStreamManagementCluster, TestStatusLightBrightnessPersistence
     {
         ASSERT_EQ(persistence.StoreNativeEndianValue(path, testCase.storedValue), CHIP_NO_ERROR);
 
-        // A new cluster instance reloads the same persistent storage after a restart.
         MockCameraAVStreamManagementDelegate delegate(&mVideoStreams, &mAudioStreams, &mSnapshotStreams);
         CameraAVStreamManagementCluster server(MakeInitArguments(delegate));
         ClusterTester tester(server);
         ASSERT_EQ(server.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
         auto shutdown = MakeDefer([&] { server.Shutdown(ClusterShutdownType::kClusterShutdown); });
-        ASSERT_EQ(server.Init(), CHIP_NO_ERROR);
 
         Globals::ThreeLevelAutoEnum brightness = Globals::ThreeLevelAutoEnum::kAuto;
         EXPECT_EQ(tester.ReadAttribute(Attributes::StatusLightBrightness::Id, brightness), CHIP_NO_ERROR);
@@ -1191,33 +1179,27 @@ TEST_F(TestCameraAVStreamManagementCluster, TestStatusLightBrightnessPersistence
     }
 }
 
-/**
- * @brief The first Init() must preserve an application's non-default initial brightness when the stored value is invalid.
- */
 TEST_F(TestCameraAVStreamManagementCluster, TestInvalidStoredStatusLightBrightnessPreservesInitialValue)
 {
     mServer.Shutdown(ClusterShutdownType::kClusterShutdown);
-    MockCameraAVStreamManagementDelegate delegate(&mVideoStreams, &mAudioStreams, &mSnapshotStreams);
-    CameraAVStreamManagementCluster server(MakeInitArguments(delegate));
-    ClusterTester tester(server);
-    ASSERT_EQ(server.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
-    auto shutdown = MakeDefer([&] { server.Shutdown(ClusterShutdownType::kClusterShutdown); });
-
-    ASSERT_EQ(server.SetStatusLightBrightness(Globals::ThreeLevelAutoEnum::kHigh), CHIP_NO_ERROR);
     AttributePersistence persistence(mClusterTester.GetTestContext().AttributePersistenceProvider());
     const ConcreteAttributePath path(kTestEndpointId, CameraAvStreamManagement::Id, Attributes::StatusLightBrightness::Id);
     ASSERT_EQ(persistence.StoreNativeEndianValue(path, static_cast<uint8_t>(4)), CHIP_NO_ERROR);
 
-    ASSERT_EQ(server.Init(), CHIP_NO_ERROR);
+    MockCameraAVStreamManagementDelegate delegate(&mVideoStreams, &mAudioStreams, &mSnapshotStreams);
+    auto args                                         = MakeInitArguments(delegate);
+    args.defaultAttributeValues.statusLightBrightness = Globals::ThreeLevelAutoEnum::kHigh;
+    CameraAVStreamManagementCluster server(std::move(args));
+    ClusterTester tester(server);
+    ASSERT_EQ(server.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
+    auto shutdown = MakeDefer([&] { server.Shutdown(ClusterShutdownType::kClusterShutdown); });
+
     Globals::ThreeLevelAutoEnum brightness = Globals::ThreeLevelAutoEnum::kAuto;
     EXPECT_EQ(tester.ReadAttribute(Attributes::StatusLightBrightness::Id, brightness), CHIP_NO_ERROR);
     EXPECT_EQ(brightness, Globals::ThreeLevelAutoEnum::kHigh);
     EXPECT_EQ(server.GetStatusLightBrightness(), Globals::ThreeLevelAutoEnum::kHigh);
 }
 
-/**
- * @brief Valid audio allocation must succeed; invalid parameters, unsupported usages, and excess allocations must fail.
- */
 TEST_F(TestCameraAVStreamManagementCluster, TestAudioStreamAllocateCommand)
 {
     using Request  = Commands::AudioStreamAllocate::Type;
@@ -2258,6 +2240,35 @@ TEST_F(TestCameraAVStreamManagementCluster, TestStartupValidatesDefaultImageRota
         EXPECT_EQ(readRotation, 90);
 
         validServer.Shutdown(ClusterShutdownType::kClusterShutdown);
+    }
+}
+
+TEST_F(TestCameraAVStreamManagementCluster, TestStartupValidatesDefaultEnumValues)
+{
+    std::vector<VideoStreamStruct> videoStreams;
+    std::vector<AudioStreamStruct> audioStreams;
+    std::vector<SnapshotStreamStruct> snapshotStreams;
+    MockCameraAVStreamManagementDelegate delegate(&videoStreams, &audioStreams, &snapshotStreams);
+
+    {
+        auto args                               = MakeInitArguments(delegate);
+        args.defaultAttributeValues.nightVision = static_cast<TriStateAutoEnum>(3);
+        CameraAVStreamManagementCluster server(std::move(args));
+        EXPECT_EQ(server.Startup(mClusterTester.GetServerClusterContext()), CHIP_ERROR_INVALID_ARGUMENT);
+    }
+
+    {
+        auto args                                    = MakeInitArguments(delegate);
+        args.defaultAttributeValues.nightVisionIllum = static_cast<TriStateAutoEnum>(3);
+        CameraAVStreamManagementCluster server(std::move(args));
+        EXPECT_EQ(server.Startup(mClusterTester.GetServerClusterContext()), CHIP_ERROR_INVALID_ARGUMENT);
+    }
+
+    {
+        auto args                                         = MakeInitArguments(delegate);
+        args.defaultAttributeValues.statusLightBrightness = static_cast<Globals::ThreeLevelAutoEnum>(4);
+        CameraAVStreamManagementCluster server(std::move(args));
+        EXPECT_EQ(server.Startup(mClusterTester.GetServerClusterContext()), CHIP_ERROR_INVALID_ARGUMENT);
     }
 }
 

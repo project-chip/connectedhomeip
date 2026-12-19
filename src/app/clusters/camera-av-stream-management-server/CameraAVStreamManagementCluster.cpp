@@ -199,6 +199,29 @@ CHIP_ERROR CameraAVStreamManagementCluster::ValidateConfiguration() const
                                          mPath.mEndpointId, mImageRotation, kMaxImageRotationDegrees));
     }
 
+    if (HasFeature(Feature::kNightVision))
+    {
+        VerifyOrReturnError(EnsureKnownEnumValue(mNightVision) != TriStateAutoEnum::kUnknownEnumValue, CHIP_ERROR_INVALID_ARGUMENT,
+                            ChipLogError(Zcl, "CameraAVStreamMgmt[ep=%d]: Invalid default NightVision %u", mPath.mEndpointId,
+                                         to_underlying(mNightVision)));
+    }
+
+    if (SupportsOptAttr(OptionalAttribute::kNightVisionIllum))
+    {
+        VerifyOrReturnError(EnsureKnownEnumValue(mNightVisionIllum) != TriStateAutoEnum::kUnknownEnumValue,
+                            CHIP_ERROR_INVALID_ARGUMENT,
+                            ChipLogError(Zcl, "CameraAVStreamMgmt[ep=%d]: Invalid default NightVisionIllum %u", mPath.mEndpointId,
+                                         to_underlying(mNightVisionIllum)));
+    }
+
+    if (SupportsOptAttr(OptionalAttribute::kStatusLightBrightness))
+    {
+        VerifyOrReturnError(EnsureKnownEnumValue(mStatusLightBrightness) != Globals::ThreeLevelAutoEnum::kUnknownEnumValue,
+                            CHIP_ERROR_INVALID_ARGUMENT,
+                            ChipLogError(Zcl, "CameraAVStreamMgmt[ep=%d]: Invalid default StatusLightBrightness %u",
+                                         mPath.mEndpointId, to_underlying(mStatusLightBrightness)));
+    }
+
     if (HasFeature(Feature::kSpeaker))
     {
         VerifyOrReturnError(mSpeakerMaxLevel <= kMaxSpeakerLevel && mSpeakerMinLevel <= mSpeakerMaxLevel &&
@@ -1345,10 +1368,6 @@ CHIP_ERROR CameraAVStreamManagementCluster::SetLocalSnapshotRecordingEnabled(boo
                                    Attributes::LocalSnapshotRecordingEnabled::Id);
 }
 
-/**
- * @brief Updates status-light enablement, persisting and reporting changes while leaving unchanged values alone.
- * @return CHIP_NO_ERROR for a no-op or successful update, or the storage error if persistence fails.
- */
 CHIP_ERROR CameraAVStreamManagementCluster::SetStatusLightEnabled(bool aStatusLightEnabled)
 {
     return SetAttributeIfDifferent(mStatusLightEnabled, aStatusLightEnabled, Attributes::StatusLightEnabled::Id);
@@ -1382,12 +1401,6 @@ CHIP_ERROR CameraAVStreamManagementCluster::SetStatusLightBrightness(Globals::Th
     return CHIP_NO_ERROR;
 }
 
-/**
- * @brief Restores persistent configuration using the context established by Startup().
- *
- * Invalid stored enum values retain their initialized values without rewriting storage.
- * The delegate receives PersistentAttributesLoadedCallback() after all persistent attributes are loaded.
- */
 void CameraAVStreamManagementCluster::LoadPersistentAttributes()
 {
     VerifyOrReturn(mContext != nullptr);
@@ -1484,8 +1497,8 @@ void CameraAVStreamManagementCluster::LoadPersistentAttributes()
         }
         else
         {
-            ChipLogDetail(Zcl, "CameraAVStreamMgmt[ep=%d]: Unable to load the NightVision from the KVS. Defaulting to %d",
-                          mPath.mEndpointId, to_underlying(mNightVision));
+            ChipLogDetail(Zcl, "CameraAVStreamMgmt[ep=%d]: No valid NightVision in the KVS. Defaulting to %d", mPath.mEndpointId,
+                          to_underlying(mNightVision));
         }
     }
 
@@ -1504,7 +1517,7 @@ void CameraAVStreamManagementCluster::LoadPersistentAttributes()
         }
         else
         {
-            ChipLogDetail(Zcl, "CameraAVStreamMgmt[ep=%d]: Unable to load the NightVisionIllum from the KVS. Defaulting to %d",
+            ChipLogDetail(Zcl, "CameraAVStreamMgmt[ep=%d]: No valid NightVisionIllum in the KVS. Defaulting to %d",
                           mPath.mEndpointId, to_underlying(mNightVisionIllum));
         }
     }
@@ -1755,7 +1768,6 @@ void CameraAVStreamManagementCluster::LoadPersistentAttributes()
     {
         uint8_t statusLightBrightness = to_underlying(mStatusLightBrightness);
         const uint8_t defaultValue    = statusLightBrightness;
-        // Ignore invalid values left by older firmware and retain the initialized default.
         if (attrPersistence.LoadNativeEndianValue<uint8_t>(
                 ConcreteAttributePath(mPath.mEndpointId, CameraAvStreamManagement::Id, Attributes::StatusLightBrightness::Id),
                 statusLightBrightness, defaultValue) &&
