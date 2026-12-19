@@ -119,6 +119,11 @@ typedef void (^MTRDeviceAttributeReportHandler)(NSArray * _Nonnull);
 // Disabling pending crashes
 #define ENABLE_CONNECTIVITY_MONITORING 0
 
+// A device work item that has run this long has almost certainly lost its completion: CASE setup and the
+// interaction timeouts, retries included, finish well within it. The work queue logs such an item, which
+// names it when the queue stalls.
+#define MTRDEVICE_WORK_ITEM_STALL_REPORT_INTERVAL_SECONDS (5 * 60)
+
 /* BEGIN DRAGONS: Note methods here cannot be renamed, and are used by private callers, do not rename, remove or modify behavior here */
 
 @interface NSObject (MatterPrivateForInternalDragonsDoNotFeed)
@@ -581,6 +586,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
             = dispatch_queue_create("org.csa-iot.matter.framework.device.workqueue", DISPATCH_QUEUE_SERIAL_WITH_AUTORELEASE_POOL);
         _expectedValueCache = [NSMutableDictionary dictionary];
         _asyncWorkQueue = [[MTRAsyncWorkQueue alloc] initWithContext:self];
+        _asyncWorkQueue.stallReportInterval = MTRDEVICE_WORK_ITEM_STALL_REPORT_INTERVAL_SECONDS;
         _state = MTRDeviceStateUnknown;
         _internalDeviceState = MTRInternalDeviceStateUnsubscribed;
         _internalDeviceStateForDescription = MTRInternalDeviceStateUnsubscribed;
