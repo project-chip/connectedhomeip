@@ -17,7 +17,12 @@ RUN apt-cache policy
 # TODO: Use multi stage build for smaller image size.
 # leaseweb seems to be more stable, update it here
 RUN sed -i 's|http://archive.ubuntu.com/ubuntu|http://mirror.us.leaseweb.net/ubuntu|g' /etc/apt/sources.list.d/ubuntu.sources
-RUN apt-get update \
+# Retry individual fetches, including the ones made by ot-br-posix bootstrap.
+RUN echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/80-retries
+# The package index and the pool can briefly disagree while a mirror syncs,
+# which makes fetches fail with 404. Refresh the index and retry the install.
+RUN for attempt in 1 2 3; do \
+  apt-get update \
   && apt-get install --no-install-recommends -y \
   avahi-daemon \
   avahi-utils \
@@ -44,6 +49,11 @@ RUN apt-get update \
   tshark \
   wireless-tools \
   wpasupplicant \
+  && break; \
+  if [ "$attempt" = 3 ]; then exit 1; fi; \
+  rm -rf /var/lib/apt/lists/*; \
+  sleep $((attempt * 15)); \
+  done \
   && ln -fs /usr/share/zoneinfo/UTC /etc/localtime \
   && (mkdir ot-br-posix \
       && cd ot-br-posix \

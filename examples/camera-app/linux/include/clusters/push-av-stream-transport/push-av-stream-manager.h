@@ -68,6 +68,9 @@ public:
     Protocols::InteractionModel::Status ModifyPushTransport(const uint16_t connectionID,
                                                             const TransportOptionsStorage transportOptions) override;
 
+    Protocols::InteractionModel::Status UpdateMotionZoneOptions(const uint16_t connectionID,
+                                                                const TransportOptionsStorage & transportOptions) override;
+
     Protocols::InteractionModel::Status SetTransportStatus(const std::vector<uint16_t> connectionIDList,
                                                            TransportStatusEnum transportStatus) override;
 
@@ -132,6 +135,28 @@ public:
     void ResetTransportSinkStateForTransport(PushAVTransport * transport);
 
 private:
+    /// The audio and video stream IDs that a push transport delivers.
+    struct ReferencedStreams
+    {
+        std::vector<uint16_t> audio;
+        std::vector<uint16_t> video;
+
+        bool operator==(const ReferencedStreams & other) const { return audio == other.audio && video == other.video; }
+    };
+
+    static ReferencedStreams GetReferencedStreams(const TransportOptionsStruct & transportOptions);
+
+    /**
+     * A push transport uses its streams for as long as it is allocated, so it holds a ReferenceCount on each of them from
+     * allocation until deallocation, whatever its TransportStatus. VideoStreamDeallocate and AudioStreamDeallocate are then
+     * refused while a transport delivers the stream.
+     *
+     * AcquireStreams acquires `streams` and then releases the streams the transport held before, so a stream in both sets
+     * keeps a ReferenceCount above 0. If acquiring fails, the transport keeps its previous streams.
+     */
+    void AcquireStreams(uint16_t connectionID, ReferencedStreams streams);
+    void ReleaseStreams(uint16_t connectionID);
+
     MediaController * mMediaController                         = nullptr;
     CameraDeviceInterface * mCameraDevice                      = nullptr;
     PushAvStreamTransportServer * mPushAvStreamTransportServer = nullptr;
@@ -141,6 +166,7 @@ private:
 
     std::unordered_map<uint16_t, std::unique_ptr<PushAVTransport>> mTransportMap; // map for the transport objects
     std::unordered_map<uint16_t, TransportOptionsStruct> mTransportOptionsMap;    // map for the transport options
+    std::unordered_map<uint16_t, ReferencedStreams> mReferencedStreams;           // streams each transport holds a count on
     uint32_t mTotalUsedBandwidthbps = 0; // Tracks the total bandwidth used by all active transports
 
     std::vector<uint8_t> mBufferRootCert;
@@ -158,6 +184,13 @@ private:
                                                             bool isRestored);
 
     void ApplyMotionZoneOptions(PushAVTransport & transport, const TransportOptionsStruct & transportOptions);
+
+    /// Applies new transport options to a runtime transport, without changing its certificates.
+    Protocols::InteractionModel::Status ApplyTransportOptions(const uint16_t connectionID,
+                                                              const TransportOptionsStorage & transportOptions);
+
+    /// Zeroes the private key and clears all certificate buffers.
+    void ClearTLSCertBuffers();
 
     /**
      * @brief Checks if the specified CMAF interface type is supported.

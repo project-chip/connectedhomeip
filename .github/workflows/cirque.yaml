@@ -340,6 +340,7 @@ jobs:
                      --volume /tmp:/tmp \
                      --volume /dev/pts:/dev/pts \
                      -- sh -c " \
+                       trap 'chmod -R a+rX /tmp/cirque_test_output 2>/dev/null || true' EXIT; \
                        git config --global --add safe.directory '*' \
                        && scripts/tests/cirque_tests.sh run_all_tests --shard \"\$CIRQUE_SHARD/3\" \
                       "
@@ -648,7 +649,17 @@ jobs:
                   AVDMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
                   if [[ ! -d "$ANDROID_HOME/system-images/android-34/google_apis/x86_64" || ! -x "$ANDROID_HOME/emulator/emulator" || ! -x "$ANDROID_HOME/platform-tools/adb" ]]; then
                     yes | "$SDKMANAGER" --licenses > /dev/null || true
-                    "$SDKMANAGER" --install emulator platform-tools "system-images;android-34;google_apis;x86_64"
+                    for attempt in 1 2 3 4; do
+                      if "$SDKMANAGER" --install emulator platform-tools "system-images;android-34;google_apis;x86_64"; then
+                        break
+                      fi
+                      if [ "$attempt" -eq 4 ]; then
+                        echo "Failed to install Android SDK packages after 4 attempts" >&2
+                        exit 1
+                      fi
+                      echo "sdkmanager --install failed (attempt $attempt/4), retrying in $((attempt * 10))s..." >&2
+                      sleep $((attempt * 10))
+                    done
                   fi
                   mkdir -p "$HOME/.android/avd"
                   echo no | ANDROID_AVD_HOME="$HOME/.android/avd" "$AVDMANAGER" create avd --force \
@@ -672,6 +683,7 @@ jobs:
                      --volume "$ANDROID_HOME:$ANDROID_HOME:ro" \
                      --volume "$HOME/.android/avd:$HOME/.android/avd" \
                      -- sh -c " \
+                       trap 'chmod -R a+rX /tmp/cirque_test_output 2>/dev/null || true' EXIT; \
                        git config --global --add safe.directory '*' \
                        && scripts/tests/cirque_tests.sh run_android_tests \
                       "
