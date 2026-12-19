@@ -183,6 +183,7 @@ struct BrowseContext : public BrowseHandler
     bool dispatchedSuccessOnce = false;
 
     BrowseContext(void * cbContext, DnssdBrowseCallback cb, DnssdServiceProtocol cbContextProtocol);
+    ~BrowseContext() override;
 
     void DispatchFailure(const char * errorStr, CHIP_ERROR err) override;
     void DispatchSuccess() override;
@@ -208,6 +209,8 @@ struct BrowseContext : public BrowseHandler
     // in multiple IPs for a successful browse result.
     static BrowseContext * sContextDispatchingSuccess;
     static std::vector<DnssdService> * sDispatchedServices;
+    // The domain each of sDispatchedServices was found in, in the same order.
+    static std::vector<std::string> * sDispatchedDomains;
 };
 
 struct BrowseWithDelegateContext : public BrowseHandler
