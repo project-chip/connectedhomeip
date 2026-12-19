@@ -75,6 +75,7 @@ public:
     chip::ByteSpan GetJFMaterialsICAC() const { return mOpCredsIssuer.GetJFMaterialsICAC(); }
     chip::ByteSpan GetJFMaterialsRCAC() const { return mOpCredsIssuer.GetJFMaterialsRCAC(); }
     chip::ByteSpan GetJFMaterialsIPK() const { return mOpCredsIssuer.GetJFMaterialsIPK(); }
+    CHIP_ERROR GetIpkEpochKey(chip::MutableByteSpan & ipk) const { return mOpCredsIssuer.GetIpkEpochKey(ipk); }
     chip::CompressedFabricId GetIssuedCompressedFabricId(chip::NodeId nodeId) const
     {
         return mOpCredsIssuer.GetIssuedCompressedFabricId(nodeId);

@@ -94,6 +94,9 @@ public:
     chip::ByteSpan GetJFMaterialsRCAC() const { return chip::ByteSpan(mJFMaterialsRCAC, mJFMaterialsRCACLen); }
     chip::ByteSpan GetJFMaterialsIPK() const { return chip::ByteSpan(mJFMaterialsIPK, mJFMaterialsIPKLen); }
 
+    // Copies the raw epoch IPK that GenerateNOCChain gives to nodes as the AddNOC IPKValue into `ipk`.
+    CHIP_ERROR GetIpkEpochKey(chip::MutableByteSpan & ipk) const;
+
     // Compressed fabric id of the fabric under which GenerateNOCChain issued the NOC for nodeId
     // (Fabric A when JF materials were in use at issue time, otherwise the local fabric). Returns
     // kUndefinedCompressedFabricId if no NOC was issued for that node by this issuer instance.
