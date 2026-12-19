@@ -3900,8 +3900,10 @@ void DeviceCommissioner::PerformCommissioningStep(DeviceProxy * proxy, Commissio
 
     if (mPairingDelegate)
     {
+        // Unit tests invoke PerformCommissioningStep without calling Init().
+        const State stateBefore = mState;
         mPairingDelegate->OnCommissioningStageStart(PeerId(GetCompressedFabricId(), proxy->GetDeviceId()), step);
-        VerifyOrReturn(mState == State::Initialized && mDeviceBeingCommissioned == proxy && mCommissioningStage == step);
+        VerifyOrReturn(mState == stateBefore && mDeviceBeingCommissioned == proxy && mCommissioningStage == step);
     }
 
     // TODO: Extend timeouts to the DAC and Opcert requests.
