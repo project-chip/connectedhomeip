@@ -3236,7 +3236,6 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     assertChipStackLockedByCurrentThread();
     os_unfair_lock_assert_owner(&_lock);
 
-    _resolvedAddressesAtLastPeerReset = nil;
     VerifyOrReturn(_resolvedAddressesMonitor == nil);
 
     NSNumber * compressedFabricID = [_deviceController compressedFabricID];
@@ -3279,6 +3278,8 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 
 // Resets the subscription and the session only on positive evidence that the session's peer address is stale:
 // a non-empty address list without it. An empty list (records expiring, or not resolved yet) never resets.
+// A given address set resets at most once, across the resubscriptions the reset causes, until a list that
+// includes the session peer is seen again.
 - (void)_handleResolvedAddresses:(NSArray<NSString *> *)addresses
 {
     assertChipStackLockedByCurrentThread();
@@ -3287,9 +3288,6 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     VerifyOrReturn(HaveSubscriptionEstablishedRightNow(_internalDeviceState) && _lastSubscriptionPeerAddress.has_value());
     VerifyOrReturn(addresses.count > 0);
 
-    NSSet<NSString *> * addressSet = [NSSet setWithArray:addresses];
-    VerifyOrReturn(![addressSet isEqualToSet:_resolvedAddressesAtLastPeerReset]);
-
     for (NSString * address in addresses) {
         Transport::PeerAddress resolvedAddress;
         if (!ParseResolvedAddress(address, resolvedAddress)) {
@@ -3297,9 +3295,13 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
             return;
         }
         if (ResolvedAddressMatchesPeer(resolvedAddress, *_lastSubscriptionPeerAddress)) {
+            _resolvedAddressesAtLastPeerReset = nil;
             return;
         }
     }
+
+    NSSet<NSString *> * addressSet = [NSSet setWithArray:addresses];
+    VerifyOrReturn(![addressSet isEqualToSet:_resolvedAddressesAtLastPeerReset]);
 
     char peerAddressString[Transport::PeerAddress::kMaxToStringSize];
     _lastSubscriptionPeerAddress->ToString(peerAddressString);

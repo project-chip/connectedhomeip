@@ -8059,6 +8059,63 @@ static NSString * const kResolvedAddressOtherThanPeerIPv4 = @"192.0.2.1:5540";
     XCTAssertTrue(state == MTRInternalDeviceStateInitialSubscriptionEstablished || state == MTRInternalDeviceStateLaterSubscriptionEstablished, @"internal state %lu", (unsigned long) state);
 }
 
+- (void)test048t_MTRDeviceResetsSubscriptionOncePerAddressSetAcrossResubscription
+{
+    dispatch_queue_t queue = dispatch_queue_create("resolved-addresses-queue", DISPATCH_QUEUE_SERIAL);
+    __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
+    MTRDevice * device = [self _subscribedDeviceWithNodeID:@(kDeviceId1) controller:sController delegate:delegate queue:queue];
+
+    NSString * peerAddress = [self _subscriptionPeerAddressOfDevice:device];
+    XCTAssertNotNil(peerAddress);
+    if (peerAddress == nil) {
+        return;
+    }
+    NSArray<NSString *> * addressesWithoutPeer = @[ kResolvedAddressOtherThanPeerIPv6, kResolvedAddressOtherThanPeerIPv4 ];
+    NSArray<NSString *> * otherAddressesWithoutPeer = @[ kResolvedAddressOtherThanPeerIPv6 ];
+    XCTAssertFalse([addressesWithoutPeer containsObject:peerAddress]);
+
+    __block NSUInteger subscriptionResetCount = 0;
+    __block XCTestExpectation * subscriptionResetExpectation = [self expectationWithDescription:@"First subscription reset"];
+    delegate.onSubscriptionReset = ^{
+        subscriptionResetCount++;
+        // Each expectation is fulfilled once; a reset with none pending is still counted.
+        XCTestExpectation * pendingExpectation = subscriptionResetExpectation;
+        subscriptionResetExpectation = nil;
+        [pendingExpectation fulfill];
+    };
+    XCTestExpectation * resubscribedExpectation = [self _expectationForSubscriptionEstablishedOfDevice:device delegate:delegate queue:queue description:@"Device subscribed again after the first reset" onEstablished:nil];
+    XCTAssertTrue([self _injectResolvedAddresses:addressesWithoutPeer intoDevice:device]);
+    [self waitForExpectations:@[ subscriptionResetExpectation, resubscribedExpectation ] timeout:60 enforceOrder:YES];
+    [self _waitForSubscriptionWorkOfDevice:device controller:sController];
+
+    NSString * newPeerAddress = [self _subscriptionPeerAddressOfDevice:device];
+    XCTAssertNotNil(newPeerAddress);
+    if (newPeerAddress == nil) {
+        return;
+    }
+    XCTAssertFalse([addressesWithoutPeer containsObject:newPeerAddress]);
+
+    // The new subscription's watch reports the same list again: the address set already reset once.
+    // Then a list with the new peer clears the guard without resetting.
+    for (NSArray<NSString *> * addresses in @[ addressesWithoutPeer, @[ kResolvedAddressOtherThanPeerIPv4, newPeerAddress ] ]) {
+        XCTAssertTrue([self _injectResolvedAddresses:addresses intoDevice:device]);
+        // A reset would take two Matter queue hops: the injected report, then the reset itself.
+        [sController syncRunOnWorkQueue:^{
+            ;
+        } error:nil];
+        [sController syncRunOnWorkQueue:^{
+            ;
+        } error:nil];
+        XCTAssertEqual(subscriptionResetCount, 1, @"subscription reset again for resolved addresses %@ after resubscribing to %@", addresses, newPeerAddress);
+    }
+
+    // After the node was seen at its peer address, a different list without it resets again.
+    subscriptionResetExpectation = [self expectationWithDescription:@"Second subscription reset"];
+    XCTAssertTrue([self _injectResolvedAddresses:otherAddressesWithoutPeer intoDevice:device]);
+    [self waitForExpectations:@[ subscriptionResetExpectation ] timeout:60];
+    XCTAssertEqual(subscriptionResetCount, 2);
+}
+
 - (void)test049_CorrectTimeOnDevice
 {
     MTRDeviceController * controller = [self createControllerOnTestFabric];
