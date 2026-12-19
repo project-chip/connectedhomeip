@@ -164,8 +164,7 @@ public:
 
         changed     = (mSystemMode != systemMode);
         mSystemMode = systemMode;
-        StoreSystemMode();
-        return Status::Success;
+        return StoreSystemMode();
     }
 
     Thermostat::ControlSequenceOfOperationEnum GetControlSequenceOfOperation() const override
@@ -215,9 +214,12 @@ public:
     }
     Protocols::InteractionModel::Status SetOccupiedHeatingSetpoint(Thermostat::temperature setpoint, bool & changed) override
     {
+        changed = false;
+        VerifyOrReturnValue(StoreSetpoint(setpoint) == Protocols::InteractionModel::Status::Success,
+                            Protocols::InteractionModel::Status::Failure);
+
         changed                  = (mOccupiedHeatingSetpoint != setpoint);
         mOccupiedHeatingSetpoint = setpoint;
-        StoreSetpoint();
         if (gWaterHeaterMgmtDelegate)
         {
             gWaterHeaterMgmtDelegate->SetTargetWaterTemperature(setpoint);
@@ -250,7 +252,7 @@ public:
     {
         VerifyOrReturn(mOccupiedHeatingSetpoint != targetWaterTemperature);
         mOccupiedHeatingSetpoint = targetWaterTemperature;
-        StoreSetpoint();
+        LogErrorOnFailure(StatusIB(StoreSetpoint(targetWaterTemperature)).ToChipError());
 
         WaterHeaterThermostatCluster * cluster = Thermostat::FindClusterOnEndpoint<WaterHeaterThermostatCluster>(mEndpointId);
         VerifyOrReturn(cluster != nullptr);
@@ -295,7 +297,7 @@ public:
         if (cluster == nullptr)
         {
             mSystemMode = systemMode;
-            StoreSystemMode();
+            LogErrorOnFailure(StatusIB(StoreSystemMode()).ToChipError());
             return;
         }
         mReflectingWaterHeaterMode = true;
@@ -314,18 +316,22 @@ private:
     bool mApplyingSystemMode                = false;
     bool mReflectingWaterHeaterMode         = false;
 
-    void StoreSetpoint()
+    Protocols::InteractionModel::Status StoreSetpoint(Thermostat::temperature setpoint)
     {
-        VerifyOrReturn(mStorage != nullptr);
-        LogErrorOnFailure(AttributePersistence(*mStorage).StoreNativeEndianValue(
-            { mEndpointId, Thermostat::Id, Thermostat::Attributes::OccupiedHeatingSetpoint::Id }, mOccupiedHeatingSetpoint));
+        using Protocols::InteractionModel::Status;
+        VerifyOrReturnValue(mStorage != nullptr, Status::Success);
+        CHIP_ERROR err = AttributePersistence(*mStorage).StoreNativeEndianValue(
+            { mEndpointId, Thermostat::Id, Thermostat::Attributes::OccupiedHeatingSetpoint::Id }, setpoint);
+        return err == CHIP_NO_ERROR ? Status::Success : Status::Failure;
     }
 
-    void StoreSystemMode()
+    Protocols::InteractionModel::Status StoreSystemMode()
     {
-        VerifyOrReturn(mStorage != nullptr);
-        LogErrorOnFailure(AttributePersistence(*mStorage).StoreNativeEndianValue(
-            { mEndpointId, Thermostat::Id, Thermostat::Attributes::SystemMode::Id }, mSystemMode));
+        using Protocols::InteractionModel::Status;
+        VerifyOrReturnValue(mStorage != nullptr, Status::Success);
+        CHIP_ERROR err = AttributePersistence(*mStorage).StoreNativeEndianValue(
+            { mEndpointId, Thermostat::Id, Thermostat::Attributes::SystemMode::Id }, mSystemMode);
+        return err == CHIP_NO_ERROR ? Status::Success : Status::Failure;
     }
 };
 
