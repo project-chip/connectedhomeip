@@ -32,8 +32,14 @@ public interface ServiceResolver {
       ChipMdnsCallback chipMdnsCallback);
 
   /**
-   * Notifies the resolver that resolution for the given instance name is no longer needed, allowing
-   * implementations to cancel in-flight discovery or resolution work.
+   * Notifies the resolver that one operational ({@code _matter._tcp}) resolution consumer for the
+   * given instance name no longer needs the result, allowing implementations to cancel in-flight
+   * discovery or resolution work once no consumers remain.
+   *
+   * <p>Callers must pair each successful operational {@link #resolve} call with one call to this
+   * method, matching {@code Resolver::NodeIdResolutionNoLongerNeeded}. This method may be called
+   * with the Matter stack lock held, so implementations must not block or synchronously call back
+   * into {@link ChipMdnsCallback} or the Matter stack.
    */
   default void resolveNoLongerNeeded(String instanceName) {}
 

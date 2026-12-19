@@ -339,20 +339,22 @@ void ChipDnssdResolveNoLongerNeeded(const char * instanceName)
     UtfString jniInstanceName(env, instanceName);
     if (env->ExceptionCheck())
     {
-        ChipLogError(Discovery, "Java exception creating instanceName in ChipDnssdResolveNoLongerNeeded");
         env->ExceptionDescribe();
         env->ExceptionClear();
+        ChipLogError(Discovery, "Java exception creating instanceName in ChipDnssdResolveNoLongerNeeded");
         return;
     }
     VerifyOrReturn(jniInstanceName.jniValue() != nullptr);
 
+    // Keep the Matter stack lock held because callers may invoke this while iterating active
+    // lookups or from destructors; ServiceResolver.resolveNoLongerNeeded must not block or re-enter.
     env->CallVoidMethod(sResolverObject.ObjectRef(), sResolveNoLongerNeededMethod, jniInstanceName.jniValue());
 
     if (env->ExceptionCheck())
     {
-        ChipLogError(Discovery, "Java exception in ChipDnssdResolveNoLongerNeeded");
         env->ExceptionDescribe();
         env->ExceptionClear();
+        ChipLogError(Discovery, "Java exception in ChipDnssdResolveNoLongerNeeded");
     }
 }
 
@@ -446,8 +448,8 @@ void InitializeWithObjects(jobject resolverObject, jobject browserObject, jobjec
     sResolveNoLongerNeededMethod = env->GetMethodID(resolverClass, "resolveNoLongerNeeded", "(Ljava/lang/String;)V");
     if (sResolveNoLongerNeededMethod == nullptr)
     {
-        ChipLogError(Discovery, "Failed to access Resolver 'resolveNoLongerNeeded' method");
         env->ExceptionClear();
+        ChipLogError(Discovery, "Failed to access Resolver 'resolveNoLongerNeeded' method");
     }
 }
 

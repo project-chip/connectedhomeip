@@ -458,7 +458,7 @@ JNI_MDNSCALLBACK_METHOD(void, handleServiceResolve)
     using ::chip::Dnssd::HandleResolve;
     HandleResolve(instanceName, serviceType, hostName, address, port, attributes, callbackHandle, contextHandle);
 
-    if (mServiceResolveListener != nullptr)
+    if (mServiceResolveListener != nullptr && address != nullptr && port != 0)
     {
         env->CallVoidMethod(mJListenerObject, mServiceResolveListener, instanceName, serviceType);
     }

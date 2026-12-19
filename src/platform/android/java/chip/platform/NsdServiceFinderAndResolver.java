@@ -27,23 +27,44 @@ import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
 import java.net.InetAddress;
 import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
 
 class NsdServiceFinderAndResolver implements NsdManager.DiscoveryListener {
   private static final String TAG = NsdServiceFinderAndResolver.class.getSimpleName();
 
-  interface CompletionListener {
-    void onComplete(boolean recordPendingAck);
+  interface LifecycleListener {
+    void onDiscoveryEnded(NsdServiceFinderAndResolver resolver);
+
+    void onComplete(NsdServiceFinderAndResolver resolver);
   }
 
   private enum State {
     IDLE,
     DISCOVERING,
     STOPPING_FOR_RESOLVE,
+    WAITING_FOR_RESOLVE,
     RESOLVING,
     FINISHED
+  }
+
+  private enum FinishMode {
+    CANCEL,
+    TIMEOUT,
+    FAIL
+  }
+
+  private static final class Teardown {
+    @Nullable ScheduledFuture<?> futureToCancel;
+    @Nullable NsdManager.ResolveListener listenerToStop;
+    boolean stopDiscovery;
+    boolean notifyCompletion;
+    boolean releaseLock;
+    boolean signalFree;
+    boolean wakeWaiters;
   }
 
   private final NsdManager nsdManager;
@@ -58,16 +79,21 @@ class NsdServiceFinderAndResolver implements NsdManager.DiscoveryListener {
   private final NsdManagerServiceResolver.NsdManagerResolverAvailState nsdManagerResolverAvailState;
 
   private final long timeoutMs;
+  private final Executor resolveExecutor;
   private final ScheduledExecutorService timeoutScheduler;
   private final Executor callbackExecutor;
-  @Nullable private final CompletionListener completionListener;
-  private final int sdkInt;
+  @Nullable private final LifecycleListener lifecycleListener;
+  @Nullable private final BiConsumer<NsdManager, NsdManager.ResolveListener> resolutionStopper;
 
   private final Object lock = new Object();
+  // Read without acquiring lock so callers holding mActiveResolversLock or availState's lock never
+  // nest into lock.
+  private volatile boolean finished = false;
+  private volatile boolean cancelRequested = false;
   private State state = State.IDLE;
   private boolean discoveryCallReturned = false;
   private boolean stopDiscoveryCalled = false;
-  private boolean resolveCallReturned = false;
+  private boolean discoverySlotReleased = false;
   private boolean stopResolutionCalled = false;
   private boolean multicastLockAcquired = false;
   private boolean resolverAcquired = false;
@@ -86,10 +112,11 @@ class NsdServiceFinderAndResolver implements NsdManager.DiscoveryListener {
       @Nullable
           final NsdManagerServiceResolver.NsdManagerResolverAvailState nsdManagerResolverAvailState,
       final long timeoutMs,
+      final Executor resolveExecutor,
       final ScheduledExecutorService timeoutScheduler,
       final Executor callbackExecutor,
-      @Nullable final CompletionListener completionListener,
-      final int sdkInt) {
+      @Nullable final LifecycleListener lifecycleListener,
+      @Nullable final BiConsumer<NsdManager, NsdManager.ResolveListener> resolutionStopper) {
     this.nsdManager = nsdManager;
     this.targetServiceName = targetServiceName;
     this.targetServiceType = targetServiceType;
@@ -99,133 +126,146 @@ class NsdServiceFinderAndResolver implements NsdManager.DiscoveryListener {
     this.multicastLock = multicastLock;
     this.nsdManagerResolverAvailState = nsdManagerResolverAvailState;
     this.timeoutMs = timeoutMs;
+    this.resolveExecutor = resolveExecutor;
     this.timeoutScheduler = timeoutScheduler;
     this.callbackExecutor = callbackExecutor;
-    this.completionListener = completionListener;
-    this.sdkInt = sdkInt;
+    this.lifecycleListener = lifecycleListener;
+    this.resolutionStopper = resolutionStopper;
   }
 
-  boolean isFinished() {
-    synchronized (lock) {
-      return state == State.FINISHED;
+  @Nullable
+  static BiConsumer<NsdManager, NsdManager.ResolveListener> defaultResolutionStopper() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      return Api34Impl::stopServiceResolution;
     }
+    return null;
   }
 
-  boolean markResolverAcquired() {
-    synchronized (lock) {
-      if (state == State.FINISHED) {
-        return false;
-      }
-      resolverAcquired = true;
-      return true;
-    }
+  boolean isCancelledOrFinished() {
+    return finished || cancelRequested;
+  }
+
+  void requestCancel() {
+    cancelRequested = true;
+  }
+
+  void failToStart() {
+    finish(FinishMode.FAIL);
   }
 
   public void start() {
-    try {
-      synchronized (lock) {
-        if (state != State.IDLE) {
-          return;
-        }
+    boolean cancelledBeforeStart = false;
+    synchronized (lock) {
+      if (state != State.IDLE) {
+        return;
+      }
+      if (cancelRequested) {
+        cancelledBeforeStart = true;
+      } else {
         state = State.DISCOVERING;
-        multicastLock.acquire();
-        multicastLockAcquired = true;
-        timeoutFuture =
-            timeoutScheduler.schedule(this::onTimeout, timeoutMs, TimeUnit.MILLISECONDS);
       }
+    }
+    if (cancelledBeforeStart) {
+      cancel();
+      return;
+    }
+
+    try {
+      multicastLock.acquire();
     } catch (RuntimeException e) {
-      Log.e(
-          TAG,
-          "Failed to prepare service discovery for '"
-              + targetServiceName
-              + "' type '"
-              + targetServiceType
-              + "'",
-          e);
-      synchronized (lock) {
-        stopDiscoveryCalled = true;
+      failStart("Failed to acquire multicast lock for '", e);
+      return;
+    }
+
+    boolean releaseAcquiredLock = false;
+    synchronized (lock) {
+      if (state == State.FINISHED || cancelRequested) {
+        releaseAcquiredLock = true;
+      } else {
+        multicastLockAcquired = true;
       }
-      finish(
-          /* stopDiscovery= */ false,
-          /* stopResolution= */ false,
-          /* notifyFailure= */ true,
-          /* recordPendingAck= */ false);
+    }
+    if (releaseAcquiredLock) {
+      releaseMulticastLockSafely();
+      if (cancelRequested) {
+        cancel();
+      }
+      return;
+    }
+
+    ScheduledFuture<?> scheduled;
+    try {
+      scheduled = timeoutScheduler.schedule(this::onTimeout, timeoutMs, TimeUnit.MILLISECONDS);
+    } catch (RuntimeException e) {
+      failStart("Failed to schedule discovery timeout for '", e);
+      return;
+    }
+
+    boolean cancelScheduled = false;
+    synchronized (lock) {
+      if (state == State.FINISHED || cancelRequested) {
+        cancelScheduled = true;
+      } else {
+        timeoutFuture = scheduled;
+      }
+    }
+    if (cancelScheduled) {
+      if (scheduled != null) {
+        scheduled.cancel(false);
+      }
+      if (cancelRequested) {
+        cancel();
+      }
       return;
     }
 
     try {
       this.nsdManager.discoverServices(targetServiceType, NsdManager.PROTOCOL_DNS_SD, this);
     } catch (RuntimeException e) {
-      Log.e(
-          TAG,
-          "Failed to start service discovery for '"
-              + targetServiceName
-              + "' type '"
-              + targetServiceType
-              + "'",
-          e);
-      synchronized (lock) {
-        stopDiscoveryCalled = true;
-      }
-      finish(
-          /* stopDiscovery= */ false,
-          /* stopResolution= */ false,
-          /* notifyFailure= */ true,
-          /* recordPendingAck= */ false);
+      failStart("Failed to start service discovery for '", e);
       return;
     }
 
-    boolean stopDiscoveryNow = false;
-    boolean wasStoppingForResolve = false;
+    stopDiscoveryIfPending(/* markCallReturned= */ true);
+  }
+
+  private void failStart(String messagePrefix, RuntimeException e) {
+    Log.e(TAG, messagePrefix + targetServiceName + "' type '" + targetServiceType + "'", e);
     synchronized (lock) {
-      discoveryCallReturned = true;
-      if ((state == State.STOPPING_FOR_RESOLVE || state == State.FINISHED)
-          && !stopDiscoveryCalled) {
-        stopDiscoveryCalled = true;
-        stopDiscoveryNow = true;
-        wasStoppingForResolve = (state == State.STOPPING_FOR_RESOLVE);
-      }
+      stopDiscoveryCalled = true;
     }
-    if (stopDiscoveryNow && !stopServiceDiscoverySafely() && wasStoppingForResolve) {
-      proceedToResolve();
-    }
+    finish(FinishMode.FAIL);
   }
 
   public void cancel() {
-    finish(
-        /* stopDiscovery= */ true,
-        /* stopResolution= */ true,
-        /* notifyFailure= */ false,
-        /* recordPendingAck= */ false);
+    finish(FinishMode.CANCEL);
   }
 
   private void onTimeout() {
     State currentState;
     synchronized (lock) {
-      if (state == State.FINISHED) {
+      if (state == State.FINISHED && !resolverAcquired) {
         return;
       }
       currentState = state;
     }
 
-    if (currentState == State.RESOLVING) {
+    if (currentState == State.FINISHED) {
+      Log.w(TAG, "Timed out waiting for cancelled resolution to finish after " + timeoutMs + " ms");
+    } else if (currentState == State.RESOLVING || currentState == State.WAITING_FOR_RESOLVE) {
       Log.d(TAG, "Service resolution timed out after " + timeoutMs + " ms");
     } else {
       Log.d(TAG, "Service discovery timed out after " + timeoutMs + " ms");
     }
 
-    finish(
-        /* stopDiscovery= */ true,
-        /* stopResolution= */ true,
-        /* notifyFailure= */ true,
-        /* recordPendingAck= */ true);
+    finish(FinishMode.TIMEOUT);
   }
 
   @Override
   public void onServiceFound(NsdServiceInfo service) {
     boolean stopDiscoveryNow = false;
     synchronized (lock) {
-      if (state != State.DISCOVERING) {
+      if (state != State.DISCOVERING || cancelRequested) {
         return;
       }
       if (service == null
@@ -250,46 +290,100 @@ class NsdServiceFinderAndResolver implements NsdManager.DiscoveryListener {
   }
 
   private void proceedToResolve() {
-    NsdServiceInfo serviceToResolve;
-    NsdManager.ResolveListener listener = createResolveListener();
+    boolean endDiscovery;
     synchronized (lock) {
-      if (state != State.STOPPING_FOR_RESOLVE || discoveredServiceInfo == null) {
+      if (state != State.STOPPING_FOR_RESOLVE || discoveredServiceInfo == null || cancelRequested) {
         return;
       }
-      serviceToResolve = discoveredServiceInfo;
-      discoveredServiceInfo = null;
-      state = State.RESOLVING;
-      activeResolveListener = listener;
+      state = State.WAITING_FOR_RESOLVE;
+      endDiscovery = !discoverySlotReleased;
+      discoverySlotReleased = true;
+    }
+
+    if (endDiscovery && lifecycleListener != null) {
+      lifecycleListener.onDiscoveryEnded(this);
     }
 
     try {
-      this.nsdManager.resolveService(serviceToResolve, listener);
-    } catch (RuntimeException e) {
+      resolveExecutor.execute(this::submitResolve);
+    } catch (RejectedExecutionException e) {
+      Log.w(TAG, "Failed to schedule service resolution for '" + targetServiceName + "'", e);
+      finish(FinishMode.FAIL);
+    }
+  }
+
+  private void submitResolve() {
+    ScheduledFuture<?> future;
+    synchronized (lock) {
+      if (state != State.WAITING_FOR_RESOLVE || cancelRequested) {
+        return;
+      }
+      future = timeoutFuture;
+    }
+
+    boolean acquiredSlot = false;
+    if (nsdManagerResolverAvailState != null) {
+      long remainingNanos =
+          future != null
+              ? future.getDelay(TimeUnit.NANOSECONDS)
+              : TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+      if (remainingNanos <= 0L) {
+        onTimeout();
+        return;
+      }
+      acquiredSlot =
+          nsdManagerResolverAvailState.tryAcquireResolver(
+              this::isCancelledOrFinished, remainingNanos);
+      if (!acquiredSlot) {
+        if (!isCancelledOrFinished()) {
+          Log.d(TAG, "Stopped waiting for resolver slot for '" + targetServiceName + "'");
+          finish(FinishMode.FAIL);
+        }
+        return;
+      }
+    }
+
+    NsdManager.ResolveListener listener = createResolveListener();
+    NsdServiceInfo serviceToResolve = null;
+    RuntimeException resolveFailure = null;
+    boolean releaseUnusedSlot = false;
+    boolean callCancel = false;
+
+    synchronized (lock) {
+      if (state != State.WAITING_FOR_RESOLVE || discoveredServiceInfo == null || cancelRequested) {
+        releaseUnusedSlot = acquiredSlot;
+        callCancel = cancelRequested && state != State.FINISHED;
+      } else {
+        serviceToResolve = discoveredServiceInfo;
+        discoveredServiceInfo = null;
+        state = State.RESOLVING;
+        activeResolveListener = listener;
+        resolverAcquired = acquiredSlot;
+        try {
+          // Keep lock held across resolveService so cancellation or timeout cannot release the
+          // resolver slot before a resolve is submitted (which cannot be stopped below API 34).
+          this.nsdManager.resolveService(serviceToResolve, listener);
+        } catch (RuntimeException e) {
+          activeResolveListener = null;
+          stopResolutionCalled = true;
+          resolveFailure = e;
+        }
+      }
+    }
+
+    if (releaseUnusedSlot) {
+      nsdManagerResolverAvailState.signalFree();
+    }
+    if (callCancel) {
+      cancel();
+      return;
+    }
+    if (resolveFailure != null) {
       Log.w(
           TAG,
           "Failed to start service resolution for '" + serviceToResolve.getServiceName() + "'",
-          e);
-      synchronized (lock) {
-        stopResolutionCalled = true;
-      }
-      finish(
-          /* stopDiscovery= */ false,
-          /* stopResolution= */ false,
-          /* notifyFailure= */ true,
-          /* recordPendingAck= */ false);
-      return;
-    }
-
-    boolean stopResolutionNow = false;
-    synchronized (lock) {
-      resolveCallReturned = true;
-      if (state == State.FINISHED && !stopResolutionCalled) {
-        stopResolutionCalled = true;
-        stopResolutionNow = true;
-      }
-    }
-    if (stopResolutionNow) {
-      stopServiceResolutionSafely(listener);
+          resolveFailure);
+      finish(FinishMode.FAIL);
     }
   }
 
@@ -297,7 +391,7 @@ class NsdServiceFinderAndResolver implements NsdManager.DiscoveryListener {
     return new NsdManager.ResolveListener() {
       @Override
       public void onResolveFailed(NsdServiceInfo serviceInfo, int errorCode) {
-        if (!tryCompleteResolve(this, /* recordPendingAck= */ false)) {
+        if (!completeResolve(this)) {
           return;
         }
         String serviceName = serviceInfo != null ? serviceInfo.getServiceName() : targetServiceName;
@@ -308,7 +402,7 @@ class NsdServiceFinderAndResolver implements NsdManager.DiscoveryListener {
       @Override
       public void onServiceResolved(NsdServiceInfo serviceInfo) {
         InetAddress host = serviceInfo != null ? serviceInfo.getHost() : null;
-        if (!tryCompleteResolve(this, /* recordPendingAck= */ host != null)) {
+        if (!completeResolve(this)) {
           return;
         }
         String serviceName = serviceInfo != null ? serviceInfo.getServiceName() : targetServiceName;
@@ -347,112 +441,165 @@ class NsdServiceFinderAndResolver implements NsdManager.DiscoveryListener {
                   contextHandle);
             });
       }
+
+      @Override
+      public void onResolutionStopped(NsdServiceInfo serviceInfo) {
+        if (!completeResolve(this)) {
+          return;
+        }
+        String serviceName = serviceInfo != null ? serviceInfo.getServiceName() : targetServiceName;
+        Log.w(TAG, "Service resolution stopped unexpectedly for '" + serviceName + "'");
+        postResolveFailure(serviceName);
+      }
+
+      @Override
+      public void onStopResolutionFailed(NsdServiceInfo serviceInfo, int errorCode) {
+        if (!completeResolve(this)) {
+          return;
+        }
+        String serviceName = serviceInfo != null ? serviceInfo.getServiceName() : targetServiceName;
+        Log.w(TAG, "Failed to stop service resolution for '" + serviceName + "': " + errorCode);
+        postResolveFailure(serviceName);
+      }
     };
   }
 
-  private boolean tryCompleteResolve(
-      NsdManager.ResolveListener listener, boolean recordPendingAck) {
-    ScheduledFuture<?> futureToCancel;
-    boolean releaseLock;
-    boolean signalFree;
+  private boolean completeResolve(NsdManager.ResolveListener listener) {
+    Teardown teardown = new Teardown();
+    boolean deliverResult = false;
 
     synchronized (lock) {
-      if (state != State.RESOLVING || activeResolveListener != listener) {
+      if (activeResolveListener != listener) {
         return false;
       }
-      state = State.FINISHED;
+      activeResolveListener = null;
       stopResolutionCalled = true;
-      futureToCancel = timeoutFuture;
+      teardown.futureToCancel = timeoutFuture;
       timeoutFuture = null;
-      releaseLock = multicastLockAcquired;
-      multicastLockAcquired = false;
-      signalFree = resolverAcquired;
+      teardown.signalFree = resolverAcquired;
       resolverAcquired = false;
+
+      if (state == State.RESOLVING) {
+        state = State.FINISHED;
+        finished = true;
+        teardown.releaseLock = multicastLockAcquired;
+        multicastLockAcquired = false;
+        teardown.notifyCompletion = true;
+        deliverResult = !cancelRequested;
+      }
     }
 
-    try {
-      if (futureToCancel != null) {
-        futureToCancel.cancel(false);
-      }
-      if (completionListener != null) {
-        completionListener.onComplete(recordPendingAck);
-      }
-    } finally {
-      if (releaseLock) {
-        releaseMulticastLockSafely();
-      }
-      if (signalFree && nsdManagerResolverAvailState != null) {
-        nsdManagerResolverAvailState.signalFree();
-      }
-    }
-    return true;
+    executeTeardown(teardown);
+    return deliverResult;
   }
 
-  private void finish(
-      boolean stopDiscovery,
-      boolean stopResolution,
-      boolean notifyFailure,
-      boolean recordPendingAck) {
-    ScheduledFuture<?> futureToCancel;
-    boolean doStopDiscovery = false;
-    NsdManager.ResolveListener listenerToStop = null;
-    boolean releaseLock;
-    boolean signalFree;
+  private void finish(FinishMode mode) {
+    Teardown teardown = new Teardown();
+    boolean shouldNotifyFailure = false;
+    boolean stopRequested = (mode == FinishMode.CANCEL || mode == FinishMode.TIMEOUT);
 
     synchronized (lock) {
       if (state == State.FINISHED) {
-        return;
+        if (mode == FinishMode.TIMEOUT && resolverAcquired) {
+          resolverAcquired = false;
+          activeResolveListener = null;
+          teardown.futureToCancel = timeoutFuture;
+          timeoutFuture = null;
+          teardown.signalFree = true;
+        } else {
+          return;
+        }
+      } else {
+        State previousState = state;
+        state = State.FINISHED;
+        finished = true;
+        discoveredServiceInfo = null;
+
+        boolean resolveInFlight =
+            (previousState == State.RESOLVING && activeResolveListener != null);
+        if (stopRequested && discoveryCallReturned && !stopDiscoveryCalled) {
+          stopDiscoveryCalled = true;
+          teardown.stopDiscovery = true;
+        }
+        if (stopRequested && resolveInFlight && !stopResolutionCalled) {
+          stopResolutionCalled = true;
+          teardown.listenerToStop = activeResolveListener;
+        }
+
+        // On cancellation during resolution, hold the shared resolver slot (and keep the timeout
+        // as an upper bound) until Android delivers a terminal resolve or stop callback.
+        boolean deferSlotRelease =
+            mode == FinishMode.CANCEL
+                && resolveInFlight
+                && resolverAcquired
+                && nsdManagerResolverAvailState != null;
+        if (!deferSlotRelease) {
+          teardown.futureToCancel = timeoutFuture;
+          timeoutFuture = null;
+          teardown.signalFree = resolverAcquired;
+          resolverAcquired = false;
+          activeResolveListener = null;
+        }
+
+        teardown.releaseLock = multicastLockAcquired;
+        multicastLockAcquired = false;
+        teardown.wakeWaiters =
+            (previousState == State.WAITING_FOR_RESOLVE && nsdManagerResolverAvailState != null);
+        discoverySlotReleased = true;
+        teardown.notifyCompletion = true;
+        shouldNotifyFailure = (mode != FinishMode.CANCEL && !cancelRequested);
       }
-      state = State.FINISHED;
-      discoveredServiceInfo = null;
-
-      futureToCancel = timeoutFuture;
-      timeoutFuture = null;
-
-      if (stopDiscovery && discoveryCallReturned && !stopDiscoveryCalled) {
-        stopDiscoveryCalled = true;
-        doStopDiscovery = true;
-      }
-
-      if (stopResolution
-          && resolveCallReturned
-          && activeResolveListener != null
-          && !stopResolutionCalled) {
-        stopResolutionCalled = true;
-        listenerToStop = activeResolveListener;
-      }
-
-      releaseLock = multicastLockAcquired;
-      multicastLockAcquired = false;
-
-      signalFree = resolverAcquired;
-      resolverAcquired = false;
     }
 
+    executeTeardown(teardown);
+    if (shouldNotifyFailure) {
+      postResolveFailure(targetServiceName);
+    }
+  }
+
+  private void executeTeardown(Teardown teardown) {
     try {
-      if (futureToCancel != null) {
-        futureToCancel.cancel(false);
+      if (teardown.futureToCancel != null) {
+        teardown.futureToCancel.cancel(false);
       }
-      if (completionListener != null) {
-        completionListener.onComplete(recordPendingAck);
-      }
-      if (doStopDiscovery) {
+      if (teardown.stopDiscovery) {
         stopServiceDiscoverySafely();
       }
-      if (listenerToStop != null) {
-        stopServiceResolutionSafely(listenerToStop);
+      if (teardown.listenerToStop != null) {
+        stopServiceResolutionSafely(teardown.listenerToStop);
+      }
+      if (teardown.notifyCompletion && lifecycleListener != null) {
+        lifecycleListener.onComplete(this);
       }
     } finally {
-      if (releaseLock) {
+      if (teardown.releaseLock) {
         releaseMulticastLockSafely();
       }
-      if (signalFree && nsdManagerResolverAvailState != null) {
+      if (teardown.signalFree && nsdManagerResolverAvailState != null) {
         nsdManagerResolverAvailState.signalFree();
       }
+      if (teardown.wakeWaiters && nsdManagerResolverAvailState != null) {
+        nsdManagerResolverAvailState.wakeWaiters();
+      }
     }
+  }
 
-    if (notifyFailure) {
-      postResolveFailure(targetServiceName);
+  private void stopDiscoveryIfPending(boolean markCallReturned) {
+    boolean stopDiscoveryNow = false;
+    boolean wasStoppingForResolve = false;
+    synchronized (lock) {
+      if (markCallReturned) {
+        discoveryCallReturned = true;
+      }
+      if ((state == State.STOPPING_FOR_RESOLVE || state == State.FINISHED)
+          && !stopDiscoveryCalled) {
+        stopDiscoveryCalled = true;
+        stopDiscoveryNow = true;
+        wasStoppingForResolve = (state == State.STOPPING_FOR_RESOLVE);
+      }
+    }
+    if (stopDiscoveryNow && !stopServiceDiscoverySafely() && wasStoppingForResolve) {
+      proceedToResolve();
     }
   }
 
@@ -497,17 +644,17 @@ class NsdServiceFinderAndResolver implements NsdManager.DiscoveryListener {
   }
 
   private void stopServiceResolutionSafely(NsdManager.ResolveListener listener) {
-    if (sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+    if (resolutionStopper != null) {
       try {
-        Api34Impl.stopServiceResolution(nsdManager, listener);
+        resolutionStopper.accept(nsdManager, listener);
       } catch (RuntimeException e) {
         Log.w(TAG, "stopServiceResolution failed for '" + targetServiceName + "'", e);
       }
     }
   }
 
-  @RequiresApi(34)
-  private static final class Api34Impl {
+  @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+  static final class Api34Impl {
     private Api34Impl() {}
 
     static void stopServiceResolution(NsdManager nsdManager, NsdManager.ResolveListener listener) {
@@ -518,19 +665,7 @@ class NsdServiceFinderAndResolver implements NsdManager.DiscoveryListener {
   @Override
   public void onDiscoveryStarted(String regType) {
     Log.d(TAG, "Service discovery started. regType: " + regType);
-    boolean stopDiscoveryNow = false;
-    boolean wasStoppingForResolve = false;
-    synchronized (lock) {
-      if ((state == State.STOPPING_FOR_RESOLVE || state == State.FINISHED)
-          && !stopDiscoveryCalled) {
-        stopDiscoveryCalled = true;
-        stopDiscoveryNow = true;
-        wasStoppingForResolve = (state == State.STOPPING_FOR_RESOLVE);
-      }
-    }
-    if (stopDiscoveryNow && !stopServiceDiscoverySafely() && wasStoppingForResolve) {
-      proceedToResolve();
-    }
+    stopDiscoveryIfPending(/* markCallReturned= */ false);
   }
 
   @Override
@@ -545,10 +680,10 @@ class NsdServiceFinderAndResolver implements NsdManager.DiscoveryListener {
     boolean unexpectedStop = false;
     synchronized (lock) {
       foundInfo = discoveredServiceInfo;
+      stopDiscoveryCalled = true;
       if (state == State.STOPPING_FOR_RESOLVE && discoveredServiceInfo != null) {
         shouldResolve = true;
       } else if (state == State.DISCOVERING) {
-        stopDiscoveryCalled = true;
         unexpectedStop = true;
       }
     }
@@ -556,11 +691,7 @@ class NsdServiceFinderAndResolver implements NsdManager.DiscoveryListener {
     if (shouldResolve) {
       proceedToResolve();
     } else if (unexpectedStop) {
-      finish(
-          /* stopDiscovery= */ false,
-          /* stopResolution= */ false,
-          /* notifyFailure= */ true,
-          /* recordPendingAck= */ false);
+      finish(FinishMode.FAIL);
     }
   }
 
@@ -570,11 +701,7 @@ class NsdServiceFinderAndResolver implements NsdManager.DiscoveryListener {
     synchronized (lock) {
       stopDiscoveryCalled = true;
     }
-    finish(
-        /* stopDiscovery= */ false,
-        /* stopResolution= */ false,
-        /* notifyFailure= */ true,
-        /* recordPendingAck= */ false);
+    finish(FinishMode.FAIL);
   }
 
   @Override
@@ -583,6 +710,7 @@ class NsdServiceFinderAndResolver implements NsdManager.DiscoveryListener {
     boolean shouldResolve = false;
     boolean wasDiscovering = false;
     synchronized (lock) {
+      stopDiscoveryCalled = true;
       if (state == State.STOPPING_FOR_RESOLVE && discoveredServiceInfo != null) {
         shouldResolve = true;
       } else if (state == State.DISCOVERING) {
@@ -592,11 +720,7 @@ class NsdServiceFinderAndResolver implements NsdManager.DiscoveryListener {
     if (shouldResolve) {
       proceedToResolve();
     } else if (wasDiscovering) {
-      finish(
-          /* stopDiscovery= */ false,
-          /* stopResolution= */ false,
-          /* notifyFailure= */ true,
-          /* recordPendingAck= */ false);
+      finish(FinishMode.FAIL);
     }
   }
 }
