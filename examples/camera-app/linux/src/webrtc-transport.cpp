@@ -33,9 +33,11 @@ WebrtcTransport::~WebrtcTransport()
 }
 
 void WebrtcTransport::SetCallbacks(OnTransportLocalDescriptionCallback onLocalDescription,
+                                   OnTransportICECandidateCallback onICECandidate,
                                    OnTransportConnectionStateCallback onConnectionState)
 {
     mOnLocalDescription = onLocalDescription;
+    mOnICECandidate     = onICECandidate;
     mOnConnectionState  = onConnectionState;
 }
 
@@ -57,7 +59,7 @@ WebrtcTransport::RequestArgs & WebrtcTransport::GetRequestArgs()
 void WebrtcTransport::SendVideo(const chip::ByteSpan & data, int64_t timestamp, uint16_t videoStreamID)
 {
     std::lock_guard<std::mutex> lock(mTrackStatusLock);
-    if (mLocalVideoTrack)
+    if (mLocalVideoTrack && !mMediaStopped)
     {
         // TODO: Implement SFrame encryption HERE (per-transport, during RTP packetization)
         // Current state: data contains raw H.264 encoded frames from GStreamer
@@ -92,7 +94,7 @@ void WebrtcTransport::SendVideo(const chip::ByteSpan & data, int64_t timestamp, 
 void WebrtcTransport::SendAudio(const chip::ByteSpan & data, int64_t timestamp, uint16_t audioStreamID)
 {
     std::lock_guard<std::mutex> lock(mTrackStatusLock);
-    if (mLocalAudioTrack)
+    if (mLocalAudioTrack && !mMediaStopped)
     {
         // TODO: Implement SFrame encryption HERE (per-transport, during RTP packetization)
         // Current state: data contains raw Opus encoded frames from GStreamer
@@ -132,13 +134,13 @@ void WebrtcTransport::SendAudioVideo(const chip::ByteSpan & data, uint16_t video
 // Implementation of CanSendVideo method
 bool WebrtcTransport::CanSendVideo()
 {
-    return mLocalVideoTrack != nullptr && mLocalVideoTrack->IsReady();
+    return !mMediaStopped && mLocalVideoTrack != nullptr && mLocalVideoTrack->IsReady();
 }
 
 // Implementation of CanSendAudio method
 bool WebrtcTransport::CanSendAudio()
 {
-    return mLocalAudioTrack != nullptr && mLocalAudioTrack->IsReady();
+    return !mMediaStopped && mLocalAudioTrack != nullptr && mLocalAudioTrack->IsReady();
 }
 
 const char * WebrtcTransport::GetStateStr() const
@@ -163,14 +165,37 @@ const char * WebrtcTransport::GetStateStr() const
     return "N/A";
 }
 
+void WebrtcTransport::StopMedia()
+{
+    std::lock_guard<std::mutex> lock(mTrackStatusLock);
+    mMediaStopped = true;
+}
+
+void WebrtcTransport::MarkEnding(chip::app::Clusters::Globals::WebRTCEndReasonEnum reason)
+{
+    mEndReason   = reason;
+    mCommandType = CommandType::kEnd;
+    MoveToState(State::SendingEnd);
+}
+
 void WebrtcTransport::MoveToState(const State targetState)
 {
+    if (IsEnding() && targetState != State::SendingEnd)
+    {
+        ChipLogProgress(Camera, "WebrtcTransport is sending End; not moving to state %u", static_cast<unsigned>(targetState));
+        return;
+    }
     mState = targetState;
     ChipLogProgress(Camera, "WebrtcTransport moving to [ %s ]", GetStateStr());
 }
 
 void WebrtcTransport::SetCommandType(const CommandType commandtype)
 {
+    if (mCommandType == CommandType::kEnd && commandtype != CommandType::kEnd)
+    {
+        ChipLogProgress(Camera, "WebrtcTransport is sending End; not changing the pending command");
+        return;
+    }
     mCommandType = commandtype;
 }
 
@@ -184,10 +209,31 @@ void WebrtcTransport::Start()
 
     mPeerConnection = CreateWebRTCPeerConnection(mICEServers);
 
-    mPeerConnection->SetCallbacks([this](const std::string & sdp, SDPType type) { this->OnLocalDescription(sdp, type); },
-                                  [this](const ICECandidateInfo & candidateInfo) { this->OnICECandidate(candidateInfo); },
-                                  [this](bool connected) { this->OnConnectionStateChanged(connected); },
-                                  [this](std::shared_ptr<WebRTCTrack> track) { this->OnTrack(track); });
+    // These run on libdatachannel threads, so they capture copies instead of the transport.
+    const uint16_t sessionId = mRequestArgs.sessionId;
+    mPeerConnection->SetCallbacks(
+        [sessionId, callback = mOnLocalDescription](const std::string & sdp, SDPType type) {
+            if (callback)
+            {
+                callback(sdp, type, sessionId);
+            }
+        },
+        [sessionId, callback = mOnICECandidate](const ICECandidateInfo & candidateInfo) {
+            if (callback)
+            {
+                callback(candidateInfo, sessionId);
+            }
+        },
+        [sessionId, callback = mOnConnectionState](bool connected) {
+            ChipLogProgress(Camera, "Connection state changed for sessionID: %u", sessionId);
+            if (callback)
+            {
+                callback(connected, sessionId);
+            }
+        },
+        [sessionId](std::shared_ptr<WebRTCTrack> track) {
+            ChipLogProgress(Camera, "Remote track added for the sessionID: %u, type: %s", sessionId, track->GetType().c_str());
+        });
 }
 
 void WebrtcTransport::Stop()
@@ -230,8 +276,7 @@ void WebrtcTransport::AddRemoteCandidate(const std::string & candidate, const st
     mPeerConnection->AddRemoteCandidate(candidate, mid);
 }
 
-// WebRTC Callbacks
-void WebrtcTransport::OnLocalDescription(const std::string & sdp, SDPType type)
+bool WebrtcTransport::SetLocalDescription(const std::string & sdp, SDPType type)
 {
     ChipLogProgress(Camera, "Local description received for sessionID: %u", mRequestArgs.sessionId);
 
@@ -239,13 +284,12 @@ void WebrtcTransport::OnLocalDescription(const std::string & sdp, SDPType type)
     if ((mState == State::SendingAnswer && type != SDPType::Answer) || (mState == State::SendingOffer && type != SDPType::Offer))
     {
         ChipLogProgress(Camera, "Ignoring local description of the wrong type for state %s", GetStateStr());
-        return;
+        return false;
     }
 
     mLocalSdp     = sdp;
     mLocalSdpType = type;
-    if (mOnLocalDescription)
-        mOnLocalDescription(sdp, type, mRequestArgs.sessionId);
+    return true;
 }
 
 bool WebrtcTransport::ClosePeerConnection()
@@ -261,25 +305,11 @@ bool WebrtcTransport::ClosePeerConnection()
     return true;
 }
 
-void WebrtcTransport::OnICECandidate(const ICECandidateInfo & candidateInfo)
+void WebrtcTransport::AddLocalCandidate(const ICECandidateInfo & candidateInfo)
 {
     ChipLogProgress(Camera, "ICE Candidate received for sessionID: %u", mRequestArgs.sessionId);
     mLocalCandidates.push_back(candidateInfo);
     ChipLogProgress(Camera, "Local Candidate:");
     ChipLogProgress(Camera, "%s", candidateInfo.candidate.c_str());
     ChipLogProgress(Camera, "  mid: %s, mlineIndex: %d", candidateInfo.mid.c_str(), candidateInfo.mlineIndex);
-}
-
-void WebrtcTransport::OnConnectionStateChanged(bool connected)
-{
-    ChipLogProgress(Camera, "Connection state changed for sessionID: %u", mRequestArgs.sessionId);
-    if (mOnConnectionState)
-        mOnConnectionState(connected, mRequestArgs.sessionId);
-}
-
-void WebrtcTransport::OnTrack(std::shared_ptr<WebRTCTrack> track)
-{
-    // Only logging the track addition here as it's not used in the current implementation. In future, we can add functionality to
-    // handle
-    ChipLogProgress(Camera, "Remote track added for the sessionID: %u, type: %s", mRequestArgs.sessionId, track->GetType().c_str());
 }
