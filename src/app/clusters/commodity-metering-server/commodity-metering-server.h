@@ -17,4 +17,4 @@
 
 #pragma once
 // Compatibility header for code that still includes the legacy filename.
-#include "CommodityMeteringCluster.h"
+#include "CodegenIntegration.h"

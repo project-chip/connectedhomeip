@@ -152,6 +152,7 @@ The application supports the following device types (specified via the
 -   `temperature-sensor`
 -   `temperature-sensor-simulated`
 -   `thermostat`
+-   `thermostat-controller`
 -   `thread-border-router-simulated`
 -   `water-freeze-detector`
 -   `water-heater`

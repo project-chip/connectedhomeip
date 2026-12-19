@@ -15,3 +15,10 @@ called_from_lib:libglib
 # the object was destroyed, the free of its block is reported as racing with
 # the destructor. libdatachannel does this when a PeerConnection closes.
 race:__on_zero_shared_weak
+
+# The camera app uses the system GStreamer, which no CI image builds with TSan,
+# so TSan cannot see GStreamer's object locks or its handoffs between threads.
+# TSan reports the free of a GstObject name on a GStreamer thread as racing with
+# its allocation on the Matter thread. g_free() tail-calls free(), so TSan sees
+# libgstreamer, not libglib, as the caller of free().
+called_from_lib:libgstreamer-1.0.so
