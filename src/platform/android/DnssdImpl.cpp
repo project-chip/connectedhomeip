@@ -43,6 +43,7 @@ JniGlobalReference sResolverObject;
 JniGlobalReference sBrowserObject;
 JniGlobalReference sMdnsCallbackObject;
 jmethodID sResolveMethod               = nullptr;
+jmethodID sResolveNoLongerNeededMethod = nullptr;
 jmethodID sBrowseMethod                = nullptr;
 jmethodID sStopBrowseMethod            = nullptr;
 jmethodID sGetTextEntryKeysMethod      = nullptr;
@@ -327,7 +328,33 @@ CHIP_ERROR ChipDnssdResolve(DnssdService * service, Inet::InterfaceId interface,
     return CHIP_NO_ERROR;
 }
 
-void ChipDnssdResolveNoLongerNeeded(const char * instanceName) {}
+void ChipDnssdResolveNoLongerNeeded(const char * instanceName)
+{
+    VerifyOrReturn(instanceName != nullptr);
+    VerifyOrReturn(sResolverObject.HasValidObjectRef() && sResolveNoLongerNeededMethod != nullptr);
+
+    JNIEnv * env = JniReferences::GetInstance().GetEnvForCurrentThread();
+    VerifyOrReturn(env != nullptr, ChipLogError(Discovery, "Failed to GetEnvForCurrentThread for ChipDnssdResolveNoLongerNeeded"));
+
+    UtfString jniInstanceName(env, instanceName);
+    if (env->ExceptionCheck())
+    {
+        ChipLogError(Discovery, "Java exception creating instanceName in ChipDnssdResolveNoLongerNeeded");
+        env->ExceptionDescribe();
+        env->ExceptionClear();
+        return;
+    }
+    VerifyOrReturn(jniInstanceName.jniValue() != nullptr);
+
+    env->CallVoidMethod(sResolverObject.ObjectRef(), sResolveNoLongerNeededMethod, jniInstanceName.jniValue());
+
+    if (env->ExceptionCheck())
+    {
+        ChipLogError(Discovery, "Java exception in ChipDnssdResolveNoLongerNeeded");
+        env->ExceptionDescribe();
+        env->ExceptionClear();
+    }
+}
 
 CHIP_ERROR ChipDnssdReconfirmRecord(const char * hostname, chip::Inet::IPAddress address, chip::Inet::InterfaceId interface)
 {
@@ -413,6 +440,13 @@ void InitializeWithObjects(jobject resolverObject, jobject browserObject, jobjec
     if (sFinalizeServiceUpdateMethod == nullptr)
     {
         ChipLogError(Discovery, "Failed to access Resolver 'finalizeServiceUpdate' method");
+        env->ExceptionClear();
+    }
+
+    sResolveNoLongerNeededMethod = env->GetMethodID(resolverClass, "resolveNoLongerNeeded", "(Ljava/lang/String;)V");
+    if (sResolveNoLongerNeededMethod == nullptr)
+    {
+        ChipLogError(Discovery, "Failed to access Resolver 'resolveNoLongerNeeded' method");
         env->ExceptionClear();
     }
 }

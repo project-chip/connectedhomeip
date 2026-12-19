@@ -32,6 +32,12 @@ public interface ServiceResolver {
       ChipMdnsCallback chipMdnsCallback);
 
   /**
+   * Notifies the resolver that resolution for the given instance name is no longer needed, allowing
+   * implementations to cancel in-flight discovery or resolution work.
+   */
+  default void resolveNoLongerNeeded(String instanceName) {}
+
+  /**
    * Publishes a service via DNS-SD.
    *
    * <p>Calling the function again with the same service name, type, protocol, interface and port

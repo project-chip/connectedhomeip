@@ -23,20 +23,29 @@ import android.net.nsd.NsdServiceInfo;
 import android.net.wifi.WifiManager;
 import android.net.wifi.WifiManager.MulticastLock;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 import androidx.annotation.Nullable;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
@@ -44,17 +53,39 @@ import java.util.concurrent.locks.ReentrantLock;
 
 public class NsdManagerServiceResolver implements ServiceResolver {
   private static final String TAG = NsdManagerServiceResolver.class.getSimpleName();
-  private static final long RESOLVE_SERVICE_TIMEOUT = 30000;
+  private static final String OPERATIONAL_SERVICE_TYPE = "_matter._tcp";
+  // Matches CHIP_CONFIG_ADDRESS_RESOLVE_MAX_LOOKUP_TIME_MS (45s) so Android keeps listening for
+  // the full operational lookup window (e.g., Thread devices still attaching and publishing via
+  // SRP/mDNS after ConnectNetwork).
+  static final long RESOLVE_SERVICE_TIMEOUT = 45000;
+  // Bounded window covering CHIP_CONFIG_ADDRESS_RESOLVE_MIN_LOOKUP_TIME_MS (200ms) plus dispatch
+  // latency so a delayed NodeIdResolutionNoLongerNeeded() for a recently completed operational
+  // resolve is absorbed without cancelling a newer lookup for the same PeerId.
+  static final long PENDING_OPERATIONAL_ACK_TTL_MS = 2000;
+  private static final long PENDING_OPERATIONAL_ACK_TTL_NANOS =
+      TimeUnit.MILLISECONDS.toNanos(PENDING_OPERATIONAL_ACK_TTL_MS);
+
+  interface NanoTimeSource {
+    long nanoTime();
+  }
+
   private final NsdManager nsdManager;
-  private MulticastLock multicastLock;
-  private MulticastLock publishMulticastLock;
+  private final MulticastLock multicastLock;
+  private final MulticastLock publishMulticastLock;
   private final Object mRegistrationLock = new Object();
   private final Map<String, ActiveRegistration> mActiveRegistrations = new HashMap<>();
+  private final Object mActiveResolversLock = new Object();
+  private final Map<String, List<NsdServiceFinderAndResolver>> mActiveResolvers = new HashMap<>();
+  private final Map<String, Deque<Long>> mPendingOperationalAcks = new HashMap<>();
   private boolean mSetSubtypesUnavailableLogged = false;
   @Nullable private final NsdManagerResolverAvailState nsdManagerResolverAvailState;
   private final long timeout;
 
-  private ExecutorService mResolveExecutorService;
+  private final ExecutorService mResolveExecutorService;
+  private final ScheduledExecutorService mTimeoutScheduler;
+  private final Executor mCallbackExecutor;
+  private final int mSdkInt;
+  private final NanoTimeSource mNanoTimeSource;
 
   /**
    * @param context application context
@@ -66,23 +97,19 @@ public class NsdManagerServiceResolver implements ServiceResolver {
       Context context,
       @Nullable NsdManagerResolverAvailState nsdManagerResolverAvailState,
       long timeout) {
-    this.nsdManager = (NsdManager) context.getSystemService(Context.NSD_SERVICE);
-
-    this.multicastLock =
-        ((WifiManager) context.getSystemService(Context.WIFI_SERVICE))
-            .createMulticastLock("chipMulticastLock");
-    this.multicastLock.setReferenceCounted(true);
-
-    this.publishMulticastLock =
-        ((WifiManager) context.getSystemService(Context.WIFI_SERVICE))
-            .createMulticastLock("chipPublishMulticastLock");
-    // Held whenever mActiveRegistrations is non-empty; tracked explicitly instead of via refcount.
-    this.publishMulticastLock.setReferenceCounted(false);
-
-    this.nsdManagerResolverAvailState = nsdManagerResolverAvailState;
-    this.timeout = timeout;
-
-    mResolveExecutorService = Executors.newSingleThreadExecutor();
+    this(
+        (NsdManager) context.getSystemService(Context.NSD_SERVICE),
+        createMulticastLock(context, "chipMulticastLock", /* referenceCounted= */ true),
+        // Held whenever mActiveRegistrations is non-empty; tracked explicitly instead of via
+        // refcount.
+        createMulticastLock(context, "chipPublishMulticastLock", /* referenceCounted= */ false),
+        nsdManagerResolverAvailState,
+        timeout,
+        createDefaultResolveExecutor(),
+        createDefaultTimeoutScheduler(),
+        createDefaultCallbackExecutor(),
+        Build.VERSION.SDK_INT,
+        System::nanoTime);
   }
 
   public NsdManagerServiceResolver(Context context) {
@@ -94,6 +121,77 @@ public class NsdManagerServiceResolver implements ServiceResolver {
     this(context, nsdManagerResolverAvailState, RESOLVE_SERVICE_TIMEOUT);
   }
 
+  NsdManagerServiceResolver(
+      NsdManager nsdManager,
+      MulticastLock multicastLock,
+      MulticastLock publishMulticastLock,
+      @Nullable NsdManagerResolverAvailState nsdManagerResolverAvailState,
+      long timeout,
+      ExecutorService resolveExecutorService,
+      ScheduledExecutorService timeoutScheduler,
+      Executor callbackExecutor,
+      int sdkInt,
+      NanoTimeSource nanoTimeSource) {
+    this.nsdManager = nsdManager;
+    this.multicastLock = multicastLock;
+    this.publishMulticastLock = publishMulticastLock;
+    this.nsdManagerResolverAvailState = nsdManagerResolverAvailState;
+    this.timeout = timeout;
+    this.mResolveExecutorService = resolveExecutorService;
+    this.mTimeoutScheduler = timeoutScheduler;
+    this.mCallbackExecutor = callbackExecutor;
+    this.mSdkInt = sdkInt;
+    this.mNanoTimeSource = nanoTimeSource;
+  }
+
+  long getTimeoutMs() {
+    return timeout;
+  }
+
+  int activeResolverCount(@Nullable String instanceName) {
+    String key = normalizeInstanceKey(instanceName);
+    if (key == null) {
+      return 0;
+    }
+    synchronized (mActiveResolversLock) {
+      List<NsdServiceFinderAndResolver> list = mActiveResolvers.get(key);
+      return list != null ? list.size() : 0;
+    }
+  }
+
+  private static MulticastLock createMulticastLock(
+      Context context, String tag, boolean referenceCounted) {
+    MulticastLock lock =
+        ((WifiManager) context.getSystemService(Context.WIFI_SERVICE)).createMulticastLock(tag);
+    lock.setReferenceCounted(referenceCounted);
+    return lock;
+  }
+
+  private static ExecutorService createDefaultResolveExecutor() {
+    return Executors.newSingleThreadExecutor(r -> {
+      Thread t = new Thread(r, "chip-nsd-resolve");
+      t.setDaemon(true);
+      return t;
+    });
+  }
+
+  private static ScheduledExecutorService createDefaultTimeoutScheduler() {
+    ScheduledThreadPoolExecutor scheduler =
+        new ScheduledThreadPoolExecutor(
+            1,
+            r -> {
+              Thread t = new Thread(r, "chip-nsd-timeout");
+              t.setDaemon(true);
+              return t;
+            });
+    scheduler.setRemoveOnCancelPolicy(true);
+    return scheduler;
+  }
+
+  private static Executor createDefaultCallbackExecutor() {
+    return runnable -> new Handler(Looper.getMainLooper()).post(runnable);
+  }
+
   @Override
   public void resolve(
       final String instanceName,
@@ -101,9 +199,6 @@ public class NsdManagerServiceResolver implements ServiceResolver {
       final long callbackHandle,
       final long contextHandle,
       final ChipMdnsCallback chipMdnsCallback) {
-    NsdServiceInfo serviceInfo = new NsdServiceInfo();
-    serviceInfo.setServiceName(instanceName);
-    serviceInfo.setServiceType(serviceType);
     Log.d(
         TAG,
         "resolve: Starting service resolution for '"
@@ -112,46 +207,146 @@ public class NsdManagerServiceResolver implements ServiceResolver {
             + serviceType
             + "'");
 
-    Runnable timeoutRunnable =
-        new Runnable() {
-          @Override
-          public void run() {
-            // Ensure we always release the multicast lock. It's possible that we release the
-            // multicast lock here before ResolveListener returns, but since NsdManager has no API
-            // to cancel service resolution, there's not much we can do here.
-            Log.d(TAG, "resolve: Timing out");
-            if (multicastLock.isHeld()) {
-              multicastLock.release();
-            }
-
-            if (nsdManagerResolverAvailState != null) {
-              nsdManagerResolverAvailState.signalFree();
-            }
+    final String activeKey = normalizeInstanceKey(instanceName);
+    final boolean isOperational = OPERATIONAL_SERVICE_TYPE.equals(serviceType);
+    final NsdServiceFinderAndResolver[] resolverHolder = new NsdServiceFinderAndResolver[1];
+    NsdServiceFinderAndResolver.CompletionListener completionListener =
+        recordPendingAck -> {
+          if (activeKey != null && resolverHolder[0] != null) {
+            onResolverCompleted(activeKey, resolverHolder[0], isOperational && recordPendingAck);
           }
         };
 
-    mResolveExecutorService.execute(
-        () -> {
-          if (nsdManagerResolverAvailState != null) {
-            nsdManagerResolverAvailState.acquireResolver();
-          }
+    NsdServiceFinderAndResolver serviceFinderResolver =
+        new NsdServiceFinderAndResolver(
+            this.nsdManager,
+            instanceName,
+            serviceType,
+            callbackHandle,
+            contextHandle,
+            chipMdnsCallback,
+            multicastLock,
+            nsdManagerResolverAvailState,
+            timeout,
+            mTimeoutScheduler,
+            mCallbackExecutor,
+            completionListener,
+            mSdkInt);
+    resolverHolder[0] = serviceFinderResolver;
 
-          ScheduledFuture<?> resolveTimeoutExecutor =
-              Executors.newSingleThreadScheduledExecutor()
-                  .schedule(timeoutRunnable, timeout, TimeUnit.MILLISECONDS);
+    if (activeKey != null) {
+      addActiveResolver(activeKey, serviceFinderResolver);
+    }
 
-          NsdServiceFinderAndResolver serviceFinderResolver =
-              new NsdServiceFinderAndResolver(
-                  this.nsdManager,
-                  serviceInfo,
-                  callbackHandle,
-                  contextHandle,
-                  chipMdnsCallback,
-                  multicastLock,
-                  resolveTimeoutExecutor,
-                  nsdManagerResolverAvailState);
-          serviceFinderResolver.start();
-        });
+    mResolveExecutorService.execute(() -> {
+      if (serviceFinderResolver.isFinished()) {
+        return;
+      }
+      if (nsdManagerResolverAvailState != null) {
+        nsdManagerResolverAvailState.acquireResolver();
+        if (!serviceFinderResolver.markResolverAcquired()) {
+          nsdManagerResolverAvailState.signalFree();
+          return;
+        }
+      }
+      serviceFinderResolver.start();
+    });
+  }
+
+  @Override
+  public void resolveNoLongerNeeded(String instanceName) {
+    String key = normalizeInstanceKey(instanceName);
+    if (key == null) {
+      return;
+    }
+    NsdServiceFinderAndResolver toCancel = null;
+    synchronized (mActiveResolversLock) {
+      long nowNanos = mNanoTimeSource.nanoTime();
+      if (consumePendingOperationalAckLocked(key, nowNanos)) {
+        Log.d(
+            TAG,
+            "resolveNoLongerNeeded: matched recently completed resolve for '" + instanceName + "'");
+        return;
+      }
+      List<NsdServiceFinderAndResolver> active = mActiveResolvers.get(key);
+      if (active != null && !active.isEmpty()) {
+        toCancel = active.remove(0);
+        if (active.isEmpty()) {
+          mActiveResolvers.remove(key);
+        }
+      }
+    }
+    if (toCancel != null) {
+      Log.d(
+          TAG,
+          "resolveNoLongerNeeded: cancelling oldest active resolve for '" + instanceName + "'");
+      toCancel.cancel();
+    }
+  }
+
+  @Nullable
+  private static String normalizeInstanceKey(@Nullable String instanceName) {
+    return instanceName != null ? instanceName.toLowerCase(Locale.ROOT) : null;
+  }
+
+  private void addActiveResolver(String key, NsdServiceFinderAndResolver resolver) {
+    synchronized (mActiveResolversLock) {
+      List<NsdServiceFinderAndResolver> list = mActiveResolvers.get(key);
+      if (list == null) {
+        list = new ArrayList<>();
+        mActiveResolvers.put(key, list);
+      }
+      list.add(resolver);
+    }
+  }
+
+  private void onResolverCompleted(
+      String key, NsdServiceFinderAndResolver resolver, boolean recordPendingOperationalAck) {
+    synchronized (mActiveResolversLock) {
+      List<NsdServiceFinderAndResolver> list = mActiveResolvers.get(key);
+      if (list != null) {
+        list.remove(resolver);
+        if (list.isEmpty()) {
+          mActiveResolvers.remove(key);
+        }
+      }
+      if (recordPendingOperationalAck) {
+        long nowNanos = mNanoTimeSource.nanoTime();
+        pruneExpiredPendingAcksLocked(nowNanos);
+        Deque<Long> deadlines = mPendingOperationalAcks.get(key);
+        if (deadlines == null) {
+          deadlines = new ArrayDeque<>();
+          mPendingOperationalAcks.put(key, deadlines);
+        }
+        deadlines.addLast(nowNanos + PENDING_OPERATIONAL_ACK_TTL_NANOS);
+      }
+    }
+  }
+
+  private boolean consumePendingOperationalAckLocked(String key, long nowNanos) {
+    pruneExpiredPendingAcksLocked(nowNanos);
+    Deque<Long> deadlines = mPendingOperationalAcks.get(key);
+    if (deadlines == null || deadlines.isEmpty()) {
+      return false;
+    }
+    deadlines.pollFirst();
+    if (deadlines.isEmpty()) {
+      mPendingOperationalAcks.remove(key);
+    }
+    return true;
+  }
+
+  private void pruneExpiredPendingAcksLocked(long nowNanos) {
+    Iterator<Map.Entry<String, Deque<Long>>> it = mPendingOperationalAcks.entrySet().iterator();
+    while (it.hasNext()) {
+      Deque<Long> deadlines = it.next().getValue();
+      while (!deadlines.isEmpty() && nowNanos - deadlines.peekFirst() >= 0L) {
+        deadlines.pollFirst();
+      }
+      if (deadlines.isEmpty()) {
+        it.remove();
+      }
+    }
   }
 
   @Override
