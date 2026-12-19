@@ -197,6 +197,12 @@ void CASESessionManager::UpdatePeerAddress(ScopedNodeId peerId)
     session->PerformAddressUpdate();
 }
 
+bool CASESessionManager::HasPeerAnsweredCASEHandshake(const ScopedNodeId & peerId) const
+{
+    OperationalSessionSetup * sessionSetup = FindExistingSessionSetup(peerId);
+    return sessionSetup != nullptr && sessionSetup->HasPeerAnsweredCASEHandshake();
+}
+
 OperationalSessionSetup * CASESessionManager::FindExistingSessionSetup(const ScopedNodeId & peerId, bool forAddressUpdate) const
 {
     return mConfig.sessionSetupPool->FindSessionSetup(peerId, forAddressUpdate);

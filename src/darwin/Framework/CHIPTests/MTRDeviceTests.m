@@ -8898,6 +8898,97 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     [self waitForExpectations:@[ reachableExpectation ] timeout:60];
 }
 
+- (MTRDevice *)_subscribingDeviceAwaitingSigma2WithNodeID:(NSNumber *)nodeID controller:(MTRDeviceController *)controller delegate:(MTRDeviceTestDelegate *)delegate
+{
+    [[MTRBaseDevice deviceWithNodeID:nodeID controller:controller] invalidateCASESession];
+    __auto_type * device = [MTRDevice deviceWithNodeID:nodeID controller:controller];
+    [device setDelegate:delegate queue:dispatch_get_main_queue()];
+
+    NSDate * deadline = [NSDate dateWithTimeIntervalSinceNow:60];
+    __block NSInteger phase = MTRTestSessionSetupPhaseNone;
+    while (phase != MTRTestSessionSetupPhaseAwaitingSigma2) {
+        if ([deadline timeIntervalSinceNow] <= 0) {
+            XCTFail("Timed out waiting for the CASE setup to send Sigma1");
+            break;
+        }
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        [controller syncRunOnWorkQueue:^{
+            phase = [controller unitTestSessionSetupPhaseForNodeID:nodeID];
+        } error:nil];
+    }
+    return device;
+}
+
+// The reset runs in a Matter queue turn the call queues, so the sync turn after it has seen it.
+- (NSUInteger)_subscriptionResetsByDeviceMayBeReachable:(MTRDevice *)device controller:(MTRDeviceController *)controller delegate:(MTRDeviceTestDelegate *)delegate
+{
+    __block NSUInteger resets = 0;
+    delegate.onSubscriptionReset = ^{
+        resets++;
+    };
+    [device _deviceMayBeReachable];
+    __block NSUInteger resetsSeen = 0;
+    [controller syncRunOnWorkQueue:^{
+        resetsSeen = resets;
+    } error:nil];
+    delegate.onSubscriptionReset = nil;
+    return resetsSeen;
+}
+
+- (void)test053_DeviceMayBeReachableLeavesAnsweredCASEHandshake
+{
+    MTRDeviceController * controller = [self createControllerOnTestFabric];
+    XCTAssertNotNil(controller);
+
+    MTRTestCaseServerApp * app = [self startCommissionedAppWithName:@"all-clusters"
+                                                          arguments:@[]
+                                                         controller:controller
+                                                            payload:kOnboardingPayload2
+                                                             nodeID:@(kDeviceId2)];
+    XCTAssertNotNil(app);
+    [app suspend];
+
+    __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
+    __auto_type * device = [self _subscribingDeviceAwaitingSigma2WithNodeID:@(kDeviceId2) controller:controller delegate:delegate];
+
+    delegate.peerHasAnsweredCASEHandshakeOverride = @YES;
+    XCTAssertEqual([self _subscriptionResetsByDeviceMayBeReachable:device controller:controller delegate:delegate], 0u);
+    XCTAssertEqual([device _getInternalState], MTRInternalDeviceStateSubscribing);
+    delegate.peerHasAnsweredCASEHandshakeOverride = nil;
+
+    XCTestExpectation * reachableExpectation = [self expectationWithDescription:@"Device is reachable"];
+    delegate.onReachable = ^{
+        [reachableExpectation fulfill];
+    };
+    [app resume];
+    [self waitForExpectations:@[ reachableExpectation ] timeout:60];
+}
+
+- (void)test054_DeviceMayBeReachableCancelsUnansweredCASEHandshake
+{
+    MTRDeviceController * controller = [self createControllerOnTestFabric];
+    XCTAssertNotNil(controller);
+
+    MTRTestCaseServerApp * app = [self startCommissionedAppWithName:@"all-clusters"
+                                                          arguments:@[]
+                                                         controller:controller
+                                                            payload:kOnboardingPayload2
+                                                             nodeID:@(kDeviceId2)];
+    XCTAssertNotNil(app);
+    [app suspend];
+
+    __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
+    __auto_type * device = [self _subscribingDeviceAwaitingSigma2WithNodeID:@(kDeviceId2) controller:controller delegate:delegate];
+
+    XCTAssertEqual([self _subscriptionResetsByDeviceMayBeReachable:device controller:controller delegate:delegate], 1u);
+
+    XCTestExpectation * reachableExpectation = [self expectationWithDescription:@"Device is reachable"];
+    delegate.onReachable = ^{
+        [reachableExpectation fulfill];
+    };
+    [app resume];
+    [self waitForExpectations:@[ reachableExpectation ] timeout:60];
+}
 @end
 
 @interface MTRDeviceResubscriptionTimerTests : MTRTestCase

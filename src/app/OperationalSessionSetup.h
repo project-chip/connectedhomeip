@@ -253,6 +253,13 @@ public:
 
     SetupPhase GetSetupPhase() const;
 
+    // True while the CASE handshake is in progress and the peer has answered our Sigma1. Starting a new handshake then
+    // makes the peer answer it with Busy until its side of this one completes or times out.
+    bool HasPeerAnsweredCASEHandshake() const
+    {
+        return mState == State::Connecting && mCASEClient != nullptr && mCASEClient->HasPeerAnsweredHandshake();
+    }
+
     //////////// SessionEstablishmentDelegate Implementation ///////////////
     void OnSessionEstablished(const SessionHandle & session) override;
     void OnSessionEstablishmentError(CHIP_ERROR error, SessionEstablishmentStage stage) override;

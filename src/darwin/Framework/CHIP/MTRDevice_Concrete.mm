@@ -457,6 +457,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 - (NSNumber *)unitTestTimeSynchronizationLossDetectionCadenceOverride:(MTRDevice *)device;
 - (void)unitTestTimeSynchronizationLossDetectedForDevice:(MTRDevice *)device;
 - (void)unitTestSubscriptionReattemptDispatchedForDevice:(MTRDevice *)device;
+- (NSNumber * _Nullable)unitTestPeerHasAnsweredCASEHandshakeOverride:(MTRDevice *)device;
 @end
 #endif
 
@@ -5582,6 +5583,29 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
 // TODO: make this configurable - for now use 1.5 second
 #define MTRDEVICE_ACTIVE_COMMUNICATION_THRESHOLD_SECONDS (1.5)
 
+// Once the node has answered Sigma1 it holds its side of the handshake, and answers a new Sigma1 with Busy until that times out.
+- (BOOL)_peerHasAnsweredCASEHandshakeWithCommissioner:(Controller::DeviceCommissioner *)commissioner
+{
+    assertChipStackLockedByCurrentThread();
+    os_unfair_lock_assert_owner(&self->_lock);
+
+#ifdef DEBUG
+    __block NSNumber * override = nil;
+    [self _callFirstDelegateSynchronouslyWithBlock:^(id testDelegate) {
+        if ([testDelegate respondsToSelector:@selector(unitTestPeerHasAnsweredCASEHandshakeOverride:)]) {
+            override = [testDelegate unitTestPeerHasAnsweredCASEHandshakeOverride:self];
+        }
+    }];
+    if (override != nil) {
+        return override.boolValue;
+    }
+#endif
+
+    auto caseSessionMgr = commissioner->CASESessionMgr();
+    VerifyOrDie(caseSessionMgr != nullptr);
+    return caseSessionMgr->HasPeerAnsweredCASEHandshake(commissioner->GetPeerScopedId(_nodeID.unsignedLongLongValue));
+}
+
 - (void)_deviceMayBeReachable
 {
     // Ignore this call if actively receiving communication from this device
@@ -5613,6 +5637,10 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
         // into two separate locked sections...
         {
             std::lock_guard lock(self->_lock);
+            if ([self _peerHasAnsweredCASEHandshakeWithCommissioner:commissioner]) {
+                MTR_LOG("%@ _deviceMayBeReachable ignored: the node has answered the CASE handshake in progress", self);
+                return;
+            }
             [self _clearSubscriptionPoolWork];
             [self _resetSubscription];
         }
