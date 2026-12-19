@@ -8946,14 +8946,15 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
 
     [device setDelegate:delegate queue:queue];
 
+    // All resets run in one work queue turn, so an earlier reset's timer cannot start a subscription before the last.
     __block NSDate * finalResetTime = nil;
-    for (id retryDelay in retryDelays) {
-        [controller syncRunOnWorkQueue:^{
+    [controller syncRunOnWorkQueue:^{
+        for (id retryDelay in retryDelays) {
             device.reattemptingSubscription = NO;
             finalResetTime = [NSDate now];
             [device _handleSubscriptionReset:(retryDelay == [NSNull null]) ? nil : retryDelay];
-        } error:nil];
-    }
+        }
+    } error:nil];
 
     [self waitForExpectations:@[ subscribingExpectation ] timeout:15];
     XCTAssertGreaterThanOrEqual([subscribingTime timeIntervalSinceDate:finalResetTime], expectedReattemptSeconds - 0.5);
