@@ -5413,25 +5413,84 @@ TEST(JointFabricDatastorePersistenceTest, AclTombstoneSurvivesReload)
     }
 }
 
-TEST(JointFabricDatastorePersistenceTest, InitDropsUnreadableListEntry)
+// Stores node 123 with endpoints 1 and 2, and node 456 with endpoint 3.
+void StoreTwoNodesWithEndpoints(chip::TestPersistentStorageDelegate & storage)
+{
+    JointFabricDatastore store;
+    ASSERT_EQ(store.Init(&storage), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(456, "node-b"_span), CHIP_NO_ERROR);
+    ASSERT_EQ(store.TestAddEndpointEntry(1, 123, "first"_span), CHIP_NO_ERROR);
+    ASSERT_EQ(store.TestAddEndpointEntry(2, 123, "second"_span), CHIP_NO_ERROR);
+    ASSERT_EQ(store.TestAddEndpointEntry(3, 456, "third"_span), CHIP_NO_ERROR);
+}
+
+TEST(JointFabricDatastorePersistenceTest, InitDropsUnreadableNodeRecord)
 {
     chip::TestPersistentStorageDelegate storage;
-    {
-        JointFabricDatastore store;
-        ASSERT_EQ(store.Init(&storage), CHIP_NO_ERROR);
-        ASSERT_EQ(store.AddPendingNode(123, "node"_span), CHIP_NO_ERROR);
-        ASSERT_EQ(store.TestAddEndpointEntry(1, 123, "first"_span), CHIP_NO_ERROR);
-        ASSERT_EQ(store.TestAddEndpointEntry(2, 123, "second"_span), CHIP_NO_ERROR);
-    }
+    StoreTwoNodesWithEndpoints(storage);
     const uint8_t garbage[] = { 0xFF };
-    ASSERT_EQ(storage.SyncSetKeyValue(DefaultStorageKeyAllocator::JointFabricDatastoreListEntry("ep", 0).KeyName(), garbage,
+    ASSERT_EQ(storage.SyncSetKeyValue(DefaultStorageKeyAllocator::JointFabricDatastoreNodeRecord("ep", 123).KeyName(), garbage,
                                       sizeof(garbage)),
               CHIP_NO_ERROR);
 
     JointFabricDatastore reloaded;
     ASSERT_EQ(reloaded.Init(&storage), CHIP_NO_ERROR);
     ASSERT_EQ(reloaded.GetNodeEndpointList().size(), 1u);
-    EXPECT_EQ(reloaded.GetNodeEndpointList()[0].endpointID, 2u);
+    EXPECT_EQ(reloaded.GetNodeEndpointList()[0].nodeID, 456u);
+}
+
+// A read error is not treated as a missing record, which the next PersistLists would delete.
+TEST(JointFabricDatastorePersistenceTest, InitFailsOnStorageReadError)
+{
+    chip::TestPersistentStorageDelegate storage;
+    StoreTwoNodesWithEndpoints(storage);
+    storage.AddPoisonKey(DefaultStorageKeyAllocator::JointFabricDatastoreNodeRecord("ep", 123).KeyName());
+
+    JointFabricDatastore reloaded;
+    EXPECT_NE(reloaded.Init(&storage), CHIP_NO_ERROR);
+    EXPECT_TRUE(reloaded.GetNodeEndpointList().empty());
+}
+
+class WriteCountingStorage : public chip::TestPersistentStorageDelegate
+{
+public:
+    CHIP_ERROR SyncSetKeyValue(const char * key, const void * value, uint16_t size) override
+    {
+        ++mWrites[key];
+        return TestPersistentStorageDelegate::SyncSetKeyValue(key, value, size);
+    }
+    std::map<std::string, int> mWrites;
+};
+
+// Each node's entries are stored in their own record, so removing an entry doesn't write the other nodes' records.
+TEST(JointFabricDatastorePersistenceTest, RemovalRewritesOnlyTheNodesRecord)
+{
+    WriteCountingStorage storage;
+    JointFabricDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.Init(&storage), CHIP_NO_ERROR);
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(456, "node-b"_span), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddACLToNode(123, ViewAcl()), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddACLToNode(456, ViewAcl()), CHIP_NO_ERROR);
+
+    const auto & acls = store.GetNodeACLList();
+    const auto acl    = std::find_if(acls.begin(), acls.end(), [](const auto & entry) { return entry.nodeID == 123; });
+    ASSERT_NE(acl, acls.end());
+    const uint16_t listId = acl->listID;
+
+    storage.mWrites.clear();
+    ASSERT_EQ(store.RemoveACLFromNode(listId, 123), CHIP_NO_ERROR);
+
+    EXPECT_EQ(storage.mWrites.count(DefaultStorageKeyAllocator::JointFabricDatastoreNodeRecord("ac", 456).KeyName()), 0u);
+    EXPECT_FALSE(storage.HasKey(DefaultStorageKeyAllocator::JointFabricDatastoreNodeRecord("ac", 123).KeyName()));
+
+    JointFabricDatastore reloaded;
+    ASSERT_EQ(reloaded.Init(&storage), CHIP_NO_ERROR);
+    ASSERT_EQ(reloaded.GetNodeACLList().size(), 1u);
+    EXPECT_EQ(reloaded.GetNodeACLList()[0].nodeID, 456u);
 }
 
 } // namespace

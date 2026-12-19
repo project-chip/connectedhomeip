@@ -716,31 +716,30 @@ private:
     CHIP_ERROR SaveGroupKeySet(const Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type & groupKeySet);
 
     /**
-     * The lists that PersistLists stores. Their entries change in many places, including sync completions, so instead of
-     * saving each change, PersistLists writes every entry whose stored encoding differs from its current one. Public
-     * methods that change these lists, sync completions and refresh completions call it. A failed write is logged and
-     * retried by the next call.
+     * The lists that PersistLists stores. Each list is stored as one record per node, which holds the node's entries of the
+     * list and, for ACLs and bindings, the node's tombstones. A change to a node's entries rewrites only that node's record,
+     * in one write, so moving an entry to or from a tombstone is never half done.
+     *
+     * The entries change in many places, including sync completions, so instead of saving each change, PersistLists writes
+     * every record whose encoding differs from the stored one. Public methods that change these lists, sync completions and
+     * refresh completions call it. A failed write is logged and retried by the next call.
      */
     enum class StoredList : uint8_t
     {
         kAcl,
         kBinding,
         kEndpoint,
-        kAclTombstone,
-        kBindingTombstone,
         kCount,
     };
-    static constexpr const char * kStoredListNames[] = { "ac", "bd", "ep", "at", "bt" };
+    static constexpr const char * kStoredListNames[] = { "ac", "bd", "ep" };
     static_assert(sizeof(kStoredListNames) / sizeof(kStoredListNames[0]) == static_cast<size_t>(StoredList::kCount));
-    // Largest stored encoding of one entry. An entry that doesn't fit isn't stored.
-    static constexpr size_t kMaxStoredListValueSize = 1024;
+    // Largest stored record of one node. A record that doesn't fit isn't stored.
+    static constexpr size_t kMaxStoredRecordSize = 16384;
 
     struct StoredListState
     {
-        // The number of entries in storage.
-        size_t count = 0;
-        // A hash of the stored encoding of each entry of the in-memory list, by position. 0 means not stored.
-        std::vector<uint64_t> hashes;
+        // A hash of each stored record, by node. 0 means the record may be stored but its contents are unknown.
+        std::unordered_map<NodeId, uint64_t> hashes;
     };
     std::array<StoredListState, static_cast<size_t>(StoredList::kCount)> mStoredLists;
 
@@ -764,10 +763,12 @@ private:
 
     void PersistLists();
     CHIP_ERROR LoadLists();
-    template <typename Entry, typename Encode>
-    CHIP_ERROR FlushList(StoredList list, const std::vector<Entry> & entries, Encode && encode);
-    template <typename Entry, typename Decode, typename Encode>
-    CHIP_ERROR LoadList(StoredList list, std::vector<Entry> & entries, Decode && decode, Encode && encode);
+    template <typename Entry, typename Tombstone, typename EncodeEntry, typename EncodeTombstone>
+    CHIP_ERROR FlushList(StoredList list, const std::vector<Entry> & entries, const std::vector<Tombstone> * tombstones,
+                         EncodeEntry && encodeEntry, EncodeTombstone && encodeTombstone);
+    template <typename Entry, typename Tombstone, typename DecodeEntry, typename DecodeTombstone>
+    CHIP_ERROR LoadList(StoredList list, NodeId nodeId, std::vector<Entry> & entries, std::vector<Tombstone> * tombstones,
+                        DecodeEntry && decodeEntry, DecodeTombstone && decodeTombstone);
 
     static constexpr size_t kNodeListTlvSize = TLV::EstimateStructOverhead(sizeof(NodeId));
 
@@ -934,11 +935,9 @@ private:
         }
         for (size_t list = 0; list < mStoredLists.size(); ++list)
         {
-            DeleteStoredKey(DefaultStorageKeyAllocator::JointFabricDatastoreListCount(kStoredListNames[list]));
-            for (size_t i = 0; i < mStoredLists[list].count; ++i)
+            for (const auto & [nodeId, hash] : mStoredLists[list].hashes)
             {
-                DeleteStoredKey(
-                    DefaultStorageKeyAllocator::JointFabricDatastoreListEntry(kStoredListNames[list], static_cast<uint16_t>(i)));
+                DeleteStoredKey(DefaultStorageKeyAllocator::JointFabricDatastoreNodeRecord(kStoredListNames[list], nodeId));
             }
             mStoredLists[list] = StoredListState{};
         }
@@ -985,6 +984,7 @@ private:
         mNodeKeySetEntries.clear();
         mACLEntries.clear();
         mEndpointEntries.clear();
+        mStoredLists = {};
         // Operations in flight complete later; their completions find a new generation and return. Queued ones
         // never start.
         ++mSyncGeneration;
@@ -1031,7 +1031,7 @@ private:
     // dropped when the node no longer holds its value, or when an add for the same value cancels it.
     struct AclTombstone
     {
-        NodeId nodeId = kUndefinedNodeId;
+        NodeId nodeID = kUndefinedNodeId;
         datastore::AccessControlEntryStruct value;
         std::optional<datastore::AccessControlEntryStruct> supersededValue;
     };

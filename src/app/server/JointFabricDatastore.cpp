@@ -249,13 +249,6 @@ CHIP_ERROR DecodeStoredStruct(TLV::TLVReader & reader, Entry & entry)
     return entry.Decode(reader);
 }
 
-CHIP_ERROR SaveStoredListCount(PersistentStorageDelegate * storage, const char * list, size_t count)
-{
-    uint8_t value[sizeof(uint16_t)];
-    Encoding::LittleEndian::Put16(value, static_cast<uint16_t>(count));
-    return storage->SyncSetKeyValue(DefaultStorageKeyAllocator::JointFabricDatastoreListCount(list).KeyName(), value,
-                                    sizeof(value));
-}
 } // namespace
 
 namespace {
@@ -679,15 +672,77 @@ CHIP_ERROR JointFabricDatastore::SetStatus(Clusters::JointFabricDatastore::Datas
     return CHIP_NO_ERROR;
 }
 
-template <typename Entry, typename Encode>
-CHIP_ERROR JointFabricDatastore::FlushList(StoredList list, const std::vector<Entry> & entries, Encode && encode)
+namespace {
+
+// A node's stored record: a structure with the node's entries and, for lists that have them, its tombstones.
+enum class StoredNodeRecordTag : uint8_t
+{
+    kEntries    = 1,
+    kTombstones = 2,
+};
+
+template <typename Item, typename Encode>
+CHIP_ERROR EncodeStoredArray(TLV::TLVWriter & writer, StoredNodeRecordTag tag, const std::vector<Item> & items,
+                             const std::vector<size_t> & indices, Encode && encode)
+{
+    TLV::TLVType array;
+    ReturnErrorOnFailure(writer.StartContainer(TLV::ContextTag(tag), TLV::kTLVType_Array, array));
+    for (const size_t index : indices)
+    {
+        ReturnErrorOnFailure(encode(writer, items[index]));
+    }
+    return writer.EndContainer(array);
+}
+
+template <typename Item, typename Decode>
+CHIP_ERROR DecodeStoredArray(TLV::TLVReader & reader, std::vector<Item> & items, Decode && decode)
+{
+    TLV::TLVType array;
+    ReturnErrorOnFailure(reader.EnterContainer(array));
+    while (true)
+    {
+        Item item;
+        CHIP_ERROR err = decode(reader, item);
+        if (err == CHIP_END_OF_TLV)
+        {
+            break;
+        }
+        ReturnErrorOnFailure(err);
+        items.push_back(std::move(item));
+    }
+    return reader.ExitContainer(array);
+}
+
+} // namespace
+
+template <typename Entry, typename Tombstone, typename EncodeEntry, typename EncodeTombstone>
+CHIP_ERROR JointFabricDatastore::FlushList(StoredList list, const std::vector<Entry> & entries,
+                                           const std::vector<Tombstone> * tombstones, EncodeEntry && encodeEntry,
+                                           EncodeTombstone && encodeTombstone)
 {
     auto & state      = mStoredLists[to_underlying(list)];
     const char * name = kStoredListNames[to_underlying(list)];
-    VerifyOrReturnError(entries.size() <= UINT16_MAX, CHIP_ERROR_NO_MEMORY);
+
+    struct NodeContents
+    {
+        std::vector<size_t> entries;
+        std::vector<size_t> tombstones;
+    };
+    std::map<NodeId, NodeContents> byNode;
+    for (size_t i = 0; i < entries.size(); ++i)
+    {
+        byNode[entries[i].nodeID].entries.push_back(i);
+    }
+    if (tombstones != nullptr)
+    {
+        for (size_t i = 0; i < tombstones->size(); ++i)
+        {
+            byNode[(*tombstones)[i].nodeID].tombstones.push_back(i);
+        }
+    }
 
     Platform::ScopedMemoryBuffer<uint8_t> buffer;
-    VerifyOrReturnError(buffer.Alloc(kMaxStoredListValueSize), CHIP_ERROR_NO_MEMORY);
+    VerifyOrReturnError(buffer.Alloc(kMaxStoredRecordSize), CHIP_ERROR_NO_MEMORY);
 
     CHIP_ERROR firstErr = CHIP_NO_ERROR;
     auto recordError    = [&firstErr](CHIP_ERROR err) {
@@ -697,112 +752,131 @@ CHIP_ERROR JointFabricDatastore::FlushList(StoredList list, const std::vector<En
         }
     };
 
-    // A shorter list is counted first and a longer one last, so the count never includes an entry that isn't stored.
-    if (entries.size() < state.count)
+    for (const auto & [nodeId, contents] : byNode)
     {
-        CHIP_ERROR err = SaveStoredListCount(mStorageDelegate, name, entries.size());
+        const StorageKeyName key = DefaultStorageKeyAllocator::JointFabricDatastoreNodeRecord(name, nodeId);
+        TLV::TLVWriter writer;
+        writer.Init(buffer.Get(), kMaxStoredRecordSize);
+        TLV::TLVType record;
+        CHIP_ERROR err = writer.StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Structure, record);
         if (err == CHIP_NO_ERROR)
         {
-            for (size_t i = entries.size(); i < state.count; ++i)
-            {
-                DeleteStoredKey(DefaultStorageKeyAllocator::JointFabricDatastoreListEntry(name, static_cast<uint16_t>(i)));
-            }
-            state.count = entries.size();
+            err = EncodeStoredArray(writer, StoredNodeRecordTag::kEntries, entries, contents.entries, encodeEntry);
         }
-        recordError(err);
-    }
-
-    state.hashes.resize(entries.size(), 0);
-    for (size_t i = 0; i < entries.size(); ++i)
-    {
-        const StorageKeyName key = DefaultStorageKeyAllocator::JointFabricDatastoreListEntry(name, static_cast<uint16_t>(i));
-        TLV::TLVWriter writer;
-        writer.Init(buffer.Get(), kMaxStoredListValueSize);
-        CHIP_ERROR err = encode(writer, entries[i]);
+        if (err == CHIP_NO_ERROR && !contents.tombstones.empty())
+        {
+            err = EncodeStoredArray(writer, StoredNodeRecordTag::kTombstones, *tombstones, contents.tombstones, encodeTombstone);
+        }
+        if (err == CHIP_NO_ERROR)
+        {
+            err = writer.EndContainer(record);
+        }
         if (err != CHIP_NO_ERROR)
         {
-            // Not left at a value the entry no longer has.
-            DeleteStoredKey(key);
-            state.hashes[i] = 0;
+            // The stored record is left as it was: it holds an earlier state of the node's entries.
             recordError(err);
             continue;
         }
+
         const uint64_t hash = StoredValueHash(ByteSpan(buffer.Get(), writer.GetLengthWritten()));
-        if (hash == state.hashes[i])
+        auto stored         = state.hashes.find(nodeId);
+        if (stored != state.hashes.end() && stored->second == hash)
         {
             continue;
         }
         err = mStorageDelegate->SyncSetKeyValue(key.KeyName(), buffer.Get(), static_cast<uint16_t>(writer.GetLengthWritten()));
-        state.hashes[i] = (err == CHIP_NO_ERROR) ? hash : 0;
-        recordError(err);
-    }
-
-    if (entries.size() > state.count)
-    {
-        CHIP_ERROR err = SaveStoredListCount(mStorageDelegate, name, entries.size());
         if (err == CHIP_NO_ERROR)
         {
-            state.count = entries.size();
+            state.hashes[nodeId] = hash;
         }
-        recordError(err);
+        else
+        {
+            // Rewritten by the next call: a failed write may have left any value.
+            state.hashes[nodeId] = 0;
+            recordError(err);
+        }
+    }
+
+    // Nodes left with no entries.
+    for (auto it = state.hashes.begin(); it != state.hashes.end();)
+    {
+        if (byNode.count(it->first) != 0)
+        {
+            ++it;
+            continue;
+        }
+        if (DeleteStoredKey(DefaultStorageKeyAllocator::JointFabricDatastoreNodeRecord(name, it->first)))
+        {
+            it = state.hashes.erase(it);
+        }
+        else
+        {
+            recordError(CHIP_ERROR_PERSISTED_STORAGE_FAILED);
+            ++it;
+        }
     }
     return firstErr;
 }
 
-template <typename Entry, typename Decode, typename Encode>
-CHIP_ERROR JointFabricDatastore::LoadList(StoredList list, std::vector<Entry> & entries, Decode && decode, Encode && encode)
+template <typename Entry, typename Tombstone, typename DecodeEntry, typename DecodeTombstone>
+CHIP_ERROR JointFabricDatastore::LoadList(StoredList list, NodeId nodeId, std::vector<Entry> & entries,
+                                          std::vector<Tombstone> * tombstones, DecodeEntry && decodeEntry,
+                                          DecodeTombstone && decodeTombstone)
 {
     auto & state      = mStoredLists[to_underlying(list)];
     const char * name = kStoredListNames[to_underlying(list)];
 
-    uint8_t countValue[sizeof(uint16_t)];
-    uint16_t size  = sizeof(countValue);
-    CHIP_ERROR err = mStorageDelegate->SyncGetKeyValue(DefaultStorageKeyAllocator::JointFabricDatastoreListCount(name).KeyName(),
-                                                       countValue, size);
-    VerifyOrReturnError(err != CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND, CHIP_NO_ERROR);
-    ReturnErrorOnFailure(err);
-    VerifyOrReturnError(size == sizeof(countValue), CHIP_ERROR_INTEGRITY_CHECK_FAILED);
-    state.count = Encoding::LittleEndian::Get16(countValue);
-
     Platform::ScopedMemoryBuffer<uint8_t> buffer;
-    VerifyOrReturnError(buffer.Alloc(kMaxStoredListValueSize), CHIP_ERROR_NO_MEMORY);
+    VerifyOrReturnError(buffer.Alloc(kMaxStoredRecordSize), CHIP_ERROR_NO_MEMORY);
+    uint16_t length = kMaxStoredRecordSize;
+    CHIP_ERROR err  = mStorageDelegate->SyncGetKeyValue(
+        DefaultStorageKeyAllocator::JointFabricDatastoreNodeRecord(name, nodeId).KeyName(), buffer.Get(), length);
+    VerifyOrReturnError(err != CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND, CHIP_NO_ERROR);
+    // A storage error fails the load, so that a record that is still stored is not dropped and later deleted.
+    ReturnErrorOnFailure(err);
 
-    // An entry that can't be loaded is dropped. The entries after it move up a position, so their stored values are
-    // marked as unknown, and the next PersistLists rewrites them.
-    bool dropped = false;
-    for (size_t i = 0; i < state.count; ++i)
+    std::vector<Entry> loadedEntries;
+    std::vector<Tombstone> loadedTombstones;
+    TLV::TLVReader reader;
+    reader.Init(buffer.Get(), length);
+    TLV::TLVType record;
+    err = reader.Next(TLV::kTLVType_Structure, TLV::AnonymousTag());
+    if (err == CHIP_NO_ERROR)
     {
-        uint16_t length = kMaxStoredListValueSize;
-        err             = mStorageDelegate->SyncGetKeyValue(
-            DefaultStorageKeyAllocator::JointFabricDatastoreListEntry(name, static_cast<uint16_t>(i)).KeyName(), buffer.Get(),
-            length);
-        Entry entry;
-        if (err == CHIP_NO_ERROR)
+        err = reader.EnterContainer(record);
+    }
+    while (err == CHIP_NO_ERROR && (err = reader.Next()) == CHIP_NO_ERROR)
+    {
+        if (reader.GetTag() == TLV::ContextTag(StoredNodeRecordTag::kEntries))
         {
-            TLV::TLVReader reader;
-            reader.Init(buffer.Get(), length);
-            err = decode(reader, entry);
+            err = DecodeStoredArray(reader, loadedEntries, decodeEntry);
         }
-        if (err != CHIP_NO_ERROR)
+        else if (reader.GetTag() == TLV::ContextTag(StoredNodeRecordTag::kTombstones) && tombstones != nullptr)
         {
-            ChipLogError(JointFabric, "Dropped stored %s entry %u: %" CHIP_ERROR_FORMAT, name, static_cast<unsigned>(i),
-                         err.Format());
-            dropped = true;
-            continue;
+            err = DecodeStoredArray(reader, loadedTombstones, decodeTombstone);
         }
+    }
+    if (err == CHIP_END_OF_TLV)
+    {
+        err = reader.ExitContainer(record);
+    }
+    const bool belongsToNode =
+        std::all_of(loadedEntries.begin(), loadedEntries.end(), [nodeId](const auto & e) { return e.nodeID == nodeId; }) &&
+        std::all_of(loadedTombstones.begin(), loadedTombstones.end(), [nodeId](const auto & t) { return t.nodeID == nodeId; });
+    if (err != CHIP_NO_ERROR || !belongsToNode)
+    {
+        // An unreadable record is dropped. It stays known as stored, so the next PersistLists replaces or deletes it.
+        ChipLogError(JointFabric, "Dropped the stored %s record of node 0x" ChipLogFormatX64 ": %" CHIP_ERROR_FORMAT, name,
+                     ChipLogValueX64(nodeId), err.Format());
+        state.hashes[nodeId] = 0;
+        return CHIP_NO_ERROR;
+    }
 
-        uint64_t hash = 0;
-        if (!dropped)
-        {
-            TLV::TLVWriter writer;
-            writer.Init(buffer.Get(), kMaxStoredListValueSize);
-            if (encode(writer, entry) == CHIP_NO_ERROR)
-            {
-                hash = StoredValueHash(ByteSpan(buffer.Get(), writer.GetLengthWritten()));
-            }
-        }
-        entries.push_back(std::move(entry));
-        state.hashes.push_back(hash);
+    state.hashes[nodeId] = StoredValueHash(ByteSpan(buffer.Get(), length));
+    std::move(loadedEntries.begin(), loadedEntries.end(), std::back_inserter(entries));
+    if (tombstones != nullptr)
+    {
+        std::move(loadedTombstones.begin(), loadedTombstones.end(), std::back_inserter(*tombstones));
     }
     return CHIP_NO_ERROR;
 }
@@ -855,16 +929,15 @@ void JointFabricDatastore::PersistLists()
     VerifyOrReturn(mStorageDelegate != nullptr);
 
     auto encodeAclTombstone = [](TLV::TLVWriter & writer, const AclTombstone & tombstone) {
-        return EncodeStoredAclTombstone(writer, tombstone.nodeId, tombstone.value, tombstone.supersededValue);
+        return EncodeStoredAclTombstone(writer, tombstone.nodeID, tombstone.value, tombstone.supersededValue);
     };
     auto encodeStruct = [](TLV::TLVWriter & writer, const auto & entry) { return EncodeStoredStruct(writer, entry); };
 
     const CHIP_ERROR errors[] = {
-        FlushList(StoredList::kAcl, mACLEntries, EncodeStoredAcl),
-        FlushList(StoredList::kBinding, mEndpointBindingEntries, EncodeStoredBinding),
-        FlushList(StoredList::kEndpoint, mEndpointEntries, encodeStruct),
-        FlushList(StoredList::kAclTombstone, mAclTombstones, encodeAclTombstone),
-        FlushList(StoredList::kBindingTombstone, mBindingTombstones, encodeStruct),
+        FlushList(StoredList::kAcl, mACLEntries, &mAclTombstones, EncodeStoredAcl, encodeAclTombstone),
+        FlushList(StoredList::kBinding, mEndpointBindingEntries, &mBindingTombstones, EncodeStoredBinding, encodeStruct),
+        FlushList(StoredList::kEndpoint, mEndpointEntries, static_cast<const std::vector<BindingEntryType> *>(nullptr),
+                  encodeStruct, encodeStruct),
     };
     for (size_t list = 0; list < MATTER_ARRAY_SIZE(errors); ++list)
     {
@@ -878,29 +951,37 @@ void JointFabricDatastore::PersistLists()
 
 CHIP_ERROR JointFabricDatastore::LoadLists()
 {
-    auto encodeStruct = [](TLV::TLVWriter & writer, const auto & entry) { return EncodeStoredStruct(writer, entry); };
+    std::vector<NodeId> nodeIds;
+    NodeListRecord list;
+    ReturnErrorOnFailure(LoadNodeList(list));
+    NodeEntryRecord record;
+    ReturnErrorOnFailure(WalkNodeList(list.firstEntry, record, [&nodeIds](const NodeEntryRecord & current) {
+        nodeIds.push_back(current.entry.nodeID);
+        return Loop::Continue;
+    }));
 
-    ReturnErrorOnFailure(LoadList(StoredList::kAcl, mACLEntries, DecodeStoredAcl, EncodeStoredAcl));
-    ReturnErrorOnFailure(LoadList(StoredList::kBinding, mEndpointBindingEntries, DecodeStoredBinding, EncodeStoredBinding));
-    ReturnErrorOnFailure(LoadList(
-        StoredList::kEndpoint, mEndpointEntries,
-        [this](TLV::TLVReader & reader, Clusters::JointFabricDatastore::Structs::DatastoreEndpointEntryStruct::Type & entry) {
-            ReturnErrorOnFailure(DecodeStoredStruct(reader, entry));
-            SetEndpointFriendlyNameWithOwnedStorage(entry.nodeID, entry.endpointID, entry.friendlyName, entry);
-            return CHIP_NO_ERROR;
-        },
-        encodeStruct));
-    ReturnErrorOnFailure(LoadList(
-        StoredList::kAclTombstone, mAclTombstones,
-        [](TLV::TLVReader & reader, AclTombstone & tombstone) {
-            return DecodeStoredAclTombstone(reader, tombstone.nodeId, tombstone.value, tombstone.supersededValue);
-        },
-        [](TLV::TLVWriter & writer, const AclTombstone & tombstone) {
-            return EncodeStoredAclTombstone(writer, tombstone.nodeId, tombstone.value, tombstone.supersededValue);
-        }));
-    return LoadList(
-        StoredList::kBindingTombstone, mBindingTombstones,
-        [](TLV::TLVReader & reader, BindingEntryType & entry) { return DecodeStoredStruct(reader, entry); }, encodeStruct);
+    auto decodeAclTombstone = [](TLV::TLVReader & reader, AclTombstone & tombstone) {
+        return DecodeStoredAclTombstone(reader, tombstone.nodeID, tombstone.value, tombstone.supersededValue);
+    };
+    auto decodeBindingTombstone = [](TLV::TLVReader & reader, BindingEntryType & entry) {
+        return DecodeStoredStruct(reader, entry);
+    };
+    auto decodeEndpoint = [this](TLV::TLVReader & reader,
+                                 Clusters::JointFabricDatastore::Structs::DatastoreEndpointEntryStruct::Type & entry) {
+        ReturnErrorOnFailure(DecodeStoredStruct(reader, entry));
+        SetEndpointFriendlyNameWithOwnedStorage(entry.nodeID, entry.endpointID, entry.friendlyName, entry);
+        return CHIP_NO_ERROR;
+    };
+    for (const NodeId nodeId : nodeIds)
+    {
+        ReturnErrorOnFailure(LoadList(StoredList::kAcl, nodeId, mACLEntries, &mAclTombstones, DecodeStoredAcl, decodeAclTombstone));
+        ReturnErrorOnFailure(LoadList(StoredList::kBinding, nodeId, mEndpointBindingEntries, &mBindingTombstones,
+                                      DecodeStoredBinding, decodeBindingTombstone));
+        ReturnErrorOnFailure(LoadList(StoredList::kEndpoint, nodeId, mEndpointEntries,
+                                      static_cast<std::vector<BindingEntryType> *>(nullptr), decodeEndpoint,
+                                      decodeBindingTombstone));
+    }
+    return CHIP_NO_ERROR;
 }
 
 CHIP_ERROR JointFabricDatastore::CopyGroupKeySetWithOwnedSpans(
@@ -1279,7 +1360,7 @@ bool JointFabricDatastore::AclTombstoneMatches(
     const AclTombstone & tombstone, NodeId nodeId,
     const Clusters::JointFabricDatastore::Structs::DatastoreAccessControlEntryStruct::Type & value)
 {
-    return tombstone.nodeId == nodeId &&
+    return tombstone.nodeID == nodeId &&
         (detail::AclEntryValueEquals(value, EncodeAccessControlEntry(tombstone.value)) ||
          (tombstone.supersededValue.has_value() &&
           detail::AclEntryValueEquals(value, EncodeAccessControlEntry(*tombstone.supersededValue))));
@@ -2385,7 +2466,7 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                     mAclTombstones.erase(
                         std::remove_if(mAclTombstones.begin(), mAclTombstones.end(),
                                        [this, &tombstonedValuesLeftOut](const auto & t) {
-                                           return t.nodeId == mRefreshingNodeId &&
+                                           return t.nodeID == mRefreshingNodeId &&
                                                std::none_of(tombstonedValuesLeftOut.begin(), tombstonedValuesLeftOut.end(),
                                                             [this, &t](const auto * acl) {
                                                                 return AclTombstoneMatches(t, mRefreshingNodeId, acl->ACLEntry);
