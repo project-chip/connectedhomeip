@@ -202,8 +202,9 @@ public:
      * @param aTriggeringContext the set (could be more than one) of contexts that triggered the session.
      *                           This will be validated against the set of known, enabled contexts by the server.
      */
-    CHIP_ERROR InitialTriggeringContextDetected(uint16_t aSessionId,
-                                                const std::vector<AvAnalysis::Structs::TrackedContext::Type> & aTriggeringContext);
+    CHIP_ERROR
+    InitialTriggeringContextDetected(uint16_t aSessionId,
+                                     const std::vector<AvAnalysis::Structs::TrackedContextStruct::Type> & aTriggeringContext);
 
     /**
      * Invoked by the delegate for all newly detected analysis contexts as part of the current session. The server will generate a
@@ -213,7 +214,8 @@ public:
      * @param aNewContext the set (could be more than one) of contexts that are newly detected for the session.
      *                    This will be validated against the set of known, enabled contexts by the server.
      */
-    CHIP_ERROR NewContextDetected(uint16_t aSessionId, const std::vector<AvAnalysis::Structs::TrackedContext::Type> & aNewContext);
+    CHIP_ERROR NewContextDetected(uint16_t aSessionId,
+                                  const std::vector<AvAnalysis::Structs::TrackedContextStruct::Type> & aNewContext);
 
     /**
      * Invoked by the delegate when a previously detected context is no longer present (e.g. a detected package has been
@@ -226,7 +228,7 @@ public:
      * the server.
      */
     CHIP_ERROR ContextNoLongerDetected(uint16_t aSessionId,
-                                       const std::vector<AvAnalysis::Structs::TrackedContext::Type> & aOldContext);
+                                       const std::vector<AvAnalysis::Structs::TrackedContextStruct::Type> & aOldContext);
 
     /**
      * Invoked by the delegate to indicate the conclusion of an analysis session that has been triggered. It is up to the
