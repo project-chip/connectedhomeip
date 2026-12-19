@@ -1485,7 +1485,7 @@ exit:
 }
 #endif // CHIP_DEVICE_CONFIG_ENABLE_NFC_BASED_COMMISSIONING
 
-JNI_METHOD(void, stopDevicePairing)(JNIEnv * env, jobject self, jlong handle, jlong deviceId)
+JNI_METHOD(jboolean, stopDevicePairing)(JNIEnv * env, jobject self, jlong handle, jlong deviceId)
 {
     chip::DeviceLayer::StackLock lock;
     CHIP_ERROR err                           = CHIP_NO_ERROR;
@@ -1493,13 +1493,38 @@ JNI_METHOD(void, stopDevicePairing)(JNIEnv * env, jobject self, jlong handle, jl
 
     ChipLogProgress(Controller, "stopDevicePairing() called with device ID");
 
+    bool isBleDevice = false;
+#if CONFIG_NETWORK_LAYER_BLE
+    CommissioneeDeviceProxy * commissioneeDevice = nullptr;
+    if (wrapper->Controller()->GetDeviceBeingCommissioned(static_cast<chip::NodeId>(deviceId), &commissioneeDevice) ==
+            CHIP_NO_ERROR &&
+        commissioneeDevice != nullptr)
+    {
+        isBleDevice = (commissioneeDevice->GetDeviceTransportType() == Transport::Type::kBle);
+    }
+#endif
+
     err = wrapper->Controller()->StopPairing(static_cast<chip::NodeId>(deviceId));
 
     if (err != CHIP_NO_ERROR)
     {
         ChipLogError(Controller, "Failed to unpair the device.");
         JniReferences::GetInstance().ThrowError(env, sChipDeviceControllerExceptionCls, err);
+        return JNI_FALSE;
     }
+    return isBleDevice ? JNI_TRUE : JNI_FALSE;
+}
+
+JNI_METHOD(void, closeBleConnection)(JNIEnv * env, jobject self, jlong handle)
+{
+    chip::DeviceLayer::StackLock lock;
+    AndroidDeviceControllerWrapper * wrapper = AndroidDeviceControllerWrapper::FromJNIHandle(handle);
+    VerifyOrReturn(wrapper != nullptr, ChipLogError(Controller, "wrapper is null in closeBleConnection"));
+
+#if CONFIG_NETWORK_LAYER_BLE
+    ChipLogProgress(Controller, "closeBleConnection() called");
+    wrapper->Controller()->CloseBleConnection();
+#endif
 }
 
 JNI_METHOD(jlong, getDeviceBeingCommissionedPointer)(JNIEnv * env, jobject self, jlong handle, jlong nodeId)

@@ -239,6 +239,9 @@ void BLEManagerImpl::_OnPlatformEvent(const ChipDeviceEvent * event)
         break;
     case DeviceEventType::kPlatformAndroidBLEConnectionError:
         HandleConnectionError(event->Platform.BLEConnectionError.mConnection, event->Platform.BLEConnectionError.mError);
+        // HandleConnectionError drops BLE_ERROR_APP_CLOSED_CONNECTION without calling CloseConnection(),
+        // so close and remove the disconnected BluetoothGatt entry from AndroidBleManager here.
+        LogErrorOnFailure(CloseConnection(event->Platform.BLEConnectionError.mConnection));
         break;
     case DeviceEventType::kPlatformAndroidBLEConnectSuccess:
         if (BleConnectionDelegate::OnConnectionComplete != nullptr)
