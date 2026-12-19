@@ -48,7 +48,6 @@ struct FakeJniState
     bool throwOnObjectMethod = false;
     bool checkJniViolation   = false;
     int describeCount        = 0;
-    int clearCount           = 0;
 
     static FakeJniState & Instance()
     {
@@ -63,7 +62,6 @@ struct FakeJniState
         throwOnObjectMethod = false;
         checkJniViolation   = false;
         describeCount       = 0;
-        clearCount          = 0;
     }
 
     static jint JNICALL GetEnv(JavaVM *, void ** penv, jint)
@@ -189,15 +187,17 @@ struct FakeJniState
 
     static jboolean JNICALL ExceptionCheck(JNIEnv *) { return Instance().exceptionPending ? JNI_TRUE : JNI_FALSE; }
 
-    // Android ART's ExceptionDescribe logs the exception without clearing it.
-    static void JNICALL ExceptionDescribe(JNIEnv *) { Instance().describeCount++; }
-
-    static void JNICALL ExceptionClear(JNIEnv *)
+    // Android ART's ExceptionDescribe logs a pending exception without clearing it.
+    static void JNICALL ExceptionDescribe(JNIEnv *)
     {
         auto & s = Instance();
-        s.clearCount++;
-        s.exceptionPending = false;
+        if (s.exceptionPending)
+        {
+            s.describeCount++;
+        }
     }
+
+    static void JNICALL ExceptionClear(JNIEnv *) { Instance().exceptionPending = false; }
 
     void InitOnce()
     {

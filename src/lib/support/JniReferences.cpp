@@ -238,12 +238,13 @@ void JniReferences::ReportError(JNIEnv * env, CHIP_ERROR cbErr, const char * fun
 {
     if (cbErr == CHIP_JNI_ERROR_EXCEPTION_THROWN)
     {
-        ChipLogError(Support, "Java exception thrown in %s", StringOrNullMarker(functName));
         if (env != nullptr)
         {
+            // Clear before logging because a registered log redirect callback may invoke JNI.
             env->ExceptionDescribe();
             env->ExceptionClear();
         }
+        ChipLogError(Support, "Java exception thrown in %s", StringOrNullMarker(functName));
     }
     else
     {

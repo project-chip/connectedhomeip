@@ -334,10 +334,10 @@ void ReportCallback::OnAttributeData(const app::ConcreteDataAttributePath & aPat
     VerifyOrReturn(err == CHIP_NO_ERROR,
                    ChipLogError(Controller, "Fail to decode attribute with error %" CHIP_ERROR_FORMAT, err.Format());
                    aPath.LogPath());
-    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
 #else
     value = DecodeGeneralTLVValue(env, readerForJavaObject, err);
 #endif
+    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
     // Create TLV byte array to pass to Java layer
     size_t bufferLen                  = readerForJavaTLV.GetRemainingLength() + readerForJavaTLV.GetLengthRead();
     std::unique_ptr<uint8_t[]> buffer = std::unique_ptr<uint8_t[]>(new uint8_t[bufferLen]);
@@ -493,10 +493,10 @@ void ReportCallback::OnEventData(const app::EventHeader & aEventHeader, TLV::TLV
     VerifyOrReturn(err == CHIP_NO_ERROR,
                    ChipLogError(Controller, "Fail to decode event with error %" CHIP_ERROR_FORMAT, err.Format());
                    aEventHeader.LogPath());
-    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
 #else
     value = DecodeGeneralTLVValue(env, readerForJavaObject, err);
 #endif
+    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
 
     // Create TLV byte array to pass to Java layer
     size_t bufferLen                  = readerForJavaTLV.GetRemainingLength() + readerForJavaTLV.GetLengthRead();

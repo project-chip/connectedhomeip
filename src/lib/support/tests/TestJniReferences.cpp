@@ -24,7 +24,9 @@
 
 #include <lib/core/StringBuilderAdapters.h>
 #include <lib/support/CHIPJNIError.h>
+#include <lib/support/Defer.h>
 #include <lib/support/JniReferences.h>
+#include <lib/support/logging/CHIPLogging.h>
 #include <lib/support/tests/ExtraPwTestMacros.h>
 
 namespace {
@@ -40,6 +42,7 @@ struct FakeJniState
 
     bool exceptionPending  = false;
     bool throwOnVoidMethod = false;
+    bool failGetMethodId   = false;
     bool checkJniViolation = false;
     int describeCount      = 0;
     int clearCount         = 0;
@@ -55,6 +58,7 @@ struct FakeJniState
     {
         exceptionPending  = false;
         throwOnVoidMethod = false;
+        failGetMethodId   = false;
         checkJniViolation = false;
         describeCount     = 0;
         clearCount        = 0;
@@ -95,6 +99,11 @@ struct FakeJniState
         if (s.exceptionPending)
         {
             s.checkJniViolation = true;
+            return nullptr;
+        }
+        if (s.failGetMethodId)
+        {
+            s.exceptionPending = true;
             return nullptr;
         }
         return reinterpret_cast<jmethodID>(0x201);
@@ -152,8 +161,15 @@ struct FakeJniState
 
     static jboolean JNICALL ExceptionCheck(JNIEnv *) { return Instance().exceptionPending ? JNI_TRUE : JNI_FALSE; }
 
-    // Android ART's ExceptionDescribe logs the exception without clearing it.
-    static void JNICALL ExceptionDescribe(JNIEnv *) { Instance().describeCount++; }
+    // Android ART's ExceptionDescribe logs a pending exception without clearing it.
+    static void JNICALL ExceptionDescribe(JNIEnv *)
+    {
+        auto & s = Instance();
+        if (s.exceptionPending)
+        {
+            s.describeCount++;
+        }
+    }
 
     static void JNICALL ExceptionClear(JNIEnv *)
     {
@@ -253,6 +269,63 @@ TEST_F(TestJniReferences, ReportErrorClearsPendingException)
     JniReferences::GetInstance().ReportError(nullptr, CHIP_JNI_ERROR_EXCEPTION_THROWN, "TestFunction");
 }
 
+#if CHIP_ERROR_LOGGING
+struct LogRedirectState
+{
+    int callCount              = 0;
+    bool exceptionPendingOnLog = false;
+    bool describedBeforeLog    = false;
+    bool jniCallSucceededOnLog = false;
+};
+
+LogRedirectState gLogRedirectState;
+
+void RecordJniStateOnLog(const char *, uint8_t, const char *, va_list)
+{
+    auto & state = FakeJniState::Instance();
+    gLogRedirectState.callCount++;
+    if (state.exceptionPending)
+    {
+        gLogRedirectState.exceptionPendingOnLog = true;
+    }
+    if (state.describeCount == 1)
+    {
+        gLogRedirectState.describedBeforeLog = true;
+    }
+    // Mirrors AndroidChipLogging's redirect callback entering JNI while logging.
+    if (state.env.FindClass("java/lang/String") != nullptr)
+    {
+        gLogRedirectState.jniCallSucceededOnLog = true;
+    }
+}
+
+TEST_F(TestJniReferences, ReportErrorClearsPendingExceptionBeforeLogging)
+{
+    auto & state           = FakeJniState::Instance();
+    state.exceptionPending = true;
+    gLogRedirectState      = {};
+
+    {
+        const uint8_t previousFilter = Logging::GetLogFilter();
+        Logging::SetLogFilter(Logging::kLogCategory_Max);
+        Logging::SetLogRedirectCallback(&RecordJniStateOnLog);
+        auto restoreLogging = MakeDefer([previousFilter]() {
+            Logging::SetLogRedirectCallback(nullptr);
+            Logging::SetLogFilter(previousFilter);
+        });
+
+        JniReferences::GetInstance().ReportError(&state.env, CHIP_JNI_ERROR_EXCEPTION_THROWN, "TestFunction");
+    }
+
+    EXPECT_EQ(gLogRedirectState.callCount, 1);
+    EXPECT_TRUE(gLogRedirectState.describedBeforeLog);
+    EXPECT_FALSE(gLogRedirectState.exceptionPendingOnLog);
+    EXPECT_TRUE(gLogRedirectState.jniCallSucceededOnLog);
+    EXPECT_FALSE(state.exceptionPending);
+    EXPECT_FALSE(state.checkJniViolation);
+}
+#endif // CHIP_ERROR_LOGGING
+
 TEST_F(TestJniReferences, CallSubscriptionEstablishedClearsPendingException)
 {
     auto & state            = FakeJniState::Instance();
@@ -280,6 +353,18 @@ TEST_F(TestJniReferences, CallVoidReturnsWithoutInvokingWhenMethodNotFound)
     JniReferences::GetInstance().CallVoidLong(&state.env, nullptr, "onPairingComplete", 0);
 
     EXPECT_EQ(state.voidMethodCalls, 0);
+    EXPECT_FALSE(state.exceptionPending);
+    EXPECT_FALSE(state.checkJniViolation);
+
+    state.ResetCounters();
+    state.failGetMethodId = true;
+    jobject dummyObj      = reinterpret_cast<jobject>(0x504);
+
+    JniReferences::GetInstance().CallVoidInt(&state.env, dummyObj, "missingIntMethod", 1);
+    JniReferences::GetInstance().CallVoidLong(&state.env, dummyObj, "missingLongMethod", 0);
+
+    EXPECT_EQ(state.voidMethodCalls, 0);
+    EXPECT_GT(state.clearCount, 0);
     EXPECT_FALSE(state.exceptionPending);
     EXPECT_FALSE(state.checkJniViolation);
 }
