@@ -209,7 +209,7 @@ TEST_F(SmokeCoAlarmTestFixture, PropagatesBridgedParentAndForwardsPowerSourceTag
     constexpr EndpointId kBridgedNodeEndpoint          = 10;
     static const EndpointComposition::SemanticTag kTag = {
         .mfgCode     = DataModel::NullNullable,
-        .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+        .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
         .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kMiddle),
     };
     ConsecutiveEndpointIdAllocator allocator;
@@ -236,7 +236,7 @@ TEST_F(SmokeCoAlarmTestFixture, PropagatesBridgedParentAndForwardsPowerSourceTag
         reader.Read(powerSourceEndpoint, Clusters::Descriptor::Id, Clusters::Descriptor::Attributes::TagList::Id, tagList));
     auto tagIter = tagList.begin();
     ASSERT_TRUE(tagIter.Next());
-    EXPECT_EQ(tagIter.GetValue().namespaceID, to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition));
+    EXPECT_EQ(tagIter.GetValue().namespaceID, to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition));
     EXPECT_EQ(tagIter.GetValue().tag, static_cast<uint8_t>(Clusters::Globals::PositionTag::kMiddle));
     EXPECT_FALSE(tagIter.Next());
     EXPECT_SUCCESS(tagIter.GetStatus());

@@ -48,15 +48,71 @@ config CHIP_NRF_PLATFORM
 config CHIP_DEVICE_VENDOR_NAME
 	default "Nordic Semiconductor ASA"
 
-# See config/common/cmake/Kconfig for full definition
-config CHIP_NFC_ONBOARDING_PAYLOAD
-	default n
+choice CHIP_NFC_ONBOARDING_PAYLOAD_IMPL
+	prompt "NFC onboarding payload implementation"
+	depends on CHIP_NFC_ONBOARDING_PAYLOAD
+	default CHIP_NFC_ONBOARDING_PAYLOAD_IMPL_NRF
+
+config CHIP_NFC_ONBOARDING_PAYLOAD_IMPL_NRF
+	bool "nRF Connect NFC onboarding payload implementation"
 	imply NFC_T2T_NRFXLIB
 	imply NFC_NDEF
 	imply NFC_NDEF_MSG
 	imply NFC_NDEF_RECORD
 	imply NFC_NDEF_URI_REC
 	imply NFC_NDEF_URI_MSG
+	help
+	  Enables the nRF Connect NFC onboarding payload implementation.
+
+config CHIP_NFC_ONBOARDING_PAYLOAD_IMPL_CUSTOM
+	bool "Custom NFC onboarding payload implementation"
+	help
+	  Use CHIP_NFC_ONBOARDING_PAYLOAD without the in-tree nRF Connect T2T implementation.
+	  Set EXTERNAL_NFC_ONBOARDING_PAYLOAD_MANAGER_IMPL_HEADER in chip_project_config.h and
+	  provide NFCOnboardingPayloadManagerImpl in the application.
+
+endchoice # CHIP_NFC_ONBOARDING_PAYLOAD_IMPL
+
+choice CHIP_NFC_BASED_COMMISSIONING_IMPL
+	prompt "NFC based commissioning implementation"
+	depends on CHIP_NFC_BASED_COMMISSIONING
+	default CHIP_NFC_BASED_COMMISSIONING_IMPL_NRF
+
+config CHIP_NFC_BASED_COMMISSIONING_IMPL_NRF
+	bool "nRF Connect NFC based commissioning implementation"
+	select NFC_T4T_NRFXLIB
+	select NFC_THREAD_CALLBACK
+	imply NFC_OWN_THREAD
+	select NFC_NDEF
+	select NFC_NDEF_MSG
+	select NFC_NDEF_RECORD
+	select NFC_NDEF_URI_REC
+	select NFC_NDEF_URI_MSG
+	help
+	  Enables the nRF Connect NFC based commissioning implementation using nrfxlib and
+	  nordic NDEF library.
+	  On nRF Connect platforms, only the Commissionee role is supported. The on-chip
+	  NFCT peripheral is used exclusively by NFCCommissioningManagerImpl, which computes
+	  and serves the device's own onboarding payload (setup code) as a standard NDEF Tag
+	  Application file alongside the Matter NTL application, both within the same raw
+	  ISO-DEP (Type 4A) session.
+
+config CHIP_NFC_BASED_COMMISSIONING_IMPL_CUSTOM
+	bool "Custom NFC based commissioning implementation"
+	help
+	  Use CHIP_NFC_BASED_COMMISSIONING without the in-tree nRF Connect T4T / NFCT implementation.
+	  Set EXTERNAL_NFC_COMMISSIONING_MANAGER_IMPL_HEADER in chip_project_config.h and
+	  provide NFCCommissioningManagerImpl in the application.
+
+endchoice # CHIP_NFC_BASED_COMMISSIONING_IMPL
+
+config CHIP_NFC_BASED_COMMISSIONING_APDU_DEBUG
+	bool "NFC based commissioning APDU hex logging"
+	depends on CHIP_NFC_BASED_COMMISSIONING_IMPL_NRF
+	depends on LOG
+	help
+	  Enables hex dump logging of received command APDUs. General NFC commissioning
+	  messages are logged via ChipLogDetail regardless of this option.
 
 choice CHIP_BOOTLOADER
 	prompt "Bootloader implementation for Matter purposes"
@@ -455,27 +511,6 @@ config CHIP_SYSTEM_PACKETBUFFER_POOL_SIZE
 	default 15
 	help
 	  Total number of packet buffers allocated by the stack for internal pool.
-
-# See config/common/cmake/Kconfig for full definition
-config CHIP_WIFI
-	select WIFI_NRF70
-	select WIFI
-	select WIFI_NM_WPA_SUPPLICANT
-	# NETWORKING is selected in Kconfig.features
-	imply NRF_SECURITY
-	imply MBEDTLS_ENTROPY_C
-	imply MBEDTLS_PSA_CRYPTO_C
-	imply NET_STATISTICS
-	imply NET_L2_ETHERNET
-	imply NET_PKT_TXTIME
-	imply NET_PKT_TIMESTAMP
-	imply BUILD_OUTPUT_META
-	imply USE_DT_CODE_PARTITION # might be removed when the OTA is enabled
-	imply NET_IPV6_ND # enable Neighbor Discovery to handle Router Advertisements
-	imply NET_IPV6_NBR_CACHE
-	imply NET_STATISTICS_IPV6
-	imply NET_STATISTICS_USER_API
-	imply NET_CONFIG_NEED_IPV6
 
 choice CHIP_WIFI_CRYPTO_BACKEND
 	prompt "Wi-Fi crypto backend"

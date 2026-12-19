@@ -64,6 +64,7 @@ void TLVReader::Init(const uint8_t * data, size_t dataLen)
     ClearElementState();
     mContainerType = kTLVType_NotSpecified;
     SetContainerOpen(false);
+    mValidateCharStrings = false;
 
     ImplicitProfileId = kProfileIdNotSpecified;
 }
@@ -83,6 +84,7 @@ CHIP_ERROR TLVReader::Init(TLVBackingStore & backingStore, uint32_t maxLen)
     ClearElementState();
     mContainerType = kTLVType_NotSpecified;
     SetContainerOpen(false);
+    mValidateCharStrings = false;
 
     ImplicitProfileId = kProfileIdNotSpecified;
     AppData           = nullptr;
@@ -103,6 +105,7 @@ void TLVReader::Init(const TLVReader & aReader)
     mControlByte   = aReader.mControlByte;
     mContainerType = aReader.mContainerType;
     SetContainerOpen(aReader.IsContainerOpen());
+    mValidateCharStrings = aReader.mValidateCharStrings;
 
     // Initialize public data members
 
@@ -315,24 +318,25 @@ namespace {
 constexpr int kUnicodeInformationSeparator1       = 0x1F;
 constexpr size_t kMaxLocalizedStringIdentifierLen = 2 * sizeof(LocalizedStringIdentifier);
 
-// Shared conformance predicate for TLV UTF-8 character strings (Matter spec §A.11.2 /
-// §7.19.2.40): the bytes must be valid UTF-8 and must not contain ANY 0x00. The spec
-// only forbids a *terminating* NUL, but we additionally reject interior NULs because
-// Matter has no field for which an embedded 0x00 is meaningful and a C/C++ string
-// handler downstream would mis-terminate. Both read-path Get overloads in this TU
-// route through this single predicate so they agree byte-for-byte on what is
-// conformant; tests reach it via the CHIP_CONFIG_TEST-gated ValidateCharStringForTest
-// shim. File-scope (anonymous-namespace) internal linkage — not part of the public API.
+// The value must be valid UTF-8 and must not end with '\0' (Matter spec "UTF-8 and Octet Strings").
+// Get(CharSpan &) returns only the textual component before the first IS1, so it must not end with '\0' either.
 CHIP_ERROR ValidateCharString(const CharSpan & str)
 {
     VerifyOrReturnError(Utf8::IsValid(str), CHIP_ERROR_INVALID_UTF8);
-    if (!str.empty())
-    {
-        VerifyOrReturnError(memchr(str.data(), 0, str.size()) == nullptr, CHIP_ERROR_INVALID_TLV_CHAR_STRING);
-    }
+    VerifyOrReturnError(!str.empty(), CHIP_NO_ERROR);
+
+    const char * is1          = static_cast<const char *>(memchr(str.data(), kUnicodeInformationSeparator1, str.size()));
+    CharSpan textualComponent = (is1 == nullptr) ? str : str.SubSpan(0, static_cast<size_t>(is1 - str.data()));
+    VerifyOrReturnError(str.back() != '\0', CHIP_ERROR_INVALID_TLV_CHAR_STRING);
+    VerifyOrReturnError(textualComponent.empty() || textualComponent.back() != '\0', CHIP_ERROR_INVALID_TLV_CHAR_STRING);
     return CHIP_NO_ERROR;
 }
 } // namespace
+
+bool TLVReader::IsCharStringValidationRequired() const
+{
+    return CHIP_CONFIG_TLV_VALIDATE_CHAR_STRING_ON_READ || mValidateCharStrings;
+}
 
 CHIP_ERROR TLVReader::Get(CharSpan & v) const
 {
@@ -362,33 +366,20 @@ CHIP_ERROR TLVReader::Get(CharSpan & v) const
 
     v = CharSpan(Uint8::to_const_char(bytes), len);
 
-#if CHIP_CONFIG_TLV_VALIDATE_CHAR_STRING_ON_READ
-    // Read-side strict validation is opt-in (default off in core.gni). The default keeps
-    // the historical lenient decode because some deployed accessories ship char strings
-    // that fail strict UTF-8 / no-NUL validation (e.g. raw FreeRTOS buffers in place of
-    // UTF-8 text); flipping this on by default would cause controllers to start rejecting
-    // payloads they previously accepted. Integrators who want strict enforcement set the
-    // GN flag explicitly.
-    //
-    // When enabled, validation runs on the FULL on-wire span (pre- and post-IS1 alike) per
-    // Matter spec §A.11.2 — strings MUST be UTF-8 and may contain an IS1 separator — even
-    // though `v` is truncated at IS1 for caller convenience, so this overload's verdict
-    // matches Get(LSID&)'s on the same bytes.
-    CharSpan full(Uint8::to_const_char(bytes), GetLength());
-    ReturnErrorOnFailure(ValidateCharString(full));
-#endif // CHIP_CONFIG_TLV_VALIDATE_CHAR_STRING_ON_READ
+    // The whole value must be valid, including any text after IS1, so validation runs on the full
+    // on-wire span rather than on `v`, which stops at the first IS1 if there is one.
+    if (IsCharStringValidationRequired())
+    {
+        CharSpan full(Uint8::to_const_char(bytes), GetLength());
+        ReturnErrorOnFailure(ValidateCharString(full));
+    }
 
     return CHIP_NO_ERROR;
 }
 
 CHIP_ERROR TLVReader::Get(Optional<LocalizedStringIdentifier> & lsid)
 {
-#if CHIP_CONFIG_TLV_VALIDATE_CHAR_STRING_ON_READ
-    constexpr bool validateCharString = true;
-#else
-    constexpr bool validateCharString = false;
-#endif // CHIP_CONFIG_TLV_VALIDATE_CHAR_STRING_ON_READ
-    return GetLocalizedStringIdentifierImpl(lsid, validateCharString);
+    return GetLocalizedStringIdentifierImpl(lsid, IsCharStringValidationRequired());
 }
 
 CHIP_ERROR TLVReader::GetLocalizedStringIdentifierImpl(Optional<LocalizedStringIdentifier> & lsid, bool validateCharString)
@@ -575,8 +566,9 @@ CHIP_ERROR TLVReader::OpenContainer(TLVReader & containerReader)
     containerReader.ClearElementState();
     containerReader.mContainerType = static_cast<TLVType>(elemType);
     containerReader.SetContainerOpen(false);
-    containerReader.ImplicitProfileId = ImplicitProfileId;
-    containerReader.AppData           = AppData;
+    containerReader.mValidateCharStrings = mValidateCharStrings;
+    containerReader.ImplicitProfileId    = ImplicitProfileId;
+    containerReader.AppData              = AppData;
 
     SetContainerOpen(true);
 

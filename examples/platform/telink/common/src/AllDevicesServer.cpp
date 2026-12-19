@@ -15,19 +15,22 @@
  *    See the License for the specific language governing permissions and
  *    limitations under the License.
  */
-
 #include "AllDevicesServer.h"
+#include "AllDevicesDeviceSupport.h"
 #include "AppTaskCommon.h"
 #include "FabricTableDelegate.h"
-
+#if CONFIG_CHIP_OTA_REQUESTOR
+#include "AllDevicesOTA.h"
+#endif
 #include <app/DefaultSafeAttributePersistenceProvider.h>
 #include <app/EventManagement.h>
 #include <app/InteractionModelEngine.h>
 #include <app/TestEventTriggerDelegate.h>
+#include <app/icd/server/ICDServerConfig.h>
 #include <app/persistence/DefaultAttributePersistenceProvider.h>
 #include <binding-handler/BindingHandler.h>
 #include <credentials/DeviceAttestationCredsProvider.h>
-#include <credentials/GroupDataProviderImpl.h>
+#include <credentials/GroupDataProvider.h>
 #include <data-model-providers/codedriven/CodeDrivenDataModelProvider.h>
 #include <device-factory/DeviceFactory.h>
 #include <device/api/Interface.h>
@@ -35,17 +38,21 @@
 #include <device/api/allocator/EndpointIdAllocator.h>
 #include <device/capabilities/identify/LoggingIdentifyDelegate.h>
 #include <device/types/root-node/RootNode.h>
+#include <device/types/root-node/RootNodeWith.h>
+#if CHIP_CONFIG_ENABLE_ICD_SERVER
+#include <device/types/root-node/features/IcdFeature.h>
+#endif
+#include <lib/support/CodeUtils.h>
 #include <platform/DeviceControlServer.h>
 #include <platform/DeviceInfoProvider.h>
 #include <platform/DeviceInstanceInfoProvider.h>
 #include <platform/DiagnosticDataProvider.h>
+#include <platform/PlatformManager.h>
 #include <setup_payload/OnboardingCodesUtil.h>
-
 #if CHIP_DEVICE_CONFIG_ENABLE_WIFI
 #include <device/types/root-node/WifiRootNode.h>
 #include <platform/telink/wifi/TelinkWiFiDriver.h>
 #endif
-
 #if CHIP_ENABLE_OPENTHREAD
 #include <device/types/root-node/ThreadRootNode.h>
 #include <platform/NetworkCommissioning.h>
@@ -67,21 +74,19 @@ constexpr EndpointId kRootEndpointId   = 0;
 constexpr EndpointId kDeviceEndpointId = 1;
 
 CommonCaseDeviceServerInitParams * gInitParams = nullptr;
-
 std::string gDeviceType;
 bool gServerStarted = false;
-
 DefaultAttributePersistenceProvider gAttributePersistenceProvider;
 DefaultSafeAttributePersistenceProvider gSafeAttributePersistenceProvider;
-Credentials::GroupDataProviderImpl gGroupDataProvider;
 LoggingIdentifyDelegate gIdentifyDelegate;
 DefaultTimerDelegate gTimerDelegate;
 BindingHandler gBindingHandler;
-
 std::unique_ptr<CodeDrivenDataModelProvider> gDataModelProvider;
 std::unique_ptr<RootNode> gRootNodeDevice;
 std::unique_ptr<DeviceInterface> gConstructedDevice;
-
+#if CONFIG_CHIP_OTA_REQUESTOR
+Clusters::OTARequestorCluster * gOTARequestorCluster = nullptr;
+#endif
 #if CHIP_ENABLE_OPENTHREAD
 DeviceLayer::NetworkCommissioning::GenericThreadDriver gThreadDriver;
 #endif
@@ -99,7 +104,7 @@ RootNode::Context MakeRootNodeContext(CommonCaseDeviceServerInitParams & initPar
         .failSafeContext                     = Server::GetInstance().GetFailSafeContext(),
         .deviceInstanceInfoProvider          = deviceInfoProvider,
         .platformManager                     = PlatformMgr(),
-        .groupDataProvider                   = gGroupDataProvider,
+        .groupDataProvider                   = *initParams.groupDataProvider,
         .sessionManager                      = Server::GetInstance().GetSecureSessionManager(),
         .dnssdServer                         = DnssdServer::Instance(),
         .deviceLoadStatusProvider            = *InteractionModelEngine::GetInstance(),
@@ -112,59 +117,89 @@ RootNode::Context MakeRootNodeContext(CommonCaseDeviceServerInitParams & initPar
     };
 }
 
+template <typename... Features>
+auto MakeRootNodeWithFeatures(CommonCaseDeviceServerInitParams & initParams, DeviceInstanceInfoProvider & deviceInfoProvider,
+                              const typename Features::Context &... contexts)
+{
+#if CHIP_CONFIG_ENABLE_ICD_SERVER
+    return std::make_unique<RootNodeWith<Features..., IcdFeature>>(MakeRootNodeContext(initParams, deviceInfoProvider), contexts...,
+                                                                   IcdFeature::Context{ *initParams.sessionKeystore });
+#else
+    return std::make_unique<RootNodeWith<Features...>>(MakeRootNodeContext(initParams, deviceInfoProvider), contexts...);
+#endif
+}
+
 CHIP_ERROR CreateAndRegisterRootNode(CommonCaseDeviceServerInitParams & initParams)
 {
     DeviceInstanceInfoProvider * deviceInfoProvider = GetDeviceInstanceInfoProvider();
     VerifyOrReturnError(deviceInfoProvider != nullptr, CHIP_ERROR_INCORRECT_STATE);
-
+#if CHIP_CONFIG_ENABLE_ICD_SERVER
+    VerifyOrReturnError(initParams.sessionKeystore != nullptr, CHIP_ERROR_INCORRECT_STATE);
+#endif
+#if CONFIG_CHIP_OTA_REQUESTOR
 #if CHIP_DEVICE_CONFIG_ENABLE_WIFI
-    gRootNodeDevice = std::make_unique<WifiRootNode>(MakeRootNodeContext(initParams, *deviceInfoProvider),
-                                                     WifiFeature::Context{
-                                                         .wifiDriver = NetworkCommissioning::TelinkWiFiDriver::Instance(),
-                                                     });
+    auto rootNode =
+        MakeRootNodeWithFeatures<WifiFeature, OtaFeature>(initParams, *deviceInfoProvider,
+                                                          WifiFeature::Context{
+                                                              .wifiDriver = NetworkCommissioning::TelinkWiFiDriver::Instance(),
+                                                          },
+                                                          GetOTARequestorContext());
 #elif CHIP_ENABLE_OPENTHREAD
-    gRootNodeDevice = std::make_unique<ThreadRootNode>(MakeRootNodeContext(initParams, *deviceInfoProvider),
-                                                       ThreadFeature::Context{
-                                                           .threadDriver = gThreadDriver,
-                                                       });
+    auto rootNode = MakeRootNodeWithFeatures<ThreadFeature, OtaFeature>(initParams, *deviceInfoProvider,
+                                                                        ThreadFeature::Context{
+                                                                            .threadDriver = gThreadDriver,
+                                                                        },
+                                                                        GetOTARequestorContext());
+#else
+    auto rootNode = MakeRootNodeWithFeatures<OtaFeature>(initParams, *deviceInfoProvider, GetOTARequestorContext());
+#endif
+    auto * otaRootNode = rootNode.get();
+    gRootNodeDevice    = std::move(rootNode);
+#else
+#if CHIP_DEVICE_CONFIG_ENABLE_WIFI
+    gRootNodeDevice = MakeRootNodeWithFeatures<WifiFeature>(initParams, *deviceInfoProvider,
+                                                            WifiFeature::Context{
+                                                                .wifiDriver = NetworkCommissioning::TelinkWiFiDriver::Instance(),
+                                                            });
+#elif CHIP_ENABLE_OPENTHREAD
+    gRootNodeDevice = MakeRootNodeWithFeatures<ThreadFeature>(initParams, *deviceInfoProvider,
+                                                              ThreadFeature::Context{
+                                                                  .threadDriver = gThreadDriver,
+                                                              });
+#elif CHIP_CONFIG_ENABLE_ICD_SERVER
+    gRootNodeDevice = MakeRootNodeWithFeatures<>(initParams, *deviceInfoProvider);
 #else
     gRootNodeDevice = std::make_unique<RootNode>(MakeRootNodeContext(initParams, *deviceInfoProvider));
 #endif
-
+#endif
     VerifyOrReturnError(gRootNodeDevice != nullptr, CHIP_ERROR_NO_MEMORY);
-
     ConsecutiveEndpointIdAllocator rootAllocator(kRootEndpointId);
+#if CONFIG_CHIP_OTA_REQUESTOR
+    ReturnErrorOnFailure(gRootNodeDevice->Register(rootAllocator, *gDataModelProvider));
+    gOTARequestorCluster = &otaRootNode->GetFeature<OtaFeature>().Cluster();
+    return CHIP_NO_ERROR;
+#else
     return gRootNodeDevice->Register(rootAllocator, *gDataModelProvider);
+#endif
 }
 
 CHIP_ERROR PopulateAllDevicesDataModelProvider(CommonCaseDeviceServerInitParams & initParams)
 {
     DeviceInfoProvider * deviceInfoProvider = GetDeviceInfoProvider();
     VerifyOrReturnError(deviceInfoProvider != nullptr, CHIP_ERROR_INCORRECT_STATE);
-
     ReturnErrorOnFailure(gAttributePersistenceProvider.Init(initParams.persistentStorageDelegate));
     ReturnErrorOnFailure(gSafeAttributePersistenceProvider.Init(initParams.persistentStorageDelegate));
-
     SetSafeAttributePersistenceProvider(&gSafeAttributePersistenceProvider);
 
-    initParams.groupDataProvider = &gGroupDataProvider;
-    gGroupDataProvider.SetStorageDelegate(initParams.persistentStorageDelegate);
-    gGroupDataProvider.SetSessionKeystore(initParams.sessionKeystore);
-
-    ReturnErrorOnFailure(gGroupDataProvider.Init());
-    Credentials::SetGroupDataProvider(&gGroupDataProvider);
-
+    VerifyOrReturnError(initParams.groupDataProvider != nullptr, CHIP_ERROR_INCORRECT_STATE);
+    Credentials::SetGroupDataProvider(initParams.groupDataProvider);
     gDataModelProvider =
         std::make_unique<CodeDrivenDataModelProvider>(*initParams.persistentStorageDelegate, gAttributePersistenceProvider);
     VerifyOrReturnError(gDataModelProvider != nullptr, CHIP_ERROR_NO_MEMORY);
-
-    static SimpleTestEventTriggerDelegate testEventTriggerDelegate;
-    initParams.testEventTriggerDelegate = &testEventTriggerDelegate;
-
+    VerifyOrReturnError(initParams.testEventTriggerDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE);
     ReturnErrorOnFailure(CreateAndRegisterRootNode(initParams));
-
     NoHooksDeviceFactory::GetInstance().Init(NoHooksDeviceFactory::Context{
-        .groupDataProvider        = gGroupDataProvider,
+        .groupDataProvider        = *initParams.groupDataProvider,
         .fabricTable              = Server::GetInstance().GetFabricTable(),
         .timerDelegate            = gTimerDelegate,
         .storageDelegate          = *initParams.persistentStorageDelegate,
@@ -179,11 +214,10 @@ CHIP_ERROR PopulateAllDevicesDataModelProvider(CommonCaseDeviceServerInitParams 
         .identifyDelegate         = gIdentifyDelegate,
         .deviceInfoProvider       = *deviceInfoProvider,
     });
-
     VerifyOrReturnError(!gDeviceType.empty(), CHIP_ERROR_INVALID_ARGUMENT);
-
     auto & deviceFactory = NoHooksDeviceFactory::GetInstance();
-
+    RegisterTelinkDevices(deviceFactory, *initParams.groupDataProvider, Server::GetInstance().GetFabricTable(), gTimerDelegate,
+                          gIdentifyDelegate);
     if (!deviceFactory.IsValidDevice(gDeviceType))
     {
         ChipLogError(AppServer, "Invalid device type: %s", gDeviceType.c_str());
@@ -192,11 +226,9 @@ CHIP_ERROR PopulateAllDevicesDataModelProvider(CommonCaseDeviceServerInitParams 
 
     auto created = deviceFactory.Create(gDeviceType);
     VerifyOrReturnError(created.device != nullptr, CHIP_ERROR_NO_MEMORY);
-
     ConsecutiveEndpointIdAllocator allocator(kDeviceEndpointId);
     ReturnErrorOnFailure(created.Register(allocator, *gDataModelProvider));
-    gConstructedDevice = std::move(created.device);
-
+    gConstructedDevice           = std::move(created.device);
     initParams.dataModelProvider = gDataModelProvider.get();
 
     return CHIP_NO_ERROR;
@@ -206,13 +238,30 @@ CHIP_ERROR DoStartAllDevicesServer(const std::string & deviceType, bool persistD
 {
     VerifyOrReturnError(!gServerStarted, CHIP_ERROR_INCORRECT_STATE);
     VerifyOrReturnError(gInitParams != nullptr, CHIP_ERROR_INCORRECT_STATE);
-    VerifyOrReturnError(!deviceType.empty(), CHIP_ERROR_INVALID_ARGUMENT);
+    VerifyOrReturnError(!deviceType.empty() && deviceType.size() <= kMaxDeviceTypeLength, CHIP_ERROR_INVALID_ARGUMENT);
+    VerifyOrReturnError(NoHooksDeviceFactory::GetInstance().IsValidDevice(deviceType), CHIP_ERROR_INVALID_ARGUMENT);
 
     gDeviceType = deviceType;
 
-    ReturnErrorOnFailure(PopulateAllDevicesDataModelProvider(*gInitParams));
-    ReturnErrorOnFailure(Server::GetInstance().Init(*gInitParams));
+    // Failed initialization cannot be safely retried.
+    CHIP_ERROR err = PopulateAllDevicesDataModelProvider(*gInitParams);
+    VerifyOrDieWithMsg(err == CHIP_NO_ERROR, AppServer, "Failed to populate all-devices data model: %" CHIP_ERROR_FORMAT,
+                       err.Format());
+    if (persistDeviceType)
+    {
+        err = gInitParams->persistentStorageDelegate->SyncSetKeyValue(kDeviceTypeStorageKey, deviceType.data(),
+                                                                      static_cast<uint16_t>(deviceType.size()));
+        VerifyOrDieWithMsg(err == CHIP_NO_ERROR, AppServer, "Failed to persist device type: %" CHIP_ERROR_FORMAT, err.Format());
+    }
 
+    err = Server::GetInstance().Init(*gInitParams);
+    VerifyOrDieWithMsg(err == CHIP_NO_ERROR, AppServer, "Failed to initialize all-devices server: %" CHIP_ERROR_FORMAT,
+                       err.Format());
+#if CONFIG_CHIP_OTA_REQUESTOR
+    VerifyOrDie(gOTARequestorCluster != nullptr);
+    err = InitOTARequestor(*gOTARequestorCluster);
+    VerifyOrDieWithMsg(err == CHIP_NO_ERROR, AppServer, "Failed to initialize OTA requestor: %" CHIP_ERROR_FORMAT, err.Format());
+#endif
     {
         auto & server = Server::GetInstance();
         LogErrorOnFailure(
@@ -220,20 +269,13 @@ CHIP_ERROR DoStartAllDevicesServer(const std::string & deviceType, bool persistD
                                  { &server.GetFabricTable(), server.GetCASESessionManager(), &server.GetPersistentStorage() },
                                  server.GetExchangeManager()));
     }
-
-    if (persistDeviceType)
-    {
-        ReturnErrorOnFailure(gInitParams->persistentStorageDelegate->SyncSetKeyValue(kDeviceTypeStorageKey, gDeviceType.data(),
-                                                                                     static_cast<uint16_t>(gDeviceType.size())));
-    }
+    InitTelinkDeviceHardware(gDeviceType, *gConstructedDevice);
 
     gServerStarted = true;
-
     ConfigurationMgr().LogDeviceConfig();
     PrintOnboardingCodes(RendezvousInformationFlags(RendezvousInformationFlag::kBLE));
 
     AppFabricTableDelegate::Init();
-
     ChipLogProgress(AppServer, "All-devices server started with device type '%s'", gDeviceType.c_str());
 
     return CHIP_NO_ERROR;
@@ -246,28 +288,66 @@ bool IsServerStarted()
     return gServerStarted;
 }
 
+void HandleExampleAction(intptr_t)
+{
+    if (gServerStarted && gConstructedDevice != nullptr)
+    {
+        HandleTelinkDeviceAction(gDeviceType, *gConstructedDevice);
+    }
+}
+
 CHIP_ERROR InitAllDevicesServer(CommonCaseDeviceServerInitParams & initParams)
 {
-    gInitParams = &initParams;
-
+    // The Matter event loop is already running.
+    StackLock lock;
+    VerifyOrReturnError(initParams.persistentStorageDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE);
     char storedDeviceType[kMaxDeviceTypeLength] = {};
     uint16_t storedLen                          = sizeof(storedDeviceType);
-
     CHIP_ERROR storedErr =
         initParams.persistentStorageDelegate->SyncGetKeyValue(kDeviceTypeStorageKey, storedDeviceType, storedLen);
 
-    if (storedErr == CHIP_NO_ERROR && storedLen > 0)
+    if (storedErr == CHIP_NO_ERROR)
     {
-        std::string deviceType(storedDeviceType, storedLen);
-
+        const std::string deviceType(storedDeviceType, storedLen);
+        if (!NoHooksDeviceFactory::GetInstance().IsValidDevice(deviceType))
+        {
+            // Keep the endpoint layout consistent with stored data.
+            ChipLogError(AppServer, "Stored device type '%s' is not available; erase persistent storage before changing devices",
+                         deviceType.c_str());
+            return CHIP_ERROR_INVALID_ARGUMENT;
+        }
+        gInitParams = &initParams;
         ChipLogProgress(AppServer, "Found stored device type '%s', starting all-devices server", deviceType.c_str());
-
         return DoStartAllDevicesServer(deviceType, false /* persistDeviceType */);
     }
+    if (storedErr != CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
+    {
+        ChipLogError(AppServer, "Failed to read stored device type: %" CHIP_ERROR_FORMAT, storedErr.Format());
+        return storedErr;
+    }
+    gInitParams = &initParams;
 
+#ifdef ALL_DEVICES_DEFAULT_DEVICE
+    if (NoHooksDeviceFactory::GetInstance().IsValidDevice(ALL_DEVICES_DEFAULT_DEVICE))
+    {
+        ChipLogProgress(AppServer, "Starting default device type '%s'", ALL_DEVICES_DEFAULT_DEVICE);
+        CHIP_ERROR err = DoStartAllDevicesServer(ALL_DEVICES_DEFAULT_DEVICE, true /* persistDeviceType */);
+        if (err != CHIP_NO_ERROR)
+        {
+            gInitParams = nullptr;
+        }
+        return err;
+    }
+    ChipLogError(AppServer, "Default device type '%s' is not available", ALL_DEVICES_DEFAULT_DEVICE);
+#endif
+#if CONFIG_CHIP_LIB_SHELL
     ChipLogProgress(AppServer, "No stored device type found; use 'devtype set <device-type>' to select one");
-
     return CHIP_NO_ERROR;
+#else
+    gInitParams = nullptr;
+    ChipLogError(AppServer, "No valid device type is configured and the CHIP shell is disabled");
+    return CHIP_ERROR_INVALID_ARGUMENT;
+#endif
 }
 
 CHIP_ERROR StartAllDevicesServer(const std::string & deviceType)
