@@ -4602,9 +4602,15 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
         clusterData = [[MTRDeviceClusterData alloc] init];
         clusterData.pendingDataVersion = dataVersion;
         dataVersionChanged = YES;
-    } else if (![clusterData.dataVersion isEqualToNumber:dataVersion]) {
-        clusterData.pendingDataVersion = dataVersion;
-        dataVersionChanged = YES;
+    } else {
+        // Compare against the version this report already noted, if any: the
+        // committed version only changes at report end, and every attribute of
+        // the cluster in the report carries the same new version.
+        NSNumber * currentDataVersion = clusterData.pendingDataVersion ?: clusterData.dataVersion;
+        if (![currentDataVersion isEqualToNumber:dataVersion]) {
+            clusterData.pendingDataVersion = dataVersion;
+            dataVersionChanged = YES;
+        }
     }
 
     if (dataVersionChanged) {
@@ -4976,9 +4982,10 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
     }
 
     // Log each changed path on a separate line, so log line truncation does not
-    // hide which attributes actually changed in this report.
+    // hide which attributes actually changed in this report.  These are at the
+    // detail level; the summary below keeps the counts at the default level.
     for (MTRAttributePath * path in attributePathsToReport) {
-        MTR_LOG("node 0x%016llX report from reported values %@", _nodeID.unsignedLongLongValue, path);
+        MTR_LOG_DEBUG("node 0x%016llX report from reported values %@", _nodeID.unsignedLongLongValue, path);
     }
 
     MTR_LOG("node 0x%016llX report of %lu attributes: %lu values, %lu errors, %lu same as read cache, %lu expected value still present, %lu no data", _nodeID.unsignedLongLongValue,
