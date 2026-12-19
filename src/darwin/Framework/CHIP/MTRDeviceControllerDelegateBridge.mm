@@ -26,6 +26,7 @@
 #import "MTRLogging_Internal.h"
 #import "MTRMetricKeys.h"
 #import "MTRMetricsCollector.h"
+#import "MTRMetrics_Internal.h"
 #import "MTRProductIdentity.h"
 #import "MTRSetupPayload_Internal.h"
 #import "MTRUtilities.h"
@@ -121,7 +122,9 @@ void MTRDeviceControllerDelegateBridge::OnPairingComplete(CHIP_ERROR error, cons
     if (rendezvousParameters.has_value()) {
         MATTER_LOG_METRIC(kMetricSetupPASETransport, static_cast<uint32_t>(chip::to_underlying(rendezvousParameters->GetPeerAddress().GetTransportType())));
     }
-    MATTER_LOG_METRIC_END(kMetricSetupPASESession, error);
+    NSNumber * commissionerPASEError = [[MTRMetricsCollector sharedInstance] endErrorCodeForKey:chip::Tracing::kMetricDeviceCommissionerPASESession];
+    NSNumber * paseError = MTRSetupPASESessionEndErrorCode(@(error.AsInteger()), commissionerPASEError);
+    MATTER_LOG_METRIC_END(kMetricSetupPASESession, chip::ChipError(static_cast<chip::ChipError::StorageType>(paseError.unsignedIntValue)));
 
     auto * strongDelegate = static_cast<id<MTRDeviceControllerDelegate_Internal>>(mDelegate);
     if (strongDelegate && mQueue && strongController) {
@@ -439,4 +442,12 @@ void MTRDeviceControllerDelegateBridge::SetDeviceNodeID(chip::NodeId deviceNodeI
 void MTRDeviceControllerDelegateBridge::SetCommissioningParameters(MTRCommissioningParameters * commissioningParameters)
 {
     mCommissioningParameters = commissioningParameters;
+}
+
+NSNumber * MTRSetupPASESessionEndErrorCode(NSNumber * pairingErrorCode, NSNumber * _Nullable commissionerPASEErrorCode)
+{
+    if (pairingErrorCode.unsignedIntValue != CHIP_NO_ERROR.AsInteger() && commissionerPASEErrorCode != nil) {
+        return commissionerPASEErrorCode;
+    }
+    return pairingErrorCode;
 }
