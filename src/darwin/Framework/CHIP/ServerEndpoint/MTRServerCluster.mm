@@ -21,45 +21,19 @@
 #import "MTRServerCluster_Internal.h"
 #import "MTRServerEndpoint_Internal.h"
 #import "MTRUnfairLock.h"
-#import "NSDataSpanConversion.h"
 
 #import <Matter/MTRClusterConstants.h>
 #import <Matter/MTRServerCluster.h>
 
-#include <app/AttributeAccessInterface.h>
-#include <app/data-model/PreEncodedValue.h>
 #include <clusters/Descriptor/Metadata.h>
 #include <lib/core/CHIPError.h>
 #include <lib/core/DataModelTypes.h>
 #include <lib/support/CodeUtils.h>
 #include <lib/support/SafeInt.h>
 #import <os/lock.h>
-#include <protocols/interaction_model/StatusCode.h>
-
-// TODO: These attribute-*.h and AttributeAccessInterfaceRegistry.h bits are a hack that should eventually go away.
-#include <app/AttributeAccessInterfaceRegistry.h>
-#include <app/util/attribute-metadata.h>
-#include <app/util/attribute-storage.h>
 
 using namespace chip;
 using namespace chip::app;
-
-class MTRServerAttributeAccessInterface : public AttributeAccessInterface {
-public:
-    MTRServerAttributeAccessInterface(EndpointId aEndpointID, ClusterId aClusterID, NSArray<MTRServerAttribute *> * aAttributes,
-        NSNumber * aClusterRevision)
-        : AttributeAccessInterface(MakeOptional(aEndpointID), aClusterID)
-        , mAttributes(aAttributes)
-        , mClusterRevision(aClusterRevision)
-    {
-    }
-
-    CHIP_ERROR Read(const ConcreteReadAttributePath & aPath, AttributeValueEncoder & aEncoder) override;
-
-private:
-    NSArray<MTRServerAttribute *> * mAttributes;
-    NSNumber * mClusterRevision;
-};
 
 MTR_DIRECT_MEMBERS
 @implementation MTRServerCluster {
@@ -71,23 +45,17 @@ MTR_DIRECT_MEMBERS
     NSMutableArray<MTRServerAttribute *> * _attributes;
     MTRDeviceController * __weak _deviceController;
 
-    std::unique_ptr<MTRServerAttributeAccessInterface> _attributeAccessInterface;
-    // We can't use something like std::unique_ptr<EmberAfAttributeMetadata[]>
-    // because EmberAfAttributeMetadata does not have a default constructor, so
-    // we can't alloc and then initialize later.
-    std::vector<EmberAfAttributeMetadata> _matterAttributeMetadata;
-
-    std::unique_ptr<CommandId[]> _matterAcceptedCommandList;
-    std::unique_ptr<CommandId[]> _matterGeneratedCommandList;
+    // The Matter-side cluster that serves this cluster. Non-null from
+    // association until invalidate.
+    MTRServerClusterInterface * _clusterInterface;
 
     NSSet<MTRAccessGrant *> * _matterAccessGrants;
 
-    chip::EndpointId _parentEndpoint;
+    // YES from fixAttributesForAssociation until invalidate.  While YES,
+    // _attributes does not change.
+    BOOL _attributesFixed;
 
-    // _acceptedCommands and _generatedCommands are touched directly by our API
-    // consumer.
-    NSArray<NSNumber *> * _acceptedCommands;
-    NSArray<NSNumber *> * _generatedCommands;
+    chip::EndpointId _parentEndpoint;
 
     /**
      * _lock always protects access to all our mutable ivars (the ones that are
@@ -141,6 +109,8 @@ MTR_DIRECT_MEMBERS
     _accessGrants = [[NSMutableSet alloc] init];
     _attributes = [[NSMutableArray alloc] init];
     _matterAccessGrants = [NSSet set];
+    _clusterInterface = nullptr;
+    _attributesFixed = NO;
     _parentEndpoint = kInvalidEndpointId;
 
     for (MTRAccessGrant * grant in accessGrants) {
@@ -171,7 +141,10 @@ MTR_DIRECT_MEMBERS
     NSSet * grants = [_accessGrants copy];
     [deviceController asyncDispatchToMatterQueue:^{
         std::lock_guard lock(self->_lock);
-        self->_matterAccessGrants = grants;
+        // A block that runs after invalidate finds _clusterInterface cleared.
+        if (self->_clusterInterface != nullptr) {
+            self->_matterAccessGrants = grants;
+        }
     }
                                     errorHandler:nil];
 }
@@ -205,8 +178,7 @@ MTR_DIRECT_MEMBERS
 {
     std::lock_guard lock(self->_lock);
 
-    MTRDeviceController * deviceController = _deviceController;
-    if (deviceController != nil) {
+    if (_attributesFixed) {
         MTR_LOG_ERROR("Cannot add attribute on cluster %llx which is already in use", _clusterID.unsignedLongLongValue);
         return NO;
     }
@@ -239,26 +211,37 @@ MTR_DIRECT_MEMBERS
     return YES;
 }
 
-static constexpr EmberAfAttributeMetadata sDescriptorAttributesMetadata[] = {
-    DECLARE_DYNAMIC_ATTRIBUTE(MTRAttributeIDTypeClusterDescriptorAttributeDeviceTypeListID, ARRAY, 0, 0),
-    DECLARE_DYNAMIC_ATTRIBUTE(MTRAttributeIDTypeClusterDescriptorAttributeServerListID, ARRAY, 0, 0),
-    DECLARE_DYNAMIC_ATTRIBUTE(MTRAttributeIDTypeClusterDescriptorAttributeClientListID, ARRAY, 0, 0),
-    DECLARE_DYNAMIC_ATTRIBUTE(MTRAttributeIDTypeClusterDescriptorAttributePartsListID, ARRAY, 0, 0),
-};
-
-- (BOOL)associateWithController:(nullable MTRDeviceController *)controller
+- (BOOL)fixAttributesForAssociation
 {
     std::lock_guard lock(self->_lock);
 
+    if (_attributesFixed) {
+        MTR_LOG_ERROR("Cannot fix the attributes of %@; they are already fixed", [self _descriptionWhileLocked]);
+        return NO;
+    }
+
+    _attributesFixed = YES;
+    return YES;
+}
+
+- (BOOL)associateWithController:(nullable MTRDeviceController *)controller clusterInterface:(MTRServerClusterInterface *)clusterInterface
+{
+    std::lock_guard lock(self->_lock);
+
+    if (!_attributesFixed) {
+        MTR_LOG_ERROR("Cannot associate %@ before its attributes are fixed", [self _descriptionWhileLocked]);
+        return NO;
+    }
+
     MTRDeviceController * existingController = _deviceController;
-    if (existingController != nil) {
+    if (existingController != nil || _clusterInterface != nullptr) {
         MTR_LOG_ERROR("Cannot associate MTRServerCluster with controller %@; already associated with controller %@",
             controller.uniqueIdentifier, existingController.uniqueIdentifier);
         return NO;
     }
 
     for (MTRServerAttribute * attr in _attributes) {
-        if (![attr associateWithController:controller]) {
+        if (![attr associateWithController:controller clusterInterface:clusterInterface]) {
             return NO;
         }
     }
@@ -267,87 +250,11 @@ static constexpr EmberAfAttributeMetadata sDescriptorAttributesMetadata[] = {
     // updated on the Matter queue.
     _matterAccessGrants = [_accessGrants copy];
 
-    // _attributes shouldn't be able to change anymore, so we can now construct
-    // our EmberAfAttributeMetadata array.
-    size_t attributeCount = _attributes.count;
-
-    // Figure out whether we need to synthesize a FeatureMap attribute.
-    bool needsFeatureMap = true;
-    for (MTRServerAttribute * attr in _attributes) {
-        if ([attr.attributeID isEqual:@(MTRClusterGlobalAttributeFeatureMapID)]) {
-            needsFeatureMap = false;
-            break;
-        }
-    }
-
-    bool needsDescriptorAttributes = [_clusterID isEqual:@(MTRClusterIDTypeDescriptorID)];
-
-    if (needsFeatureMap) {
-        ++attributeCount;
-    }
-
-    if (needsDescriptorAttributes) {
-        attributeCount += MATTER_ARRAY_SIZE(sDescriptorAttributesMetadata);
-    }
-
-    // And add one for ClusterRevision
-    ++attributeCount;
-
-    if (attributeCount >= UINT16_MAX) {
-        MTR_LOG_ERROR("Unable to have %llu attributes in a single cluster (clusterID: " ChipLogFormatMEI ")",
-            static_cast<unsigned long long>(attributeCount), ChipLogValueMEI(_clusterID.unsignedLongLongValue));
-        return NO;
-    }
-
-    size_t attrIndex = 0;
-    for (; attrIndex < _attributes.count; ++attrIndex) {
-        auto * attr = _attributes[attrIndex];
-        _matterAttributeMetadata.emplace_back(EmberAfAttributeMetadata(DECLARE_DYNAMIC_ATTRIBUTE(static_cast<AttributeId>(attr.attributeID.unsignedLongLongValue),
-            // The type does not actually matter, since we plan to
-            // handle this entirely via AttributeAccessInterface.
-            // Claim Array because that one will keep random IM
-            // code from trying to do things with the attribute
-            // store.
-            ARRAY,
-            // Size in bytes does not matter, since we plan to
-            // handle this entirely via AttributeAccessInterface.
-            0,
-            // MATTER_ATTRIBUTE_FLAG_NULLABLE is not relevant because we
-            // are handling this all via AttributeAccessInterface.
-            0)));
-    }
-
-    if (needsFeatureMap) {
-        _matterAttributeMetadata.emplace_back(EmberAfAttributeMetadata(DECLARE_DYNAMIC_ATTRIBUTE(MTRAttributeIDTypeGlobalAttributeFeatureMapID,
-            BITMAP32, 4, 0)));
-        ++attrIndex;
-    }
-
-    if (needsDescriptorAttributes) {
-        for (auto & data : sDescriptorAttributesMetadata) {
-            _matterAttributeMetadata.emplace_back(data);
-            ++attrIndex;
-        }
-    }
-
-    // Add our ClusterRevision bit.
-    _matterAttributeMetadata.emplace_back(EmberAfAttributeMetadata(DECLARE_DYNAMIC_ATTRIBUTE(MTRAttributeIDTypeGlobalAttributeClusterRevisionID,
-        INT16U, 2, 0)));
-    ++attrIndex;
-
-    _attributeAccessInterface = std::make_unique<MTRServerAttributeAccessInterface>(_parentEndpoint,
-        static_cast<ClusterId>(_clusterID.unsignedLongLongValue),
-        _attributes,
-        _clusterRevision);
-    // _attributeAccessInterface needs to be registered on the Matter queue; that will happen later.
-
-    _matterAcceptedCommandList = [MTRServerCluster makeMatterCommandList:_acceptedCommands];
-    _matterGeneratedCommandList = [MTRServerCluster makeMatterCommandList:_generatedCommands];
-
     _deviceController = controller;
+    _clusterInterface = clusterInterface;
 
     MTR_LOG("Associated %@, attribute count %llu, with controller %@", [self _descriptionWhileLocked],
-        static_cast<unsigned long long>(attributeCount), controller);
+        static_cast<unsigned long long>(_attributes.count), controller);
 
     return YES;
 }
@@ -365,37 +272,9 @@ static constexpr EmberAfAttributeMetadata sDescriptorAttributesMetadata[] = {
     // queue after associateWithController succeeds, but we are no longer being
     // looked at from that queue, so it's safe to reset it here.
     _matterAccessGrants = [NSSet set];
-    _matterAttributeMetadata.clear();
-    _attributeAccessInterface.reset();
-    _matterAcceptedCommandList.reset();
-    _matterGeneratedCommandList.reset();
-
+    _clusterInterface = nullptr;
     _deviceController = nil;
-}
-
-- (void)registerMatterCluster
-{
-    assertChipStackLockedByCurrentThread();
-
-    std::lock_guard lock(_lock);
-
-    if (!AttributeAccessInterfaceRegistry::Instance().Register(_attributeAccessInterface.get())) {
-        // This should only happen if we somehow managed to register an
-        // AttributeAccessInterface for the same (endpoint, cluster) pair.
-        MTR_LOG_ERROR("Could not register AttributeAccessInterface for endpoint %u, cluster 0x%llx",
-            _parentEndpoint, _clusterID.unsignedLongLongValue);
-    }
-}
-
-- (void)unregisterMatterCluster
-{
-    assertChipStackLockedByCurrentThread();
-
-    std::lock_guard lock(_lock);
-
-    if (_attributeAccessInterface != nullptr) {
-        AttributeAccessInterfaceRegistry::Instance().Unregister(_attributeAccessInterface.get());
-    }
+    _attributesFixed = NO;
 }
 
 - (NSArray<MTRAccessGrant *> *)accessGrants
@@ -437,65 +316,6 @@ static constexpr EmberAfAttributeMetadata sDescriptorAttributesMetadata[] = {
     return _parentEndpoint;
 }
 
-- (Span<const EmberAfAttributeMetadata>)matterAttributeMetadata
-{
-    // This is always called after our _matterAttributeMetadata has been set up
-    // by associateWithController.
-    std::lock_guard lock(_lock);
-    return Span<const EmberAfAttributeMetadata>(_matterAttributeMetadata.data(), _matterAttributeMetadata.size());
-}
-
-- (void)setAcceptedCommands:(NSArray<NSNumber *> *)acceptedCommands
-{
-    std::lock_guard lock(_lock);
-    _acceptedCommands = [acceptedCommands copy];
-}
-
-- (NSArray<NSNumber *> *)acceptedCommands
-{
-    std::lock_guard lock(_lock);
-    return [_acceptedCommands copy];
-}
-
-- (void)setGeneratedCommands:(NSArray<NSNumber *> *)generatedCommands
-{
-    std::lock_guard lock(_lock);
-    _generatedCommands = [generatedCommands copy];
-}
-
-- (NSArray<NSNumber *> *)generatedCommands
-{
-    std::lock_guard lock(_lock);
-    return [_generatedCommands copy];
-}
-
-- (CommandId *)matterAcceptedCommands
-{
-    std::lock_guard lock(_lock);
-    return _matterAcceptedCommandList.get();
-}
-
-- (CommandId *)matterGeneratedCommands
-{
-    std::lock_guard lock(_lock);
-    return _matterGeneratedCommandList.get();
-}
-
-+ (std::unique_ptr<CommandId[]>)makeMatterCommandList:(NSArray<NSNumber *> * _Nullable)commandList
-{
-    if (commandList.count == 0) {
-        return nullptr;
-    }
-
-    // Lists of accepted/generated commands are terminated by kInvalidClusterId.
-    auto matterCommandList = std::make_unique<CommandId[]>(commandList.count + 1);
-    for (size_t index = 0; index < commandList.count; ++index) {
-        matterCommandList[index] = static_cast<CommandId>(commandList[index].unsignedLongLongValue);
-    }
-    matterCommandList[commandList.count] = kInvalidClusterId;
-    return matterCommandList;
-}
-
 - (NSString *)description
 {
     std::lock_guard lock(_lock);
@@ -510,50 +330,3 @@ static constexpr EmberAfAttributeMetadata sDescriptorAttributesMetadata[] = {
 }
 
 @end
-
-CHIP_ERROR MTRServerAttributeAccessInterface::Read(const ConcreteReadAttributePath & aPath, AttributeValueEncoder & aEncoder)
-{
-    using DataModel::PreEncodedValue;
-
-    // Find the right attribute in our list.
-    MTRServerAttribute * foundAttr = nil;
-    for (MTRServerAttribute * attr in mAttributes) {
-        if ([attr.attributeID isEqual:@(aPath.mAttributeId)]) {
-            foundAttr = attr;
-            break;
-        }
-    }
-
-    if (foundAttr) {
-        id value = foundAttr.serializedValue;
-        if (![value isKindOfClass:NSArray.class]) {
-            // It's a single value, so NSData.
-            NSData * data = value;
-            return aEncoder.Encode(PreEncodedValue(AsByteSpan(data)));
-        }
-
-        // It's a list of data values.
-        NSArray<NSData *> * dataList = value;
-        return aEncoder.EncodeList([dataList](const auto & itemEncoder) {
-            for (NSData * item in dataList) {
-                ReturnErrorOnFailure(itemEncoder.Encode(PreEncodedValue(AsByteSpan(item))));
-            }
-            return CHIP_NO_ERROR;
-        });
-    }
-
-    // This must be the FeatureMap attribute we synthesized.
-    if (aPath.mAttributeId == MTRAttributeIDTypeGlobalAttributeFeatureMapID) {
-        // Feature map defaults to 0.
-        constexpr uint32_t defaultFeatureMap = 0;
-        return aEncoder.Encode(defaultFeatureMap);
-    }
-
-    if (aPath.mAttributeId == MTRAttributeIDTypeGlobalAttributeClusterRevisionID) {
-        return aEncoder.Encode(mClusterRevision.unsignedLongLongValue);
-    }
-
-    // Note: This code is not reached for the descriptor cluster, which uses its own AttributeAccessInterface.
-
-    return CHIP_IM_GLOBAL_STATUS(UnsupportedAttribute);
-}
