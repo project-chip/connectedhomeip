@@ -571,6 +571,14 @@ void DeviceCommissioner::Shutdown()
 
     CancelCommissioningInteractions();
 
+#if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
+    CancelExtendFailSafeForCASERetry();
+    if (mSystemState->SystemLayer() != nullptr)
+    {
+        mSystemState->SystemLayer()->CancelTimer(ReleaseCASESessionSetup, this);
+    }
+#endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
+
     // A synchronous shutdown cannot carry out a rollback: revoking a Network Client Identity takes a
     // round trip to the network, and we are about to stop being able to make one. Rather than issue a
     // RemoveClient that almost certainly will not get out, say clearly what has been left behind.
@@ -1292,6 +1300,7 @@ void DeviceCommissioner::CancelCASECallbacks()
     mOnDeviceConnectionFailureCallback.Cancel();
 #if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
     mOnDeviceConnectionRetryCallback.Cancel();
+    CancelExtendFailSafeForCASERetry();
 #endif
 }
 
@@ -1774,7 +1783,7 @@ void DeviceCommissioner::OnICDManagementStayActiveResponse(
 bool DeviceCommissioner::ExtendArmFailSafeInternal(DeviceProxy * proxy, CommissioningStage step, uint16_t armFailSafeTimeout,
                                                    Optional<System::Clock::Timeout> commandTimeout,
                                                    OnExtendFailsafeSuccess onSuccess, OnExtendFailsafeFailure onFailure,
-                                                   bool fireAndForget)
+                                                   bool fireAndForget, Internal::InvokeCancelFn * fireAndForgetCancelFn)
 {
     using namespace System;
     using namespace System::Clock;
@@ -1793,10 +1802,11 @@ bool DeviceCommissioner::ExtendArmFailSafeInternal(DeviceProxy * proxy, Commissi
     request.expiryLengthSeconds = armFailSafeTimeout;
     request.breadcrumb          = breadcrumb;
     ChipLogProgress(Controller, "Arming failsafe (%u seconds)", request.expiryLengthSeconds);
-    CHIP_ERROR err = SendCommissioningCommand(proxy, request, onSuccess, onFailure, kRootEndpointId, commandTimeout, fireAndForget);
+    CHIP_ERROR err = SendCommissioningCommand(proxy, request, onSuccess, onFailure, kRootEndpointId, commandTimeout, fireAndForget,
+                                              fireAndForgetCancelFn);
     if (err != CHIP_NO_ERROR)
     {
-        onFailure((!fireAndForget) ? this : nullptr, err);
+        onFailure((!fireAndForget || fireAndForgetCancelFn != nullptr) ? this : nullptr, err);
         return true; // we have called onFailure already
     }
 
@@ -2519,18 +2529,69 @@ void DeviceCommissioner::OnDeviceConnectionFailureFn(void * context, const Scope
 }
 
 #if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
-// No specific action to take on either success or failure here; we're just
-// trying to bump the fail-safe, and if that fails it's not clear there's much
-// we can to with that.
-static void OnExtendFailsafeForCASERetryFailure(void * context, CHIP_ERROR error)
+void DeviceCommissioner::OnExtendFailsafeForCASERetrySuccess(
+    void * context, const app::Clusters::GeneralCommissioning::Commands::ArmFailSafeResponse::DecodableType & data)
+{
+    auto * self                                = static_cast<DeviceCommissioner *>(context);
+    self->mExtendFailSafeForCASERetry.cancelFn = nullptr; // the invoke is done
+    ChipLogProgress(Controller, "Status of extending fail-safe for CASE retry: %u", to_underlying(data.errorCode));
+}
+
+// Without the fail-safe re-armed, it will expire before the remaining retries,
+// so they cannot succeed: give up on them, unless the retry the re-arm was sent
+// for is no longer the one in progress.
+void DeviceCommissioner::OnExtendFailsafeForCASERetryFailure(void * context, CHIP_ERROR error)
 {
     ChipLogError(Controller, "Failed to extend fail-safe for CASE retry: %" CHIP_ERROR_FORMAT, error.Format());
+
+    auto * self    = static_cast<DeviceCommissioner *>(context);
+    auto & rearm   = self->mExtendFailSafeForCASERetry;
+    rearm.cancelFn = nullptr; // the invoke is done
+
+    VerifyOrReturn(self->mCommissioningStage == rearm.stage &&
+                   (rearm.stage == CommissioningStage::kFindOperationalForStayActive ||
+                    rearm.stage == CommissioningStage::kFindOperationalForCommissioningComplete));
+    VerifyOrReturn(self->mDeviceBeingCommissioned != nullptr &&
+                   self->mDeviceBeingCommissioned->GetDeviceId() == rearm.peer.GetNodeId());
+    self->GiveUpOnCASERetries(rearm.peer, rearm.caseError);
 }
-static void
-OnExtendFailsafeForCASERetrySuccess(void * context,
-                                    const app::Clusters::GeneralCommissioning::Commands::ArmFailSafeResponse::DecodableType & data)
+
+void DeviceCommissioner::CancelExtendFailSafeForCASERetry()
 {
-    ChipLogProgress(Controller, "Status of extending fail-safe for CASE retry: %u", to_underlying(data.errorCode));
+    if (mExtendFailSafeForCASERetry.cancelFn)
+    {
+        mExtendFailSafeForCASERetry.cancelFn();
+        mExtendFailSafeForCASERetry.cancelFn = nullptr;
+    }
+}
+
+void DeviceCommissioner::GiveUpOnCASERetries(ScopedNodeId peer, CHIP_ERROR caseError)
+{
+    CancelCASECallbacks();
+
+    // Release the session setup, and with it the remaining retries, once it
+    // is done notifying us: releasing it from within its notification would
+    // destroy it while it is still running.
+    System::Layer * systemLayer = (mSystemState != nullptr) ? mSystemState->SystemLayer() : nullptr;
+    if (systemLayer != nullptr)
+    {
+        // There is one slot for the release: if another peer's release is
+        // still pending, carry it out now rather than lose it.
+        if (mCASESessionSetupToRelease != ScopedNodeId() && mCASESessionSetupToRelease != peer)
+        {
+            ChipLogError(Controller, "Releasing CASE session setup for " ChipLogFormatScopedNodeId " early, to release another",
+                         ChipLogValueScopedNodeId(mCASESessionSetupToRelease));
+            ReleaseCASESessionSetup(systemLayer, this);
+        }
+        systemLayer->CancelTimer(ReleaseCASESessionSetup, this);
+
+        mCASESessionSetupToRelease = peer;
+        systemLayer->ScheduleWork(ReleaseCASESessionSetup, this).Handle([](CHIP_ERROR err) {
+            ChipLogError(Controller, "Failed to schedule release of CASE session setup: %" CHIP_ERROR_FORMAT, err.Format());
+        });
+    }
+
+    CommissioningStageComplete(caseError);
 }
 
 void DeviceCommissioner::OnDeviceConnectionRetryFn(void * context, const ScopedNodeId & peerId, CHIP_ERROR error,
@@ -2565,6 +2626,19 @@ void DeviceCommissioner::OnDeviceConnectionRetryFn(void * context, const ScopedN
         return;
     }
 
+    // If the PASE session cannot carry the ArmFailSafe, the fail-safe will
+    // expire before the remaining attempts, so they cannot succeed: stop
+    // retrying and fail the stage with the CASE error.
+    auto paseSession = commissioneeDevice->GetSecureSession();
+    if (!paseSession.HasValue() || !paseSession.Value()->IsActiveSession())
+    {
+        ChipLogError(Controller, "Cannot extend fail-safe for CASE retry: no active PASE session to " ChipLogFormatScopedNodeId,
+                     ChipLogValueScopedNodeId(peerId));
+
+        self->GiveUpOnCASERetries(peerId, error);
+        return;
+    }
+
     // Extend by the default failsafe timeout plus our retry timeout, so we can
     // be sure the fail-safe will not expire before we try the next time, if
     // there will be a next time.
@@ -2580,10 +2654,28 @@ void DeviceCommissioner::OnDeviceConnectionRetryFn(void * context, const ScopedN
         failsafeTimeout = static_cast<uint16_t>(retryTimeout.count() + kDefaultFailsafeTimeout);
     }
 
+    // A previous retry's re-arm no longer matters. Record the retry this one is
+    // for, so that its failure, synchronous or not, can be matched to it.
+    self->CancelExtendFailSafeForCASERetry();
+    self->mExtendFailSafeForCASERetry.peer      = peerId;
+    self->mExtendFailSafeForCASERetry.stage     = self->GetCommissioningStage();
+    self->mExtendFailSafeForCASERetry.caseError = error;
+
     // A false return is fine; we don't want to make the fail-safe shorter here.
     self->ExtendArmFailSafeInternal(commissioneeDevice, self->GetCommissioningStage(), failsafeTimeout,
                                     MakeOptional(kMinimumCommissioningStepTimeout), OnExtendFailsafeForCASERetrySuccess,
-                                    OnExtendFailsafeForCASERetryFailure, /* fireAndForget = */ true);
+                                    OnExtendFailsafeForCASERetryFailure, /* fireAndForget = */ true,
+                                    &self->mExtendFailSafeForCASERetry.cancelFn);
+}
+
+void DeviceCommissioner::ReleaseCASESessionSetup(System::Layer * systemLayer, void * context)
+{
+    auto * self                      = static_cast<DeviceCommissioner *>(context);
+    const ScopedNodeId peer          = self->mCASESessionSetupToRelease;
+    self->mCASESessionSetupToRelease = ScopedNodeId();
+    VerifyOrReturn(peer != ScopedNodeId());
+    VerifyOrReturn(self->mSystemState != nullptr && self->mSystemState->CASESessionMgr() != nullptr);
+    self->mSystemState->CASESessionMgr()->ReleaseSession(peer);
 }
 #endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
 
@@ -3712,14 +3804,16 @@ CHIP_ERROR
 DeviceCommissioner::SendCommissioningCommand(DeviceProxy * device, const RequestObjectT & request,
                                              CommandResponseSuccessCallback<typename RequestObjectT::ResponseType> successCb,
                                              CommandResponseFailureCallback failureCb, EndpointId endpoint,
-                                             Optional<System::Clock::Timeout> timeout, bool fireAndForget)
+                                             Optional<System::Clock::Timeout> timeout, bool fireAndForget,
+                                             Internal::InvokeCancelFn * fireAndForgetCancelFn)
 
 {
     // Default behavior is to make sequential, cancellable calls tracked via mInvokeCancelFn.
-    // Fire-and-forget calls are not cancellable and don't receive `this` as context in callbacks.
+    // Fire-and-forget calls are cancellable only through fireAndForgetCancelFn, and receive `this`
+    // as context in callbacks only when given one.
     VerifyOrDie(fireAndForget || !mInvokeCancelFn); // we don't make parallel (cancellable) calls
 
-    void * context   = (!fireAndForget) ? this : nullptr;
+    void * context   = (!fireAndForget || fireAndForgetCancelFn != nullptr) ? this : nullptr;
     auto onSuccessCb = [context, successCb](const app::ConcreteCommandPath & aPath, const app::StatusIB & aStatus,
                                             const typename RequestObjectT::ResponseType & responseData) {
         successCb(context, responseData);
@@ -3727,7 +3821,7 @@ DeviceCommissioner::SendCommissioningCommand(DeviceProxy * device, const Request
     auto onFailureCb = [context, failureCb](CHIP_ERROR aError) { failureCb(context, aError); };
 
     return InvokeCommandRequest(device->GetExchangeManager(), device->GetSecureSession().Value(), endpoint, request, onSuccessCb,
-                                onFailureCb, NullOptional, timeout, (!fireAndForget) ? &mInvokeCancelFn : nullptr);
+                                onFailureCb, NullOptional, timeout, (!fireAndForget) ? &mInvokeCancelFn : fireAndForgetCancelFn);
 }
 
 template <typename AttrType>

@@ -1034,6 +1034,13 @@ private:
 #if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
     static void OnDeviceConnectionRetryFn(void * context, const ScopedNodeId & peerId, CHIP_ERROR error,
                                           System::Clock::Seconds16 retryTimeout);
+    static void ReleaseCASESessionSetup(System::Layer * systemLayer, void * context);
+    static void OnExtendFailsafeForCASERetrySuccess(
+        void * context, const app::Clusters::GeneralCommissioning::Commands::ArmFailSafeResponse::DecodableType & data);
+    static void OnExtendFailsafeForCASERetryFailure(void * context, CHIP_ERROR error);
+    // Stops the automatic CASE retries to peer and fails the current stage with caseError.
+    void GiveUpOnCASERetries(ScopedNodeId peer, CHIP_ERROR caseError);
+    void CancelExtendFailSafeForCASERetry();
 #endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
 
     static void OnDeviceAttestationInformationVerification(void * context,
@@ -1162,14 +1169,18 @@ private:
     CommissioneeDeviceProxy * FindCommissioneeDevice(const Transport::PeerAddress & peerAddress);
     void ReleaseCommissioneeDevice(CommissioneeDeviceProxy * device);
 
+    // A fire-and-forget call given fireAndForgetCancelFn can be cancelled through it, and so receives `this`
+    // as context in its callbacks: whoever holds the cancel function cancels the call before `this` goes away.
     bool ExtendArmFailSafeInternal(DeviceProxy * proxy, CommissioningStage step, uint16_t armFailSafeTimeout,
                                    Optional<System::Clock::Timeout> commandTimeout, OnExtendFailsafeSuccess onSuccess,
-                                   OnExtendFailsafeFailure onFailure, bool fireAndForget);
+                                   OnExtendFailsafeFailure onFailure, bool fireAndForget,
+                                   Internal::InvokeCancelFn * fireAndForgetCancelFn = nullptr);
     template <typename RequestObjectT>
     CHIP_ERROR SendCommissioningCommand(DeviceProxy * device, const RequestObjectT & request,
                                         CommandResponseSuccessCallback<typename RequestObjectT::ResponseType> successCb,
                                         CommandResponseFailureCallback failureCb, EndpointId endpoint,
-                                        Optional<System::Clock::Timeout> timeout = NullOptional, bool fireAndForget = false);
+                                        Optional<System::Clock::Timeout> timeout = NullOptional, bool fireAndForget = false,
+                                        Internal::InvokeCancelFn * fireAndForgetCancelFn = nullptr);
     void SendCommissioningReadRequest(DeviceProxy * proxy, Optional<System::Clock::Timeout> timeout,
                                       app::AttributePathParams * readPaths, size_t readPathsSize);
     template <typename AttrType>
@@ -1216,6 +1227,16 @@ private:
     chip::Callback::Callback<OnDeviceConnectionFailure> mOnDeviceConnectionFailureCallback;
 #if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
     chip::Callback::Callback<OnDeviceConnectionRetry> mOnDeviceConnectionRetryCallback;
+    // The peer whose CASE session setup ReleaseCASESessionSetup releases; empty when no release is pending.
+    ScopedNodeId mCASESessionSetupToRelease;
+    // The fail-safe re-arm in flight for an automatic CASE retry, and the retry it was sent for.
+    struct
+    {
+        Internal::InvokeCancelFn cancelFn;
+        ScopedNodeId peer;
+        CommissioningStage stage = CommissioningStage::kError;
+        CHIP_ERROR caseError     = CHIP_NO_ERROR;
+    } mExtendFailSafeForCASERetry;
 #endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
 
     chip::Callback::Callback<Credentials::DeviceAttestationVerifier::OnAttestationInformationVerification>
