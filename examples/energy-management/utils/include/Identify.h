@@ -29,7 +29,27 @@ class IdentifyDelegateImpl : public IdentifyDelegate
 public:
     void OnIdentifyStart(IdentifyCluster & cluster) override { ChipLogProgress(Zcl, "OnIdentifyStart"); }
     void OnIdentifyStop(IdentifyCluster & cluster) override { ChipLogProgress(Zcl, "OnIdentifyStop"); }
-    void OnTriggerEffect(IdentifyCluster & cluster) override { ChipLogProgress(Zcl, "OnTriggerEffect"); }
+    void OnTriggerEffect(IdentifyCluster & cluster) override
+    {
+        switch (cluster.GetEffectIdentifier())
+        {
+        case chip::app::Clusters::Identify::EffectIdentifierEnum::kBlink:
+            ChipLogProgress(Zcl, "Clusters::Identify::EffectIdentifierEnum::kBlink");
+            break;
+        case chip::app::Clusters::Identify::EffectIdentifierEnum::kBreathe:
+            ChipLogProgress(Zcl, "Clusters::Identify::EffectIdentifierEnum::kBreathe");
+            break;
+        case chip::app::Clusters::Identify::EffectIdentifierEnum::kOkay:
+            ChipLogProgress(Zcl, "Clusters::Identify::EffectIdentifierEnum::kOkay");
+            break;
+        case chip::app::Clusters::Identify::EffectIdentifierEnum::kChannelChange:
+            ChipLogProgress(Zcl, "Clusters::Identify::EffectIdentifierEnum::kChannelChange");
+            break;
+        default:
+            ChipLogProgress(Zcl, "No identifier effect");
+            return;
+        }
+    }
     bool IsTriggerEffectEnabled() const override { return mTriggerEffectEnabled; }
     void SetTriggerEffectEnabled(bool enabled) { mTriggerEffectEnabled = enabled; }
 
