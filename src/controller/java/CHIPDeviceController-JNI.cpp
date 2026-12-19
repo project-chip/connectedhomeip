@@ -2466,11 +2466,20 @@ CHIP_ERROR StopIOThread()
     if (sIOThread != PTHREAD_NULL)
     {
         ChipLogProgress(Controller, "IO thread stopping");
-        chip::DeviceLayer::StackUnlock unlock;
+        // Schedule the stop on the IO thread's event loop so it cannot be lost if
+        // StopIOThread() runs before IOThreadMain() enters RunEventLoop().
+        CHIP_ERROR err = chip::DeviceLayer::PlatformMgr().ScheduleWork(
+            [](intptr_t) { LogErrorOnFailure(chip::DeviceLayer::PlatformMgr().StopEventLoopTask()); });
+        {
+            chip::DeviceLayer::StackUnlock unlock;
+            if (err != CHIP_NO_ERROR)
+            {
+                LogErrorOnFailure(err);
+                LogErrorOnFailure(chip::DeviceLayer::PlatformMgr().StopEventLoopTask());
+            }
 
-        TEMPORARY_RETURN_IGNORED chip::DeviceLayer::PlatformMgr().StopEventLoopTask();
-
-        pthread_join(sIOThread, nullptr);
+            pthread_join(sIOThread, nullptr);
+        }
         sIOThread = PTHREAD_NULL;
     }
 
