@@ -188,6 +188,13 @@ public:
      */
     Protocols::InteractionModel::Status ChangeHeatingIfNecessary();
 
+    bool IsEmergencyBoostActive() const;
+
+    /**
+     * Switch the heat sources back to the normal configuration once an emergency Boost no longer justifies both elements.
+     */
+    Protocols::InteractionModel::Status RestoreNormalHeatingSources();
+
     /**
      * @brief Static timer callback for when Boost timer expires.
      */
@@ -322,6 +329,9 @@ private:
     // specified in the boost command. Used in conjunction with the boost
     // command boostTargetReheat parameter
     bool mBoostTargetTemperatureReached;
+
+    // Whether the heat sources currently requested were chosen for an emergency Boost
+    bool mEmergencyHeatingApplied = false;
 
     /*********************************************************************************
      *

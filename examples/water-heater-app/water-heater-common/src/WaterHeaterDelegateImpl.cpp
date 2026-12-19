@@ -154,6 +154,9 @@ void WaterHeaterManagementDelegate::SetBoostState(BoostStateEnum boostState)
         mBoostState = boostState;
 
         MatterReportingAttributeChangeCallback(mEndpointId, WaterHeaterManagement::Id, Attributes::BoostState::Id);
+
+        // The active target temperature depends on the boost state, so the tank percentage has to follow it
+        SetTankPercentage(CalculateTankPercentage());
     }
 }
 
@@ -460,7 +463,13 @@ Status WaterHeaterManagementDelegate::ChangeHeatingIfNecessary()
 
     if (heatingOp == HeatingOp::TurnHeatingOn)
     {
-        status = mpWaterHeaterManufacturer->TurnHeatingOn(mBoostEmergencyBoost.HasValue() ? mBoostEmergencyBoost.Value() : false);
+        const bool emergencyBoost = IsEmergencyBoostActive();
+
+        status = mpWaterHeaterManufacturer->TurnHeatingOn(emergencyBoost);
+        if (status == Status::Success)
+        {
+            mEmergencyHeatingApplied = emergencyBoost;
+        }
     }
     else if (heatingOp == HeatingOp::TurnHeatingOff)
     {
@@ -495,18 +504,41 @@ Status WaterHeaterManagementDelegate::ChangeHeatingIfNecessary()
                 if (DetermineIfChangingHeatingState(heatingOpAfterBoost) == Status::Success &&
                     heatingOpAfterBoost != HeatingOp::TurnHeatingOff)
                 {
-                    return Status::Success;
+                    return RestoreNormalHeatingSources();
                 }
             }
         }
 
         // Turn the heating off
-        status = mpWaterHeaterManufacturer->TurnHeatingOff();
+        mEmergencyHeatingApplied = false;
+        status                   = mpWaterHeaterManufacturer->TurnHeatingOff();
 
         if (boostCancelledStatus != Status::Success)
         {
             return boostCancelledStatus;
         }
+    }
+    else if (mHeatDemand.Raw() != 0)
+    {
+        status = RestoreNormalHeatingSources();
+    }
+
+    return status;
+}
+
+bool WaterHeaterManagementDelegate::IsEmergencyBoostActive() const
+{
+    return mBoostState == BoostStateEnum::kActive && mBoostEmergencyBoost.ValueOr(false);
+}
+
+Status WaterHeaterManagementDelegate::RestoreNormalHeatingSources()
+{
+    VerifyOrReturnValue(mEmergencyHeatingApplied && !IsEmergencyBoostActive(), Status::Success);
+
+    Status status = mpWaterHeaterManufacturer->TurnHeatingOn(false);
+    if (status == Status::Success)
+    {
+        mEmergencyHeatingApplied = false;
     }
 
     return status;
