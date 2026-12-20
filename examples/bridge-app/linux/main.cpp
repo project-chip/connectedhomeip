@@ -531,37 +531,27 @@ public:
             switch (aPath.mAttributeId)
             {
             case PowerSource::Attributes::BatChargeLevel::Id:
-                TEMPORARY_RETURN_IGNORED aEncoder.Encode(dev->GetBatChargeLevel());
-                break;
+                return aEncoder.Encode(dev->GetBatChargeLevel());
             case PowerSource::Attributes::Order::Id:
-                TEMPORARY_RETURN_IGNORED aEncoder.Encode(dev->GetOrder());
-                break;
+                return aEncoder.Encode(dev->GetOrder());
             case PowerSource::Attributes::Status::Id:
-                TEMPORARY_RETURN_IGNORED aEncoder.Encode(dev->GetStatus());
-                break;
+                return aEncoder.Encode(dev->GetStatus());
             case PowerSource::Attributes::Description::Id:
-                TEMPORARY_RETURN_IGNORED aEncoder.Encode(
-                    chip::CharSpan(dev->GetDescription().c_str(), dev->GetDescription().size()));
-                break;
+                return aEncoder.Encode(chip::CharSpan(dev->GetDescription().c_str(), dev->GetDescription().size()));
             case PowerSource::Attributes::EndpointList::Id: {
                 std::vector<chip::EndpointId> & list = dev->GetEndpointList();
                 DataModel::List<EndpointId> dm_list(chip::Span<chip::EndpointId>(list.data(), list.size()));
-                TEMPORARY_RETURN_IGNORED aEncoder.Encode(dm_list);
-                break;
+                return aEncoder.Encode(dm_list);
             }
             case PowerSource::Attributes::ClusterRevision::Id:
-                TEMPORARY_RETURN_IGNORED aEncoder.Encode(ZCL_POWER_SOURCE_CLUSTER_REVISION);
-                break;
+                return aEncoder.Encode(ZCL_POWER_SOURCE_CLUSTER_REVISION);
             case PowerSource::Attributes::FeatureMap::Id:
-                TEMPORARY_RETURN_IGNORED aEncoder.Encode(dev->GetFeatureMap());
-                break;
+                return aEncoder.Encode(dev->GetFeatureMap());
 
             case PowerSource::Attributes::BatReplacementNeeded::Id:
-                TEMPORARY_RETURN_IGNORED aEncoder.Encode(false);
-                break;
+                return aEncoder.Encode(false);
             case PowerSource::Attributes::BatReplaceability::Id:
-                TEMPORARY_RETURN_IGNORED aEncoder.Encode(PowerSource::BatReplaceabilityEnum::kNotReplaceable);
-                break;
+                return aEncoder.Encode(PowerSource::BatReplaceabilityEnum::kNotReplaceable);
             default:
                 return CHIP_IM_GLOBAL_STATUS(UnsupportedAttribute);
             }
