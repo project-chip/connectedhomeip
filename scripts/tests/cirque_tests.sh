@@ -306,6 +306,19 @@ function cirquetest_cachekeyhash() {
     cirquetest_cachekey | shasum | awk '{ print $1 }'
 }
 
+# Tag for a chip-cirque-device-base image built from the ot-br-posix checkout
+# pinned in this tree. Bootstrap uses it when the published <version> image
+# bakes a different checkout; cirque_device_base_img.yaml publishes it after an
+# ot-br-posix bump.
+function cirquetest_base_image_qualified_tag() {
+    local cirque_base_dir="$REPO_DIR/integrations/docker/images/stage-2/chip-cirque-device-base"
+    local base_version
+    base_version=${DOCKER_BUILD_VERSION:-$(sed 's/ .*//' "$cirque_base_dir/version")}
+    local cache_hash
+    cache_hash=$("$cirque_base_dir/cachekey.sh" | shasum | awk '{ print substr($1, 1, 12) }')
+    echo "${base_version}-${cache_hash}"
+}
+
 function cirquetest_bootstrap() {
     set -ex
 
@@ -353,9 +366,7 @@ function cirquetest_bootstrap() {
             qualify_tag=true
         fi
         if [[ "$qualify_tag" = true ]]; then
-            local cache_hash
-            cache_hash=$("$cirque_base_dir/cachekey.sh" | shasum | awk '{ print substr($1, 1, 12) }')
-            build_version="${base_version}-${cache_hash}"
+            build_version=$(cirquetest_base_image_qualified_tag)
         fi
     fi
 

@@ -283,6 +283,8 @@ CHIP_ERROR PushAvStreamTransportServerLogic::LoadTLSEndpointCertificates(FabricI
     VerifyOrReturnError(
         mTLSClientManagementDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE,
         ChipLogError(Zcl, "Push AV Stream Transport[ep=%d]: TLS Client Management Delegate is not set", mEndpointId));
+    VerifyOrReturnError(mDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE,
+                        ChipLogError(Zcl, "Push AV Stream Transport[ep=%d]: Delegate is not set", mEndpointId));
 
     // Note: TLS clusters are always on EP0, per spec
     return mTLSClientManagementDelegate->FindProvisionedEndpointByID(
@@ -1631,25 +1633,22 @@ PushAvStreamTransportServerLogic::HandleSetTransportStatus(CommandHandler & hand
             status              = Status::Failure;     // Reflect storage failure
 
             // Roll back only connections whose status changed. TransportStatusEnum has two values, so every changed
-            // connection returns to previousStatus.
+            // connection returns to previousStatus. Each is set back on its own, so one the delegate cannot set back does
+            // not keep the others from returning to their previous status.
             const TransportStatusEnum previousStatus =
                 (transportStatus == TransportStatusEnum::kActive) ? TransportStatusEnum::kInactive : TransportStatusEnum::kActive;
-            std::vector<uint16_t> changedConnectionIDs;
             for (uint16_t connID : connectionIDList)
             {
                 const TransportConfigurationStorage * connection = FindStreamTransportConnection(connID);
-                if (connection != nullptr && connection->transportStatus == previousStatus)
+                if (connection == nullptr || connection->transportStatus != previousStatus)
                 {
-                    changedConnectionIDs.push_back(connID);
+                    continue;
                 }
-            }
-            if (!changedConnectionIDs.empty())
-            {
-                Status rollbackStatus = mDelegate->SetTransportStatus(changedConnectionIDs, previousStatus);
+                Status rollbackStatus = mDelegate->SetTransportStatus({ connID }, previousStatus);
                 if (rollbackStatus != Status::Success)
                 {
-                    ChipLogError(Zcl, "HandleSetTransportStatus[ep=%d]: Delegate rollback failed: %u", mEndpointId,
-                                 to_underlying(rollbackStatus));
+                    ChipLogError(Zcl, "HandleSetTransportStatus[ep=%d]: Delegate rollback of connection %u failed: %u", mEndpointId,
+                                 connID, to_underlying(rollbackStatus));
                 }
             }
         }
