@@ -16,6 +16,7 @@
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -24,6 +25,9 @@ import urllib.request
 from AndroidBleThreadSilabsLitIcdTest import DEVICE_CONFIG as _BASE_LIT_ICD_DEVICE_CONFIG
 from AndroidBleThreadSilabsLitIcdTest import TestAndroidBleThreadSilabsLitIcdDevice
 from helper.paths import CHIP_SILABS_LOCK_APP_ESC, CHIP_SILABS_LOCK_APP_NOPERSIST_ESC
+
+_NOMINAL_ACTIVE_CURRENT_MA = 20.0
+_NOMINAL_SUPPLY_VOLTAGE_V = 3.0
 
 
 class TestAndroidBleThreadSilabsLockPersistSub(
@@ -56,17 +60,19 @@ class TestAndroidBleThreadSilabsLockPersistSub(
             else CHIP_SILABS_LOCK_APP_ESC
         )
 
-    def _reboot_icd(self):
+    def _reboot_icd(self, boot_wait_s: float = 8.0):
         if self.app_proc:
             try:
-                self.app_proc.terminate()
+                os.killpg(self.app_proc.pid, signal.SIGTERM)
                 self.app_proc.wait(timeout=3)
             except (subprocess.TimeoutExpired, OSError) as e:
                 self.logger.debug('App termination exception: %s', e)
-        subprocess.run(
-            "pkill -9 -f '[c]hip-silabs-lit-icd-app|[c]hip-silabs-lock-app|[q]emu-arm' 2>/dev/null || true",
-            shell=True,
-        )
+                try:
+                    os.killpg(self.app_proc.pid, signal.SIGKILL)
+                    self.app_proc.wait(timeout=3)
+                except (subprocess.TimeoutExpired, OSError):
+                    pass
+            self.app_proc = None
         cmd = self._build_end_device_cmd(self._last_port_offset, self._last_node_id)
         self.logger.info(
             'Rebooting host chip-silabs-lock-app under qemu-arm: %s', cmd
@@ -78,8 +84,11 @@ class TestAndroidBleThreadSilabsLockPersistSub(
                 shell=True,
                 stdout=logf,
                 stderr=logf,
+                start_new_session=True,
+                cwd=getattr(self, '_run_tmpdir', None),
             )
-        time.sleep(8.0)
+        if boot_wait_s > 0:
+            time.sleep(boot_wait_s)
 
     def _tap_ui_element(
         self, req_device_id: str, text_regex: str, wait_s: float = 2.0
@@ -193,6 +202,12 @@ class TestAndroidBleThreadSilabsLockPersistSub(
                 ),
                 'Lock did not send Sigma1',
             )
+            self.assertTrue(
+                wait_for_lock_log(
+                    '(IM:ReportData)', offset_reboot, timeout_s=30.0
+                ),
+                'Lock did not send resumed subscription report after ICD reboot',
+            )
 
         # SCENARIO: Hub Offline (S4 in plan)
         self.logger.info('SCENARIO: Hub Offline')
@@ -246,17 +261,26 @@ class TestAndroidBleThreadSilabsLockPersistSub(
         self.logger.info('SCENARIO: Hub Reboot (Skipping CHIPTool restart to avoid MDNS bug)')
         offset_hub_reboot = get_log_offset()
 
-        child_table = self._exec_tbr_ot_ctl(tbr_id, 'ot-ctl child table')
+        child_table = ''
         lock_short_addr = ''
-        for line in child_table.splitlines():
-            if '|' in line and 'ID' not in line:
-                parts = [p.strip() for p in line.split('|')]
-                if len(parts) > 14:
-                    lock_short_addr = parts[2].lower().replace('0x', '')
+        for _ in range(3):
+            child_table = self._exec_tbr_ot_ctl(tbr_id, 'ot-ctl child table')
+            for line in child_table.splitlines():
+                if '|' in line and 'ID' not in line:
+                    parts = [p.strip() for p in line.split('|')]
+                    if len(parts) > 14:
+                        lock_short_addr = parts[2].lower().replace('0x', '')
+            if lock_short_addr:
+                break
+            time.sleep(0.5)
+        self.assertTrue(
+            bool(lock_short_addr),
+            f'Could not find lock short address in child table: {child_table!r}',
+        )
         self.logger.info('Lock rloc16 for fault rule: %s', lock_short_addr)
 
         # Set an 8s blackhole so initial resumption frames drop before Android's ~21s liveness timeout.
-        self._rf_api(
+        fault_resp = self._rf_api(
             'rf_channel/fault',
             payload={
                 'rule': 'sigma2_blackhole',
@@ -264,6 +288,10 @@ class TestAndroidBleThreadSilabsLockPersistSub(
                 'window_s': 8.0,
                 'psdu_threshold': 75,
             },
+        )
+        self.assertTrue(
+            isinstance(fault_resp, dict) and 'error' not in fault_resp,
+            f'Failed to arm sigma2_blackhole fault rule: {fault_resp!r}',
         )
         time.sleep(1.0)
 
@@ -288,33 +316,78 @@ class TestAndroidBleThreadSilabsLockPersistSub(
                 ),
                 'Lock should establish a session after blackhole expires',
             )
+            self.assertTrue(
+                wait_for_lock_log(
+                    '(IM:ReportData)', offset_hub_reboot, timeout_s=30.0
+                ),
+                'Persisted subscription did not emit a resumed ReportData after blackhole',
+            )
+            hub_diff = get_log_diff(offset_hub_reboot)
+            self.assertFalse(
+                'INVALID_SUBSCRIPTION' in hub_diff,
+                'Persisted subscription was rejected with INVALID_SUBSCRIPTION after blackhole',
+            )
 
         self.logger.info('SCENARIO: Dual-Sigma1')
 
         # Force Avahi to re-broadcast so Android mDNS cache is populated
         self.execute_device_cmd(tbr_id, 'sh -c "kill -HUP $(cat /var/run/avahi-daemon/pid 2>/dev/null) 2>/dev/null || true"')
         time.sleep(2.0)
-        hub_diff = get_log_diff(offset_hub_reboot)
-        if not use_nopersist and 'torn down' in hub_diff and '(IM:SubscribeResponse)' not in hub_diff:
-            offset_resub = get_log_offset()
-            self._tap_ui_element(req_device_id, 'CONNECT ALL|connectAllButton', wait_s=2.0)
-            self.assertTrue(
-                wait_for_lock_log('(IM:SubscribeResponse)', offset_resub, timeout_s=30.0),
-                'Failed to re-establish subscription before Dual-Sigma1',
-            )
 
         offset_dual = get_log_offset()
-        self._reboot_icd()
+        self._reboot_icd(boot_wait_s=0.0)
 
-        # Tap the quickLockButton to trigger a command from the Controller
-        self._tap_ui_element(req_device_id, 'quickLockButton', wait_s=2.0)
+        if not use_nopersist:
+            # Trigger the controller command as soon as the lock starts resuming/CASE
+            # so both sides race instead of letting the lock finish during an 8s sleep.
+            self.assertTrue(
+                wait_for_lock_log(
+                    ('Resuming 1 subscriptions', 'Sent Sigma1 msg to'),
+                    offset_dual,
+                    timeout_s=15.0,
+                ),
+                'Lock did not begin subscription resumption on Dual-Sigma1 reboot',
+            )
+            offset_tap = get_log_offset()
+            self.assertTrue(
+                self._tap_ui_element(req_device_id, 'quickLockButton', wait_s=1.0),
+                'Failed to tap quickLockButton during Dual-Sigma1 scenario',
+            )
+        else:
+            self.assertTrue(
+                wait_for_lock_log(
+                    ('App Task started', 'ICD_CheckInMessage'),
+                    offset_dual,
+                    timeout_s=15.0,
+                ),
+                'Lock did not boot on nopersist reboot',
+            )
+            time.sleep(2.0)
+            offset_tap = get_log_offset()
+            self.assertTrue(
+                self._tap_ui_element(req_device_id, 'quickLockButton', wait_s=2.0),
+                'Failed to tap quickLockButton in nopersist scenario',
+            )
 
         time.sleep(20.0)
         diff = get_log_diff(offset_dual)
+        diff_after_tap = get_log_diff(offset_tap)
 
         if not use_nopersist:
             self.assertTrue(
                 'Sent Sigma1 msg to' in diff, 'Lock should have initiated CASE'
+            )
+            controller_activity = (
+                'Received Sigma1 msg' in diff
+                or 'Already in the middle of CASE handshake' in diff
+                or 'Evicting' in diff
+                or 'InvokeRequestMessage' in diff_after_tap
+                or 'IM:InvokeCommandResponse' in diff_after_tap
+                or 'Received command:' in diff_after_tap
+            )
+            self.assertTrue(
+                controller_activity,
+                'Dual-Sigma1 did not observe controller handshake or command activity',
             )
             outcome_found = (
                 'Already in the middle of CASE handshake' in diff
@@ -328,11 +401,20 @@ class TestAndroidBleThreadSilabsLockPersistSub(
                 'Dual-Sigma1 should resolve into BUSY, success, or eviction',
             )
         else:
+            cmd_result_found = any(
+                marker in diff_after_tap
+                for marker in (
+                    'InvokeRequestMessage',
+                    'Received command:',
+                    'IM:InvokeCommandResponse',
+                    'LockDoor',
+                    'UnlockDoor',
+                    'Toggle',
+                )
+            )
             self.assertTrue(
-                'Toggle' in diff or 'InvokeRequestMessage' in diff or 'Session was established' in diff
-                or 'ICD_CheckInMessage' in diff or 'New secure session activated' in diff
-                or 'Received command:' in diff or 'IM:InvokeCommandResponse' in diff or 'IM:ReportData' in diff,
-                'Lock should have processed Toggle gracefully'
+                cmd_result_found,
+                'Lock did not process quick-lock DoorLock command after tap',
             )
 
         # Measure energy modeled from measured active seconds
@@ -367,11 +449,22 @@ class TestAndroidBleThreadSilabsLockPersistSub(
         results = {
             'binary': 'nopersist' if use_nopersist else 'persist',
             'MEASURED_active_seconds': measured_active_seconds,
-            'MODELED_energy_uj': (
-                (measured_active_seconds * 20.0 * 1000)
+            'MODELED_supply_voltage_v': _NOMINAL_SUPPLY_VOLTAGE_V,
+            'MODELED_charge_uc': (
+                (measured_active_seconds * _NOMINAL_ACTIVE_CURRENT_MA * 1000.0)
                 if measured_active_seconds
                 else None
-            ),  # 20mA active
+            ),
+            'MODELED_energy_uj': (
+                (
+                    measured_active_seconds
+                    * _NOMINAL_ACTIVE_CURRENT_MA
+                    * _NOMINAL_SUPPLY_VOLTAGE_V
+                    * 1000.0
+                )
+                if measured_active_seconds
+                else None
+            ),  # 20mA active at 3.0V nominal supply
             'resumption_retries_count': diff_from_reboot.count(
                 'Schedule subscription resumption when failing to establish session'
             ),

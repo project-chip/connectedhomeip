@@ -982,6 +982,14 @@ jobs:
                         "
                     cp -fL "$QEMU_ARM" out/host_libs/qemu-arm
                   fi
+                  if [ ! -f .environment/cipd/packages/pigweed/clang_sysroot/lib/ld-linux-armhf.so.3 ]; then
+                    integrations/docker/images/stage-2/chip-build-cirque/run.sh \
+                      -- sh -c " \
+                         git config --global --add safe.directory '*' \
+                         && bash scripts/bootstrap.sh \
+                         && chown -R $(id -u):$(id -g) .environment \
+                        "
+                  fi
             - name: Verify ARM32 Silabs artifacts
               run: |
                   chmod 755 out/arm-silabs/chip-silabs-lighting-app out/arm-silabs-thread/chip-silabs-lit-icd-app out/arm-silabs-thread/chip-silabs-lock-app out/arm-silabs-thread/chip-silabs-lock-app-nopersist out/host_libs/pty_bridge_linux out/host_libs/qemu-arm

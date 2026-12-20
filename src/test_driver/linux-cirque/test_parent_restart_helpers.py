@@ -78,6 +78,31 @@ class StripSettingsTest(unittest.TestCase):
         self.assertIn('removed=1', out)
         self.assertEqual(stripped, pr.strip_settings_key(data, 5)[0])
 
+    def test_container_script_fails_without_modifying_on_malformed_sibling(self):
+        valid_data = _rec(0x0003, b'n') + _rec(0x0005, b'c')
+        malformed_data = b'\x05\x00\x09\x00abc'
+        with tempfile.TemporaryDirectory() as tmp:
+            valid_path = os.path.join(tmp, 'a_valid.data')
+            bad_path = os.path.join(tmp, 'b_bad.data')
+            with open(valid_path, 'wb') as f:
+                f.write(valid_data)
+            with open(bad_path, 'wb') as f:
+                f.write(malformed_data)
+            script = pr.STRIP_CHILD_INFO_SCRIPT.replace(
+                "glob.glob('/var/lib/thread/*.data')",
+                f'[{valid_path!r}, {bad_path!r}]',
+            )
+            res = subprocess.run(
+                [sys.executable, '-c', script],
+                capture_output=True,
+                text=True,
+                check=False,
+                env=dict(os.environ, PYTHONDONTWRITEBYTECODE='1'),
+            )
+            self.assertNotEqual(res.returncode, 0)
+            with open(valid_path, 'rb') as f:
+                self.assertEqual(f.read(), valid_data)
+
 
 _DEVICE_LOG = """\
 \x1b[0;32m[1792818800.100] [1:1] [SVR] [SILABS] OpenThread child supervision: check_timeout=30s interval=129s (override)\x1b[0m
@@ -173,6 +198,8 @@ class PingTest(unittest.TestCase):
             pr.summarize_ping(self.samples, 15.0, 41.0),
             {'probes': 3, 'ok': 1, 'fail': 2},
         )
+        self.assertAlmostEqual(pr.ping_window_span(self.samples, 15.0, 41.0), 20.0)
+        self.assertEqual(pr.ping_window_span(self.samples, 15.0, 21.0), 0.0)
 
 
 class AckPairingTest(unittest.TestCase):
@@ -244,6 +271,85 @@ class BlackHoleHelpersTest(unittest.TestCase):
             ),
             0,
         )
+        # Uptime window filtering excludes drops outside [min_uptime_s, max_uptime_s)
+        self.assertEqual(
+            pr.otbr_unknown_neighbor_drops(
+                log,
+                pid_exclude='53',
+                src16s={0xB001},
+                frame_type='Data',
+                min_uptime_s=26.0,
+                max_uptime_s=27.0,
+            ),
+            1,
+        )
+        self.assertEqual(
+            pr.otbr_unknown_neighbor_drops(
+                log,
+                pid_exclude='53',
+                src16s={0xB001},
+                frame_type='Data',
+                min_uptime_s=27.0,
+                max_uptime_s=40.0,
+            ),
+            0,
+        )
+
+    def test_ieee802154_data_request_frames_filters_child_parent_and_cmd_id(self):
+        # Encrypted MAC Command (Data Request) from 0xb001 to 0xb000 (FCF=0x886b: cmd+sec+ackreq+pancomp+short/short)
+        enc_poll_child = (
+            struct.pack('<H', 0x886B)
+            + bytes([20])
+            + struct.pack('<HHH', 0xBEEF, 0xB000, 0xB001)
+            + b'\x00' * 8
+        )
+        # Encrypted MAC Command from another node 0x8c00
+        enc_poll_other = (
+            struct.pack('<H', 0x886B)
+            + bytes([21])
+            + struct.pack('<HHH', 0xBEEF, 0xB000, 0x8C00)
+            + b'\x00' * 8
+        )
+        # Encrypted MAC Command from child to different parent 0x9000
+        enc_poll_wrong_dst = (
+            struct.pack('<H', 0x886B)
+            + bytes([22])
+            + struct.pack('<HHH', 0xBEEF, 0x9000, 0xB001)
+            + b'\x00' * 8
+        )
+        # Unsecured MAC Command Data Request (0x04) vs Beacon Request (0x07)
+        unsec_data_req = (
+            struct.pack('<H', 0x8863)
+            + bytes([23])
+            + struct.pack('<HHH', 0xBEEF, 0xB000, 0xB001)
+            + bytes([0x04])
+        )
+        unsec_beacon_req = (
+            struct.pack('<H', 0x8863)
+            + bytes([24])
+            + struct.pack('<HHH', 0xBEEF, 0xB000, 0xB001)
+            + bytes([0x07])
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'polls.pcap')
+            with open(path, 'wb') as f:
+                f.write(struct.pack('<IHHiIII', 0xA1B2C3D4, 2, 4, 0, 0, 65535, 230))
+                for idx, frame in enumerate(
+                    (
+                        enc_poll_child,
+                        enc_poll_other,
+                        enc_poll_wrong_dst,
+                        unsec_data_req,
+                        unsec_beacon_req,
+                    ),
+                    1,
+                ):
+                    f.write(struct.pack('<IIII', idx, 0, len(frame), len(frame)))
+                    f.write(frame)
+            matched = pr.ieee802154_data_request_frames(
+                path, src16s={0xB001}, dst16s={0xB000}
+            )
+            self.assertEqual([m['seq'] for m in matched], [20, 23])
 
     def test_uplink_mac_data_frames(self):
         # FCF = 0x8861 (Data frame, Short Dest, Short Src, Ack Req, PAN ID Comp)

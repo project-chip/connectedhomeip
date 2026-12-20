@@ -15,23 +15,28 @@ limitations under the License.
 """
 
 import base64
+import contextlib
 import copy
 import glob
 import os
 import re
+import shlex
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 from AndroidBleThreadMobileDeviceTest import DEVICE_CONFIG as _BASE_DEVICE_CONFIG
 from AndroidBleThreadMobileDeviceTest import TEST_DISCRIMINATOR, TestAndroidBleThreadMobileDevice
-from cirque.pcap.oracles import ieee802154_mac_command_frames, thread_decrypted_udp_frames
+from cirque.pcap.oracles import iter_pcap_records, thread_decrypted_udp_frames
 from cirque.protocols.matter.icd import matter_icd_checkin_packets, thread_icd_checkin_frames
 from cirque.protocols.matter.session import write_matter_session_key_file
 from cirque.virtual_wifi.lease import wait_for_device_wlan0_ipv4
+from helper import parent_restart as pr
 from helper.CHIPTestBase import REQUEST_TIMEOUT_SEC
-from helper.paths import ARM_SYSROOT_ESC, CHIP_SILABS_LIT_ICD_APP_ESC, PTY_BRIDGE_LINUX_ESC, QEMU_ARM_ESC
+from helper.paths import (ARM_SYSROOT_ESC, CHIP_SILABS_LIT_ICD_APP_ESC, PTY_BRIDGE_LINUX_PATH, QEMU_ARM_ESC)
 
 SESSION_KEYLOG_DEVICE_PATH = '/tmp/matter_session_keys.log'
 SESSION_KEYLOG_ENV = f'CHIP_SESSION_KEYLOG_FILE={SESSION_KEYLOG_DEVICE_PATH}'
@@ -92,7 +97,9 @@ def _invert_key_hex(key_hex: str) -> str:
 
 def _find_thread_pcap(pcap_dir: str) -> str:
     """Returns the Thread 802.15.4 capture path in pcap_dir."""
-    candidates = sorted(glob.glob(os.path.join(pcap_dir, 'thread_*.pcap')))
+    candidates = sorted(
+        glob.glob(os.path.join(glob.escape(pcap_dir), 'thread_*.pcap'))
+    )
     for path in candidates:
         try:
             if os.path.getsize(path) > 24:
@@ -100,6 +107,65 @@ def _find_thread_pcap(pcap_dir: str) -> str:
         except OSError:
             continue
     return candidates[0] if candidates else os.path.join(pcap_dir, 'thread_0.pcap')
+
+
+def _resolve_tbr_port_offset(pcap_dir: str | None = None) -> str:
+    """Selects PORT_OFFSET for the TBR's own ot-rcp process."""
+    preferred_offset = None
+    if pcap_dir:
+        thread_pcap = _find_thread_pcap(pcap_dir)
+        m = re.search(r'thread_(\d+)\.pcap$', os.path.basename(thread_pcap))
+        if m and os.path.exists(thread_pcap):
+            preferred_offset = str(int(m.group(1)) * 34)
+
+    candidates = []
+    try:
+        pids = subprocess.check_output(['pgrep', 'ot-rcp']).decode().split()
+    except (subprocess.SubprocessError, OSError):
+        return preferred_offset or '0'
+
+    for pid in pids:
+        try:
+            with open(f'/proc/{pid}/environ', 'rb') as env_f:
+                env = env_f.read().decode('utf-8', errors='ignore')
+            offset = None
+            for item in env.split('\0'):
+                if item.startswith('PORT_OFFSET='):
+                    offset = item.split('=', 1)[1]
+                    break
+            if offset is None:
+                continue
+            with open(f'/proc/{pid}/cmdline', 'rb') as cmd_f:
+                cmdline = [
+                    arg for arg in cmd_f.read().decode('utf-8', errors='ignore').split('\0') if arg
+                ]
+            is_node1 = len(cmdline) >= 2 and cmdline[1] == '1'
+            start_ticks = 0
+            try:
+                with open(f'/proc/{pid}/stat', encoding='utf-8') as stat_f:
+                    stat_tail = stat_f.read().rsplit(')', 1)[-1].split()
+                    if len(stat_tail) >= 20:
+                        start_ticks = int(stat_tail[19])
+            except (OSError, ValueError):
+                start_ticks = 0
+            candidates.append((offset, is_node1, start_ticks))
+        except (OSError, ValueError):
+            continue
+
+    if preferred_offset is not None:
+        for offset, is_node1, _ in candidates:
+            if offset == preferred_offset and is_node1:
+                return offset
+        for offset, _, _ in candidates:
+            if offset == preferred_offset:
+                return offset
+
+    node1_candidates = [c for c in candidates if c[1]]
+    pool = node1_candidates or candidates
+    if pool:
+        pool.sort(key=lambda c: c[2])
+        return pool[-1][0]
+    return preferred_offset or '0'
 
 
 def _device_tx_checkin_counters(device_log: str) -> set:
@@ -153,6 +219,11 @@ SRP_BRIDGER_SCRIPT = """import fcntl, subprocess, time, os, re
 
 os.makedirs('/etc/avahi/services', exist_ok=True)
 known = {}
+owned_paths = {}
+
+def _svc_path(inst):
+    short_inst = inst[-12:] if len(inst) > 12 else inst
+    return f'/etc/avahi/services/srp_{short_inst}.service'
 
 def _parse_block(b):
     lines = [l.strip() for l in b.strip().split('\\n') if l.strip()]
@@ -201,10 +272,10 @@ def _write_service(inst, host, port, ips):
   </service>
 </service-group>
 '''
-    short_inst = inst[-12:] if len(inst) > 12 else inst
-    svc_path = f'/etc/avahi/services/srp_{short_inst}.service'
+    svc_path = _svc_path(inst)
     with open(svc_path, 'w') as sf:
         sf.write(xml)
+    owned_paths[inst] = svc_path
 
 def sync():
     cmd = ['ot-ctl', 'srp', 'server', 'service']
@@ -234,7 +305,12 @@ def sync():
         parsed = _parse_block(b)
         if parsed:
             current[parsed[0]] = parsed[1]
-    if current and current != known:
+    if current != known:
+        for removed_inst in list(known.keys()):
+            if removed_inst not in current:
+                svc_path = owned_paths.pop(removed_inst, None)
+                if svc_path and os.path.exists(svc_path):
+                    os.unlink(svc_path)
         for inst, (host, port, ips) in current.items():
             if known.get(inst) != (host, port, ips):
                 _write_service(inst, host, port, ips)
@@ -264,6 +340,8 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
         self.app_proc = None
         self.pty_proc = None
         self.app_log_path = None
+        self._run_tmpdir = None
+        self._backed_up_ini_files = {}
 
     def _restart_chiptool_and_register_srp(self, req_device_id: str, tbr_id: str):
         self.execute_device_cmd(req_device_id, 'adb logcat -c')
@@ -283,19 +361,24 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
             pub_matches = _CHIPTOOL_OPERATIONAL_PUBLISH_RE.findall(out)
             if pub_matches:
                 svc_name, port_str = pub_matches[-1]
-                svc_port = int(port_str)
+                svc_port = port_str
                 break
             time.sleep(1.0)
 
-        if svc_name and svc_port:
-            self.logger.info(
-                'Found restarted CHIPTool SRP service: %s on port %s', svc_name, svc_port
-            )
-            self._register_chiptool_srp_service(tbr_id, svc_name, svc_port)
-        else:
-            self.logger.warning(
-                'Failed to find CHIPTool SRP registration in logcat after restart'
-            )
+        self.assertTrue(
+            bool(svc_name and svc_port),
+            'Failed to find CHIPTool SRP operational publication in logcat after restart',
+        )
+        self.logger.info(
+            'Found restarted CHIPTool SRP service: %s on port %s', svc_name, svc_port
+        )
+        registered = self._register_chiptool_srp_service(
+            tbr_id, svc_name, str(svc_port)
+        )
+        self.assertTrue(
+            registered,
+            f'Failed to register restarted CHIPTool SRP service {svc_name} (port={svc_port})',
+        )
 
     def _get_end_device_binary_esc(self) -> str:
         return CHIP_SILABS_LIT_ICD_APP_ESC
@@ -319,6 +402,10 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
         return len(thread_devices) + 1
 
     def _build_end_device_cmd(self, port_offset: str, node_id: int) -> str:
+        kvs_arg = ''
+        if self._run_tmpdir:
+            kvs_path = shlex.quote(os.path.join(self._run_tmpdir, 'chip_kvs'))
+            kvs_arg = f'--KVS {kvs_path} '
         return (
             'ulimit -c 0; '
             f'exec env {SESSION_KEYLOG_ENV} '
@@ -326,6 +413,7 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
             'SILABS_BT_PTY_PATH=/tmp/ttySilabsBT0 '
             f'PORT_OFFSET={port_offset} {QEMU_ARM_ESC} '
             f'-L {ARM_SYSROOT_ESC} {self._get_end_device_binary_esc()} '
+            f'{kvs_arg}'
             f'--thread-arg=--log-file=/tmp/chip_ot_node{node_id}.log '
             f'--thread-arg={node_id} --ble-controller 0 --discriminator '
             f'{TEST_DISCRIMINATOR}'
@@ -368,41 +456,81 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
         if deadline is None or time.monotonic() < deadline:
             self._save_host_session_keylog()
 
-    def _poll_android_logcat(self, req_device_id: str) -> str:
-        res = self.execute_device_cmd(req_device_id, _ANDROID_POLL_LOGCAT_CMD)
+    def _poll_android_logcat(
+        self,
+        req_device_id: str,
+        timeout: float | None = None,
+        require_ok: bool = False,
+    ) -> str:
+        if timeout is not None:
+            res = self.execute_device_cmd(
+                req_device_id, _ANDROID_POLL_LOGCAT_CMD, timeout=timeout
+            )
+        else:
+            res = self.execute_device_cmd(req_device_id, _ANDROID_POLL_LOGCAT_CMD)
+        if require_ok and isinstance(res, dict) and 'return_code' in res:
+            self.assertEqual(
+                int(res['return_code']),
+                0,
+                f'Failed to read Android logcat (rc={res["return_code"]}):'
+                f' {res.get("output", "")!r}',
+            )
         return res.get('output', '') if isinstance(res, dict) else str(res)
 
-    def _cleanup_host_processes(self):
-        if self.app_proc:
+    def _terminate_process_group(self, proc, label: str) -> None:
+        if proc is None:
+            return
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+            proc.wait(timeout=3)
+        except (subprocess.SubprocessError, OSError):
             try:
-                self.app_proc.terminate()
-                self.app_proc.wait(timeout=3)
-            except (subprocess.SubprocessError, OSError):
-                try:
-                    self.app_proc.kill()
-                except OSError as exc:
-                    self.logger.debug('app_proc kill ignored: %s', exc)
-            self.app_proc = None
-        if self.pty_proc:
-            try:
-                self.pty_proc.terminate()
-                self.pty_proc.wait(timeout=3)
-            except (subprocess.SubprocessError, OSError):
-                try:
-                    self.pty_proc.kill()
-                except OSError as exc:
-                    self.logger.debug('pty_proc kill ignored: %s', exc)
-            self.pty_proc = None
-        subprocess.run(
-            "pkill -9 -f '[c]hip-silabs-lit-icd-app|[c]hip-silabs-lock-app'"
-            ' 2>/dev/null || true',
-            shell=True,
-        )
-        subprocess.run(
-            'killall -9 pty_bridge_linux 2>/dev/null || true', shell=True
-        )
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait(timeout=3)
+            except (subprocess.SubprocessError, OSError) as exc:
+                self.logger.debug('%s killpg ignored: %s', label, exc)
 
-    def _exec_tbr_ot_ctl(self, tbr_id: str, shell_body: str) -> str:
+    def _cleanup_host_processes(self):
+        self._terminate_process_group(self.app_proc, 'app_proc')
+        self.app_proc = None
+        self._terminate_process_group(self.pty_proc, 'pty_proc')
+        self.pty_proc = None
+
+    def _isolate_host_ini_files(self, run_tmpdir: str) -> None:
+        """Moves any pre-existing Linux Matter INI files aside for the run."""
+        self._backed_up_ini_files = {}
+        for ini_path in (
+            '/tmp/chip_factory.ini',
+            '/tmp/chip_config.ini',
+            '/tmp/chip_counters.ini',
+        ):
+            if os.path.exists(ini_path):
+                backup_path = os.path.join(
+                    run_tmpdir, f'backup_{os.path.basename(ini_path)}'
+                )
+                shutil.move(ini_path, backup_path)
+                self._backed_up_ini_files[ini_path] = backup_path
+
+    def _restore_host_ini_files(self) -> None:
+        """Removes test-created INI files and restores any backed-up originals."""
+        for ini_path in (
+            '/tmp/chip_factory.ini',
+            '/tmp/chip_config.ini',
+            '/tmp/chip_counters.ini',
+        ):
+            if os.path.exists(ini_path):
+                with contextlib.suppress(OSError):
+                    os.remove(ini_path)
+            backup_path = self._backed_up_ini_files.pop(ini_path, None)
+            if backup_path and os.path.exists(backup_path):
+                try:
+                    shutil.move(backup_path, ini_path)
+                except OSError as exc:
+                    self.logger.warning('Failed to restore %s: %s', ini_path, exc)
+
+    def _exec_tbr_ot_ctl(
+        self, tbr_id: str, shell_body: str, timeout: float | None = None
+    ) -> str:
         """Executes ot-ctl commands on TBR under /tmp/ot_ctl.lock."""
         escaped = shell_body.replace('"', '\\"')
         cmd = (
@@ -410,7 +538,10 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
             f' flock -w 5 /tmp/ot_ctl.lock sh -c \\"{escaped}\\";'
             f' else {shell_body}; fi"'
         )
-        res = self.execute_device_cmd(tbr_id, cmd)
+        if timeout is not None:
+            res = self.execute_device_cmd(tbr_id, cmd, timeout=timeout)
+        else:
+            res = self.execute_device_cmd(tbr_id, cmd)
         return res.get('output', '') if isinstance(res, dict) else str(res)
 
     def _pin_android_neighbor_on_tbr(self, req_device_id: str, tbr_id: str):
@@ -453,6 +584,7 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
         svc_name: str,
         svc_port: str,
         max_attempts: int = 5,
+        deadline: float | None = None,
     ) -> bool:
         """Registers Android CHIPTool node in TBR SRP server and verifies it."""
         reg_body = (
@@ -464,6 +596,13 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
             'ot-ctl srp client autostart enable'
         )
         for attempt in range(1, max_attempts + 1):
+            if deadline is not None and time.monotonic() >= deadline:
+                return False
+            req_timeout = (
+                max(1.0, min(30.0, deadline - time.monotonic()))
+                if deadline is not None
+                else None
+            )
             mdns_shield_active = attempt >= 3
             if mdns_shield_active:
                 self.execute_device_cmd(
@@ -482,7 +621,7 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
                     attempt,
                     max_attempts,
                 )
-                reg_out = self._exec_tbr_ot_ctl(tbr_id, reg_body)
+                reg_out = self._exec_tbr_ot_ctl(tbr_id, reg_body, timeout=req_timeout)
                 if 'Connection reset by peer' in reg_out or 'Error' in reg_out:
                     self.logger.warning(
                         'TBR ot-ctl SRP client command encountered transient error on'
@@ -491,12 +630,28 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
                         max_attempts,
                         reg_out.strip(),
                     )
-                    time.sleep(0.5)
+                    if deadline is not None:
+                        rem = deadline - time.monotonic()
+                        if rem <= 0:
+                            return False
+                        time.sleep(min(0.5, rem))
+                    else:
+                        time.sleep(0.5)
                     continue
 
                 for _ in range(3):
-                    time.sleep(0.5)
-                    srv_out = self._exec_tbr_ot_ctl(tbr_id, 'ot-ctl srp server service')
+                    if deadline is not None:
+                        rem = deadline - time.monotonic()
+                        if rem <= 0:
+                            return False
+                        time.sleep(min(0.5, rem))
+                        poll_timeout = max(1.0, min(30.0, deadline - time.monotonic()))
+                    else:
+                        time.sleep(0.5)
+                        poll_timeout = None
+                    srv_out = self._exec_tbr_ot_ctl(
+                        tbr_id, 'ot-ctl srp server service', timeout=poll_timeout
+                    )
                     if _is_chiptool_srp_registered(srv_out, svc_name, svc_port):
                         self.logger.info(
                             'Verified Android CHIPTool operational node %s (port=%s)'
@@ -593,146 +748,176 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
         tbr_dataset = self._setup_thread_border_routers(tbr_ids)
         self._install_enhanced_srp_bridger(tbr_ids[0])
 
+        disable_reg = os.environ.get('DISABLE_ICD_REGISTRATION', '0')
+        if disable_reg == '1':
+            self.assertTrue(
+                type(self) is TestAndroidBleThreadSilabsLitIcdDevice,
+                'DISABLE_ICD_REGISTRATION=1 is only supported by the standalone'
+                ' LIT ICD commissioning negative-control suite',
+            )
+
         self.logger.info(
             'Setting up host QEMU execution for chip-silabs-lit-icd-app'
         )
-        self._cleanup_host_processes()
         node_id = self._end_device_thread_node_id()
-        subprocess.run(
-            'rm -rf /tmp/chip_kvs* /tmp/chip_*.ini'
-            f' /tmp/chip_ot_node{node_id}.log /tmp/openthread-simulation'
-            f' 0_{node_id}.flash tmp/0_{node_id}.flash 2>/dev/null || true',
-            shell=True,
+        pcap_dir = (
+            os.environ.get('CIRQUE_PCAP_DIR')
+            or os.environ.get('DEVICE_LOG_DIR')
+            or '/tmp'
         )
+        app_log_path = None
+        self._run_tmpdir = tempfile.mkdtemp(prefix='silabs_lit_icd_run_')
         try:
-            open(SESSION_KEYLOG_DEVICE_PATH, 'w').close()
-        except OSError as e:
-            self.logger.warning('Failed to clear session keylog: %s', e)
-        time.sleep(0.5)
+            self._isolate_host_ini_files(self._run_tmpdir)
+            ot_log_path = f'/tmp/chip_ot_node{node_id}.log'
+            if os.path.exists(ot_log_path):
+                with contextlib.suppress(OSError):
+                    os.remove(ot_log_path)
+            try:
+                open(SESSION_KEYLOG_DEVICE_PATH, 'w').close()
+            except OSError as e:
+                self.logger.warning('Failed to clear session keylog: %s', e)
+            time.sleep(0.5)
 
-        hci_port = 23458
-        try:
-            bt_info = self.query_api('virtual_bt_info')
-            if isinstance(bt_info, dict):
-                hci_port = int(bt_info.get('hci_port', 23458) or 23458)
-        except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
-            self.logger.warning(
-                'virtual_bt_info lookup failed (%s); using hci_port=%d', exc, hci_port
+            hci_port = 23458
+            try:
+                bt_info = self.query_api('virtual_bt_info')
+                if isinstance(bt_info, dict):
+                    hci_port = int(bt_info.get('hci_port', 23458) or 23458)
+            except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
+                self.logger.warning(
+                    'virtual_bt_info lookup failed (%s); using hci_port=%d',
+                    exc,
+                    hci_port,
+                )
+
+            port_offset = _resolve_tbr_port_offset(pcap_dir)
+
+            self.logger.info(
+                'Starting pty_bridge_linux on host (/tmp/ttySilabsBT0 -> silabs_hci0)'
+            )
+            self.pty_proc = subprocess.Popen(
+                [
+                    str(PTY_BRIDGE_LINUX_PATH),
+                    '/tmp/ttySilabsBT0',
+                    '127.0.0.1',
+                    str(hci_port),
+                    'silabs_hci0',
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            time.sleep(1.0)
+            if os.path.exists('/tmp/ttySilabsBT0'):
+                with contextlib.suppress(OSError):
+                    os.chmod('/tmp/ttySilabsBT0', 0o666)
+
+            app_log_path = '/tmp/chip-all-clusters.log'
+            with open(app_log_path, 'w'):
+                pass
+            self.app_log_path = app_log_path
+
+            self._last_port_offset = port_offset
+            self._last_node_id = node_id
+            cmd = self._build_end_device_cmd(port_offset, node_id)
+            self.logger.info(
+                'Starting host chip-silabs-lit-icd-app under qemu-arm: %s', cmd
+            )
+            with open(app_log_path, 'a', encoding='utf-8') as logf:
+                self.app_proc = subprocess.Popen(
+                    cmd,
+                    shell=True,
+                    stdout=logf,
+                    stderr=logf,
+                    start_new_session=True,
+                    cwd=self._run_tmpdir,
+                )
+            time.sleep(8.0)
+
+            tbr_ip = wait_for_device_wlan0_ipv4(self, tbr_ids[0])
+            self.assertTrue(
+                bool(tbr_ip and tbr_ip.startswith('10.0.1.')),
+                f'Invalid TBR IP: {tbr_ip}',
             )
 
-        port_offset = '0'
-        try:
-            pids = subprocess.check_output(['pgrep', 'ot-rcp']).decode().split()
-            for pid in pids:
-                with open(f'/proc/{pid}/environ', 'rb') as env_f:
-                    env = env_f.read().decode('utf-8', errors='ignore')
-                    if 'PORT_OFFSET=' in env:
-                        for item in env.split('\0'):
-                            if item.startswith('PORT_OFFSET='):
-                                port_offset = item.split('=')[1]
-                                break
-        except (subprocess.SubprocessError, OSError, ValueError) as exc:
-            self.logger.warning('Failed to find PORT_OFFSET from ot-rcp: %s', exc)
+            self._inject_android_thread_ipv6_routes(req_device_id)
+            self._pin_android_neighbor_on_tbr(req_device_id, tbr_ids[0])
 
-        self.logger.info(
-            'Starting pty_bridge_linux on host (/tmp/ttySilabsBT0 -> silabs_hci0)'
-        )
-        self.pty_proc = subprocess.Popen(
-            f'{PTY_BRIDGE_LINUX_ESC} /tmp/ttySilabsBT0 127.0.0.1 {hci_port}'
-            ' silabs_hci0',
-            shell=True,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        time.sleep(1.0)
-        subprocess.run(
-            'chmod 666 /tmp/ttySilabsBT0 2>/dev/null || true', shell=True
-        )
-
-        app_log_path = '/tmp/chip-all-clusters.log'
-        with open(app_log_path, 'w'):
-            pass
-        self.app_log_path = app_log_path
-
-        self._last_port_offset = port_offset
-        self._last_node_id = node_id
-        cmd = self._build_end_device_cmd(port_offset, node_id)
-        self.logger.info(
-            'Starting host chip-silabs-lit-icd-app under qemu-arm: %s', cmd
-        )
-        with open(app_log_path, 'a', encoding='utf-8') as logf:
-            self.app_proc = subprocess.Popen(
-                cmd, shell=True, stdout=logf, stderr=logf
+            is_lit_str = 'false' if disable_reg == '1' else 'true'
+            self.logger.info(
+                'Driving CHIPTool commissioning over BLE + Thread via ADB Intent'
+                ' (isLIT=%s)',
+                is_lit_str,
             )
-        time.sleep(8.0)
-
-        tbr_ip = wait_for_device_wlan0_ipv4(self, tbr_ids[0])
-        self.assertTrue(
-            bool(tbr_ip and tbr_ip.startswith('10.0.1.')),
-            f'Invalid TBR IP: {tbr_ip}',
-        )
-
-        self._inject_android_thread_ipv6_routes(req_device_id)
-        self._pin_android_neighbor_on_tbr(req_device_id, tbr_ids[0])
-
-        disable_reg = os.environ.get('DISABLE_ICD_REGISTRATION', '0')
-        is_lit_str = 'false' if disable_reg == '1' else 'true'
-        self.logger.info(
-            'Driving CHIPTool commissioning over BLE + Thread via ADB Intent'
-            ' (isLIT=%s)',
-            is_lit_str,
-        )
-        self.execute_device_cmd(req_device_id, 'adb logcat -c')
-        self.execute_device_cmd(
-            req_device_id, 'adb shell am force-stop com.google.chip.chiptool'
-        )
-        time.sleep(0.5)
-
-        self._start_ui_video(req_device_id, '2_ble_thread_commissioning.mp4')
-        comm_success = False
-        registered_chiptool_srp = None
-        try:
-            intent_cmd = (
-                'adb shell am start -n com.google.chip.chiptool/.CHIPToolActivity '
-                '-a com.google.chip.chiptool.action.COMMISSION_BLE_THREAD '
-                f'--ei discriminator {TEST_DISCRIMINATOR} --el setupPinCode 20202021 '
-                f'--ez isLIT {is_lit_str} '
-                '--es threadOperationalDataset '
-                + tbr_dataset.get('dataset_tlvs_hex', '')
+            self.execute_device_cmd(req_device_id, 'adb logcat -c')
+            self.execute_device_cmd(
+                req_device_id, 'adb shell am force-stop com.google.chip.chiptool'
             )
-            self.execute_device_cmd(req_device_id, intent_cmd)
+            time.sleep(0.5)
 
-            start_wait = time.time()
-            while time.time() - start_wait < 120.0:
-                out = self._poll_android_logcat(req_device_id)
-                pub_matches = _CHIPTOOL_OPERATIONAL_PUBLISH_RE.findall(out)
-                if pub_matches:
-                    svc_name, svc_port = pub_matches[-1]
-                    if (svc_name, svc_port) != registered_chiptool_srp:
-                        if self._register_chiptool_srp_service(
-                            tbr_ids[0], svc_name, svc_port
-                        ):
-                            registered_chiptool_srp = (svc_name, svc_port)
-                if (
-                    'Device commissioning completed with code: 0' in out
-                    or 'Commissioning complete' in out
-                    or ('onCommissioningComplete' in out and 'errorCode = 0' in out)
-                ):
-                    comm_success = True
-                    break
-                if (
-                    'Device commissioning completed with code:' in out
-                    and 'code: 0' not in out
-                ):
-                    break
-                time.sleep(2.0)
-        finally:
-            self._stop_ui_video(req_device_id)
+            self._start_ui_video(req_device_id, '2_ble_thread_commissioning.mp4')
+            comm_success = False
+            registered_chiptool_srp = None
+            commission_timeout_s = 120.0
+            try:
+                intent_cmd = (
+                    'adb shell am start -n com.google.chip.chiptool/.CHIPToolActivity '
+                    '-a com.google.chip.chiptool.action.COMMISSION_BLE_THREAD '
+                    f'--ei discriminator {TEST_DISCRIMINATOR} --el setupPinCode 20202021 '
+                    f'--ez isLIT {is_lit_str} '
+                    '--es threadOperationalDataset '
+                    + tbr_dataset.get('dataset_tlvs_hex', '')
+                )
+                self.execute_device_cmd(req_device_id, intent_cmd)
 
-        try:
+                commission_deadline = time.monotonic() + commission_timeout_s
+                while time.monotonic() < commission_deadline:
+                    poll_timeout = max(
+                        1.0, min(30.0, commission_deadline - time.monotonic())
+                    )
+                    out = self._poll_android_logcat(
+                        req_device_id, timeout=poll_timeout
+                    )
+                    pub_matches = _CHIPTOOL_OPERATIONAL_PUBLISH_RE.findall(out)
+                    if pub_matches:
+                        svc_name, svc_port = pub_matches[-1]
+                        if (svc_name, svc_port) != registered_chiptool_srp:
+                            if self._register_chiptool_srp_service(
+                                tbr_ids[0],
+                                svc_name,
+                                svc_port,
+                                deadline=commission_deadline,
+                            ):
+                                registered_chiptool_srp = (svc_name, svc_port)
+                    if (
+                        'Device commissioning completed with code: 0' in out
+                        or bool(
+                            re.search(
+                                r'Commissioning complete for node ID 0x[0-9A-Fa-f]+: success',
+                                out,
+                            )
+                        )
+                        or ('onCommissioningComplete' in out and 'errorCode = 0' in out)
+                    ):
+                        comm_success = True
+                        break
+                    if (
+                        'Device commissioning completed with code:' in out
+                        and 'code: 0' not in out
+                    ):
+                        break
+                    rem = commission_deadline - time.monotonic()
+                    if rem <= 0:
+                        break
+                    time.sleep(min(2.0, rem))
+            finally:
+                self._stop_ui_video(req_device_id)
+
             self.assertTrue(
                 comm_success,
-                'BLE + Thread commissioning did not complete with code 0 within 240s',
+                'BLE + Thread commissioning did not complete with code 0 within'
+                f' {int(commission_timeout_s)}s',
             )
             if registered_chiptool_srp is None:
                 out = self._poll_android_logcat(req_device_id)
@@ -749,11 +934,6 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
                 ' server',
             )
 
-            pcap_dir = (
-                os.environ.get('CIRQUE_PCAP_DIR')
-                or os.environ.get('DEVICE_LOG_DIR')
-                or '/tmp'
-            )
             wifi_pcap = os.path.join(pcap_dir, 'wifi_medium.pcap')
             thread_pcap = _find_thread_pcap(pcap_dir)
             self.assertTrue(
@@ -766,6 +946,11 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
                     ' verify 0 Check-Ins'
                 )
                 time.sleep(20.0)
+                self.assertTrue(
+                    self.app_proc is not None and self.app_proc.poll() is None,
+                    'Negative control failed: DUT exited during observation'
+                    f' (rc={self.app_proc.poll() if self.app_proc else None})',
+                )
                 network_key, child_table, sed_rloc16s = self._get_thread_radio_context(
                     tbr_ids[0]
                 )
@@ -776,12 +961,16 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
                 )
                 with open(app_log_path, encoding='utf-8', errors='ignore') as f:
                     device_log = f.read()
-                logcat_out = self._poll_android_logcat(req_device_id)
-                wire_checkins = (
-                    matter_icd_checkin_packets(wifi_pcap)
-                    if os.path.exists(wifi_pcap)
-                    else []
+                logcat_out = self._poll_android_logcat(req_device_id, require_ok=True)
+                self.assertTrue(
+                    os.path.isfile(wifi_pcap),
+                    f'Negative control is vacuous: missing Wi-Fi capture {wifi_pcap}',
                 )
+                self.assertTrue(
+                    any(True for _ in iter_pcap_records(wifi_pcap)),
+                    f'Negative control is vacuous: {wifi_pcap} contains no recorded packets',
+                )
+                wire_checkins = matter_icd_checkin_packets(wifi_pcap)
                 radio_checkins = [
                     f
                     for f in thread_icd_checkin_frames(thread_pcap, network_key)
@@ -939,8 +1128,17 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
             self.assertTrue(
                 os.path.exists(wifi_pcap), f'Oracle 2c failed: missing {wifi_pcap}'
             )
+            # Allow in-flight radio Check-Ins to finish crossing TBR -> Wi-Fi.
+            wire_deadline = time.monotonic() + _MAX_BR_FORWARD_DELAY_S + 0.5
             wire_checkins = matter_icd_checkin_packets(wifi_pcap)
             wire_by_nonce = {w['nonce_hex']: w for w in wire_checkins}
+            while (
+                any(f['nonce_hex'] not in wire_by_nonce for f in radio_checkins)
+                and time.monotonic() < wire_deadline
+            ):
+                time.sleep(0.2)
+                wire_checkins = matter_icd_checkin_packets(wifi_pcap)
+                wire_by_nonce = {w['nonce_hex']: w for w in wire_checkins}
             forward_delays = []
             for f in radio_checkins:
                 w = wire_by_nonce.get(f['nonce_hex'])
@@ -1018,11 +1216,13 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
                 for i in range(len(radio_checkins) - 1)
             ]
             min_radio_delta = min(radio_deltas)
+            max_radio_delta = max(radio_deltas)
             # IdleModeDuration=5s + ActiveModeThreshold=5s => nominal ~10s cycle.
             self.assertTrue(
-                3.0 <= min_radio_delta <= 18.0,
-                f'Oracle 3 failed: Check-In radio interval {min_radio_delta:.2f}s'
-                f' outside [3.0s, 18.0s] tolerance (deltas={radio_deltas})',
+                min_radio_delta >= 3.0 and max_radio_delta <= 18.0,
+                f'Oracle 3 failed: Check-In radio intervals [{min_radio_delta:.2f}s,'
+                f' {max_radio_delta:.2f}s] outside [3.0s, 18.0s] tolerance'
+                f' (deltas={radio_deltas})',
             )
             self.logger.info(
                 'Oracle 3 (Timing & counter monotonicity) passed: counters=%s,'
@@ -1047,11 +1247,13 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
                 'Oracle 4: TBR child table R=0 children: %s',
                 sorted(hex(r) for r in sed_rloc16s),
             )
-            mac_cmds = ieee802154_mac_command_frames(thread_pcap)
+            mac_cmds = pr.ieee802154_data_request_frames(
+                thread_pcap, src16s=sed_rloc16s
+            )
             self.assertTrue(
                 len(mac_cmds) >= 10,
-                'Oracle 4 failed: expected >= 10 IEEE 802.15.4 MAC Command (Data'
-                f' Request) frames in {thread_pcap}, got {len(mac_cmds)}',
+                'Oracle 4 failed: expected >= 10 IEEE 802.15.4 MAC Data Request'
+                f' frames from SED in {thread_pcap}, got {len(mac_cmds)}',
             )
             poll_deltas = [
                 mac_cmds[i + 1]['ts'] - mac_cmds[i]['ts']
@@ -1089,7 +1291,12 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
             })
         finally:
             log_dir = os.environ.get('DEVICE_LOG_DIR')
-            if log_dir and os.path.isdir(log_dir) and os.path.exists(app_log_path):
+            if (
+                log_dir
+                and os.path.isdir(log_dir)
+                and app_log_path
+                and os.path.exists(app_log_path)
+            ):
                 try:
                     shutil.copy(
                         app_log_path, os.path.join(log_dir, 'lit-icd-app-host.log')
@@ -1098,6 +1305,7 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
                     self.logger.warning('Failed to copy lit-icd-app-host.log: %s', exc)
             self._save_host_session_keylog()
             self._cleanup_host_processes()
+            self._restore_host_ini_files()
             # The OpenThread simulation log is buffered until the app exits.
             ot_log_path = f'/tmp/chip_ot_node{self._end_device_thread_node_id()}.log'
             if log_dir and os.path.isdir(log_dir) and os.path.exists(ot_log_path):
@@ -1107,6 +1315,9 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
                     )
                 except OSError as exc:
                     self.logger.warning('Failed to copy lit-icd-openthread.log: %s', exc)
+            if self._run_tmpdir and os.path.isdir(self._run_tmpdir):
+                shutil.rmtree(self._run_tmpdir, ignore_errors=True)
+                self._run_tmpdir = None
 
 
 if __name__ == '__main__':

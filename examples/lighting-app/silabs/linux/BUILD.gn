@@ -49,7 +49,7 @@ executable("chip-silabs-lighting-app") {
     "main.cpp",
   ]
 
-  if (chip_linux_use_silabs_ble_wifi) {
+  if (chip_linux_use_silabs_ble_wifi && chip_enable_ble) {
     sources += [ "${chip_root}/src/platform/silabs/efr32/BLEManagerImpl.cpp" ]
   }
 

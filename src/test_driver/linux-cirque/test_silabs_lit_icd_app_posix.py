@@ -260,6 +260,34 @@ class TestSilabsLitIcdAppPosix(unittest.TestCase):
                 f.write(b'\x00' * 64)
             self.assertEqual(_find_thread_pcap(tmpdir), t1)
 
+    def test_find_thread_pcap_handles_glob_metacharacters_in_dir(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bracket_dir = os.path.join(tmpdir, 'pcap[1]')
+            os.makedirs(bracket_dir)
+            t1 = os.path.join(bracket_dir, 'thread_1.pcap')
+            with open(t1, 'wb') as f:
+                f.write(b'\x00' * 64)
+            self.assertEqual(_find_thread_pcap(bracket_dir), t1)
+
+    def test_srp_bridger_script_withdraws_removed_services(self):
+        self.assertIn('if current != known:', SRP_BRIDGER_SCRIPT)
+        self.assertIn('owned_paths.pop(', SRP_BRIDGER_SCRIPT)
+        self.assertIn('os.unlink(svc_path)', SRP_BRIDGER_SCRIPT)
+
+    def test_poll_android_logcat_require_ok_rejects_nonzero_rc(self):
+        harness = TestAndroidBleThreadSilabsLitIcdDevice()
+        harness.execute_device_cmd = lambda dev_id, cmd: {
+            'return_code': 1,
+            'output': 'error: device offline',
+        }
+        with self.assertRaises(AssertionError):
+            harness._poll_android_logcat('emu0', require_ok=True)
+        harness.execute_device_cmd = lambda dev_id, cmd: {
+            'return_code': 0,
+            'output': '',
+        }
+        self.assertEqual(harness._poll_android_logcat('emu0', require_ok=True), '')
+
     def test_register_chiptool_srp_service_shields_mdns_on_third_attempt(self):
         harness = TestAndroidBleThreadSilabsLitIcdDevice()
         calls = []

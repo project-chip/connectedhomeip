@@ -38,6 +38,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <string>
+#include <sys/stat.h>
 
 using namespace chip;
 using namespace chip::DeviceLayer;
@@ -54,17 +55,63 @@ public:
         {
             return;
         }
-        Json::Reader reader;
-        Json::Value value;
-        if (!reader.parse(json, value) || !value.isObject())
+        mPending.append(json);
+        if (mPending.size() > kMaxPendingBytes)
         {
-            ChipLogError(AppServer, "[SILABS] Invalid JSON command on app pipe: %s", json);
+            ChipLogError(AppServer, "[SILABS] App pipe buffer exceeded %u bytes; dropping partial data",
+                         static_cast<unsigned>(kMaxPendingBytes));
+            mPending.clear();
             return;
         }
+        size_t nlPos = std::string::npos;
+        while ((nlPos = mPending.find('\n')) != std::string::npos)
+        {
+            std::string line = mPending.substr(0, nlPos);
+            mPending.erase(0, nlPos + 1);
+            while (!line.empty() && line.back() == '\r')
+            {
+                line.pop_back();
+            }
+            if (!line.empty())
+            {
+                HandleJsonLine(line);
+            }
+        }
+        if (!mPending.empty())
+        {
+            Json::Reader reader;
+            Json::Value value;
+            if (reader.parse(mPending, value) && value.isObject())
+            {
+                std::string complete = std::move(mPending);
+                mPending.clear();
+                HandleJsonValue(complete, value);
+            }
+        }
+    }
+
+private:
+    static constexpr size_t kMaxPendingBytes = 64 * 1024;
+    std::string mPending;
+
+    void HandleJsonLine(const std::string & line)
+    {
+        Json::Reader reader;
+        Json::Value value;
+        if (!reader.parse(line, value) || !value.isObject())
+        {
+            ChipLogError(AppServer, "[SILABS] Invalid JSON command on app pipe: %s", line.c_str());
+            return;
+        }
+        HandleJsonValue(line, value);
+    }
+
+    void HandleJsonValue(const std::string & raw, const Json::Value & value)
+    {
         const Json::Value & nameVal = value["Name"];
         if (!nameVal.isString())
         {
-            ChipLogError(AppServer, "[SILABS] Command 'Name' must be a string: %s", json);
+            ChipLogError(AppServer, "[SILABS] Command 'Name' must be a string: %s", raw.c_str());
             return;
         }
         const std::string name = nameVal.asString();
@@ -73,13 +120,13 @@ public:
             const Json::Value & buttonVal = value["Button"];
             if (!buttonVal.isNull() && (!buttonVal.isUInt() || buttonVal.asUInt() > UINT8_MAX))
             {
-                ChipLogError(AppServer, "[SILABS] Invalid 'Button' value in pipe command: %s", json);
+                ChipLogError(AppServer, "[SILABS] Invalid 'Button' value in pipe command: %s", raw.c_str());
                 return;
             }
             const Json::Value & actionVal = value["Action"];
             if (!actionVal.isNull() && (!actionVal.isUInt() || actionVal.asUInt() > UINT8_MAX))
             {
-                ChipLogError(AppServer, "[SILABS] Invalid 'Action' value in pipe command: %s", json);
+                ChipLogError(AppServer, "[SILABS] Invalid 'Action' value in pipe command: %s", raw.c_str());
                 return;
             }
             const uint8_t button = buttonVal.isNull() ? 1 : static_cast<uint8_t>(buttonVal.asUInt());
@@ -108,6 +155,12 @@ void ApplyChildSupervisionCheckTimeout()
 
     ThreadStackMgr().LockThreadStack();
     otInstance * instance = ThreadStackMgrImpl().OTInstance();
+    if (instance == nullptr)
+    {
+        ThreadStackMgr().UnlockThreadStack();
+        ChipLogProgress(AppServer, "[SILABS] OpenThread not initialized; child supervision left unchanged");
+        return;
+    }
     if (value != nullptr && value[0] != '\0')
     {
         char * end            = nullptr;
@@ -154,10 +207,18 @@ void ApplicationInit()
     }
 
     std::string path = std::string(LinuxDeviceOptions::GetInstance().app_pipe);
-    if (!path.empty() && sChipNamedPipeCommands.Start(path, &sSilabsLightingCommandDelegate) != CHIP_NO_ERROR)
+    if (!path.empty())
     {
-        ChipLogError(AppServer, "Failed to start CHIP NamedPipeCommands on %s", path.c_str());
-        TEMPORARY_RETURN_IGNORED sChipNamedPipeCommands.Stop();
+        struct stat st{};
+        if (lstat(path.c_str(), &st) == 0 && !S_ISFIFO(st.st_mode))
+        {
+            ChipLogError(AppServer, "Refusing to start CHIP NamedPipeCommands on non-FIFO path: %s", path.c_str());
+        }
+        else if (sChipNamedPipeCommands.Start(path, &sSilabsLightingCommandDelegate) != CHIP_NO_ERROR)
+        {
+            ChipLogError(AppServer, "Failed to start CHIP NamedPipeCommands on %s", path.c_str());
+            TEMPORARY_RETURN_IGNORED sChipNamedPipeCommands.Stop();
+        }
     }
 }
 

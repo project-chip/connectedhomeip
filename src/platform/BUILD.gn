@@ -25,6 +25,10 @@ import("device.gni")
 assert(chip_enable_openthread == "DEPRECATED",
        "chip_enable_openthread is deprecated. Please use chip_enable_thread!")
 
+assert(
+    !(chip_linux_use_silabs_ble_wifi && chip_build_tests),
+    "chip_build_tests is not supported with chip_linux_use_silabs_ble_wifi (host unit tests such as TestBleFallback require the BlueZ/WPA Linux backend).")
+
 if (chip_device_platform != "none" && chip_device_platform != "external") {
   declare_args() {
     # Extra header to include in CHIPDeviceConfig.h for project.

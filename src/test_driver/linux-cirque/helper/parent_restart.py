@@ -95,14 +95,17 @@ paths = sorted(set(glob.glob('/var/lib/thread/*.data')))
 if not paths:
     print('no settings file found')
     sys.exit(2)
+parsed = []
 for path in paths:
     with open(path, 'rb') as f:
         data = f.read()
     try:
         new, removed, keys = strip(data)
     except ValueError as exc:
-        print('%s unparsed: %s' % (path, exc))
-        continue
+        print('%s unparsed: %s' % (path, exc), file=sys.stderr)
+        sys.exit(1)
+    parsed.append((path, data, new, removed, keys))
+for path, data, new, removed, keys in parsed:
     if removed:
         with open(path, 'wb') as f:
             f.write(new)
@@ -240,7 +243,94 @@ def ieee802154_mac_data_frames(
     return frames
 
 
+def ieee802154_data_request_frames(
+    pcap_path: str,
+    src16s: Iterable[int | str] | None = None,
+    dst16s: Iterable[int | str] | None = None,
+) -> list[dict[str, Any]]:
+    """Returns IEEE 802.15.4 MAC Data Request frames from src16s (optionally to dst16s).
+
+    For unsecured MAC Command frames, requires the MAC Command ID byte to be
+    0x04 (Data Request). For MAC-encrypted Thread frames, requires short source
+    and destination addressing with Ack Request set (Thread sleepy-child polls).
+    """
+    from cirque.pcap.oracles import iter_pcap_records_with_ts  # pylint: disable=g-import-not-at-top
+    normalized_src16s = normalize_rloc16s(src16s)
+    normalized_dst16s = normalize_rloc16s(dst16s)
+    frames = []
+    for linktype, ts, data in iter_pcap_records_with_ts(pcap_path):
+        if linktype not in (195, 230) or len(data) < 3:
+            continue
+        fcf = struct.unpack_from('<H', data, 0)[0]
+        if (fcf & 0x07) != 0x03:
+            continue
+        if ((fcf >> 12) & 0x03) not in (0, 1):
+            continue
+
+        seq = data[2]
+        sec_enabled = bool(fcf & 0x08)
+        ack_req = bool(fcf & 0x20)
+        dst_mode = (fcf >> 10) & 0x03
+        src_mode = (fcf >> 14) & 0x03
+        if dst_mode == 1 or src_mode == 1:
+            continue
+        pan_id_comp = (fcf >> 6) & 0x01
+
+        offset = 3
+        dst16 = None
+        if dst_mode == 2:
+            if offset + 4 > len(data):
+                continue
+            offset += 2
+            dst16 = struct.unpack_from('<H', data, offset)[0]
+            offset += 2
+        elif dst_mode == 3:
+            if offset + 10 > len(data):
+                continue
+            offset += 10
+
+        if src_mode != 0 and pan_id_comp == 0:
+            if offset + 2 > len(data):
+                continue
+            offset += 2
+
+        src16 = None
+        if src_mode == 2:
+            if offset + 2 > len(data):
+                continue
+            src16 = struct.unpack_from('<H', data, offset)[0]
+            offset += 2
+        elif src_mode == 3:
+            if offset + 8 > len(data):
+                continue
+            offset += 8
+
+        if normalized_src16s and src16 not in normalized_src16s:
+            continue
+        if normalized_dst16s and dst16 not in normalized_dst16s:
+            continue
+
+        if not sec_enabled:
+            if offset >= len(data) or data[offset] != 0x04:
+                continue
+        else:
+            if not ack_req or src16 is None:
+                continue
+
+        frames.append({
+            'ts': ts,
+            'fcf': fcf,
+            'seq': seq,
+            'src16': src16,
+            'dst16': dst16,
+            'ack_req': ack_req,
+            'frame_len': len(data),
+        })
+    return frames
+
+
 _ANSI_RE = re.compile(r'\x1b\[[0-9;]*m')
+_OTBR_UPTIME_RE = re.compile(r'\b(\d{2}):(\d{2}):(\d{2})\.(\d{3})\b')
 
 
 def strip_ansi(text: str) -> str:
@@ -248,11 +338,21 @@ def strip_ansi(text: str) -> str:
     return _ANSI_RE.sub('', text)
 
 
+def _parse_otbr_uptime_s(line: str) -> float | None:
+    m = _OTBR_UPTIME_RE.search(line)
+    if not m:
+        return None
+    hours, minutes, seconds, millis = (int(g) for g in m.groups())
+    return hours * 3600.0 + minutes * 60.0 + seconds + millis / 1000.0
+
+
 def otbr_unknown_neighbor_drops(
     otbr_log: str,
     pid_exclude: str | None = None,
     src16s: Iterable[int | str] | None = None,
     frame_type: str | None = None,
+    min_uptime_s: float | None = None,
+    max_uptime_s: float | None = None,
 ) -> int:
     drops = 0
     normalized_src16s = normalize_rloc16s(src16s)
@@ -263,6 +363,14 @@ def otbr_unknown_neighbor_drops(
             continue
         if 'error:UnknownNeighbor' not in line:
             continue
+        if min_uptime_s is not None or max_uptime_s is not None:
+            uptime_s = _parse_otbr_uptime_s(line)
+            if uptime_s is None:
+                continue
+            if min_uptime_s is not None and uptime_s < min_uptime_s:
+                continue
+            if max_uptime_s is not None and uptime_s >= max_uptime_s:
+                continue
         if normalized_src16s:
             lower_line = line.lower()
             if not any(f'src:0x{s:04x}' in lower_line for s in normalized_src16s):
@@ -396,3 +504,13 @@ def summarize_ping(
         'ok': ok,
         'fail': len(window) - ok,
     }
+
+
+def ping_window_span(
+    samples: Sequence[tuple[float, bool]], start: float, end: float
+) -> float:
+    """Returns time span between first and last probe in [start, end)."""
+    times = [t for t, _ in samples if start <= t < end]
+    if len(times) < 2:
+        return 0.0
+    return max(times) - min(times)

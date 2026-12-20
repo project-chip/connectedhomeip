@@ -62,6 +62,7 @@
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
+#include <csetjmp>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -83,11 +84,14 @@
 #include <unistd.h>
 #include <vector>
 
-#if defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI
+#if CHIP_CONFIG_ENABLE_ICD_SERVER
+#include <app/icd/server/ICDNotifier.h>
+#endif
+
+#if defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI && CHIP_DEVICE_CONFIG_ENABLE_CHIPOBLE
 #include "gatt_db.h"
 #include "rail.h"
 #include "sl_bt_api.h"
-#include <platform/Linux/NetworkCommissioningDriver.h>
 #include <platform/internal/BLEManager.h>
 #endif
 
@@ -202,12 +206,29 @@ struct PosixThreadStartCtx
 std::mutex gQueueRegistryMutex;
 auto & gMessageQueues = *new std::vector<std::unique_ptr<PosixMessageQueue>>();
 
+thread_local jmp_buf gAppTaskCleanExitBuf;
+thread_local bool gAppTaskCleanExitArmed = false;
+
 void * PosixThreadEntry(void * rawCtx)
 {
-    std::unique_ptr<PosixThreadStartCtx> ctx(static_cast<PosixThreadStartCtx *>(rawCtx));
-    if (ctx && ctx->func != nullptr)
+    osThreadFunc_t func = nullptr;
+    void * arg          = nullptr;
     {
-        ctx->func(ctx->arg);
+        std::unique_ptr<PosixThreadStartCtx> ctx(static_cast<PosixThreadStartCtx *>(rawCtx));
+        if (ctx)
+        {
+            func = ctx->func;
+            arg  = ctx->arg;
+        }
+    }
+    if (func != nullptr)
+    {
+        gAppTaskCleanExitArmed = true;
+        if (setjmp(gAppTaskCleanExitBuf) == 0)
+        {
+            func(arg);
+        }
+        gAppTaskCleanExitArmed = false;
     }
     return nullptr;
 }
@@ -233,6 +254,38 @@ osMessageQueueId_t sAppEventQueue = nullptr;
 pthread_t sAppTaskPthread         = 0;
 bool sAppTaskPthreadCreated       = false;
 LEDWidget sStatusLED;
+
+constexpr uint32_t kFunctionTimerPhaseMask = 0x3U;
+std::atomic<uint32_t> sFunctionTimerToken{ 0 };
+
+uint32_t NextFunctionTimerToken(uint8_t phase)
+{
+    uint32_t prev    = sFunctionTimerToken.load();
+    uint32_t nextGen = ((prev >> 2) + 1U) & 0x3FFFFFFFU;
+    if (nextGen == 0)
+    {
+        nextGen = 1U;
+    }
+    const uint32_t token = (nextGen << 2) | (static_cast<uint32_t>(phase) & kFunctionTimerPhaseMask);
+    sFunctionTimerToken.store(token);
+    return token;
+}
+
+void ArmFunctionTimer(uint32_t aTimeoutInMs, uint8_t phase)
+{
+    const uint32_t token = NextFunctionTimerToken(phase);
+    if (sFunctionTimer != nullptr)
+    {
+        {
+            std::lock_guard<std::mutex> lock(gTimerMutex);
+            auto * timer = static_cast<PosixTimer *>(sFunctionTimer);
+            timer->arg   = reinterpret_cast<void *>(static_cast<uintptr_t>(token));
+        }
+        (void) osTimerStart(sFunctionTimer, pdMS_TO_TICKS(aTimeoutInMs));
+    }
+}
+
+bool sIdentifyActive = false;
 
 constexpr uint32_t kStatusLightTimerPeriodMs = 200;
 
@@ -393,52 +446,60 @@ osStatus_t osMessageQueueGet(osMessageQueueId_t mq_id, void * msg_ptr, uint8_t *
     {
         return osErrorParameter;
     }
-    auto * mq = static_cast<PosixMessageQueue *>(mq_id);
-    std::unique_lock<std::mutex> lock(mq->mtx);
-    if (!mq->firstWaitSignal)
+    auto * mq      = static_cast<PosixMessageQueue *>(mq_id);
+    bool cleanExit = false;
     {
-        mq->firstWaitSignal = true;
-        mq->readyCv.notify_all();
-    }
-    if (mq->shutdown)
-    {
-        lock.unlock();
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        return osErrorResource;
-    }
-
-    if (mq->queue.empty())
-    {
-        if (timeout == 0)
+        std::unique_lock<std::mutex> lock(mq->mtx);
+        if (!mq->firstWaitSignal)
         {
-            return osErrorResource;
+            mq->firstWaitSignal = true;
+            mq->readyCv.notify_all();
         }
-        if (timeout == osWaitForever)
+        if (mq->shutdown)
         {
-            mq->cv.wait(lock, [mq]() { return mq->shutdown || !mq->queue.empty(); });
+            cleanExit = true;
         }
         else
         {
-            mq->cv.wait_for(lock, std::chrono::milliseconds(timeout), [mq]() { return mq->shutdown || !mq->queue.empty(); });
+            if (mq->queue.empty())
+            {
+                if (timeout == 0)
+                {
+                    return osErrorResource;
+                }
+                if (timeout == osWaitForever)
+                {
+                    mq->cv.wait(lock, [mq]() { return mq->shutdown || !mq->queue.empty(); });
+                }
+                else
+                {
+                    mq->cv.wait_for(lock, std::chrono::milliseconds(timeout),
+                                    [mq]() { return mq->shutdown || !mq->queue.empty(); });
+                }
+            }
+
+            if (mq->shutdown)
+            {
+                cleanExit = true;
+            }
+            else if (mq->queue.empty())
+            {
+                return osErrorTimeout;
+            }
+            else
+            {
+                auto front = std::move(mq->queue.front());
+                mq->queue.pop_front();
+                std::memcpy(msg_ptr, front.data(), mq->msgSize);
+                return osOK;
+            }
         }
     }
-
-    if (mq->shutdown)
+    if (cleanExit && gAppTaskCleanExitArmed)
     {
-        lock.unlock();
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        return osErrorResource;
+        longjmp(gAppTaskCleanExitBuf, 1);
     }
-
-    if (mq->queue.empty())
-    {
-        return osErrorTimeout;
-    }
-
-    auto front = std::move(mq->queue.front());
-    mq->queue.pop_front();
-    std::memcpy(msg_ptr, front.data(), mq->msgSize);
-    return osOK;
+    return osErrorResource;
 }
 
 osStatus_t osMessageQueueDelete(osMessageQueueId_t mq_id)
@@ -657,7 +718,7 @@ void TriggerSilabsButtonAction(uint8_t button, uint8_t action)
     }
 }
 
-#if defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI
+#if defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI && CHIP_DEVICE_CONFIG_ENABLE_CHIPOBLE
 } // namespace Silabs
 namespace Internal {
 void ShutdownSilabsBlePosix();
@@ -667,15 +728,6 @@ namespace Silabs {
 
 void ShutdownSilabsPosixRuntime()
 {
-#ifdef MATTER_DM_PLUGIN_IDENTIFY_SERVER
-    IdentifyPool.ReleaseAll();
-#endif
-    chip::Server::GetInstance().GetFabricTable().RemoveFabricDelegate(&BaseApplication::sAppDelegate);
-
-#if defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI
-    chip::DeviceLayer::Internal::ShutdownSilabsBlePosix();
-#endif
-
     if (sAppEventQueue != nullptr)
     {
         auto * mq = static_cast<PosixMessageQueue *>(sAppEventQueue);
@@ -686,8 +738,11 @@ void ShutdownSilabsPosixRuntime()
         }
         if (sAppTaskPthreadCreated)
         {
-            pthread_detach(sAppTaskPthread);
             sAppTaskPthreadCreated = false;
+            if (!pthread_equal(pthread_self(), sAppTaskPthread))
+            {
+                pthread_join(sAppTaskPthread, nullptr);
+            }
         }
     }
 
@@ -710,6 +765,15 @@ void ShutdownSilabsPosixRuntime()
         gTimerWorkerThread.join();
     }
     gTimerWorkerRunning = false;
+
+#ifdef MATTER_DM_PLUGIN_IDENTIFY_SERVER
+    IdentifyPool.ReleaseAll();
+#endif
+    chip::Server::GetInstance().GetFabricTable().RemoveFabricDelegate(&BaseApplication::sAppDelegate);
+
+#if defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI && CHIP_DEVICE_CONFIG_ENABLE_CHIPOBLE
+    chip::DeviceLayer::Internal::ShutdownSilabsBlePosix();
+#endif
 }
 
 } // namespace Silabs
@@ -786,9 +850,18 @@ CHIP_ERROR BaseApplication::StartAppTask(osThreadFunc_t taskFunction)
     // Wait for AppTaskMain to complete BaseApplication::Init() + AppTask::AppInit()
     // before the main thread enters PlatformMgr().RunEventLoop(), eliminating any
     // startup lock race on mChipStackLock.
-    auto * mq = static_cast<PosixMessageQueue *>(sAppEventQueue);
-    std::unique_lock<std::mutex> lock(mq->mtx);
-    mq->readyCv.wait_for(lock, std::chrono::seconds(5), [mq]() { return mq->firstWaitSignal; });
+    auto * mq  = static_cast<PosixMessageQueue *>(sAppEventQueue);
+    bool ready = false;
+    {
+        std::unique_lock<std::mutex> lock(mq->mtx);
+        ready = mq->readyCv.wait_for(lock, std::chrono::seconds(5), [mq]() { return mq->firstWaitSignal; });
+    }
+    if (!ready)
+    {
+        ChipLogError(AppServer, "Timed out waiting for Silabs AppTask initialization");
+        ShutdownSilabsPosixRuntime();
+        return CHIP_ERROR_TIMEOUT;
+    }
 
     return CHIP_NO_ERROR;
 }
@@ -856,11 +929,18 @@ void BaseApplication::FunctionTimerEventHandler(void * timerCbArg)
 void BaseApplication::FunctionEventHandler(AppEvent * aEvent)
 {
     VerifyOrReturn(aEvent != nullptr && aEvent->Type == AppEvent::kEventType_Timer);
-    if (!sIsFactoryResetTriggered)
+    const uint32_t eventToken  = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(aEvent->TimerEvent.Context));
+    const uint32_t activeToken = sFunctionTimerToken.load();
+    if (eventToken == 0 || eventToken != activeToken)
+    {
+        return;
+    }
+    const uint8_t phase = static_cast<uint8_t>(eventToken & kFunctionTimerPhaseMask);
+    if (phase == 1 && !sIsFactoryResetTriggered)
     {
         StartFactoryResetSequence();
     }
-    else
+    else if (phase == 2 && sIsFactoryResetTriggered)
     {
         ScheduleFactoryReset();
     }
@@ -875,12 +955,15 @@ bool BaseApplication::ActivateStatusLedPatterns()
 void BaseApplication::UpdateCommissioningStatus(bool newState)
 {
     BaseApplication::sIsProvisioned = newState;
-    ActivateStatusLedPatterns();
+    if (!sIdentifyActive)
+    {
+        ActivateStatusLedPatterns();
+    }
 }
 
 void BaseApplication::LightEventHandler()
 {
-    if (!sIsFactoryResetTriggered)
+    if (!sIsFactoryResetTriggered && !sIdentifyActive)
     {
         ActivateStatusLedPatterns();
     }
@@ -901,7 +984,7 @@ void BaseApplication::ButtonHandler(AppEvent * aEvent)
     VerifyOrReturn(aEvent != nullptr);
     if (aEvent->ButtonEvent.Action == static_cast<uint8_t>(SilabsPlatform::ButtonAction::ButtonPressed))
     {
-        StartFunctionTimer(FACTORY_RESET_TRIGGER_TIMEOUT);
+        ArmFunctionTimer(FACTORY_RESET_TRIGGER_TIMEOUT, 1);
     }
     else
     {
@@ -912,12 +995,32 @@ void BaseApplication::ButtonHandler(AppEvent * aEvent)
         else
         {
             CancelFunctionTimer();
+            if (!BaseApplication::sIsProvisioned)
+            {
+                TEMPORARY_RETURN_IGNORED PlatformMgr().ScheduleWork([](intptr_t) {
+                    CHIP_ERROR err = chip::Server::GetInstance().GetCommissioningWindowManager().OpenBasicCommissioningWindow();
+                    if (err != CHIP_NO_ERROR)
+                    {
+                        ChipLogError(AppServer, "Failed to open the Basic Commissioning Window: %" CHIP_ERROR_FORMAT, err.Format());
+                    }
+                });
+            }
+            else
+            {
+                ChipLogProgress(AppServer, "Network is already provisioned, Ble advertisement not enabled");
+#if CHIP_CONFIG_ENABLE_ICD_SERVER
+                TEMPORARY_RETURN_IGNORED PlatformMgr().ScheduleWork(
+                    [](intptr_t) { ICDNotifier::GetInstance().NotifyNetworkActivityNotification(); });
+#endif // CHIP_CONFIG_ENABLE_ICD_SERVER
+            }
+            OutputQrCode(false);
         }
     }
 }
 
 void BaseApplication::CancelFunctionTimer()
 {
+    (void) NextFunctionTimerToken(0);
     if (sFunctionTimer != nullptr)
     {
         (void) osTimerStop(sFunctionTimer);
@@ -926,18 +1029,15 @@ void BaseApplication::CancelFunctionTimer()
 
 void BaseApplication::StartFunctionTimer(uint32_t aTimeoutInMs)
 {
-    if (sFunctionTimer != nullptr)
-    {
-        (void) osTimerStart(sFunctionTimer, pdMS_TO_TICKS(aTimeoutInMs));
-    }
+    ArmFunctionTimer(aTimeoutInMs, sIsFactoryResetTriggered ? 2 : 1);
 }
 
 void BaseApplication::StartFactoryResetSequence()
 {
     ChipLogProgress(AppServer, "Factory Reset Triggered. Release button within %ums to cancel.",
                     FACTORY_RESET_CANCEL_WINDOW_TIMEOUT);
-    StartFunctionTimer(FACTORY_RESET_CANCEL_WINDOW_TIMEOUT);
     sIsFactoryResetTriggered = true;
+    ArmFunctionTimer(FACTORY_RESET_CANCEL_WINDOW_TIMEOUT, 2);
 }
 
 void BaseApplication::CancelFactoryResetSequence()
@@ -971,24 +1071,49 @@ void BaseApplication::StopStatusLEDTimer()
 void BaseApplication::OnIdentifyStart(Identify * /* identify */)
 {
     ChipLogDetail(Zcl, "onIdentifyStart");
+    sIdentifyActive = true;
+    sStatusLED.Blink(500);
+    if (sAppActionLed != nullptr)
+    {
+        sAppActionLed->Blink(500);
+    }
 }
 
 void BaseApplication::OnIdentifyStop(Identify * /* identify */)
 {
     ChipLogDetail(Zcl, "onIdentifyStop");
+    sIdentifyActive = false;
+    sIdentifyEffect = Clusters::Identify::EffectIdentifierEnum::kStopEffect;
+    ActivateStatusLedPatterns();
 }
 
 void BaseApplication::OnTriggerIdentifyEffectCompleted(chip::System::Layer * /* systemLayer */, void * /* appState */)
 {
+    sIdentifyActive = false;
     sIdentifyEffect = Clusters::Identify::EffectIdentifierEnum::kStopEffect;
+    ActivateStatusLedPatterns();
 }
 
 void BaseApplication::OnTriggerIdentifyEffect(Identify * identify)
 {
-    if (identify != nullptr)
+    if (identify == nullptr)
     {
-        sIdentifyEffect = identify->mCurrentEffectIdentifier;
+        return;
     }
+    sIdentifyEffect = identify->mCurrentEffectIdentifier;
+    if (sIdentifyEffect == Clusters::Identify::EffectIdentifierEnum::kStopEffect ||
+        sIdentifyEffect == Clusters::Identify::EffectIdentifierEnum::kFinishEffect)
+    {
+        OnIdentifyStop(identify);
+        return;
+    }
+    sIdentifyActive = true;
+    sStatusLED.Blink(250);
+    if (sAppActionLed != nullptr)
+    {
+        sAppActionLed->Blink(250);
+    }
+    (void) DeviceLayer::SystemLayer().StartTimer(System::Clock::Seconds16(2), OnTriggerIdentifyEffectCompleted, nullptr);
 }
 
 void emberAfIdentifyClusterInitCallback(chip::EndpointId endpoint)
@@ -998,11 +1123,45 @@ void emberAfIdentifyClusterInitCallback(chip::EndpointId endpoint)
 }
 #endif // MATTER_DM_PLUGIN_IDENTIFY_SERVER
 
-void BaseApplication::NotifyCodeDrivenIdentifyStart() {}
-void BaseApplication::NotifyCodeDrivenIdentifyStop() {}
-void BaseApplication::NotifyCodeDrivenTriggerEffect(Clusters::Identify::EffectIdentifierEnum /* effect */,
+void BaseApplication::NotifyCodeDrivenIdentifyStart()
+{
+    sIdentifyActive = true;
+    sStatusLED.Blink(500);
+    if (sAppActionLed != nullptr)
+    {
+        sAppActionLed->Blink(500);
+    }
+}
+
+void BaseApplication::NotifyCodeDrivenIdentifyStop()
+{
+    sIdentifyActive = false;
+#ifdef MATTER_DM_PLUGIN_IDENTIFY_SERVER
+    sIdentifyEffect = Clusters::Identify::EffectIdentifierEnum::kStopEffect;
+#endif
+    ActivateStatusLedPatterns();
+}
+
+void BaseApplication::NotifyCodeDrivenTriggerEffect(Clusters::Identify::EffectIdentifierEnum effect,
                                                     Clusters::Identify::EffectVariantEnum /* variant */)
-{}
+{
+    if (effect == Clusters::Identify::EffectIdentifierEnum::kStopEffect ||
+        effect == Clusters::Identify::EffectIdentifierEnum::kFinishEffect)
+    {
+        NotifyCodeDrivenIdentifyStop();
+        return;
+    }
+    sIdentifyActive = true;
+    sStatusLED.Blink(250);
+    if (sAppActionLed != nullptr)
+    {
+        sAppActionLed->Blink(250);
+    }
+#ifdef MATTER_DM_PLUGIN_IDENTIFY_SERVER
+    sIdentifyEffect = effect;
+    (void) DeviceLayer::SystemLayer().StartTimer(System::Clock::Seconds16(2), OnTriggerIdentifyEffectCompleted, nullptr);
+#endif
+}
 
 void BaseApplication::PostEvent(const AppEvent * aEvent)
 {
@@ -1095,19 +1254,35 @@ CHIP_ERROR BooleanStateConfigurationTestEventTriggerHandler::HandleEventTrigger(
 
 } // namespace chip
 
-#if defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI
+#if defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI && CHIP_DEVICE_CONFIG_ENABLE_CHIPOBLE
 
 // ============================================================================
 // Silicon Labs BGAPI (sl_bt_*) over HCI H4 PTY (/dev/ttySilabsBT0) + ATT GATT
 // ============================================================================
 
+#ifndef SL_STATUS_IO
+#define SL_STATUS_IO ((sl_status_t) 0x0013)
+#endif
+
 namespace {
+
+enum class BtBootState : uint8_t
+{
+    kPending = 0,
+    kReady   = 1,
+    kFailed  = 2,
+};
 
 std::mutex gBtPtyMutex;
 int gBtPtyFd = -1;
+std::atomic<bool> gBtPtyMode{ false };
 std::atomic<bool> gBtReaderRunning{ false };
 std::atomic<bool> gBtReaderStop{ false };
 std::thread gBtReaderThread;
+
+std::mutex gBtBootMutex;
+std::condition_variable gBtBootCv;
+BtBootState gBtBootState = BtBootState::kPending;
 
 std::atomic<uint16_t> gActiveHciConnHandle{ 0x0040 };
 std::atomic<uint16_t> gCccdValue{ 0 };
@@ -1117,26 +1292,112 @@ bool gHasAdvRandomAddr = false;
 std::atomic<uint16_t> gAdvIntervalMin{ 0x0020 };
 std::atomic<uint16_t> gAdvIntervalMax{ 0x0040 };
 
+constexpr size_t kMaxBtSoftTimers = 16;
+struct BtSoftTimerEntry
+{
+    osTimerId_t timer = nullptr;
+    uint32_t gen      = 0;
+    uint8_t handle    = 0;
+    bool active       = false;
+    bool singleShot   = true;
+};
+std::mutex gBtSoftTimerMutex;
+BtSoftTimerEntry gBtSoftTimers[kMaxBtSoftTimers];
+
+void CancelAllBtSoftTimers()
+{
+    std::vector<osTimerId_t> toStop;
+    {
+        std::lock_guard<std::mutex> lock(gBtSoftTimerMutex);
+        for (auto & entry : gBtSoftTimers)
+        {
+            entry.gen++;
+            entry.active = false;
+            if (entry.timer != nullptr)
+            {
+                toStop.push_back(entry.timer);
+            }
+        }
+    }
+    for (osTimerId_t t : toStop)
+    {
+        (void) osTimerStop(t);
+    }
+}
+
+void BtSoftTimerCallback(void * arg)
+{
+    const uint32_t packed = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(arg));
+    const uint8_t handle  = static_cast<uint8_t>(packed & 0xFFU);
+    const uint32_t gen    = packed >> 8;
+    if (handle >= kMaxBtSoftTimers || gBtReaderStop.load())
+    {
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lock(gBtSoftTimerMutex);
+        auto & entry = gBtSoftTimers[handle];
+        if (!entry.active || (entry.gen & 0x00FFFFFFU) != gen)
+        {
+            return;
+        }
+        if (entry.singleShot)
+        {
+            entry.active = false;
+        }
+    }
+    sl_bt_msg_t evt{};
+    evt.header                            = sl_bt_evt_system_soft_timer_id;
+    evt.data.evt_system_soft_timer.handle = handle;
+    sl_bt_on_event(&evt);
+}
+
 bool WriteAllToFd(int fd, const uint8_t * buf, size_t len)
 {
-    size_t off = 0;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1000);
+    size_t off          = 0;
     while (off < len)
     {
-        ssize_t n = write(fd, buf + off, len - off);
-        if (n < 0)
+        if (gBtReaderStop.load())
         {
-            if (errno == EINTR)
-            {
-                continue;
-            }
-            if (errno == EAGAIN || errno == EWOULDBLOCK)
-            {
-                usleep(1000);
-                continue;
-            }
             return false;
         }
-        off += static_cast<size_t>(n);
+        ssize_t n = write(fd, buf + off, len - off);
+        if (n > 0)
+        {
+            off += static_cast<size_t>(n);
+            continue;
+        }
+        if (n < 0 && errno == EINTR)
+        {
+            continue;
+        }
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+        {
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= deadline)
+            {
+                return false;
+            }
+            const auto remMs  = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
+            struct pollfd pfd = { fd, POLLOUT, 0 };
+            const int waitMs  = static_cast<int>(std::min<int64_t>(std::max<int64_t>(remMs, 1), 50));
+            const int pr      = poll(&pfd, 1, waitMs);
+            if (pr < 0)
+            {
+                if (errno == EINTR)
+                {
+                    continue;
+                }
+                return false;
+            }
+            if (pr > 0 && (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0)
+            {
+                return false;
+            }
+            continue;
+        }
+        return false;
     }
     return true;
 }
@@ -1160,10 +1421,14 @@ bool ReadExactFromFd(int fd, uint8_t * buf, size_t len)
             }
             return false;
         }
+        if ((pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0 && (pfd.revents & POLLIN) == 0)
+        {
+            return false;
+        }
         ssize_t n = read(fd, buf + off, len - off);
         if (n <= 0)
         {
-            if (n < 0 && (errno == EINTR || errno == EAGAIN))
+            if (n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK))
             {
                 continue;
             }
@@ -1174,12 +1439,12 @@ bool ReadExactFromFd(int fd, uint8_t * buf, size_t len)
     return off == len;
 }
 
-void SendHciCommand(uint16_t opcode, const uint8_t * params, uint8_t paramLen)
+sl_status_t SendHciCommand(uint16_t opcode, const uint8_t * params, uint8_t paramLen)
 {
     std::lock_guard<std::mutex> lock(gBtPtyMutex);
     if (gBtPtyFd < 0)
     {
-        return;
+        return gBtPtyMode.load() ? SL_STATUS_INVALID_STATE : SL_STATUS_OK;
     }
     uint8_t frame[260];
     frame[0] = 0x01; // H4 Command
@@ -1190,15 +1455,15 @@ void SendHciCommand(uint16_t opcode, const uint8_t * params, uint8_t paramLen)
     {
         std::memcpy(&frame[4], params, paramLen);
     }
-    (void) WriteAllToFd(gBtPtyFd, frame, static_cast<size_t>(4 + paramLen));
+    return WriteAllToFd(gBtPtyFd, frame, static_cast<size_t>(4 + paramLen)) ? SL_STATUS_OK : SL_STATUS_IO;
 }
 
-void SendHciAclData(uint16_t connHandle, uint16_t cid, const uint8_t * payload, uint16_t len)
+sl_status_t SendHciAclData(uint16_t connHandle, uint16_t cid, const uint8_t * payload, uint16_t len)
 {
     std::lock_guard<std::mutex> lock(gBtPtyMutex);
     if (gBtPtyFd < 0)
     {
-        return;
+        return gBtPtyMode.load() ? SL_STATUS_INVALID_STATE : SL_STATUS_OK;
     }
     const uint16_t aclLen      = static_cast<uint16_t>(len + 4);
     const uint16_t handleFlags = static_cast<uint16_t>((connHandle & 0x0FFF) | 0x2000);
@@ -1216,15 +1481,15 @@ void SendHciAclData(uint16_t connHandle, uint16_t cid, const uint8_t * payload, 
     {
         std::memcpy(&frame[9], payload, len);
     }
-    (void) WriteAllToFd(gBtPtyFd, frame.data(), frame.size());
+    return WriteAllToFd(gBtPtyFd, frame.data(), frame.size()) ? SL_STATUS_OK : SL_STATUS_IO;
 }
 
-void SendAttErrorRsp(uint16_t connHandle, uint8_t reqOpcode, uint16_t attrHandle, uint8_t errorCode)
+sl_status_t SendAttErrorRsp(uint16_t connHandle, uint8_t reqOpcode, uint16_t attrHandle, uint8_t errorCode)
 {
     const uint8_t rsp[5] = {
         0x01, reqOpcode, static_cast<uint8_t>(attrHandle & 0xFF), static_cast<uint8_t>((attrHandle >> 8) & 0xFF), errorCode,
     };
-    SendHciAclData(connHandle, 0x0004, rsp, sizeof(rsp));
+    return SendHciAclData(connHandle, 0x0004, rsp, sizeof(rsp));
 }
 
 void HandleAttPdu(uint16_t connHandle, const uint8_t * attPdu, uint16_t attLen)
@@ -1378,6 +1643,7 @@ void HandleAttPdu(uint16_t connHandle, const uint8_t * attPdu, uint16_t attLen)
             };
             SendHciAclData(connHandle, 0x0004, rsp, sizeof(rsp));
         }
+#if CHIP_ENABLE_ADDITIONAL_DATA_ADVERTISING
         else if (attrHandle == gattdb_CHIPoBLEChar_C3)
         {
             sl_bt_msg_t evt{};
@@ -1388,6 +1654,7 @@ void HandleAttPdu(uint16_t connHandle, const uint8_t * attPdu, uint16_t attLen)
             evt.data.evt_gatt_server_user_read_request.offset         = 0;
             sl_bt_on_event(&evt);
         }
+#endif // CHIP_ENABLE_ADDITIONAL_DATA_ADVERTISING
         else
         {
             SendAttErrorRsp(connHandle, opcode, attrHandle, 0x0A);
@@ -1481,8 +1748,18 @@ void SilabsBtHciReaderLoop()
     // Reset the HCI controller. sl_bt_evt_system_boot_id is delivered to
     // BLEManagerImpl only after the controller answers HCI_Reset with a
     // successful Command Complete (handled in the event loop below).
-    SendHciCommand(0x0C03, nullptr, 0);
     bool bootDelivered = false;
+    if (SendHciCommand(0x0C03, nullptr, 0) != SL_STATUS_OK)
+    {
+        ChipLogError(DeviceLayer, "[SILABS-BGAPI] Failed to send HCI_Reset on PTY");
+        {
+            std::lock_guard<std::mutex> lock(gBtBootMutex);
+            gBtBootState = BtBootState::kFailed;
+        }
+        gBtBootCv.notify_all();
+        gBtReaderRunning.store(false);
+        return;
+    }
 
     while (!gBtReaderStop.load())
     {
@@ -1516,10 +1793,21 @@ void SilabsBtHciReaderLoop()
                     {
                         ChipLogError(DeviceLayer, "[SILABS-BGAPI] HCI_Reset failed with status 0x%02x",
                                      static_cast<unsigned>(params[3]));
-                        continue;
+                        {
+                            std::lock_guard<std::mutex> lock(gBtBootMutex);
+                            gBtBootState = BtBootState::kFailed;
+                        }
+                        gBtBootCv.notify_all();
+                        break;
                     }
                     bootDelivered = true;
                     ChipLogProgress(DeviceLayer, "[SILABS-BGAPI] HCI_Reset Command Complete; delivering system boot event");
+                    {
+                        std::lock_guard<std::mutex> lock(gBtBootMutex);
+                        gBtBootState = BtBootState::kReady;
+                    }
+                    gBtBootCv.notify_all();
+
                     sl_bt_msg_t bootEvt{};
                     bootEvt.header                     = sl_bt_evt_system_boot_id;
                     bootEvt.data.evt_system_boot.major = 4;
@@ -1562,6 +1850,7 @@ void SilabsBtHciReaderLoop()
             {
                 const uint8_t reason = params[3];
                 gCccdValue.store(0);
+                CancelAllBtSoftTimers();
 
                 uint16_t closeReason = SL_STATUS_BT_CTRL_REMOTE_USER_TERMINATED;
                 if (reason == 0x16)
@@ -1603,6 +1892,17 @@ void SilabsBtHciReaderLoop()
             }
         }
     }
+
+    CancelAllBtSoftTimers();
+    {
+        std::lock_guard<std::mutex> lock(gBtBootMutex);
+        if (gBtBootState == BtBootState::kPending)
+        {
+            gBtBootState = BtBootState::kFailed;
+        }
+    }
+    gBtBootCv.notify_all();
+    gBtReaderRunning.store(false);
 }
 
 } // namespace
@@ -1615,8 +1915,14 @@ CHIP_ERROR BLEManagerImpl::ConfigureBle(uint32_t /* aAdapterId */, bool /* aIsCe
 {
     if (gBtReaderRunning.load())
     {
-        return CHIP_NO_ERROR;
+        std::lock_guard<std::mutex> lock(gBtBootMutex);
+        if (gBtBootState == BtBootState::kReady)
+        {
+            return CHIP_NO_ERROR;
+        }
     }
+
+    ShutdownSilabsBlePosix();
 
     const char * ptyPath = std::getenv("SILABS_BT_PTY_PATH");
     if (ptyPath == nullptr || ptyPath[0] == '\0')
@@ -1624,7 +1930,7 @@ CHIP_ERROR BLEManagerImpl::ConfigureBle(uint32_t /* aAdapterId */, bool /* aIsCe
         ptyPath = "/dev/ttySilabsBT0";
     }
 
-    int fd = open(ptyPath, O_RDWR | O_NOCTTY);
+    int fd = open(ptyPath, O_RDWR | O_NOCTTY | O_NONBLOCK);
     if (fd >= 0)
     {
         struct termios tio;
@@ -1634,16 +1940,37 @@ CHIP_ERROR BLEManagerImpl::ConfigureBle(uint32_t /* aAdapterId */, bool /* aIsCe
             (void) tcsetattr(fd, TCSANOW, &tio);
         }
         {
+            std::lock_guard<std::mutex> bootLock(gBtBootMutex);
+            gBtBootState = BtBootState::kPending;
+        }
+        {
             std::lock_guard<std::mutex> lock(gBtPtyMutex);
             gBtPtyFd = fd;
+            gBtPtyMode.store(true);
             ChipLogProgress(DeviceLayer, "[SILABS-BGAPI] Opened HCI H4 UART PTY %s (fd=%d)", ptyPath, fd);
             gBtReaderStop.store(false);
             gBtReaderRunning.store(true);
             gBtReaderThread = std::thread(SilabsBtHciReaderLoop);
         }
+
+        BtBootState finalState = BtBootState::kPending;
+        {
+            std::unique_lock<std::mutex> bootLock(gBtBootMutex);
+            (void) gBtBootCv.wait_for(bootLock, std::chrono::seconds(5),
+                                      []() { return gBtBootState != BtBootState::kPending || gBtReaderStop.load(); });
+            finalState = gBtBootState;
+        }
+        if (finalState != BtBootState::kReady)
+        {
+            ChipLogError(DeviceLayer, "[SILABS-BGAPI] HCI_Reset handshake did not complete (state=%u)",
+                         static_cast<unsigned>(finalState));
+            ShutdownSilabsBlePosix();
+            return (finalState == BtBootState::kPending) ? CHIP_ERROR_TIMEOUT : CHIP_ERROR_INTERNAL;
+        }
     }
     else
     {
+        gBtPtyMode.store(false);
         ChipLogProgress(DeviceLayer, "[SILABS-BGAPI] PTY %s not present (errno=%d); booting Silabs BLE stack in local mode",
                         ptyPath, errno);
         HandleBootEvent();
@@ -1654,6 +1981,15 @@ CHIP_ERROR BLEManagerImpl::ConfigureBle(uint32_t /* aAdapterId */, bool /* aIsCe
 void ShutdownSilabsBlePosix()
 {
     gBtReaderStop.store(true);
+    CancelAllBtSoftTimers();
+    {
+        std::lock_guard<std::mutex> bootLock(gBtBootMutex);
+        if (gBtBootState == BtBootState::kPending)
+        {
+            gBtBootState = BtBootState::kFailed;
+        }
+    }
+    gBtBootCv.notify_all();
     std::thread readerThread;
     {
         std::lock_guard<std::mutex> lock(gBtPtyMutex);
@@ -1717,8 +2053,7 @@ sl_status_t sl_bt_advertiser_set_random_address(uint8_t /* handle */, uint8_t /*
         *address_out = address;
     }
     // HCI_LE_Set_Random_Address (0x2005)
-    SendHciCommand(0x2005, address.addr, 6);
-    return SL_STATUS_OK;
+    return SendHciCommand(0x2005, address.addr, 6);
 }
 
 sl_status_t sl_bt_legacy_advertiser_set_data(uint8_t /* advertising_set */, uint8_t type, size_t data_len, const uint8_t * data)
@@ -1736,8 +2071,7 @@ sl_status_t sl_bt_legacy_advertiser_set_data(uint8_t /* advertising_set */, uint
     }
     // 0x2008 = HCI_LE_Set_Advertising_Data, 0x2009 = HCI_LE_Set_Scan_Response_Data
     const uint16_t opcode = (type == sl_bt_advertiser_advertising_data_packet) ? 0x2008 : 0x2009;
-    SendHciCommand(opcode, hciParams, sizeof(hciParams));
-    return SL_STATUS_OK;
+    return SendHciCommand(opcode, hciParams, sizeof(hciParams));
 }
 
 sl_status_t sl_bt_advertiser_set_timing(uint8_t /* advertising_set */, uint32_t interval_min, uint32_t interval_max,
@@ -1773,11 +2107,19 @@ sl_status_t sl_bt_legacy_advertiser_start(uint8_t /* advertising_set */, uint8_t
     advParams[13] = 0x07; // All 3 advertising channels
     advParams[14] = 0x00;
     // HCI_LE_Set_Advertising_Parameters (0x2006)
-    SendHciCommand(0x2006, advParams, sizeof(advParams));
+    sl_status_t status = SendHciCommand(0x2006, advParams, sizeof(advParams));
+    if (status != SL_STATUS_OK)
+    {
+        return status;
+    }
 
     // HCI_LE_Set_Advertising_Enable (0x200A)
     const uint8_t enable = 0x01;
-    SendHciCommand(0x200A, &enable, 1);
+    status               = SendHciCommand(0x200A, &enable, 1);
+    if (status != SL_STATUS_OK)
+    {
+        return status;
+    }
     ChipLogProgress(DeviceLayer, "GATT application registered successfully");
     return SL_STATUS_OK;
 }
@@ -1785,8 +2127,7 @@ sl_status_t sl_bt_legacy_advertiser_start(uint8_t /* advertising_set */, uint8_t
 sl_status_t sl_bt_advertiser_stop(uint8_t /* advertising_set */)
 {
     const uint8_t enable = 0x00;
-    SendHciCommand(0x200A, &enable, 1);
-    return SL_STATUS_OK;
+    return SendHciCommand(0x200A, &enable, 1);
 }
 
 sl_status_t sl_bt_advertiser_clear_random_address(uint8_t /* advertising_set */)
@@ -1817,20 +2158,77 @@ sl_status_t sl_bt_connection_set_parameters(uint8_t /* connection */, uint16_t /
 
 sl_status_t sl_bt_connection_close(uint8_t /* connection */)
 {
+    CancelAllBtSoftTimers();
     const uint16_t connHdl  = gActiveHciConnHandle.load();
     const uint8_t params[3] = {
         static_cast<uint8_t>(connHdl & 0xFF),
         static_cast<uint8_t>((connHdl >> 8) & 0xFF),
         0x13,
     };
-    SendHciCommand(0x0406, params, sizeof(params));
-    return SL_STATUS_OK;
+    return SendHciCommand(0x0406, params, sizeof(params));
 }
 
-sl_status_t sl_bt_system_set_lazy_soft_timer(uint32_t /* time */, uint32_t /* slack */, uint8_t /* handle */,
-                                             uint8_t /* single_shot */)
+sl_status_t sl_bt_system_set_lazy_soft_timer(uint32_t time, uint32_t /* slack */, uint8_t handle, uint8_t single_shot)
 {
-    return SL_STATUS_OK;
+    if (handle >= kMaxBtSoftTimers)
+    {
+        return SL_STATUS_INVALID_PARAMETER;
+    }
+    if (time == 0)
+    {
+        osTimerId_t timerToStop = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(gBtSoftTimerMutex);
+            auto & entry = gBtSoftTimers[handle];
+            entry.gen++;
+            entry.active = false;
+            timerToStop  = entry.timer;
+        }
+        if (timerToStop != nullptr)
+        {
+            (void) osTimerStop(timerToStop);
+        }
+        return SL_STATUS_OK;
+    }
+
+    uint32_t ms = static_cast<uint32_t>((static_cast<uint64_t>(time) * 1000ULL + 32767ULL) / 32768ULL);
+    if (ms == 0)
+    {
+        ms = 1;
+    }
+
+    osTimerId_t timerId = nullptr;
+    uint32_t packedArg  = 0;
+    {
+        std::lock_guard<std::mutex> lock(gBtSoftTimerMutex);
+        auto & entry     = gBtSoftTimers[handle];
+        entry.handle     = handle;
+        entry.singleShot = (single_shot != 0);
+        entry.gen        = (entry.gen + 1U) & 0x00FFFFFFU;
+        if (entry.gen == 0)
+        {
+            entry.gen = 1U;
+        }
+        entry.active = true;
+        packedArg    = (entry.gen << 8) | static_cast<uint32_t>(handle);
+        if (entry.timer == nullptr)
+        {
+            entry.timer = osTimerNew(BtSoftTimerCallback, entry.singleShot ? osTimerOnce : osTimerPeriodic,
+                                     reinterpret_cast<void *>(static_cast<uintptr_t>(packedArg)), nullptr);
+        }
+        timerId = entry.timer;
+    }
+    if (timerId == nullptr)
+    {
+        return SL_STATUS_INVALID_STATE;
+    }
+    {
+        std::lock_guard<std::mutex> lock(gTimerMutex);
+        auto * timer = static_cast<PosixTimer *>(timerId);
+        timer->type  = (single_shot != 0) ? osTimerOnce : osTimerPeriodic;
+        timer->arg   = reinterpret_cast<void *>(static_cast<uintptr_t>(packedArg));
+    }
+    return (osTimerStart(timerId, ms) == osOK) ? SL_STATUS_OK : SL_STATUS_INVALID_STATE;
 }
 
 sl_status_t sl_bt_gatt_server_send_indication(uint8_t /* connection */, uint16_t characteristic, size_t value_len,
@@ -1848,8 +2246,7 @@ sl_status_t sl_bt_gatt_server_send_indication(uint8_t /* connection */, uint16_t
     {
         std::memcpy(&attPdu[3], value, value_len);
     }
-    SendHciAclData(gActiveHciConnHandle.load(), 0x0004, attPdu.data(), static_cast<uint16_t>(attPdu.size()));
-    return SL_STATUS_OK;
+    return SendHciAclData(gActiveHciConnHandle.load(), 0x0004, attPdu.data(), static_cast<uint16_t>(attPdu.size()));
 }
 
 sl_status_t sl_bt_gatt_server_send_user_read_response(uint8_t /* connection */, uint16_t characteristic, uint8_t att_errorcode,
@@ -1858,12 +2255,12 @@ sl_status_t sl_bt_gatt_server_send_user_read_response(uint8_t /* connection */, 
     const uint16_t connHdl = gActiveHciConnHandle.load();
     if (att_errorcode != 0)
     {
-        SendAttErrorRsp(connHdl, 0x0A, characteristic, att_errorcode);
+        const sl_status_t st = SendAttErrorRsp(connHdl, 0x0A, characteristic, att_errorcode);
         if (sent_len != nullptr)
         {
             *sent_len = 0;
         }
-        return SL_STATUS_OK;
+        return st;
     }
     std::vector<uint8_t> attPdu(1 + value_len);
     attPdu[0] = 0x0B; // ATT_READ_RSP
@@ -1871,14 +2268,14 @@ sl_status_t sl_bt_gatt_server_send_user_read_response(uint8_t /* connection */, 
     {
         std::memcpy(&attPdu[1], value, value_len);
     }
-    SendHciAclData(connHdl, 0x0004, attPdu.data(), static_cast<uint16_t>(attPdu.size()));
+    const sl_status_t st = SendHciAclData(connHdl, 0x0004, attPdu.data(), static_cast<uint16_t>(attPdu.size()));
     if (sent_len != nullptr)
     {
-        *sent_len = static_cast<uint16_t>(value_len);
+        *sent_len = (st == SL_STATUS_OK) ? static_cast<uint16_t>(value_len) : 0;
     }
-    return SL_STATUS_OK;
+    return st;
 }
 
 } // extern "C"
 
-#endif // defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI
+#endif // defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI && CHIP_DEVICE_CONFIG_ENABLE_CHIPOBLE

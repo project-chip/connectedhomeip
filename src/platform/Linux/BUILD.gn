@@ -102,11 +102,10 @@ if (chip_enable_nfc_based_commissioning) {
   }
 }
 
-if (chip_mdns == "platform") {
-  if (!chip_enable_thread || chip_enable_wifi) {
-    pkg_config("avahi_client_config") {
-      packages = [ "avahi-client" ]
-    }
+if (chip_mdns == "platform" &&
+    !chip_system_config_use_openthread_inet_endpoints) {
+  pkg_config("avahi_client_config") {
+    packages = [ "avahi-client" ]
   }
 }
 

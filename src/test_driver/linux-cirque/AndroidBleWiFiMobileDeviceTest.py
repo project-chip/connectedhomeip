@@ -18,6 +18,8 @@ import logging
 import os
 import re
 import shlex
+import socket
+import struct
 import sys
 import time
 
@@ -155,6 +157,82 @@ EXPECTED_BLE_WIFI_SILABS_DEVICE_MARKERS = [
 ]
 
 
+def _dhcp_ack_mac_for_ip(dhcp_pcap: str, target_ip: str) -> bytes | None:
+    """Returns the 6-byte client MAC (chaddr) from a DHCPACK for target_ip."""
+    from cirque.pcap.oracles import DLT_EN10MB, iter_pcap_records  # pylint: disable=import-outside-toplevel
+    for linktype, frame in iter_pcap_records(dhcp_pcap):
+        if linktype != DLT_EN10MB or len(frame) < 14 + 20 + 8 + 240:
+            continue
+        if frame[12:14] != b'\x08\x00':
+            continue
+        ip = frame[14:]
+        if (ip[0] >> 4) != 4 or ip[9] != 17:
+            continue
+        ihl = (ip[0] & 0x0F) * 4
+        udp = ip[ihl:]
+        if len(udp) < 8 + 240:
+            continue
+        sport, dport = struct.unpack('!HH', udp[:4])
+        if sport != 67 or dport != 68:
+            continue
+        payload = udp[8:]
+        if payload[236:240] != b'\x63\x82\x53\x63':
+            continue
+        opts = payload[240:]
+        i = 0
+        msg_type = None
+        while i < len(opts) and opts[i] != 0xFF:
+            if opts[i] == 0x00:
+                i += 1
+                continue
+            if i + 1 >= len(opts):
+                break
+            code, length = opts[i], opts[i + 1]
+            if code == 53 and length == 1 and i + 2 < len(opts):
+                msg_type = opts[i + 2]
+            i += 2 + length
+        if msg_type == 5 and socket.inet_ntoa(payload[16:20]) == target_ip:
+            return payload[28:34]
+    return None
+
+
+def _wpa2_4way_messages_for_station(ap_pcap: str, sta_mac: bytes) -> set[int]:
+    """Returns the set of WPA2 4-way handshake message numbers {1..4} for sta_mac."""
+    from cirque.pcap.oracles import DLT_EN10MB, iter_pcap_records  # pylint: disable=import-outside-toplevel
+    seen: set[int] = set()
+    for linktype, frame in iter_pcap_records(ap_pcap):
+        if linktype != DLT_EN10MB or len(frame) < 14 + 4 + 3:
+            continue
+        if frame[12:14] != b'\x88\x8e':
+            continue
+        dst_mac = frame[0:6]
+        src_mac = frame[6:12]
+        if sta_mac not in (dst_mac, src_mac):
+            continue
+        eapol = frame[14:]
+        if eapol[1] != 0x03:  # EAPOL-Key
+            continue
+        if eapol[4] != 0x02:  # RSN (IEEE 802.11i)
+            continue
+        key_info = struct.unpack('!H', eapol[5:7])[0]
+        is_pairwise = bool(key_info & 0x0008)
+        install = bool(key_info & 0x0040)
+        key_ack = bool(key_info & 0x0080)
+        key_mic = bool(key_info & 0x0100)
+        secure = bool(key_info & 0x0200)
+        if not is_pairwise:
+            continue
+        if key_ack and not key_mic and not install and not secure and dst_mac == sta_mac:
+            seen.add(1)
+        elif not key_ack and key_mic and not install and not secure and src_mac == sta_mac:
+            seen.add(2)
+        elif key_ack and key_mic and install and secure and dst_mac == sta_mac:
+            seen.add(3)
+        elif not key_ack and key_mic and not install and secure and src_mac == sta_mac:
+            seen.add(4)
+    return seen
+
+
 def _check_android_preconditions() -> bool:
     return check_android_preconditions(ANDROID_RUNNER_IMAGE)
 
@@ -265,11 +343,12 @@ class TestAndroidBleWiFiMobileDevice(AndroidCirqueTestBase):
                         exc,
                         hci_port,
                     )
-                silabs_bt_prep_cmd = (
-                    f'sh -c ": > {SESSION_KEYLOG_DEVICE_PATH};'
+                silabs_bt_prep_script = (
+                    f': > {SESSION_KEYLOG_DEVICE_PATH};'
                     ' if [ -f /tmp/silabs_pty_bridge.pid ]; then'
                     ' kill -9 $(cat /tmp/silabs_pty_bridge.pid) 2>/dev/null || true;'
                     ' rm -f /tmp/silabs_pty_bridge.pid; fi;'
+                    ' rm -f /dev/ttySilabsBT0;'
                     ' if [ -S /dev/virtual_bt/hci_bridge.sock ]; then'
                     f' nohup python3 {SILABS_PTY_UNIX_BRIDGE_ESC} /dev/ttySilabsBT0'
                     ' /dev/virtual_bt/hci_bridge.sock >/tmp/silabs_pty_bridge.log 2>&1'
@@ -289,9 +368,19 @@ class TestAndroidBleWiFiMobileDevice(AndroidCirqueTestBase):
                     ' fi;'
                     ' for _i in 1 2 3 4 5 6 7 8 9 10 11 12; do'
                     ' [ -e /dev/ttySilabsBT0 ] && break; sleep 0.25; done;'
-                    ' chmod 666 /dev/ttySilabsBT0 /dev/pts/* 2>/dev/null || true"'
+                    ' [ -e /dev/ttySilabsBT0 ]'
+                    ' && kill -0 "$(cat /tmp/silabs_pty_bridge.pid 2>/dev/null)" 2>/dev/null'
+                    ' && chmod 666 /dev/ttySilabsBT0'
                 )
-                self.execute_device_cmd(server_id, silabs_bt_prep_cmd)
+                silabs_bt_prep_cmd = f'sh -c {shlex.quote(silabs_bt_prep_script)}'
+                prep_res = self.execute_device_cmd(server_id, silabs_bt_prep_cmd)
+                if isinstance(prep_res, dict) and 'return_code' in prep_res:
+                    self.assertEqual(
+                        int(prep_res['return_code']),
+                        0,
+                        f'Silabs BT PTY bridge setup failed (rc={prep_res["return_code"]}):'
+                        f' {prep_res.get("output", "")}',
+                    )
                 self.execute_device_cmd(
                     server_id,
                     f'CHIPCirqueDaemon.py -- run env {SESSION_KEYLOG_ENV}'
@@ -456,18 +545,31 @@ class TestAndroidBleWiFiMobileDevice(AndroidCirqueTestBase):
             f'No successful LE Connection Complete in {existing_hci_pcaps}',
         )
 
-        eapol = eapol_frame_count(ap_pcap)
-        self.logger.info('EAPOL frames in wifi_ap.pcap: %d', eapol)
-        self.assertTrue(
-            eapol >= 4,
-            'wifi_ap.pcap is missing the WPA2 4-way handshake',
-        )
-
         acks = dhcp_ack_addresses(dhcp_pcap)
         self.logger.info('DHCPACK yiaddr in wifi_dhcp_server.pcap: %s', acks)
         self.assertTrue(
             dev_ip in acks,
             f'No DHCPACK for the end-device address {dev_ip} in wifi_dhcp_server.pcap',
+        )
+        dut_mac = _dhcp_ack_mac_for_ip(dhcp_pcap, dev_ip)
+        self.assertTrue(
+            dut_mac is not None,
+            f'Could not extract DUT MAC from DHCPACK for {dev_ip} in wifi_dhcp_server.pcap',
+        )
+
+        eapol = eapol_frame_count(ap_pcap)
+        eapol_msgs = _wpa2_4way_messages_for_station(ap_pcap, dut_mac)
+        self.logger.info(
+            'EAPOL frames in wifi_ap.pcap: %d; DUT (%s) WPA2 4-way msgs: %s',
+            eapol,
+            dut_mac.hex(':'),
+            sorted(eapol_msgs),
+        )
+        self.assertEqual(
+            eapol_msgs,
+            {1, 2, 3, 4},
+            f'wifi_ap.pcap is missing complete WPA2 4-way handshake for DUT'
+            f' {dut_mac.hex(":")} (observed messages: {sorted(eapol_msgs)})',
         )
 
     def run_android_ble_wifi_commissioning_test(self):

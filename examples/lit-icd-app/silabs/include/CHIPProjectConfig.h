@@ -87,14 +87,19 @@
  */
 #define CHIP_DEVICE_CONFIG_EVENT_LOGGING_DEBUG_BUFFER_SIZE (512)
 
+#if defined(__linux__)
 /**
  * @brief CHIP_CONFIG_ICD_OBSERVERS_POOL_SIZE
  *
  * The SDK default is 3; this app adds 1 (AppTask), plus Linux platform observers.
  */
+#ifndef CHIP_CONFIG_ICD_OBSERVERS_POOL_SIZE
 #define CHIP_CONFIG_ICD_OBSERVERS_POOL_SIZE 5
+#endif
 
+#ifndef CONFIG_BUILD_FOR_HOST_UNIT_TEST
 #define CONFIG_BUILD_FOR_HOST_UNIT_TEST 0
+#endif
 
 #ifndef CHIP_CONFIG_ICD_IDLE_MODE_DURATION_SEC
 #define CHIP_CONFIG_ICD_IDLE_MODE_DURATION_SEC 5
@@ -111,3 +116,4 @@
 #ifndef CHIP_CONFIG_ICD_ACTIVE_MODE_THRESHOLD_MS
 #define CHIP_CONFIG_ICD_ACTIVE_MODE_THRESHOLD_MS 5000
 #endif
+#endif // defined(__linux__)

@@ -18,10 +18,12 @@ Unit and live binary tests for POSIX-hosted Silicon Labs Lighting-App
 """
 
 import errno
+import glob
 import os
 import pty
 import select
 import shlex
+import shutil
 import signal
 import socket
 import struct
@@ -105,10 +107,11 @@ def _le_conn_complete_frame(status, handle):
     return b'\x00\x00\x00\x01' + bytes([0x04, 0x3E, len(params)]) + params
 
 
-def _dhcp_frame(msg_type, yiaddr):
+def _dhcp_frame(msg_type, yiaddr, chaddr=b'\x02\x00\x00\x00\x00\x21'):
     bootp = bytearray(240)
     bootp[0] = 2
     bootp[16:20] = bytes(int(x) for x in yiaddr.split('.'))
+    bootp[28:34] = chaddr
     bootp[236:240] = b'\x63\x82\x53\x63'
     payload = bytes(bootp) + bytes([53, 1, msg_type, 0xFF])
     udp = struct.pack('!HHHH', 67, 68, 8 + len(payload), 0) + payload
@@ -126,6 +129,99 @@ def _dhcp_frame(msg_type, yiaddr):
         b'\xff\xff\xff\xff',
     )
     return b'\xff' * 6 + b'\x02\x00\x00\x00\x01\x01' + b'\x08\x00' + ip + udp
+
+
+def _eapol_key_frame(dst_mac: bytes, src_mac: bytes, key_info: int) -> bytes:
+    # Ethernet header (14B) + 802.1X EAPOL header (4B) + RSN EAPOL-Key (95B).
+    eapol_body = struct.pack('!BH', 0x02, key_info) + b'\x00' * 92
+    eapol = struct.pack('!BBH', 0x02, 0x03, len(eapol_body)) + eapol_body
+    return dst_mac + src_mac + b'\x88\x8e' + eapol
+
+
+def _wpa2_4way_frames(ap_mac: bytes, sta_mac: bytes) -> list[bytes]:
+    return [
+        _eapol_key_frame(sta_mac, ap_mac, 0x008A),  # Msg 1: Pairwise + Ack
+        _eapol_key_frame(ap_mac, sta_mac, 0x010A),  # Msg 2: Pairwise + MIC
+        _eapol_key_frame(sta_mac, ap_mac, 0x13CA),  # Msg 3: Pairwise + Ack + MIC + Install + Secure
+        _eapol_key_frame(ap_mac, sta_mac, 0x030A),  # Msg 4: Pairwise + MIC + Secure
+    ]
+
+
+def _read_exact_fd(fd: int, expected_len: int, timeout_s: float = 5.0) -> bytes:
+    buf = bytearray()
+    deadline = time.monotonic() + timeout_s
+    while len(buf) < expected_len:
+        rem = deadline - time.monotonic()
+        if rem <= 0:
+            raise TimeoutError(
+                f'Timed out reading {expected_len}B from fd {fd} (got {len(buf)}B)'
+            )
+        rlist, _, _ = select.select([fd], [], [], rem)
+        if not rlist:
+            continue
+        chunk = os.read(fd, expected_len - len(buf))
+        if not chunk:
+            raise EOFError(
+                f'EOF reading from fd {fd} after {len(buf)}/{expected_len}B'
+            )
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+def _read_exact_sock(sock: socket.socket, expected_len: int, timeout_s: float = 5.0) -> bytes:
+    buf = bytearray()
+    deadline = time.monotonic() + timeout_s
+    while len(buf) < expected_len:
+        rem = deadline - time.monotonic()
+        if rem <= 0:
+            raise TimeoutError(
+                f'Timed out reading {expected_len}B from socket (got {len(buf)}B)'
+            )
+        sock.settimeout(rem)
+        chunk = sock.recv(expected_len - len(buf))
+        if not chunk:
+            raise EOFError(
+                f'EOF reading from socket after {len(buf)}/{expected_len}B'
+            )
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+def _write_fifo_nonblocking(
+    fifo_path: str, payload: bytes, proc: subprocess.Popen, timeout_s: float = 5.0
+) -> None:
+    deadline = time.monotonic() + timeout_s
+    while True:
+        if proc.poll() is not None:
+            raise AssertionError(
+                f'App exited prematurely (rc={proc.returncode}) before FIFO write'
+            )
+        try:
+            fd = os.open(fifo_path, os.O_WRONLY | os.O_NONBLOCK)
+            break
+        except OSError as exc:
+            if exc.errno not in (errno.ENXIO, errno.ENOENT):
+                raise
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f'Timed out opening FIFO {fifo_path} for writing')
+            time.sleep(0.05)
+    try:
+        view = memoryview(payload)
+        while view:
+            if proc.poll() is not None:
+                raise AssertionError(
+                    f'App exited prematurely (rc={proc.returncode}) during FIFO write'
+                )
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                raise TimeoutError(f'Timed out writing to FIFO {fifo_path}')
+            _, wlist, _ = select.select([], [fd], [], min(0.1, rem))
+            if not wlist:
+                continue
+            written = os.write(fd, view)
+            view = view[written:]
+    finally:
+        os.close(fd)
 
 
 class TestPcapOracles(unittest.TestCase):
@@ -184,10 +280,30 @@ class TestPcapOracles(unittest.TestCase):
     )
     def test_real_e2e_captures(self):
         pcap_dir = os.environ['CIRQUE_SILABS_E2E_PCAP_DIR']
+        explicit_hci = os.environ.get('CIRQUE_SILABS_E2E_HCI_PCAP')
+        if explicit_hci:
+            hci_pcaps = [os.path.join(pcap_dir, explicit_hci)]
+        else:
+            hci_pcaps = [
+                p
+                for p in (
+                    [os.path.join(pcap_dir, 'bt_hci_silabs_hci0.pcap')]
+                    + sorted(
+                        glob.glob(os.path.join(glob.escape(pcap_dir), 'bt_hci_hci*.pcap'))
+                    )
+                )
+                if os.path.isfile(p)
+            ]
         self.assertTrue(
-            hci_le_connection_complete_handles(
-                os.path.join(pcap_dir, 'bt_hci_silabs_hci0.pcap')
-            )
+            bool(hci_pcaps),
+            f'No Silabs HCI capture found in {pcap_dir}',
+        )
+        conn_handles = []
+        for hci_pcap in hci_pcaps:
+            conn_handles.extend(hci_le_connection_complete_handles(hci_pcap))
+        self.assertTrue(
+            bool(conn_handles),
+            f'No successful LE Connection Complete in {hci_pcaps}',
         )
         self.assertGreaterEqual(
             eapol_frame_count(os.path.join(pcap_dir, 'wifi_ap.pcap')), 4
@@ -226,8 +342,13 @@ class TestSilabsLightingAppPosix(unittest.TestCase):
     def test_start_wifi_end_devices_invokes_silabs_lighting_binary(self):
         silabs_test = self._make_silabs_harness()
         executed_cmds = []
-        silabs_test.execute_device_cmd = lambda dev_id, cmd: executed_cmds.append(
-            (dev_id, cmd)
+        silabs_test.query_api = (
+            lambda endpoint, *a, **kw: {'hci_port': 24567}
+            if endpoint == 'virtual_bt_info'
+            else {}
+        )
+        silabs_test.execute_device_cmd = lambda dev_id, cmd: (
+            executed_cmds.append((dev_id, cmd)) or {'return_code': 0, 'output': ''}
         )
         silabs_test._start_wifi_end_devices(
             [{'id': 'device1', 'description': {'ble_adapt_id': 2}}],
@@ -243,6 +364,9 @@ class TestSilabsLightingAppPosix(unittest.TestCase):
         self.assertIn('/dev/virtual_bt/hci_bridge.sock', prep_cmd)
         self.assertIn('/tmp/silabs_pty_bridge.pid', prep_cmd)
         self.assertNotIn('pkill', prep_cmd)
+        self.assertNotIn('/dev/pts/*', prep_cmd)
+        self.assertIn('24567', prep_cmd)
+        self.assertIn('kill -0', prep_cmd)
         self.assertIn(SILABS_PTY_UNIX_BRIDGE_ESC, prep_cmd)
         self.assertIn(PTY_BRIDGE_LINUX_ESC, prep_cmd)
         self.assertIn('/dev/ttySilabsBT0', prep_cmd)
@@ -255,18 +379,34 @@ class TestSilabsLightingAppPosix(unittest.TestCase):
     def test_assert_silabs_rf_captures_accepts_hci_bridge_pcap(self):
         silabs_test = self._make_silabs_harness()
         silabs_test._silabs_ble_adapt = 'hci2'
+        ap_mac = b'\x02\x00\x00\x00\x01\x01'
+        dut_mac = b'\x02\x00\x00\x00\x00\x21'
+        other_mac = b'\x02\x00\x00\x00\x00\x99'
         with tempfile.TemporaryDirectory() as tmpdir:
-            eapol = b'\x00' * 12 + b'\x88\x8e' + b'\x02\x03\x00\x5f'
             with open(os.path.join(tmpdir, 'bt_hci_hci2.pcap'), 'wb') as f:
                 f.write(_pcap_bytes(DLT_BLUETOOTH_HCI_H4_WITH_PHDR, [_le_conn_complete_frame(0x00, 0x40)]))
-            with open(os.path.join(tmpdir, 'wifi_ap.pcap'), 'wb') as f:
-                f.write(_pcap_bytes(DLT_EN10MB, [eapol] * 4))
             with open(os.path.join(tmpdir, 'wifi_dhcp_server.pcap'), 'wb') as f:
-                f.write(_pcap_bytes(DLT_EN10MB, [_dhcp_frame(5, '10.0.1.21')]))
+                f.write(_pcap_bytes(DLT_EN10MB, [_dhcp_frame(5, '10.0.1.21', chaddr=dut_mac)]))
             old_pcap_dir = os.environ.get('CIRQUE_PCAP_DIR')
             os.environ['CIRQUE_PCAP_DIR'] = tmpdir
             try:
+                # Positive control: full 4-way handshake for DUT MAC.
+                with open(os.path.join(tmpdir, 'wifi_ap.pcap'), 'wb') as f:
+                    f.write(_pcap_bytes(DLT_EN10MB, _wpa2_4way_frames(ap_mac, dut_mac)))
                 silabs_test._assert_silabs_rf_captures('10.0.1.21')
+
+                # Negative control: 4 duplicate Msg 1 frames must not pass.
+                dup_msg1 = _eapol_key_frame(dut_mac, ap_mac, 0x008A)
+                with open(os.path.join(tmpdir, 'wifi_ap.pcap'), 'wb') as f:
+                    f.write(_pcap_bytes(DLT_EN10MB, [dup_msg1] * 4))
+                with self.assertRaises(AssertionError):
+                    silabs_test._assert_silabs_rf_captures('10.0.1.21')
+
+                # Negative control: 4-way handshake for a different STA must not pass.
+                with open(os.path.join(tmpdir, 'wifi_ap.pcap'), 'wb') as f:
+                    f.write(_pcap_bytes(DLT_EN10MB, _wpa2_4way_frames(ap_mac, other_mac)))
+                with self.assertRaises(AssertionError):
+                    silabs_test._assert_silabs_rf_captures('10.0.1.21')
             finally:
                 if old_pcap_dir is None:
                     os.environ.pop('CIRQUE_PCAP_DIR', None)
@@ -284,14 +424,18 @@ class TestSilabsLightingAppPosix(unittest.TestCase):
             srv.settimeout(5.0)
             received = bytearray()
             stop_server = threading.Event()
+            worker_error = []
 
             def _accept_and_echo():
-                conn, _ = srv.accept()
-                with conn:
-                    data = conn.recv(64)
-                    received.extend(data)
-                    conn.sendall(b'\x04\x0e\x04\x01\x03\x0c\x00')
-                    stop_server.wait(timeout=5.0)
+                try:
+                    conn, _ = srv.accept()
+                    with conn:
+                        data = _read_exact_sock(conn, len(HCI_RESET_CMD), timeout_s=5.0)
+                        received.extend(data)
+                        conn.sendall(HCI_RESET_COMPLETE_EVT)
+                        stop_server.wait(timeout=5.0)
+                except Exception as exc:  # pylint: disable=broad-except
+                    worker_error.append(exc)
 
             worker = threading.Thread(target=_accept_and_echo, daemon=True)
             worker.start()
@@ -307,20 +451,66 @@ class TestSilabsLightingAppPosix(unittest.TestCase):
                 self.assertTrue(os.path.islink(pty_link))
                 fd = os.open(pty_link, os.O_RDWR | os.O_NOCTTY)
                 try:
-                    os.write(fd, b'\x01\x03\x0c\x00')
-                    rlist, _, _ = select.select([fd], [], [], 5.0)
-                    self.assertEqual(rlist, [fd])
-                    reply = os.read(fd, 64)
-                    self.assertEqual(reply, b'\x04\x0e\x04\x01\x03\x0c\x00')
+                    os.write(fd, HCI_RESET_CMD)
+                    reply = _read_exact_fd(fd, len(HCI_RESET_COMPLETE_EVT), timeout_s=5.0)
+                    self.assertEqual(reply, HCI_RESET_COMPLETE_EVT)
                 finally:
                     os.close(fd)
-                self.assertEqual(bytes(received), b'\x01\x03\x0c\x00')
+                self.assertEqual(bytes(received), HCI_RESET_CMD)
+                self.assertEqual(worker_error, [])
             finally:
                 stop_server.set()
                 srv.close()
                 proc.terminate()
                 proc.wait(timeout=5.0)
                 worker.join(timeout=5.0)
+            self.assertFalse(os.path.lexists(pty_link))
+
+    def test_silabs_pty_unix_bridge_exits_promptly_on_sigterm_when_pty_full(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            sock_path = os.path.join(tmpdir, 'hci_bridge.sock')
+            pty_link = os.path.join(tmpdir, 'ttySilabsBT0')
+            srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            srv.bind(sock_path)
+            srv.listen(1)
+            srv.settimeout(5.0)
+            stop_server = threading.Event()
+
+            def _flood():
+                conn, _ = srv.accept()
+                with conn:
+                    conn.settimeout(0.2)
+                    payload = b'\x04' * 4096
+                    while not stop_server.is_set():
+                        try:
+                            conn.sendall(payload)
+                        except OSError:
+                            break
+
+            worker = threading.Thread(target=_flood, daemon=True)
+            worker.start()
+            proc = subprocess.Popen(
+                [sys.executable, str(SILABS_PTY_UNIX_BRIDGE_PATH), pty_link, sock_path],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            try:
+                deadline = time.monotonic() + 5.0
+                while time.monotonic() < deadline and not os.path.exists(pty_link):
+                    time.sleep(0.05)
+                self.assertTrue(os.path.islink(pty_link))
+                # Let the bridge fill the unread PTY buffer, then SIGTERM it.
+                time.sleep(0.3)
+                proc.terminate()
+                rc = proc.wait(timeout=3.0)
+                self.assertEqual(rc, 0)
+            finally:
+                stop_server.set()
+                srv.close()
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=3.0)
+                worker.join(timeout=3.0)
             self.assertFalse(os.path.lexists(pty_link))
 
     @unittest.skipUnless(
@@ -380,14 +570,16 @@ class TestSilabsLightingAppPosix(unittest.TestCase):
             fifo_path = os.path.join(tmpdir, 'app_pipe')
             kvs_path = os.path.join(tmpdir, 'chip_kvs')
             log_path = os.path.join(tmpdir, 'silabs.log')
+            backed_up_inis = {}
             for stale_ini in (
                 '/tmp/chip_factory.ini',
                 '/tmp/chip_config.ini',
                 '/tmp/chip_counters.ini',
-                '/tmp/chip_kvs',
             ):
                 if os.path.exists(stale_ini):
-                    os.remove(stale_ini)
+                    backup = os.path.join(tmpdir, f'backup_{os.path.basename(stale_ini)}')
+                    shutil.move(stale_ini, backup)
+                    backed_up_inis[stale_ini] = backup
 
             master_fd, slave_fd = pty.openpty()
             tty.setraw(slave_fd)
@@ -478,9 +670,12 @@ class TestSilabsLightingAppPosix(unittest.TestCase):
                             break
 
                     for _ in range(2):
-                        with open(fifo_path, 'w', encoding='utf-8') as pipe:
-                            pipe.write('{"Name":"Button","Button":1,"Action":1}\n')
-                            pipe.flush()
+                        _write_fifo_nonblocking(
+                            fifo_path,
+                            b'{"Name":"Button","Button":1,"Action":1}\n',
+                            proc,
+                            timeout_s=5.0,
+                        )
                         time.sleep(0.3)
                 finally:
                     proc.send_signal(signal.SIGINT)
@@ -491,6 +686,16 @@ class TestSilabsLightingAppPosix(unittest.TestCase):
                         proc.wait(timeout=5)
                     os.close(master_fd)
                     os.close(slave_fd)
+                    for ini_path in (
+                        '/tmp/chip_factory.ini',
+                        '/tmp/chip_config.ini',
+                        '/tmp/chip_counters.ini',
+                    ):
+                        if os.path.exists(ini_path):
+                            os.remove(ini_path)
+                        backup = backed_up_inis.get(ini_path)
+                        if backup and os.path.exists(backup):
+                            shutil.move(backup, ini_path)
 
             log_output = read_log()
             self.assertIn('[SILABS] =====SL-Light starting=====', log_output)

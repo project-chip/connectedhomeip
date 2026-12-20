@@ -39,9 +39,21 @@ class TestAndroidBleThreadSilabsLitIcdNoSupervisionRestart(
 
     def _assert_outcome(self, results: dict) -> None:
         downlink = results['downlink']
+        blind_ping = results['checkins']['blind']['downlink_ping']
+        observe_window_s = results['observe_end'] - results['restart']['t_up']
         self.assertFalse(
             downlink['recovered'],
             f'Child became reachable again without child supervision: {downlink}',
+        )
+        self.assertTrue(
+            blind_ping['probes'] >= 3 and blind_ping['ok'] == 0,
+            f'Insufficient or unexpected downlink ping probes during outage window: {blind_ping}',
+        )
+        self.assertTrue(
+            downlink.get('blind_probe_span_s', 0.0) >= observe_window_s * 0.5,
+            'Downlink ping probes did not cover the outage window:'
+            f' span={downlink.get("blind_probe_span_s", 0.0):.1f}s'
+            f' window={observe_window_s:.1f}s probes={blind_ping}',
         )
         self.assertTrue(
             results['polls_acked_while_blind'] >= _MIN_ACKED_POLLS,

@@ -52,7 +52,7 @@ import time
 from AndroidBleThreadSilabsLitIcdTest import DEVICE_CONFIG as _LIT_ICD_DEVICE_CONFIG
 from AndroidBleThreadSilabsLitIcdTest import TestAndroidBleThreadSilabsLitIcdDevice
 from cirque.pcap.oracles import (MLE_CMD_ADVERTISEMENT, MLE_CMD_CHILD_ID_REQUEST, MLE_CMD_CHILD_UPDATE_REQUEST,
-                                 MLE_CMD_PARENT_REQUEST, acked_mac_commands, ieee802154_ack_frames, ieee802154_mac_command_frames,
+                                 MLE_CMD_PARENT_REQUEST, acked_mac_commands, ieee802154_ack_frames, iter_pcap_records,
                                  thread_mle_frames)
 from cirque.protocols.matter.icd import matter_icd_checkin_packets, thread_icd_checkin_frames
 from helper import parent_restart as pr
@@ -201,16 +201,19 @@ class TestAndroidBleThreadSilabsLitIcdParentRestart(
     # -------------------------------------------------------------------------
     # Border router helpers
 
+    def _tbr_sh_res(self, tbr_id: str, body: str) -> dict:
+        """Runs a shell script on the border router via base64 and returns the result dict."""
+        b64 = base64.b64encode(body.encode('utf-8')).decode('ascii')
+        res = self.execute_device_cmd(
+            tbr_id,
+            f"sh -c 'echo {b64} | base64 -d > /tmp/pr_cmd.sh && sh"
+            " /tmp/pr_cmd.sh'",
+        )
+        return res if isinstance(res, dict) else {'return_code': 0, 'output': str(res)}
+
     def _tbr_sh(self, tbr_id: str, body: str) -> str:
         """Runs a shell script on the border router via base64 (no quoting)."""
-        b64 = base64.b64encode(body.encode('utf-8')).decode('ascii')
-        return _out(
-            self.execute_device_cmd(
-                tbr_id,
-                f"sh -c 'echo {b64} | base64 -d > /tmp/pr_cmd.sh && sh"
-                " /tmp/pr_cmd.sh'",
-            )
-        )
+        return _out(self._tbr_sh_res(tbr_id, body))
 
     def _tbr_ot(self, tbr_id: str, args: str) -> str:
         return self._exec_tbr_ot_ctl(tbr_id, f'ot-ctl {args}')
@@ -276,9 +279,17 @@ class TestAndroidBleThreadSilabsLitIcdParentRestart(
             b64 = base64.b64encode(pr.STRIP_CHILD_INFO_SCRIPT.encode('utf-8')).decode(
                 'ascii'
             )
-            info['strip_output'] = self._tbr_sh(
+            strip_res = self._tbr_sh_res(
                 tbr_id,
                 f'echo {b64} | base64 -d > /tmp/strip.py\npython3 /tmp/strip.py\n',
+            )
+            info['strip_rc'] = int(strip_res.get('return_code', 0))
+            info['strip_output'] = _out(strip_res)
+            self.assertEqual(
+                info['strip_rc'],
+                0,
+                f'Fault injection failed while stripping OpenThread settings'
+                f' (rc={info["strip_rc"]}): {info["strip_output"]!r}',
             )
             info['child_info_removed'] = sum(
                 int(n) for n in re.findall(r'removed=(\d+)', info['strip_output'])
@@ -337,9 +348,16 @@ class TestAndroidBleThreadSilabsLitIcdParentRestart(
         def first_cmd(cmd):
             return next((f['ts'] for f in child_mle if f['cmd'] == cmd), None)
 
+        parent_dst16s = (
+            {restart['rloc16_after']} if restart.get('rloc16_after') else None
+        )
         polls = [
             p
-            for p in ieee802154_mac_command_frames(ctx['thread_pcap'])
+            for p in pr.ieee802154_data_request_frames(
+                ctx['thread_pcap'],
+                src16s=ctx['sed_rloc16s'],
+                dst16s=parent_dst16s,
+            )
             if t_up <= p['ts'] < observe_end
         ]
         all_acks = ieee802154_ack_frames(ctx['thread_pcap'])
@@ -347,28 +365,33 @@ class TestAndroidBleThreadSilabsLitIcdParentRestart(
         blind_end = downlink_back if recovered else observe_end
         acked_blind = [p for p in acked if p['ts'] < blind_end]
 
-        raw_dev_log = self.get_device_log(tbr_id)
-        container_log = (
-            raw_dev_log.decode('utf-8', errors='ignore')
-            if isinstance(raw_dev_log, (bytes, bytearray))
-            else str(raw_dev_log)
-        )
         restart_file_log = self._tbr_sh(
             tbr_id,
-            'cat /tmp/otbr-agent-restart.log /var/log/syslog 2>/dev/null || true',
+            'cat /tmp/otbr-agent-restart.log 2>/dev/null || true',
         )
-        combined_tbr_log = container_log + '\n' + restart_file_log
+        t_start = restart.get('t_start', t_up)
+        min_uptime_s = max(0.0, t_up - t_start)
+        max_uptime_s = max(0.0, blind_end - t_start)
 
         otbr_drops = pr.otbr_unknown_neighbor_drops(
-            combined_tbr_log,
+            restart_file_log,
             pid_exclude=restart.get('pid_before'),
             src16s=ctx['sed_rloc16s'],
+            min_uptime_s=min_uptime_s,
+            max_uptime_s=max_uptime_s,
         )
         otbr_data_drops = pr.otbr_unknown_neighbor_drops(
-            combined_tbr_log,
+            restart_file_log,
             pid_exclude=restart.get('pid_before'),
             src16s=ctx['sed_rloc16s'],
             frame_type='Data',
+            min_uptime_s=min_uptime_s,
+            max_uptime_s=max_uptime_s,
+        )
+        otbr_drops_total = pr.otbr_unknown_neighbor_drops(
+            restart_file_log,
+            pid_exclude=restart.get('pid_before'),
+            src16s=ctx['sed_rloc16s'],
         )
 
         uplink_data = [
@@ -392,11 +415,15 @@ class TestAndroidBleThreadSilabsLitIcdParentRestart(
                 ctx['thread_pcap'], ctx['network_key']
             )
         ]
-        wifi_ci = (
-            [w['ts'] for w in matter_icd_checkin_packets(ctx['wifi_pcap'])]
-            if os.path.exists(ctx['wifi_pcap'])
-            else []
+        self.assertTrue(
+            os.path.isfile(ctx['wifi_pcap']),
+            f'Missing Wi-Fi capture during parent-restart collection: {ctx["wifi_pcap"]}',
         )
+        self.assertTrue(
+            any(True for _ in iter_pcap_records(ctx['wifi_pcap'])),
+            f'Empty Wi-Fi capture during parent-restart collection: {ctx["wifi_pcap"]}',
+        )
+        wifi_ci = [w['ts'] for w in matter_icd_checkin_packets(ctx['wifi_pcap'])]
 
         def window_counts(start, end):
             return {
@@ -416,6 +443,7 @@ class TestAndroidBleThreadSilabsLitIcdParentRestart(
                 'first_ok_after_up': downlink_back,
                 'blackhole_s': (downlink_back - t_up) if recovered else None,
                 'blackhole_at_least_s': None if recovered else observe_end - t_up,
+                'blind_probe_span_s': pr.ping_window_span(ping, t_up, blind_end),
                 'recovered': recovered,
             },
             'child_roles_after_kill': roles_after,
@@ -434,6 +462,7 @@ class TestAndroidBleThreadSilabsLitIcdParentRestart(
             'uplink_data_acked_while_blind': uplink_data_acked_while_blind,
             'otbr_unknown_neighbor_drops': otbr_drops,
             'otbr_unknown_neighbor_data_drops': otbr_data_drops,
+            'otbr_unknown_neighbor_drops_total': otbr_drops_total,
             'checkin_dns_failures_while_blind': len(
                 pr.in_window(
                     pr.device_checkin_resolution_failures(device_log),
@@ -567,6 +596,11 @@ class TestAndroidBleThreadSilabsLitIcdParentRestart(
             restart['chiptool_srp_reregistered'] = (
                 self._register_chiptool_srp_service(tbr_id, *ctx['chiptool_srp'])
             )
+            self.assertTrue(
+                restart['chiptool_srp_reregistered'],
+                'Failed to re-register Android CHIPTool SRP service after'
+                f' parent restart: {ctx["chiptool_srp"]!r}',
+            )
         restart['rloc16_before'] = rloc_before
         restart['rloc16_after'] = self._tbr_rloc16(tbr_id)
         restart['child_table_before'] = child_table_before
@@ -600,19 +634,17 @@ class TestAndroidBleThreadSilabsLitIcdParentRestart(
             )
 
         observe_end = restart['t_up'] + self.OBSERVE_S
+        restart['crashed_during_observe'] = False
         while time.time() < observe_end:
             time.sleep(5.0)
-            if not self._tbr_sh(tbr_id, 'pidof otbr-agent\n').strip():
-                self.logger.warning('otbr-agent crashed/exited! Relaunching...')
-                self._tbr_sh(tbr_id, f'nohup {_OTBR_START_CMD} </dev/null &\n')
-                deadline = time.time() + 15.0
-                while time.time() < deadline:
-                    if self._tbr_state(tbr_id) in ('leader', 'router'):
-                        break
-                    time.sleep(0.5)
-                self._reapply_br_network_config(tbr_id)
-                if ctx.get('chiptool_srp'):
-                    self._register_chiptool_srp_service(tbr_id, *ctx['chiptool_srp'])
+            live_pid = self._tbr_sh(tbr_id, 'pidof otbr-agent\n').strip()
+            if not live_pid:
+                restart['crashed_during_observe'] = True
+                self.assertTrue(
+                    bool(live_pid),
+                    'otbr-agent crashed/exited during observation window;'
+                    ' measurement is invalid',
+                )
         restart['child_table_end'] = self._tbr_ot(tbr_id, 'child table')
         self.assertFalse(
             'Connection refused' in restart['child_table_end'],

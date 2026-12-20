@@ -62,6 +62,8 @@
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
+#include <csetjmp>
+#include <csignal>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -83,12 +85,19 @@
 #include <unistd.h>
 #include <vector>
 
+#if CHIP_CONFIG_ENABLE_ICD_SERVER
+#include <app/icd/server/ICDNotifier.h>
+#endif
+
 #if defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI
+#include <platform/Linux/ConnectivityUtils.h>
+#include <platform/Linux/NetworkCommissioningDriver.h>
+#if CHIP_DEVICE_CONFIG_ENABLE_CHIPOBLE
 #include "gatt_db.h"
 #include "rail.h"
 #include "sl_bt_api.h"
-#include <platform/Linux/NetworkCommissioningDriver.h>
 #include <platform/internal/BLEManager.h>
+#endif
 #endif
 
 using namespace chip;
@@ -202,12 +211,34 @@ struct PosixThreadStartCtx
 std::mutex gQueueRegistryMutex;
 auto & gMessageQueues = *new std::vector<std::unique_ptr<PosixMessageQueue>>();
 
+// AppTaskCleanExit: connectedhomeip builds with -fno-exceptions, so we use a
+// thread-local setjmp/longjmp escape hatch to cleanly unwind AppTaskMain's
+// infinite osMessageQueueGet loop on terminal queue shutdown (all stack frames
+// between PosixThreadEntry and osMessageQueueGet hold only trivially destructible
+// locals, and PosixThreadStartCtx / unique_lock are destroyed before jumping).
+thread_local jmp_buf gAppTaskCleanExitBuf;
+thread_local bool gAppTaskCleanExitArmed = false;
+
 void * PosixThreadEntry(void * rawCtx)
 {
-    std::unique_ptr<PosixThreadStartCtx> ctx(static_cast<PosixThreadStartCtx *>(rawCtx));
-    if (ctx && ctx->func != nullptr)
+    osThreadFunc_t func = nullptr;
+    void * arg          = nullptr;
     {
-        ctx->func(ctx->arg);
+        std::unique_ptr<PosixThreadStartCtx> ctx(static_cast<PosixThreadStartCtx *>(rawCtx));
+        if (ctx)
+        {
+            func = ctx->func;
+            arg  = ctx->arg;
+        }
+    }
+    if (func != nullptr)
+    {
+        gAppTaskCleanExitArmed = true;
+        if (setjmp(gAppTaskCleanExitBuf) == 0)
+        {
+            func(arg);
+        }
+        gAppTaskCleanExitArmed = false;
     }
     return nullptr;
 }
@@ -233,6 +264,40 @@ osMessageQueueId_t sAppEventQueue = nullptr;
 pthread_t sAppTaskPthread         = 0;
 bool sAppTaskPthreadCreated       = false;
 LEDWidget sStatusLED;
+
+// Packed 32-bit atomic token: (generation << 2) | (phase & 0x3)
+// phase 0 = idle/cancelled, 1 = factory-reset trigger countdown, 2 = cancel window.
+constexpr uint32_t kFunctionTimerPhaseMask = 0x3U;
+std::atomic<uint32_t> sFunctionTimerToken{ 0 };
+
+uint32_t NextFunctionTimerToken(uint8_t phase)
+{
+    uint32_t prev    = sFunctionTimerToken.load();
+    uint32_t nextGen = ((prev >> 2) + 1U) & 0x3FFFFFFFU;
+    if (nextGen == 0)
+    {
+        nextGen = 1U;
+    }
+    const uint32_t token = (nextGen << 2) | (static_cast<uint32_t>(phase) & kFunctionTimerPhaseMask);
+    sFunctionTimerToken.store(token);
+    return token;
+}
+
+void ArmFunctionTimer(uint32_t aTimeoutInMs, uint8_t phase)
+{
+    const uint32_t token = NextFunctionTimerToken(phase);
+    if (sFunctionTimer != nullptr)
+    {
+        {
+            std::lock_guard<std::mutex> lock(gTimerMutex);
+            auto * timer = static_cast<PosixTimer *>(sFunctionTimer);
+            timer->arg   = reinterpret_cast<void *>(static_cast<uintptr_t>(token));
+        }
+        (void) osTimerStart(sFunctionTimer, pdMS_TO_TICKS(aTimeoutInMs));
+    }
+}
+
+bool sIdentifyActive = false;
 
 constexpr uint32_t kStatusLightTimerPeriodMs = 200;
 
@@ -391,52 +456,60 @@ osStatus_t osMessageQueueGet(osMessageQueueId_t mq_id, void * msg_ptr, uint8_t *
     {
         return osErrorParameter;
     }
-    auto * mq = static_cast<PosixMessageQueue *>(mq_id);
-    std::unique_lock<std::mutex> lock(mq->mtx);
-    if (!mq->firstWaitSignal)
+    auto * mq      = static_cast<PosixMessageQueue *>(mq_id);
+    bool cleanExit = false;
     {
-        mq->firstWaitSignal = true;
-        mq->readyCv.notify_all();
-    }
-    if (mq->shutdown)
-    {
-        lock.unlock();
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        return osErrorResource;
-    }
-
-    if (mq->queue.empty())
-    {
-        if (timeout == 0)
+        std::unique_lock<std::mutex> lock(mq->mtx);
+        if (!mq->firstWaitSignal)
         {
-            return osErrorResource;
+            mq->firstWaitSignal = true;
+            mq->readyCv.notify_all();
         }
-        if (timeout == osWaitForever)
+        if (mq->shutdown)
         {
-            mq->cv.wait(lock, [mq]() { return mq->shutdown || !mq->queue.empty(); });
+            cleanExit = true;
         }
         else
         {
-            mq->cv.wait_for(lock, std::chrono::milliseconds(timeout), [mq]() { return mq->shutdown || !mq->queue.empty(); });
+            if (mq->queue.empty())
+            {
+                if (timeout == 0)
+                {
+                    return osErrorResource;
+                }
+                if (timeout == osWaitForever)
+                {
+                    mq->cv.wait(lock, [mq]() { return mq->shutdown || !mq->queue.empty(); });
+                }
+                else
+                {
+                    mq->cv.wait_for(lock, std::chrono::milliseconds(timeout),
+                                    [mq]() { return mq->shutdown || !mq->queue.empty(); });
+                }
+            }
+
+            if (mq->shutdown)
+            {
+                cleanExit = true;
+            }
+            else if (mq->queue.empty())
+            {
+                return osErrorTimeout;
+            }
+            else
+            {
+                auto front = std::move(mq->queue.front());
+                mq->queue.pop_front();
+                std::memcpy(msg_ptr, front.data(), mq->msgSize);
+                return osOK;
+            }
         }
     }
-
-    if (mq->shutdown)
+    if (cleanExit && gAppTaskCleanExitArmed)
     {
-        lock.unlock();
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        return osErrorResource;
+        longjmp(gAppTaskCleanExitBuf, 1);
     }
-
-    if (mq->queue.empty())
-    {
-        return osErrorTimeout;
-    }
-
-    auto front = std::move(mq->queue.front());
-    mq->queue.pop_front();
-    std::memcpy(msg_ptr, front.data(), mq->msgSize);
-    return osOK;
+    return osErrorResource;
 }
 
 osStatus_t osMessageQueueDelete(osMessageQueueId_t mq_id)
@@ -657,9 +730,11 @@ void TriggerSilabsButtonAction(uint8_t button, uint8_t action)
 
 #if defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI
 } // namespace Silabs
+#if CHIP_DEVICE_CONFIG_ENABLE_CHIPOBLE
 namespace Internal {
 void ShutdownSilabsBlePosix();
 } // namespace Internal
+#endif
 namespace NetworkCommissioning {
 void ShutdownSilabsWiFiPosix();
 } // namespace NetworkCommissioning
@@ -668,16 +743,8 @@ namespace Silabs {
 
 void ShutdownSilabsPosixRuntime()
 {
-#ifdef MATTER_DM_PLUGIN_IDENTIFY_SERVER
-    IdentifyPool.ReleaseAll();
-#endif
-    chip::Server::GetInstance().GetFabricTable().RemoveFabricDelegate(&BaseApplication::sAppDelegate);
-
-#if defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI
-    chip::DeviceLayer::NetworkCommissioning::ShutdownSilabsWiFiPosix();
-    chip::DeviceLayer::Internal::ShutdownSilabsBlePosix();
-#endif
-
+    // 1. Signal AppTask queue shutdown and join AppTask before tearing down
+    //    timers, Identify, Fabric delegate, Wi-Fi, or BLE resources.
     if (sAppEventQueue != nullptr)
     {
         auto * mq = static_cast<PosixMessageQueue *>(sAppEventQueue);
@@ -688,11 +755,15 @@ void ShutdownSilabsPosixRuntime()
         }
         if (sAppTaskPthreadCreated)
         {
-            pthread_detach(sAppTaskPthread);
             sAppTaskPthreadCreated = false;
+            if (!pthread_equal(pthread_self(), sAppTaskPthread))
+            {
+                pthread_join(sAppTaskPthread, nullptr);
+            }
         }
     }
 
+    // 2. Stop and join the POSIX timer worker thread.
     {
         std::lock_guard<std::mutex> lock(gTimerMutex);
         for (auto & timer : gTimers)
@@ -712,6 +783,19 @@ void ShutdownSilabsPosixRuntime()
         gTimerWorkerThread.join();
     }
     gTimerWorkerRunning = false;
+
+    // 3. Now that AppTask and timers are joined, safely tear down Matter/platform state.
+#ifdef MATTER_DM_PLUGIN_IDENTIFY_SERVER
+    IdentifyPool.ReleaseAll();
+#endif
+    chip::Server::GetInstance().GetFabricTable().RemoveFabricDelegate(&BaseApplication::sAppDelegate);
+
+#if defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI
+    chip::DeviceLayer::NetworkCommissioning::ShutdownSilabsWiFiPosix();
+#if CHIP_DEVICE_CONFIG_ENABLE_CHIPOBLE
+    chip::DeviceLayer::Internal::ShutdownSilabsBlePosix();
+#endif
+#endif
 }
 
 } // namespace Silabs
@@ -788,9 +872,18 @@ CHIP_ERROR BaseApplication::StartAppTask(osThreadFunc_t taskFunction)
     // Wait for AppTaskMain to complete BaseApplication::Init() + AppTask::AppInit()
     // before the main thread enters PlatformMgr().RunEventLoop(), eliminating any
     // startup lock race on mChipStackLock.
-    auto * mq = static_cast<PosixMessageQueue *>(sAppEventQueue);
-    std::unique_lock<std::mutex> lock(mq->mtx);
-    mq->readyCv.wait_for(lock, std::chrono::seconds(5), [mq]() { return mq->firstWaitSignal; });
+    auto * mq  = static_cast<PosixMessageQueue *>(sAppEventQueue);
+    bool ready = false;
+    {
+        std::unique_lock<std::mutex> lock(mq->mtx);
+        ready = mq->readyCv.wait_for(lock, std::chrono::seconds(5), [mq]() { return mq->firstWaitSignal; });
+    }
+    if (!ready)
+    {
+        ChipLogError(AppServer, "Timed out waiting for Silabs AppTask initialization");
+        ShutdownSilabsPosixRuntime();
+        return CHIP_ERROR_TIMEOUT;
+    }
 
     return CHIP_NO_ERROR;
 }
@@ -858,11 +951,18 @@ void BaseApplication::FunctionTimerEventHandler(void * timerCbArg)
 void BaseApplication::FunctionEventHandler(AppEvent * aEvent)
 {
     VerifyOrReturn(aEvent != nullptr && aEvent->Type == AppEvent::kEventType_Timer);
-    if (!sIsFactoryResetTriggered)
+    const uint32_t eventToken  = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(aEvent->TimerEvent.Context));
+    const uint32_t activeToken = sFunctionTimerToken.load();
+    if (eventToken == 0 || eventToken != activeToken)
+    {
+        return;
+    }
+    const uint8_t phase = static_cast<uint8_t>(eventToken & kFunctionTimerPhaseMask);
+    if (phase == 1 && !sIsFactoryResetTriggered)
     {
         StartFactoryResetSequence();
     }
-    else
+    else if (phase == 2 && sIsFactoryResetTriggered)
     {
         ScheduleFactoryReset();
     }
@@ -877,12 +977,15 @@ bool BaseApplication::ActivateStatusLedPatterns()
 void BaseApplication::UpdateCommissioningStatus(bool newState)
 {
     BaseApplication::sIsProvisioned = newState;
-    ActivateStatusLedPatterns();
+    if (!sIdentifyActive)
+    {
+        ActivateStatusLedPatterns();
+    }
 }
 
 void BaseApplication::LightEventHandler()
 {
-    if (!sIsFactoryResetTriggered)
+    if (!sIsFactoryResetTriggered && !sIdentifyActive)
     {
         ActivateStatusLedPatterns();
     }
@@ -903,7 +1006,7 @@ void BaseApplication::ButtonHandler(AppEvent * aEvent)
     VerifyOrReturn(aEvent != nullptr);
     if (aEvent->ButtonEvent.Action == static_cast<uint8_t>(SilabsPlatform::ButtonAction::ButtonPressed))
     {
-        StartFunctionTimer(FACTORY_RESET_TRIGGER_TIMEOUT);
+        ArmFunctionTimer(FACTORY_RESET_TRIGGER_TIMEOUT, 1);
     }
     else
     {
@@ -914,12 +1017,32 @@ void BaseApplication::ButtonHandler(AppEvent * aEvent)
         else
         {
             CancelFunctionTimer();
+            if (!BaseApplication::sIsProvisioned)
+            {
+                TEMPORARY_RETURN_IGNORED PlatformMgr().ScheduleWork([](intptr_t) {
+                    CHIP_ERROR err = chip::Server::GetInstance().GetCommissioningWindowManager().OpenBasicCommissioningWindow();
+                    if (err != CHIP_NO_ERROR)
+                    {
+                        ChipLogError(AppServer, "Failed to open the Basic Commissioning Window: %" CHIP_ERROR_FORMAT, err.Format());
+                    }
+                });
+            }
+            else
+            {
+                ChipLogProgress(AppServer, "Network is already provisioned, Ble advertisement not enabled");
+#if CHIP_CONFIG_ENABLE_ICD_SERVER
+                TEMPORARY_RETURN_IGNORED PlatformMgr().ScheduleWork(
+                    [](intptr_t) { ICDNotifier::GetInstance().NotifyNetworkActivityNotification(); });
+#endif // CHIP_CONFIG_ENABLE_ICD_SERVER
+            }
+            OutputQrCode(false);
         }
     }
 }
 
 void BaseApplication::CancelFunctionTimer()
 {
+    (void) NextFunctionTimerToken(0);
     if (sFunctionTimer != nullptr)
     {
         (void) osTimerStop(sFunctionTimer);
@@ -928,18 +1051,15 @@ void BaseApplication::CancelFunctionTimer()
 
 void BaseApplication::StartFunctionTimer(uint32_t aTimeoutInMs)
 {
-    if (sFunctionTimer != nullptr)
-    {
-        (void) osTimerStart(sFunctionTimer, pdMS_TO_TICKS(aTimeoutInMs));
-    }
+    ArmFunctionTimer(aTimeoutInMs, sIsFactoryResetTriggered ? 2 : 1);
 }
 
 void BaseApplication::StartFactoryResetSequence()
 {
     ChipLogProgress(AppServer, "Factory Reset Triggered. Release button within %ums to cancel.",
                     FACTORY_RESET_CANCEL_WINDOW_TIMEOUT);
-    StartFunctionTimer(FACTORY_RESET_CANCEL_WINDOW_TIMEOUT);
     sIsFactoryResetTriggered = true;
+    ArmFunctionTimer(FACTORY_RESET_CANCEL_WINDOW_TIMEOUT, 2);
 }
 
 void BaseApplication::CancelFactoryResetSequence()
@@ -973,24 +1093,49 @@ void BaseApplication::StopStatusLEDTimer()
 void BaseApplication::OnIdentifyStart(Identify * /* identify */)
 {
     ChipLogDetail(Zcl, "onIdentifyStart");
+    sIdentifyActive = true;
+    sStatusLED.Blink(500);
+    if (sAppActionLed != nullptr)
+    {
+        sAppActionLed->Blink(500);
+    }
 }
 
 void BaseApplication::OnIdentifyStop(Identify * /* identify */)
 {
     ChipLogDetail(Zcl, "onIdentifyStop");
+    sIdentifyActive = false;
+    sIdentifyEffect = Clusters::Identify::EffectIdentifierEnum::kStopEffect;
+    ActivateStatusLedPatterns();
 }
 
 void BaseApplication::OnTriggerIdentifyEffectCompleted(chip::System::Layer * /* systemLayer */, void * /* appState */)
 {
+    sIdentifyActive = false;
     sIdentifyEffect = Clusters::Identify::EffectIdentifierEnum::kStopEffect;
+    ActivateStatusLedPatterns();
 }
 
 void BaseApplication::OnTriggerIdentifyEffect(Identify * identify)
 {
-    if (identify != nullptr)
+    if (identify == nullptr)
     {
-        sIdentifyEffect = identify->mCurrentEffectIdentifier;
+        return;
     }
+    sIdentifyEffect = identify->mCurrentEffectIdentifier;
+    if (sIdentifyEffect == Clusters::Identify::EffectIdentifierEnum::kStopEffect ||
+        sIdentifyEffect == Clusters::Identify::EffectIdentifierEnum::kFinishEffect)
+    {
+        OnIdentifyStop(identify);
+        return;
+    }
+    sIdentifyActive = true;
+    sStatusLED.Blink(250);
+    if (sAppActionLed != nullptr)
+    {
+        sAppActionLed->Blink(250);
+    }
+    (void) DeviceLayer::SystemLayer().StartTimer(System::Clock::Seconds16(2), OnTriggerIdentifyEffectCompleted, nullptr);
 }
 
 void emberAfIdentifyClusterInitCallback(chip::EndpointId endpoint)
@@ -1000,11 +1145,45 @@ void emberAfIdentifyClusterInitCallback(chip::EndpointId endpoint)
 }
 #endif // MATTER_DM_PLUGIN_IDENTIFY_SERVER
 
-void BaseApplication::NotifyCodeDrivenIdentifyStart() {}
-void BaseApplication::NotifyCodeDrivenIdentifyStop() {}
-void BaseApplication::NotifyCodeDrivenTriggerEffect(Clusters::Identify::EffectIdentifierEnum /* effect */,
+void BaseApplication::NotifyCodeDrivenIdentifyStart()
+{
+    sIdentifyActive = true;
+    sStatusLED.Blink(500);
+    if (sAppActionLed != nullptr)
+    {
+        sAppActionLed->Blink(500);
+    }
+}
+
+void BaseApplication::NotifyCodeDrivenIdentifyStop()
+{
+    sIdentifyActive = false;
+#ifdef MATTER_DM_PLUGIN_IDENTIFY_SERVER
+    sIdentifyEffect = Clusters::Identify::EffectIdentifierEnum::kStopEffect;
+#endif
+    ActivateStatusLedPatterns();
+}
+
+void BaseApplication::NotifyCodeDrivenTriggerEffect(Clusters::Identify::EffectIdentifierEnum effect,
                                                     Clusters::Identify::EffectVariantEnum /* variant */)
-{}
+{
+    if (effect == Clusters::Identify::EffectIdentifierEnum::kStopEffect ||
+        effect == Clusters::Identify::EffectIdentifierEnum::kFinishEffect)
+    {
+        NotifyCodeDrivenIdentifyStop();
+        return;
+    }
+    sIdentifyActive = true;
+    sStatusLED.Blink(250);
+    if (sAppActionLed != nullptr)
+    {
+        sAppActionLed->Blink(250);
+    }
+#ifdef MATTER_DM_PLUGIN_IDENTIFY_SERVER
+    sIdentifyEffect = effect;
+    (void) DeviceLayer::SystemLayer().StartTimer(System::Clock::Seconds16(2), OnTriggerIdentifyEffectCompleted, nullptr);
+#endif
+}
 
 void BaseApplication::PostEvent(const AppEvent * aEvent)
 {
@@ -1102,17 +1281,35 @@ CHIP_ERROR BooleanStateConfigurationTestEventTriggerHandler::HandleEventTrigger(
 
 #if defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI
 
+#if CHIP_DEVICE_CONFIG_ENABLE_CHIPOBLE
+
 // ============================================================================
 // Silicon Labs BGAPI (sl_bt_*) over HCI H4 PTY (/dev/ttySilabsBT0) + ATT GATT
 // ============================================================================
 
+#ifndef SL_STATUS_IO
+#define SL_STATUS_IO ((sl_status_t) 0x0013)
+#endif
+
 namespace {
+
+enum class BtBootState : uint8_t
+{
+    kPending = 0,
+    kReady   = 1,
+    kFailed  = 2,
+};
 
 std::mutex gBtPtyMutex;
 int gBtPtyFd = -1;
+std::atomic<bool> gBtPtyMode{ false };
 std::atomic<bool> gBtReaderRunning{ false };
 std::atomic<bool> gBtReaderStop{ false };
 std::thread gBtReaderThread;
+
+std::mutex gBtBootMutex;
+std::condition_variable gBtBootCv;
+BtBootState gBtBootState = BtBootState::kPending;
 
 std::atomic<uint16_t> gActiveHciConnHandle{ 0x0040 };
 std::atomic<uint16_t> gCccdValue{ 0 };
@@ -1122,26 +1319,112 @@ bool gHasAdvRandomAddr = false;
 std::atomic<uint16_t> gAdvIntervalMin{ 0x0020 };
 std::atomic<uint16_t> gAdvIntervalMax{ 0x0040 };
 
+constexpr size_t kMaxBtSoftTimers = 16;
+struct BtSoftTimerEntry
+{
+    osTimerId_t timer = nullptr;
+    uint32_t gen      = 0;
+    uint8_t handle    = 0;
+    bool active       = false;
+    bool singleShot   = true;
+};
+std::mutex gBtSoftTimerMutex;
+BtSoftTimerEntry gBtSoftTimers[kMaxBtSoftTimers];
+
+void CancelAllBtSoftTimers()
+{
+    std::vector<osTimerId_t> toStop;
+    {
+        std::lock_guard<std::mutex> lock(gBtSoftTimerMutex);
+        for (auto & entry : gBtSoftTimers)
+        {
+            entry.gen++;
+            entry.active = false;
+            if (entry.timer != nullptr)
+            {
+                toStop.push_back(entry.timer);
+            }
+        }
+    }
+    for (osTimerId_t t : toStop)
+    {
+        (void) osTimerStop(t);
+    }
+}
+
+void BtSoftTimerCallback(void * arg)
+{
+    const uint32_t packed = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(arg));
+    const uint8_t handle  = static_cast<uint8_t>(packed & 0xFFU);
+    const uint32_t gen    = packed >> 8;
+    if (handle >= kMaxBtSoftTimers || gBtReaderStop.load())
+    {
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lock(gBtSoftTimerMutex);
+        auto & entry = gBtSoftTimers[handle];
+        if (!entry.active || (entry.gen & 0x00FFFFFFU) != gen)
+        {
+            return;
+        }
+        if (entry.singleShot)
+        {
+            entry.active = false;
+        }
+    }
+    sl_bt_msg_t evt{};
+    evt.header                            = sl_bt_evt_system_soft_timer_id;
+    evt.data.evt_system_soft_timer.handle = handle;
+    sl_bt_on_event(&evt);
+}
+
 bool WriteAllToFd(int fd, const uint8_t * buf, size_t len)
 {
-    size_t off = 0;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1000);
+    size_t off          = 0;
     while (off < len)
     {
-        ssize_t n = write(fd, buf + off, len - off);
-        if (n < 0)
+        if (gBtReaderStop.load())
         {
-            if (errno == EINTR)
-            {
-                continue;
-            }
-            if (errno == EAGAIN || errno == EWOULDBLOCK)
-            {
-                usleep(1000);
-                continue;
-            }
             return false;
         }
-        off += static_cast<size_t>(n);
+        ssize_t n = write(fd, buf + off, len - off);
+        if (n > 0)
+        {
+            off += static_cast<size_t>(n);
+            continue;
+        }
+        if (n < 0 && errno == EINTR)
+        {
+            continue;
+        }
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+        {
+            const auto now = std::chrono::steady_clock::now();
+            if (now >= deadline)
+            {
+                return false;
+            }
+            const auto remMs  = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
+            struct pollfd pfd = { fd, POLLOUT, 0 };
+            const int waitMs  = static_cast<int>(std::min<int64_t>(std::max<int64_t>(remMs, 1), 50));
+            const int pr      = poll(&pfd, 1, waitMs);
+            if (pr < 0)
+            {
+                if (errno == EINTR)
+                {
+                    continue;
+                }
+                return false;
+            }
+            if (pr > 0 && (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0)
+            {
+                return false;
+            }
+            continue;
+        }
+        return false;
     }
     return true;
 }
@@ -1165,10 +1448,14 @@ bool ReadExactFromFd(int fd, uint8_t * buf, size_t len)
             }
             return false;
         }
+        if ((pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0 && (pfd.revents & POLLIN) == 0)
+        {
+            return false;
+        }
         ssize_t n = read(fd, buf + off, len - off);
         if (n <= 0)
         {
-            if (n < 0 && (errno == EINTR || errno == EAGAIN))
+            if (n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK))
             {
                 continue;
             }
@@ -1179,12 +1466,12 @@ bool ReadExactFromFd(int fd, uint8_t * buf, size_t len)
     return off == len;
 }
 
-void SendHciCommand(uint16_t opcode, const uint8_t * params, uint8_t paramLen)
+sl_status_t SendHciCommand(uint16_t opcode, const uint8_t * params, uint8_t paramLen)
 {
     std::lock_guard<std::mutex> lock(gBtPtyMutex);
     if (gBtPtyFd < 0)
     {
-        return;
+        return gBtPtyMode.load() ? SL_STATUS_INVALID_STATE : SL_STATUS_OK;
     }
     uint8_t frame[260];
     frame[0] = 0x01; // H4 Command
@@ -1195,15 +1482,15 @@ void SendHciCommand(uint16_t opcode, const uint8_t * params, uint8_t paramLen)
     {
         std::memcpy(&frame[4], params, paramLen);
     }
-    (void) WriteAllToFd(gBtPtyFd, frame, static_cast<size_t>(4 + paramLen));
+    return WriteAllToFd(gBtPtyFd, frame, static_cast<size_t>(4 + paramLen)) ? SL_STATUS_OK : SL_STATUS_IO;
 }
 
-void SendHciAclData(uint16_t connHandle, uint16_t cid, const uint8_t * payload, uint16_t len)
+sl_status_t SendHciAclData(uint16_t connHandle, uint16_t cid, const uint8_t * payload, uint16_t len)
 {
     std::lock_guard<std::mutex> lock(gBtPtyMutex);
     if (gBtPtyFd < 0)
     {
-        return;
+        return gBtPtyMode.load() ? SL_STATUS_INVALID_STATE : SL_STATUS_OK;
     }
     const uint16_t aclLen      = static_cast<uint16_t>(len + 4);
     const uint16_t handleFlags = static_cast<uint16_t>((connHandle & 0x0FFF) | 0x2000);
@@ -1221,15 +1508,15 @@ void SendHciAclData(uint16_t connHandle, uint16_t cid, const uint8_t * payload, 
     {
         std::memcpy(&frame[9], payload, len);
     }
-    (void) WriteAllToFd(gBtPtyFd, frame.data(), frame.size());
+    return WriteAllToFd(gBtPtyFd, frame.data(), frame.size()) ? SL_STATUS_OK : SL_STATUS_IO;
 }
 
-void SendAttErrorRsp(uint16_t connHandle, uint8_t reqOpcode, uint16_t attrHandle, uint8_t errorCode)
+sl_status_t SendAttErrorRsp(uint16_t connHandle, uint8_t reqOpcode, uint16_t attrHandle, uint8_t errorCode)
 {
     const uint8_t rsp[5] = {
         0x01, reqOpcode, static_cast<uint8_t>(attrHandle & 0xFF), static_cast<uint8_t>((attrHandle >> 8) & 0xFF), errorCode,
     };
-    SendHciAclData(connHandle, 0x0004, rsp, sizeof(rsp));
+    return SendHciAclData(connHandle, 0x0004, rsp, sizeof(rsp));
 }
 
 void HandleAttPdu(uint16_t connHandle, const uint8_t * attPdu, uint16_t attLen)
@@ -1383,6 +1670,7 @@ void HandleAttPdu(uint16_t connHandle, const uint8_t * attPdu, uint16_t attLen)
             };
             SendHciAclData(connHandle, 0x0004, rsp, sizeof(rsp));
         }
+#if CHIP_ENABLE_ADDITIONAL_DATA_ADVERTISING
         else if (attrHandle == gattdb_CHIPoBLEChar_C3)
         {
             sl_bt_msg_t evt{};
@@ -1393,6 +1681,7 @@ void HandleAttPdu(uint16_t connHandle, const uint8_t * attPdu, uint16_t attLen)
             evt.data.evt_gatt_server_user_read_request.offset         = 0;
             sl_bt_on_event(&evt);
         }
+#endif // CHIP_ENABLE_ADDITIONAL_DATA_ADVERTISING
         else
         {
             SendAttErrorRsp(connHandle, opcode, attrHandle, 0x0A);
@@ -1486,8 +1775,18 @@ void SilabsBtHciReaderLoop()
     // Reset the HCI controller. sl_bt_evt_system_boot_id is delivered to
     // BLEManagerImpl only after the controller answers HCI_Reset with a
     // successful Command Complete (handled in the event loop below).
-    SendHciCommand(0x0C03, nullptr, 0);
     bool bootDelivered = false;
+    if (SendHciCommand(0x0C03, nullptr, 0) != SL_STATUS_OK)
+    {
+        ChipLogError(DeviceLayer, "[SILABS-BGAPI] Failed to send HCI_Reset on PTY");
+        {
+            std::lock_guard<std::mutex> lock(gBtBootMutex);
+            gBtBootState = BtBootState::kFailed;
+        }
+        gBtBootCv.notify_all();
+        gBtReaderRunning.store(false);
+        return;
+    }
 
     while (!gBtReaderStop.load())
     {
@@ -1521,10 +1820,23 @@ void SilabsBtHciReaderLoop()
                     {
                         ChipLogError(DeviceLayer, "[SILABS-BGAPI] HCI_Reset failed with status 0x%02x",
                                      static_cast<unsigned>(params[3]));
-                        continue;
+                        {
+                            std::lock_guard<std::mutex> lock(gBtBootMutex);
+                            gBtBootState = BtBootState::kFailed;
+                        }
+                        gBtBootCv.notify_all();
+                        break;
                     }
                     bootDelivered = true;
                     ChipLogProgress(DeviceLayer, "[SILABS-BGAPI] HCI_Reset Command Complete; delivering system boot event");
+                    // Mark bootReady BEFORE delivering sl_bt_on_event(&bootEvt) so
+                    // ConfigureBle() unblocks without lock-order inversion.
+                    {
+                        std::lock_guard<std::mutex> lock(gBtBootMutex);
+                        gBtBootState = BtBootState::kReady;
+                    }
+                    gBtBootCv.notify_all();
+
                     sl_bt_msg_t bootEvt{};
                     bootEvt.header                     = sl_bt_evt_system_boot_id;
                     bootEvt.data.evt_system_boot.major = 4;
@@ -1567,6 +1879,7 @@ void SilabsBtHciReaderLoop()
             {
                 const uint8_t reason = params[3];
                 gCccdValue.store(0);
+                CancelAllBtSoftTimers();
 
                 uint16_t closeReason = SL_STATUS_BT_CTRL_REMOTE_USER_TERMINATED;
                 if (reason == 0x16)
@@ -1608,6 +1921,17 @@ void SilabsBtHciReaderLoop()
             }
         }
     }
+
+    CancelAllBtSoftTimers();
+    {
+        std::lock_guard<std::mutex> lock(gBtBootMutex);
+        if (gBtBootState == BtBootState::kPending)
+        {
+            gBtBootState = BtBootState::kFailed;
+        }
+    }
+    gBtBootCv.notify_all();
+    gBtReaderRunning.store(false);
 }
 
 } // namespace
@@ -1620,8 +1944,15 @@ CHIP_ERROR BLEManagerImpl::ConfigureBle(uint32_t /* aAdapterId */, bool /* aIsCe
 {
     if (gBtReaderRunning.load())
     {
-        return CHIP_NO_ERROR;
+        std::lock_guard<std::mutex> lock(gBtBootMutex);
+        if (gBtBootState == BtBootState::kReady)
+        {
+            return CHIP_NO_ERROR;
+        }
     }
+
+    // Reap any exited or failed reader thread and close its FD before reconfiguring.
+    ShutdownSilabsBlePosix();
 
     const char * ptyPath = std::getenv("SILABS_BT_PTY_PATH");
     if (ptyPath == nullptr || ptyPath[0] == '\0')
@@ -1629,7 +1960,7 @@ CHIP_ERROR BLEManagerImpl::ConfigureBle(uint32_t /* aAdapterId */, bool /* aIsCe
         ptyPath = "/dev/ttySilabsBT0";
     }
 
-    int fd = open(ptyPath, O_RDWR | O_NOCTTY);
+    int fd = open(ptyPath, O_RDWR | O_NOCTTY | O_NONBLOCK);
     if (fd >= 0)
     {
         struct termios tio;
@@ -1639,16 +1970,37 @@ CHIP_ERROR BLEManagerImpl::ConfigureBle(uint32_t /* aAdapterId */, bool /* aIsCe
             (void) tcsetattr(fd, TCSANOW, &tio);
         }
         {
+            std::lock_guard<std::mutex> bootLock(gBtBootMutex);
+            gBtBootState = BtBootState::kPending;
+        }
+        {
             std::lock_guard<std::mutex> lock(gBtPtyMutex);
             gBtPtyFd = fd;
+            gBtPtyMode.store(true);
             ChipLogProgress(DeviceLayer, "[SILABS-BGAPI] Opened HCI H4 UART PTY %s (fd=%d)", ptyPath, fd);
             gBtReaderStop.store(false);
             gBtReaderRunning.store(true);
             gBtReaderThread = std::thread(SilabsBtHciReaderLoop);
         }
+
+        BtBootState finalState = BtBootState::kPending;
+        {
+            std::unique_lock<std::mutex> bootLock(gBtBootMutex);
+            (void) gBtBootCv.wait_for(bootLock, std::chrono::seconds(5),
+                                      []() { return gBtBootState != BtBootState::kPending || gBtReaderStop.load(); });
+            finalState = gBtBootState;
+        }
+        if (finalState != BtBootState::kReady)
+        {
+            ChipLogError(DeviceLayer, "[SILABS-BGAPI] HCI_Reset handshake did not complete (state=%u)",
+                         static_cast<unsigned>(finalState));
+            ShutdownSilabsBlePosix();
+            return (finalState == BtBootState::kPending) ? CHIP_ERROR_TIMEOUT : CHIP_ERROR_INTERNAL;
+        }
     }
     else
     {
+        gBtPtyMode.store(false);
         ChipLogProgress(DeviceLayer, "[SILABS-BGAPI] PTY %s not present (errno=%d); booting Silabs BLE stack in local mode",
                         ptyPath, errno);
         HandleBootEvent();
@@ -1659,6 +2011,15 @@ CHIP_ERROR BLEManagerImpl::ConfigureBle(uint32_t /* aAdapterId */, bool /* aIsCe
 void ShutdownSilabsBlePosix()
 {
     gBtReaderStop.store(true);
+    CancelAllBtSoftTimers();
+    {
+        std::lock_guard<std::mutex> bootLock(gBtBootMutex);
+        if (gBtBootState == BtBootState::kPending)
+        {
+            gBtBootState = BtBootState::kFailed;
+        }
+    }
+    gBtBootCv.notify_all();
     std::thread readerThread;
     {
         std::lock_guard<std::mutex> lock(gBtPtyMutex);
@@ -1722,8 +2083,7 @@ sl_status_t sl_bt_advertiser_set_random_address(uint8_t /* handle */, uint8_t /*
         *address_out = address;
     }
     // HCI_LE_Set_Random_Address (0x2005)
-    SendHciCommand(0x2005, address.addr, 6);
-    return SL_STATUS_OK;
+    return SendHciCommand(0x2005, address.addr, 6);
 }
 
 sl_status_t sl_bt_legacy_advertiser_set_data(uint8_t /* advertising_set */, uint8_t type, size_t data_len, const uint8_t * data)
@@ -1741,8 +2101,7 @@ sl_status_t sl_bt_legacy_advertiser_set_data(uint8_t /* advertising_set */, uint
     }
     // 0x2008 = HCI_LE_Set_Advertising_Data, 0x2009 = HCI_LE_Set_Scan_Response_Data
     const uint16_t opcode = (type == sl_bt_advertiser_advertising_data_packet) ? 0x2008 : 0x2009;
-    SendHciCommand(opcode, hciParams, sizeof(hciParams));
-    return SL_STATUS_OK;
+    return SendHciCommand(opcode, hciParams, sizeof(hciParams));
 }
 
 sl_status_t sl_bt_advertiser_set_timing(uint8_t /* advertising_set */, uint32_t interval_min, uint32_t interval_max,
@@ -1778,11 +2137,19 @@ sl_status_t sl_bt_legacy_advertiser_start(uint8_t /* advertising_set */, uint8_t
     advParams[13] = 0x07; // All 3 advertising channels
     advParams[14] = 0x00;
     // HCI_LE_Set_Advertising_Parameters (0x2006)
-    SendHciCommand(0x2006, advParams, sizeof(advParams));
+    sl_status_t status = SendHciCommand(0x2006, advParams, sizeof(advParams));
+    if (status != SL_STATUS_OK)
+    {
+        return status;
+    }
 
     // HCI_LE_Set_Advertising_Enable (0x200A)
     const uint8_t enable = 0x01;
-    SendHciCommand(0x200A, &enable, 1);
+    status               = SendHciCommand(0x200A, &enable, 1);
+    if (status != SL_STATUS_OK)
+    {
+        return status;
+    }
     ChipLogProgress(DeviceLayer, "GATT application registered successfully");
     return SL_STATUS_OK;
 }
@@ -1790,8 +2157,7 @@ sl_status_t sl_bt_legacy_advertiser_start(uint8_t /* advertising_set */, uint8_t
 sl_status_t sl_bt_advertiser_stop(uint8_t /* advertising_set */)
 {
     const uint8_t enable = 0x00;
-    SendHciCommand(0x200A, &enable, 1);
-    return SL_STATUS_OK;
+    return SendHciCommand(0x200A, &enable, 1);
 }
 
 sl_status_t sl_bt_advertiser_clear_random_address(uint8_t /* advertising_set */)
@@ -1822,20 +2188,77 @@ sl_status_t sl_bt_connection_set_parameters(uint8_t /* connection */, uint16_t /
 
 sl_status_t sl_bt_connection_close(uint8_t /* connection */)
 {
+    CancelAllBtSoftTimers();
     const uint16_t connHdl  = gActiveHciConnHandle.load();
     const uint8_t params[3] = {
         static_cast<uint8_t>(connHdl & 0xFF),
         static_cast<uint8_t>((connHdl >> 8) & 0xFF),
         0x13,
     };
-    SendHciCommand(0x0406, params, sizeof(params));
-    return SL_STATUS_OK;
+    return SendHciCommand(0x0406, params, sizeof(params));
 }
 
-sl_status_t sl_bt_system_set_lazy_soft_timer(uint32_t /* time */, uint32_t /* slack */, uint8_t /* handle */,
-                                             uint8_t /* single_shot */)
+sl_status_t sl_bt_system_set_lazy_soft_timer(uint32_t time, uint32_t /* slack */, uint8_t handle, uint8_t single_shot)
 {
-    return SL_STATUS_OK;
+    if (handle >= kMaxBtSoftTimers)
+    {
+        return SL_STATUS_INVALID_PARAMETER;
+    }
+    if (time == 0)
+    {
+        osTimerId_t timerToStop = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(gBtSoftTimerMutex);
+            auto & entry = gBtSoftTimers[handle];
+            entry.gen++;
+            entry.active = false;
+            timerToStop  = entry.timer;
+        }
+        if (timerToStop != nullptr)
+        {
+            (void) osTimerStop(timerToStop);
+        }
+        return SL_STATUS_OK;
+    }
+
+    uint32_t ms = static_cast<uint32_t>((static_cast<uint64_t>(time) * 1000ULL + 32767ULL) / 32768ULL);
+    if (ms == 0)
+    {
+        ms = 1;
+    }
+
+    osTimerId_t timerId = nullptr;
+    uint32_t packedArg  = 0;
+    {
+        std::lock_guard<std::mutex> lock(gBtSoftTimerMutex);
+        auto & entry     = gBtSoftTimers[handle];
+        entry.handle     = handle;
+        entry.singleShot = (single_shot != 0);
+        entry.gen        = (entry.gen + 1U) & 0x00FFFFFFU;
+        if (entry.gen == 0)
+        {
+            entry.gen = 1U;
+        }
+        entry.active = true;
+        packedArg    = (entry.gen << 8) | static_cast<uint32_t>(handle);
+        if (entry.timer == nullptr)
+        {
+            entry.timer = osTimerNew(BtSoftTimerCallback, entry.singleShot ? osTimerOnce : osTimerPeriodic,
+                                     reinterpret_cast<void *>(static_cast<uintptr_t>(packedArg)), nullptr);
+        }
+        timerId = entry.timer;
+    }
+    if (timerId == nullptr)
+    {
+        return SL_STATUS_INVALID_STATE;
+    }
+    {
+        std::lock_guard<std::mutex> lock(gTimerMutex);
+        auto * timer = static_cast<PosixTimer *>(timerId);
+        timer->type  = (single_shot != 0) ? osTimerOnce : osTimerPeriodic;
+        timer->arg   = reinterpret_cast<void *>(static_cast<uintptr_t>(packedArg));
+    }
+    return (osTimerStart(timerId, ms) == osOK) ? SL_STATUS_OK : SL_STATUS_INVALID_STATE;
 }
 
 sl_status_t sl_bt_gatt_server_send_indication(uint8_t /* connection */, uint16_t characteristic, size_t value_len,
@@ -1853,8 +2276,7 @@ sl_status_t sl_bt_gatt_server_send_indication(uint8_t /* connection */, uint16_t
     {
         std::memcpy(&attPdu[3], value, value_len);
     }
-    SendHciAclData(gActiveHciConnHandle.load(), 0x0004, attPdu.data(), static_cast<uint16_t>(attPdu.size()));
-    return SL_STATUS_OK;
+    return SendHciAclData(gActiveHciConnHandle.load(), 0x0004, attPdu.data(), static_cast<uint16_t>(attPdu.size()));
 }
 
 sl_status_t sl_bt_gatt_server_send_user_read_response(uint8_t /* connection */, uint16_t characteristic, uint8_t att_errorcode,
@@ -1863,12 +2285,12 @@ sl_status_t sl_bt_gatt_server_send_user_read_response(uint8_t /* connection */, 
     const uint16_t connHdl = gActiveHciConnHandle.load();
     if (att_errorcode != 0)
     {
-        SendAttErrorRsp(connHdl, 0x0A, characteristic, att_errorcode);
+        const sl_status_t st = SendAttErrorRsp(connHdl, 0x0A, characteristic, att_errorcode);
         if (sent_len != nullptr)
         {
             *sent_len = 0;
         }
-        return SL_STATUS_OK;
+        return st;
     }
     std::vector<uint8_t> attPdu(1 + value_len);
     attPdu[0] = 0x0B; // ATT_READ_RSP
@@ -1876,15 +2298,17 @@ sl_status_t sl_bt_gatt_server_send_user_read_response(uint8_t /* connection */, 
     {
         std::memcpy(&attPdu[1], value, value_len);
     }
-    SendHciAclData(connHdl, 0x0004, attPdu.data(), static_cast<uint16_t>(attPdu.size()));
+    const sl_status_t st = SendHciAclData(connHdl, 0x0004, attPdu.data(), static_cast<uint16_t>(attPdu.size()));
     if (sent_len != nullptr)
     {
-        *sent_len = static_cast<uint16_t>(value_len);
+        *sent_len = (st == SL_STATUS_OK) ? static_cast<uint16_t>(value_len) : 0;
     }
-    return SL_STATUS_OK;
+    return st;
 }
 
 } // extern "C"
+
+#endif // CHIP_DEVICE_CONFIG_ENABLE_CHIPOBLE
 
 // ============================================================================
 // Silicon Labs GLib-Free Wi-Fi Commissioning Driver Backend
@@ -1896,7 +2320,29 @@ namespace NetworkCommissioning {
 
 namespace {
 
-std::atomic<bool> gSilabsWiFiConnected{ false };
+std::mutex gWiFiStateMutex;
+bool gSilabsWiFiConnected = false;
+std::vector<uint8_t> gConnectedSsid;
+
+void NotifyWiFiConnectivityLostIfNeeded()
+{
+    bool wasConnected = false;
+    {
+        std::lock_guard<std::mutex> lock(gWiFiStateMutex);
+        wasConnected         = gSilabsWiFiConnected;
+        gSilabsWiFiConnected = false;
+        gConnectedSsid.clear();
+    }
+    if (wasConnected)
+    {
+        (void) DeviceLayer::SystemLayer().ScheduleLambda([]() {
+            ChipDeviceEvent wifiEvt{};
+            wifiEvt.Type                          = DeviceEventType::kWiFiConnectivityChange;
+            wifiEvt.WiFiConnectivityChange.Result = kConnectivity_Lost;
+            (void) PlatformMgr().PostEvent(&wifiEvt);
+        });
+    }
+}
 
 bool GetInterfaceIPv4Address(const char * ifName, char * outIpBuf, size_t outIpBufLen)
 {
@@ -1950,101 +2396,497 @@ private:
     size_t mIndex = 0;
 };
 
-// Helper run inside the CHIPEndDevice container. It talks to whatever owns
-// fi.w1.wpa_supplicant1 on the system bus (in Cirque: the userspace
-// WpaSupplicantDbusService backed by VirtualWiFiServer) with the same D-Bus
-// methods/properties the GLib-based Linux driver uses, and reports only what
-// it reads back. Exit status: 0 = success, non-zero = failure.
-constexpr char kWpaDbusHelperSource[] = R"PY(import json, re, subprocess, sys, time
+// Pure-Python AF_UNIX D-Bus helper (zero gdbus subprocesses, zero credentials in argv).
+// Talks directly to fi.w1.wpa_supplicant1 on the system bus using D-Bus wire protocol
+// with SASL EXTERNAL auth. Reports only what is read back; errors are redacted to op+type.
+constexpr char kWpaDbusHelperSource[] = R"PY(import json, os, select, socket, struct, sys, time
+
 DEST = 'fi.w1.wpa_supplicant1'
 IFACE_PATH = '/fi/w1/wpa_supplicant1/Interfaces/0'
 IFACE = 'fi.w1.wpa_supplicant1.Interface'
 BSS = 'fi.w1.wpa_supplicant1.BSS'
+DBUS_DEST = 'org.freedesktop.DBus'
+DBUS_PATH = '/org/freedesktop/DBus'
+DBUS_PROPS = 'org.freedesktop.DBus.Properties'
 
-def gvariant_str(s):
-    out = []
-    for ch in s:
-        if ch == '\\':
-            out.append('\\\\')
-        elif ch == "'":
-            out.append("\\'")
-        elif ch == '\n':
-            out.append('\\n')
-        elif ch == '\r':
-            out.append('\\r')
-        elif ch == '\t':
-            out.append('\\t')
-        elif ord(ch) < 0x20:
-            out.append('\\u%04x' % ord(ch))
-        else:
-            out.append(ch)
-    return "'" + ''.join(out) + "'"
+def _align(buf, n):
+    rem = len(buf) % n
+    if rem:
+        buf.extend(b'\x00' * (n - rem))
 
-def call(path, method, *args, timeout=10):
-    return subprocess.check_output(
-        ['/usr/bin/gdbus', 'call', '--system', '--dest', DEST,
-         '--object-path', path, '--method', method, *args],
-        text=True, timeout=timeout)
+def _align_pos(pos, n):
+    rem = pos % n
+    return pos + (n - rem) if rem else pos
 
-def prop(path, iface, name):
-    return call(path, 'org.freedesktop.DBus.Properties.Get', iface, name)
-
-def ay(out):
-    if 'byte' in out or '0x' in out:
-        return bytes(int(x, 16) for x in re.findall(r'0x([0-9a-fA-F]{2})', out))
-    m = re.search(r"b'((?:[^'\\]|\\.)*)'", out)
-    return m.group(1).encode().decode('unicode_escape').encode('latin-1') if m else b''
-
-def num(out):
-    m = re.search(r'(-?\d+)>', out)
-    return int(m.group(1)) if m else 0
-
-def scan():
-    call(IFACE_PATH, IFACE + '.Scan', "{'Type': <'active'>}")
-    time.sleep(1.0)
-    for path in re.findall(r"'(/fi/w1/wpa_supplicant1/Interfaces/0/BSSs/[^']+)'",
-                           prop(IFACE_PATH, IFACE, 'BSSs')):
-        ssid = ay(prop(path, BSS, 'SSID'))
-        bssid = ay(prop(path, BSS, 'BSSID'))
-        if len(bssid) != 6:
-            continue
-        print('BSS %s %s %d %d' % (ssid.hex(), bssid.hex(),
-              num(prop(path, BSS, 'Signal')), num(prop(path, BSS, 'Frequency'))))
-    return 0
-
-def connect(ssid, psk):
-    arg = "{'ssid': <%s>, 'psk': <%s>}" % (gvariant_str(ssid), gvariant_str(psk))
-    out = call(IFACE_PATH, IFACE + '.AddNetwork', arg)
-    m = re.search(r"'(/fi/w1/wpa_supplicant1/Interfaces/0/Networks/[^']+)'", out)
-    if not m:
-        print('ERROR AddNetwork returned no network path: %s' % out.strip())
+def _type_align(sig):
+    c = sig[0]
+    if c in ('y', 'g'):
+        return 1
+    if c in ('n', 'q'):
         return 2
-    call(IFACE_PATH, IFACE + '.SelectNetwork', m.group(1), timeout=15)
-    state = ''
-    deadline = time.time() + 15
-    while time.time() < deadline:
-        m2 = re.search(r"'([a-z_]+)'", prop(IFACE_PATH, IFACE, 'State'))
-        state = m2.group(1) if m2 else ''
-        if state == 'completed':
-            break
-        time.sleep(0.2)
-    print('STATE %s' % state)
-    if state != 'completed':
-        return 3
-    subprocess.call(['ip', '-6', 'addr', 'flush', 'dev', 'wlan0', 'scope', 'global'],
-                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    return 0
+    if c in ('b', 'i', 'u', 's', 'o', 'a'):
+        return 4
+    if c in ('x', 't', 'd', '(', '{'):
+        return 8
+    return 1
+
+def _split_sig(sig):
+    out, i, n = [], 0, len(sig)
+    while i < n:
+        start = i
+        c = sig[i]
+        if c == 'a':
+            i += 1
+            if sig[i] == '{':
+                d = 1
+                i += 1
+                while d:
+                    if sig[i] == '{':
+                        d += 1
+                    elif sig[i] == '}':
+                        d -= 1
+                    i += 1
+            elif sig[i] == '(':
+                d = 1
+                i += 1
+                while d:
+                    if sig[i] == '(':
+                        d += 1
+                    elif sig[i] == ')':
+                        d -= 1
+                    i += 1
+            else:
+                sub = _split_sig(sig[i:])[0]
+                i += len(sub)
+        elif c == '(':
+            d = 1
+            i += 1
+            while d:
+                if sig[i] == '(':
+                    d += 1
+                elif sig[i] == ')':
+                    d -= 1
+                i += 1
+        elif c == '{':
+            d = 1
+            i += 1
+            while d:
+                if sig[i] == '{':
+                    d += 1
+                elif sig[i] == '}':
+                    d -= 1
+                i += 1
+        else:
+            i += 1
+        out.append(sig[start:i])
+    return out
+
+def _marshal(buf, sig, val):
+    c = sig[0]
+    if c == 'y':
+        buf.append(val & 0xFF)
+    elif c == 'b':
+        _align(buf, 4)
+        buf.extend(struct.pack('<I', 1 if val else 0))
+    elif c == 'n':
+        _align(buf, 2)
+        buf.extend(struct.pack('<h', val))
+    elif c == 'q':
+        _align(buf, 2)
+        buf.extend(struct.pack('<H', val))
+    elif c == 'i':
+        _align(buf, 4)
+        buf.extend(struct.pack('<i', val))
+    elif c == 'u':
+        _align(buf, 4)
+        buf.extend(struct.pack('<I', val))
+    elif c == 'x':
+        _align(buf, 8)
+        buf.extend(struct.pack('<q', val))
+    elif c == 't':
+        _align(buf, 8)
+        buf.extend(struct.pack('<Q', val))
+    elif c in ('s', 'o'):
+        b = val.encode('utf-8') if isinstance(val, str) else bytes(val)
+        _align(buf, 4)
+        buf.extend(struct.pack('<I', len(b)))
+        buf.extend(b)
+        buf.append(0)
+    elif c == 'g':
+        b = val.encode('ascii') if isinstance(val, str) else bytes(val)
+        buf.append(len(b))
+        buf.extend(b)
+        buf.append(0)
+    elif c == 'v':
+        vsig, vval = val
+        _marshal(buf, 'g', vsig)
+        _marshal(buf, vsig, vval)
+    elif c == 'a':
+        elem = sig[1:]
+        _align(buf, 4)
+        len_pos = len(buf)
+        buf.extend(b'\x00\x00\x00\x00')
+        _align(buf, _type_align(elem))
+        start = len(buf)
+        if elem == 'y' and isinstance(val, (bytes, bytearray)):
+            buf.extend(val)
+        elif elem.startswith('{'):
+            ksig, vsig = _split_sig(elem[1:-1])
+            items = val.items() if isinstance(val, dict) else val
+            for k, v in items:
+                _align(buf, 8)
+                _marshal(buf, ksig, k)
+                _marshal(buf, vsig, v)
+        else:
+            for item in val:
+                _marshal(buf, elem, item)
+        struct.pack_into('<I', buf, len_pos, len(buf) - start)
+    elif c == '(':
+        _align(buf, 8)
+        for sub, item in zip(_split_sig(sig[1:-1]), val):
+            _marshal(buf, sub, item)
+    else:
+        raise ValueError('unsupported_sig')
+
+def _unmarshal(data, pos, sig, endian='<'):
+    c = sig[0]
+    if c == 'y':
+        return data[pos], pos + 1
+    if c == 'b':
+        pos = _align_pos(pos, 4)
+        return bool(struct.unpack_from(endian + 'I', data, pos)[0]), pos + 4
+    if c == 'n':
+        pos = _align_pos(pos, 2)
+        return struct.unpack_from(endian + 'h', data, pos)[0], pos + 2
+    if c == 'q':
+        pos = _align_pos(pos, 2)
+        return struct.unpack_from(endian + 'H', data, pos)[0], pos + 2
+    if c == 'i':
+        pos = _align_pos(pos, 4)
+        return struct.unpack_from(endian + 'i', data, pos)[0], pos + 4
+    if c == 'u':
+        pos = _align_pos(pos, 4)
+        return struct.unpack_from(endian + 'I', data, pos)[0], pos + 4
+    if c == 'x':
+        pos = _align_pos(pos, 8)
+        return struct.unpack_from(endian + 'q', data, pos)[0], pos + 8
+    if c == 't':
+        pos = _align_pos(pos, 8)
+        return struct.unpack_from(endian + 'Q', data, pos)[0], pos + 8
+    if c == 'd':
+        pos = _align_pos(pos, 8)
+        return struct.unpack_from(endian + 'd', data, pos)[0], pos + 8
+    if c in ('s', 'o'):
+        pos = _align_pos(pos, 4)
+        n = struct.unpack_from(endian + 'I', data, pos)[0]
+        pos += 4
+        return data[pos:pos + n].decode('utf-8', 'surrogateescape'), pos + n + 1
+    if c == 'g':
+        n = data[pos]
+        pos += 1
+        return data[pos:pos + n].decode('ascii'), pos + n + 1
+    if c == 'v':
+        vsig, pos = _unmarshal(data, pos, 'g', endian)
+        return _unmarshal(data, pos, vsig, endian)
+    if c == 'a':
+        elem = sig[1:]
+        pos = _align_pos(pos, 4)
+        n = struct.unpack_from(endian + 'I', data, pos)[0]
+        pos += 4
+        pos = _align_pos(pos, _type_align(elem))
+        end = pos + n
+        if elem == 'y':
+            return bytes(data[pos:end]), end
+        if elem.startswith('{'):
+            ksig, vsig = _split_sig(elem[1:-1])
+            d = {}
+            while pos < end:
+                pos = _align_pos(pos, 8)
+                k, pos = _unmarshal(data, pos, ksig, endian)
+                v, pos = _unmarshal(data, pos, vsig, endian)
+                d[k] = v
+            return d, end
+        arr = []
+        while pos < end:
+            v, pos = _unmarshal(data, pos, elem, endian)
+            arr.append(v)
+        return arr, end
+    if c == '(':
+        pos = _align_pos(pos, 8)
+        vals = []
+        for sub in _split_sig(sig[1:-1]):
+            v, pos = _unmarshal(data, pos, sub, endian)
+            vals.append(v)
+        return tuple(vals), pos
+    raise ValueError('unsupported_sig')
+
+class DBusError(Exception):
+    pass
+
+class DBusClient:
+    def __init__(self, deadline):
+        addr = os.environ.get('DBUS_SYSTEM_BUS_ADDRESS', '')
+        path = '/run/dbus/system_bus_socket'
+        if addr.startswith('unix:path='):
+            path = addr.split('unix:path=', 1)[1].split(',', 1)[0]
+        elif not os.path.exists(path) and os.path.exists('/var/run/dbus/system_bus_socket'):
+            path = '/var/run/dbus/system_bus_socket'
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(max(0.1, deadline - time.monotonic()))
+        self.sock.connect(path)
+        self.serial = 0
+        self.buf = bytearray()
+        self.signals = []
+        uid_hex = str(os.geteuid()).encode('ascii').hex().encode('ascii')
+        self.sock.sendall(b'\x00AUTH EXTERNAL ' + uid_hex + b'\r\n')
+        line = self._readline(deadline)
+        if not line.startswith(b'OK '):
+            raise DBusError('auth_failed')
+        self.sock.sendall(b'BEGIN\r\n')
+        self.call(DBUS_DEST, DBUS_PATH, DBUS_DEST, 'Hello', '', (), deadline)
+
+    def close(self):
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+    def _recv_into(self, deadline):
+        rem = deadline - time.monotonic()
+        if rem <= 0:
+            raise TimeoutError('dbus_timeout')
+        r, _, _ = select.select([self.sock], [], [], rem)
+        if not r:
+            raise TimeoutError('dbus_timeout')
+        chunk = self.sock.recv(65536)
+        if not chunk:
+            raise EOFError('dbus_eof')
+        self.buf.extend(chunk)
+
+    def _readline(self, deadline):
+        while True:
+            idx = self.buf.find(b'\r\n')
+            if idx >= 0:
+                line = bytes(self.buf[:idx])
+                del self.buf[:idx + 2]
+                return line
+            self._recv_into(deadline)
+
+    def _read_exact(self, n, deadline):
+        while len(self.buf) < n:
+            self._recv_into(deadline)
+        out = bytes(self.buf[:n])
+        del self.buf[:n]
+        return out
+
+    def _read_msg(self, deadline):
+        fixed = self._read_exact(16, deadline)
+        endian = '<' if fixed[0] == ord('l') else '>'
+        mtype, flags, ver, body_len, serial, hdr_len = struct.unpack(endian + 'BBBIII', fixed[1:])
+        hdr_pad = _align_pos(hdr_len, 8) - hdr_len
+        hdr_bytes = self._read_exact(hdr_len + hdr_pad, deadline)
+        body_bytes = self._read_exact(body_len, deadline)
+        fields = {}
+        pos = 0
+        while pos < hdr_len:
+            pos = _align_pos(pos, 8)
+            code = hdr_bytes[pos]
+            pos += 1
+            val, pos = _unmarshal(hdr_bytes, pos, 'v', endian)
+            fields[code] = val
+        sig = fields.get(8, '')
+        args = []
+        if sig:
+            bpos = 0
+            for sub in _split_sig(sig):
+                v, bpos = _unmarshal(body_bytes, bpos, sub, endian)
+                args.append(v)
+        return mtype, serial, fields, args
+
+    def call(self, dest, path, iface, member, sig, args, deadline):
+        self.serial += 1
+        ser = self.serial
+        body = bytearray()
+        if sig:
+            for sub, val in zip(_split_sig(sig), args):
+                _marshal(body, sub, val)
+        fields = [
+            (1, ('o', path)),
+            (2, ('s', iface)),
+            (3, ('s', member)),
+            (6, ('s', dest)),
+        ]
+        if sig:
+            fields.append((8, ('g', sig)))
+        hdr_arr = bytearray()
+        for code, val in fields:
+            _align(hdr_arr, 8)
+            hdr_arr.append(code)
+            _marshal(hdr_arr, 'v', val)
+        msg = bytearray(struct.pack('<BBBBIII', ord('l'), 1, 0, 1, len(body), ser, len(hdr_arr)))
+        msg.extend(hdr_arr)
+        _align(msg, 8)
+        msg.extend(body)
+        self.sock.settimeout(max(0.1, deadline - time.monotonic()))
+        self.sock.sendall(msg)
+        while True:
+            mtype, _, rfields, rargs = self._read_msg(deadline)
+            if mtype == 4:
+                self.signals.append((rfields, rargs))
+                continue
+            if rfields.get(5) != ser:
+                continue
+            if mtype == 3:
+                raise DBusError(rfields.get(4, 'dbus_error'))
+            if mtype == 2:
+                return rargs
+
+    def wait_signal(self, iface, member, path, deadline):
+        for i, (f, a) in enumerate(self.signals):
+            if f.get(2) == iface and f.get(3) == member and f.get(1) == path:
+                del self.signals[i]
+                return a
+        while True:
+            mtype, _, f, a = self._read_msg(deadline)
+            if mtype == 4 and f.get(2) == iface and f.get(3) == member and f.get(1) == path:
+                return a
+
+def _security_mask(props):
+    privacy = bool(props.get('Privacy', False))
+    wpa = props.get('WPA') or {}
+    rsn = props.get('RSN') or {}
+    wpa_km = set(wpa.get('KeyMgmt') or [])
+    rsn_km = set(rsn.get('KeyMgmt') or [])
+    mask = 0
+    if 'wpa-psk' in wpa_km or 'wpa-psk-sha256' in wpa_km:
+        mask |= 0x04
+    if 'wpa-psk' in rsn_km or 'wpa-psk-sha256' in rsn_km:
+        mask |= 0x08
+    if 'sae' in rsn_km or 'sae-ext-key' in rsn_km:
+        mask |= 0x10
+    if mask == 0:
+        if not privacy:
+            mask = 0x01
+        elif rsn:
+            mask = 0x08
+        elif wpa:
+            mask = 0x04
+        else:
+            mask = 0x02
+    return mask
+
+def _read_bss_props(cli, bpath, deadline):
+    try:
+        return cli.call(DEST, bpath, DBUS_PROPS, 'GetAll', 's', (BSS,), deadline)[0]
+    except DBusError:
+        props = {}
+        for k in ('SSID', 'BSSID', 'Signal', 'Frequency', 'Privacy', 'WPA', 'RSN'):
+            try:
+                props[k] = cli.call(DEST, bpath, DBUS_PROPS, 'Get', 'ss', (BSS, k), deadline)[0]
+            except DBusError:
+                pass
+        return props
+
+def do_scan(ssid_hex):
+    deadline = time.monotonic() + 12.0
+    cli = DBusClient(deadline)
+    try:
+        rule = "type='signal',interface='%s',member='ScanDone',path='%s'" % (IFACE, IFACE_PATH)
+        cli.call(DBUS_DEST, DBUS_PATH, DBUS_DEST, 'AddMatch', 's', (rule,), deadline)
+        scan_args = {'Type': ('s', 'active')}
+        if ssid_hex:
+            scan_args['SSIDs'] = ('aay', [bytes.fromhex(ssid_hex)])
+        cli.call(DEST, IFACE_PATH, IFACE, 'Scan', 'a{sv}', (scan_args,), deadline)
+        done = cli.wait_signal(IFACE, 'ScanDone', IFACE_PATH, deadline)
+        if done and done[0] is False:
+            print('ERROR scan_failed')
+            return 2
+        bsss = cli.call(DEST, IFACE_PATH, DBUS_PROPS, 'Get', 'ss', (IFACE, 'BSSs'), deadline)[0]
+        for bpath in bsss:
+            props = _read_bss_props(cli, bpath, deadline)
+            ssid = props.get('SSID', b'')
+            bssid = props.get('BSSID', b'')
+            if len(bssid) != 6:
+                continue
+            sig = int(props.get('Signal', 0))
+            freq = int(props.get('Frequency', 0))
+            sec = _security_mask(props)
+            ssid_field = ssid.hex() if ssid else '-'
+            print('BSS %s %s %d %d %d' % (ssid_field, bssid.hex(), sig, freq, sec))
+        return 0
+    finally:
+        cli.close()
+
+def do_connect(ssid_hex, psk_hex):
+    deadline = time.monotonic() + 15.0
+    cli = DBusClient(deadline)
+    try:
+        ssid_bytes = bytes.fromhex(ssid_hex)
+        psk_bytes = bytes.fromhex(psk_hex)
+        net_args = {'ssid': ('ay', ssid_bytes)}
+        if psk_bytes:
+            try:
+                net_args['psk'] = ('s', psk_bytes.decode('utf-8'))
+            except UnicodeDecodeError:
+                net_args['psk'] = ('ay', psk_bytes)
+        else:
+            net_args['key_mgmt'] = ('s', 'NONE')
+        net_path = cli.call(DEST, IFACE_PATH, IFACE, 'AddNetwork', 'a{sv}', (net_args,), deadline)[0]
+        if not net_path:
+            print('ERROR add_network_empty')
+            return 2
+        cli.call(DEST, IFACE_PATH, IFACE, 'SelectNetwork', 'o', (net_path,), deadline)
+        state = ''
+        while time.monotonic() < deadline:
+            state = str(cli.call(DEST, IFACE_PATH, DBUS_PROPS, 'Get', 'ss', (IFACE, 'State'), deadline)[0])
+            if state == 'completed':
+                break
+            time.sleep(0.2)
+        print('STATE %s' % state)
+        return 0 if state == 'completed' else 3
+    finally:
+        cli.close()
+
+def do_disconnect():
+    deadline = time.monotonic() + 5.0
+    cli = DBusClient(deadline)
+    try:
+        try:
+            cli.call(DEST, IFACE_PATH, IFACE, 'RemoveAllNetworks', '', (), deadline)
+        except DBusError:
+            pass
+        try:
+            cli.call(DEST, IFACE_PATH, IFACE, 'Disconnect', '', (), deadline)
+        except DBusError:
+            pass
+        return 0
+    finally:
+        cli.close()
 
 if __name__ == '__main__':
+    op = 'parse'
     try:
         req = json.load(sys.stdin)
-        if req.get('cmd') == 'scan':
-            sys.exit(scan())
-        sys.exit(connect(req['ssid'], req['psk']))
-    except (subprocess.SubprocessError, OSError, KeyError, TypeError, ValueError) as e:
-        print('ERROR %s: %s' % (type(e).__name__, e))
+        op = str(req.get('cmd', 'unknown'))
+        if op == 'scan':
+            sys.exit(do_scan(req.get('ssid_hex', '')))
+        if op == 'disconnect':
+            sys.exit(do_disconnect())
+        if op == 'connect':
+            sys.exit(do_connect(req['ssid_hex'], req.get('psk_hex', '')))
+        print('ERROR unknown_cmd')
+        sys.exit(1)
+    except Exception as e:
+        print('ERROR %s %s' % (op, type(e).__name__))
         sys.exit(1)
 )PY";
+
+std::once_flag gIgnoreSigpipeOnce;
+
+void EnsureSigpipeIgnored()
+{
+    std::call_once(gIgnoreSigpipeOnce, []() { std::signal(SIGPIPE, SIG_IGN); });
+}
 
 bool WriteAllFd(int fd, const void * data, size_t len)
 {
@@ -2066,56 +2908,127 @@ bool WriteAllFd(int fd, const void * data, size_t len)
     return true;
 }
 
-std::string JsonEscape(const std::string & s)
+std::string BytesToHex(const uint8_t * data, size_t len)
 {
+    static constexpr char kHex[] = "0123456789abcdef";
     std::string out;
-    out.reserve(s.size() + 8);
-    for (unsigned char c : s)
+    out.reserve(len * 2);
+    for (size_t i = 0; i < len; ++i)
     {
-        switch (c)
-        {
-        case '"':
-            out += "\\\"";
-            break;
-        case '\\':
-            out += "\\\\";
-            break;
-        case '\b':
-            out += "\\b";
-            break;
-        case '\f':
-            out += "\\f";
-            break;
-        case '\n':
-            out += "\\n";
-            break;
-        case '\r':
-            out += "\\r";
-            break;
-        case '\t':
-            out += "\\t";
-            break;
-        default:
-            if (c < 0x20)
-            {
-                char buf[8];
-                std::snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned>(c));
-                out += buf;
-            }
-            else
-            {
-                out.push_back(static_cast<char>(c));
-            }
-            break;
-        }
+        out.push_back(kHex[(data[i] >> 4) & 0x0F]);
+        out.push_back(kHex[data[i] & 0x0F]);
     }
     return out;
 }
 
-// Runs the helper with a 0600 mkstemp script and JSON via stdin pipe,
-// avoiding secrets in process argv/cmdline and /tmp fixed-path races.
-int RunWpaDbusHelper(const std::string & jsonInput, std::vector<std::string> & lines)
+bool HexToBytes(const std::string & hex, uint8_t * out, size_t outCap, size_t & outLen)
 {
+    auto nibble = [](char c) -> int {
+        if (c >= '0' && c <= '9')
+        {
+            return c - '0';
+        }
+        if (c >= 'a' && c <= 'f')
+        {
+            return 10 + (c - 'a');
+        }
+        if (c >= 'A' && c <= 'F')
+        {
+            return 10 + (c - 'A');
+        }
+        return -1;
+    };
+    if (hex.size() % 2 != 0 || hex.size() / 2 > outCap)
+    {
+        return false;
+    }
+    outLen = hex.size() / 2;
+    for (size_t i = 0; i < outLen; ++i)
+    {
+        const int hi = nibble(hex[2 * i]);
+        const int lo = nibble(hex[2 * i + 1]);
+        if (hi < 0 || lo < 0)
+        {
+            return false;
+        }
+        out[i] = static_cast<uint8_t>((hi << 4) | lo);
+    }
+    return true;
+}
+
+void MapWiFiFrequencyToBandAndChannel(int freq, WiFiBand & outBand, uint16_t & outChannel)
+{
+    if (freq == 5935)
+    {
+        outBand    = WiFiBand::k6g;
+        outChannel = 2;
+        return;
+    }
+    if (freq >= 5955 && freq <= 7115)
+    {
+        outBand    = WiFiBand::k6g;
+        outChannel = static_cast<uint16_t>((freq - 5950) / 5);
+        return;
+    }
+    if (freq >= 4915 && freq < 5925)
+    {
+        outBand    = WiFiBand::k5g;
+        outChannel = ::chip::DeviceLayer::Internal::ConnectivityUtils::MapFrequencyToChannel(static_cast<uint16_t>(freq));
+        return;
+    }
+    outBand    = WiFiBand::k2g4;
+    outChannel = (freq > 0 && freq <= UINT16_MAX)
+        ? ::chip::DeviceLayer::Internal::ConnectivityUtils::MapFrequencyToChannel(static_cast<uint16_t>(freq))
+        : 0;
+}
+
+std::mutex gWiFiWorkerMutex;
+std::condition_variable gWiFiWorkerCv;
+std::thread gWiFiWorkerThread;
+bool gWiFiWorkerRunning = false;
+std::atomic<uint64_t> gWiFiConnectGen{ 0 };
+std::atomic<bool> gWiFiShutdown{ false };
+std::atomic<pid_t> gActiveHelperPid{ -1 };
+std::atomic<bool> gActiveHelperIsConnect{ false };
+
+enum class WiFiWorkKind : uint8_t
+{
+    kScan,
+    kConnect,
+    kClearProvision,
+};
+
+struct WiFiWorkItem
+{
+    WiFiWorkKind kind = WiFiWorkKind::kScan;
+    std::vector<uint8_t> ssid;
+    std::vector<uint8_t> credentials;
+    WiFiDriver::ScanCallback * scanCallback       = nullptr;
+    WiFiDriver::ConnectCallback * connectCallback = nullptr;
+    uint64_t gen                                  = 0;
+};
+
+std::deque<WiFiWorkItem> gWiFiWorkQueue;
+
+void CancelActiveConnectHelper()
+{
+    if (gActiveHelperIsConnect.load())
+    {
+        const pid_t pid = gActiveHelperPid.load();
+        if (pid > 0)
+        {
+            (void) kill(pid, SIGTERM);
+        }
+    }
+}
+
+// Runs the pure-Python AF_UNIX D-Bus helper with a 0600 mkstemp script and JSON via
+// stdin pipe, avoiding secrets in process argv/cmdline and /tmp fixed-path races.
+int RunWpaDbusHelper(const std::string & jsonInput, std::vector<std::string> & lines, bool isConnectOp, uint64_t connectGen,
+                     int timeoutMs)
+{
+    EnsureSigpipeIgnored();
+
     char tmpl[] = "/tmp/silabs_wpa_dbus_XXXXXX";
     int tmpFd   = mkstemp(tmpl);
     if (tmpFd < 0)
@@ -2171,27 +3084,117 @@ int RunWpaDbusHelper(const std::string & jsonInput, std::vector<std::string> & l
         _exit(127);
     }
 
+    gActiveHelperIsConnect.store(isConnectOp);
+    gActiveHelperPid.store(pid);
+
     close(stdinPipe[0]);
     close(stdoutPipe[1]);
-    (void) WriteAllFd(stdinPipe[1], jsonInput.data(), jsonInput.size());
+
+    const bool reqWritten = WriteAllFd(stdinPipe[1], jsonInput.data(), jsonInput.size());
     close(stdinPipe[1]);
+    if (!reqWritten)
+    {
+        ChipLogError(NetworkProvisioning, "[SILABS-WIFI] Failed to write request to D-Bus helper");
+        (void) kill(pid, SIGTERM);
+        close(stdoutPipe[0]);
+        int status = 0;
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+        {
+        }
+        gActiveHelperPid.store(-1);
+        gActiveHelperIsConnect.store(false);
+        unlink(tmpl);
+        return -1;
+    }
+
+    const int flags = fcntl(stdoutPipe[0], F_GETFL, 0);
+    if (flags >= 0)
+    {
+        (void) fcntl(stdoutPipe[0], F_SETFL, flags | O_NONBLOCK);
+    }
 
     std::string collected;
     char buf[512];
-    ssize_t n = 0;
-    while ((n = read(stdoutPipe[0], buf, sizeof(buf))) > 0 || (n < 0 && errno == EINTR))
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    bool terminated     = false;
+
+    while (true)
     {
-        if (n > 0)
+        const bool cancelled = gWiFiShutdown.load() || (isConnectOp && connectGen != gWiFiConnectGen.load());
+        if (cancelled || std::chrono::steady_clock::now() >= deadline)
         {
-            collected.append(buf, static_cast<size_t>(n));
+            if (!terminated)
+            {
+                (void) kill(pid, SIGTERM);
+                terminated = true;
+            }
+            break;
+        }
+        struct pollfd pfd = { stdoutPipe[0], POLLIN, 0 };
+        const int pr      = poll(&pfd, 1, 100);
+        if (pr < 0)
+        {
+            if (errno == EINTR)
+            {
+                continue;
+            }
+            break;
+        }
+        if (pr == 0)
+        {
+            continue;
+        }
+        if ((pfd.revents & POLLIN) != 0)
+        {
+            ssize_t n = read(stdoutPipe[0], buf, sizeof(buf));
+            if (n > 0)
+            {
+                collected.append(buf, static_cast<size_t>(n));
+                continue;
+            }
+            if (n == 0)
+            {
+                break;
+            }
+            if (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK)
+            {
+                break;
+            }
+        }
+        if ((pfd.revents & (POLLHUP | POLLERR | POLLNVAL)) != 0)
+        {
+            break;
         }
     }
     close(stdoutPipe[0]);
 
     int status = 0;
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+    if (terminated)
     {
+        // Give SIGTERM a brief grace window before escalating to SIGKILL.
+        const auto killDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+        pid_t w                 = 0;
+        while ((w = waitpid(pid, &status, WNOHANG)) == 0 && std::chrono::steady_clock::now() < killDeadline)
+        {
+            usleep(20000);
+        }
+        if (w == 0)
+        {
+            (void) kill(pid, SIGKILL);
+            while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+            {
+            }
+        }
     }
+    else
+    {
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+        {
+        }
+    }
+
+    gActiveHelperPid.store(-1);
+    gActiveHelperIsConnect.store(false);
     unlink(tmpl);
 
     size_t start = 0;
@@ -2203,12 +3206,9 @@ int RunWpaDbusHelper(const std::string & jsonInput, std::vector<std::string> & l
         {
             line.pop_back();
         }
-        if (!line.empty() || end != std::string::npos)
+        if (!line.empty())
         {
-            if (!line.empty())
-            {
-                lines.push_back(std::move(line));
-            }
+            lines.push_back(std::move(line));
         }
         if (end == std::string::npos)
         {
@@ -2216,26 +3216,287 @@ int RunWpaDbusHelper(const std::string & jsonInput, std::vector<std::string> & l
         }
         start = end + 1;
     }
+    if (terminated)
+    {
+        return -1;
+    }
     return (WIFEXITED(status)) ? WEXITSTATUS(status) : -1;
 }
 
-std::mutex gWiFiThreadMutex;
-std::thread gWiFiConnectThread;
-std::atomic<uint64_t> gWiFiConnectGen{ 0 };
-std::atomic<bool> gWiFiShutdown{ false };
-
-bool HexToBytes(const std::string & hex, uint8_t * out, size_t outCap, size_t & outLen)
+void ExecuteScanWork(const WiFiWorkItem & work)
 {
-    if (hex.size() % 2 != 0 || hex.size() / 2 > outCap)
+    const std::string ssidHex = BytesToHex(work.ssid.data(), work.ssid.size());
+    const std::string payload = std::string("{\"cmd\":\"scan\",\"ssid_hex\":\"") + ssidHex + "\"}";
+    std::vector<std::string> lines;
+    const int rc = RunWpaDbusHelper(payload, lines, false, 0, 15000);
+
+    if (gWiFiShutdown.load())
     {
-        return false;
+        return;
     }
-    outLen = hex.size() / 2;
-    for (size_t i = 0; i < outLen; ++i)
+
+    if (rc != 0)
     {
-        out[i] = static_cast<uint8_t>(std::stoul(hex.substr(2 * i, 2), nullptr, 16));
+        for (const auto & l : lines)
+        {
+            ChipLogError(NetworkProvisioning, "[SILABS-WIFI] scan helper: %s", l.c_str());
+        }
+        ChipLogError(NetworkProvisioning, "[SILABS-WIFI] wpa_supplicant D-Bus scan failed (rc=%d)", rc);
+        WiFiDriver::ScanCallback * cb = work.scanCallback;
+        (void) DeviceLayer::SystemLayer().ScheduleLambda([cb]() {
+            if (!gWiFiShutdown.load() && cb != nullptr)
+            {
+                cb->OnFinished(Status::kUnknownError, CharSpan(), nullptr);
+            }
+        });
+        return;
     }
-    return true;
+
+    std::vector<WiFiScanResponse> results;
+    for (const auto & l : lines)
+    {
+        char ssidField[68] = { 0 };
+        char bssidHex[16]  = { 0 };
+        int signal         = 0;
+        int freq           = 0;
+        unsigned secMask   = 0;
+        if (std::sscanf(l.c_str(), "BSS %66s %15s %d %d %u", ssidField, bssidHex, &signal, &freq, &secMask) != 5)
+        {
+            continue;
+        }
+        WiFiScanResponse resp{};
+        size_t ssidLen  = 0;
+        size_t bssidLen = 0;
+        if (std::strcmp(ssidField, "-") == 0)
+        {
+            ssidLen = 0;
+        }
+        else if (!HexToBytes(ssidField, resp.ssid, sizeof(resp.ssid), ssidLen))
+        {
+            continue;
+        }
+        if (!HexToBytes(bssidHex, resp.bssid, sizeof(resp.bssid), bssidLen) || bssidLen != 6)
+        {
+            continue;
+        }
+        resp.ssidLen = static_cast<uint8_t>(ssidLen);
+        if (!work.ssid.empty() && (resp.ssidLen != work.ssid.size() || std::memcmp(resp.ssid, work.ssid.data(), resp.ssidLen) != 0))
+        {
+            continue;
+        }
+        if (secMask & 0x01U)
+        {
+            resp.security.Set(app::Clusters::NetworkCommissioning::WiFiSecurityBitmap::kUnencrypted);
+        }
+        if (secMask & 0x02U)
+        {
+            resp.security.Set(app::Clusters::NetworkCommissioning::WiFiSecurityBitmap::kWep);
+        }
+        if (secMask & 0x04U)
+        {
+            resp.security.Set(app::Clusters::NetworkCommissioning::WiFiSecurityBitmap::kWpaPersonal);
+        }
+        if (secMask & 0x08U)
+        {
+            resp.security.Set(app::Clusters::NetworkCommissioning::WiFiSecurityBitmap::kWpa2Personal);
+        }
+        if (secMask & 0x10U)
+        {
+            resp.security.Set(app::Clusters::NetworkCommissioning::WiFiSecurityBitmap::kWpa3Personal);
+        }
+        MapWiFiFrequencyToBandAndChannel(freq, resp.wiFiBand, resp.channel);
+        resp.signal.type     = WirelessSignalType::kdBm;
+        resp.signal.strength = static_cast<int8_t>(signal);
+        results.push_back(resp);
+    }
+
+    ChipLogProgress(NetworkProvisioning, "[SILABS-WIFI] wpa_supplicant D-Bus scan returned %u matching BSS(s)",
+                    static_cast<unsigned>(results.size()));
+
+    const Status status           = (!work.ssid.empty() && results.empty()) ? Status::kNetworkNotFound : Status::kSuccess;
+    WiFiDriver::ScanCallback * cb = work.scanCallback;
+    auto * heapResults            = new std::vector<WiFiScanResponse>(std::move(results));
+    if (DeviceLayer::SystemLayer().ScheduleLambda([cb, status, heapResults]() {
+            std::unique_ptr<std::vector<WiFiScanResponse>> ownedResults(heapResults);
+            if (gWiFiShutdown.load() || cb == nullptr)
+            {
+                return;
+            }
+            SilabsScanResponseIterator iter(std::move(*ownedResults));
+            cb->OnFinished(status, CharSpan(), &iter);
+        }) != CHIP_NO_ERROR)
+    {
+        delete heapResults;
+    }
+}
+
+void ExecuteConnectWork(const WiFiWorkItem & work)
+{
+    if (gWiFiShutdown.load() || work.gen != gWiFiConnectGen.load())
+    {
+        return;
+    }
+
+    const std::string payload = std::string("{\"cmd\":\"connect\",\"ssid_hex\":\"") +
+        BytesToHex(work.ssid.data(), work.ssid.size()) + std::string("\",\"psk_hex\":\"") +
+        BytesToHex(work.credentials.data(), work.credentials.size()) + "\"}";
+    std::vector<std::string> lines;
+    const int rc = RunWpaDbusHelper(payload, lines, true, work.gen, 20000);
+    for (const auto & l : lines)
+    {
+        ChipLogProgress(NetworkProvisioning, "[SILABS-WIFI] connect helper: %s", l.c_str());
+    }
+
+    if (gWiFiShutdown.load() || work.gen != gWiFiConnectGen.load())
+    {
+        return;
+    }
+
+    WiFiDriver::ConnectCallback * callback = work.connectCallback;
+    const uint64_t gen                     = work.gen;
+
+    if (rc != 0)
+    {
+        ChipLogError(NetworkProvisioning, "[SILABS-WIFI] wpa_supplicant did not reach State='completed' (rc=%d)", rc);
+        NotifyWiFiConnectivityLostIfNeeded();
+        (void) DeviceLayer::SystemLayer().ScheduleLambda([callback, gen]() {
+            if (gWiFiShutdown.load() || gen != gWiFiConnectGen.load())
+            {
+                return;
+            }
+            if (callback != nullptr)
+            {
+                callback->OnResult(Status::kOtherConnectionFailure, CharSpan(), 0);
+            }
+        });
+        return;
+    }
+
+    ChipLogProgress(DeviceLayer, "[SILABS-WIFI] wpa_supplicant State='completed' (read over D-Bus)");
+
+    char ipBuf[Inet::IPAddress::kMaxStringLength] = { 0 };
+    bool gotIp                                    = false;
+    for (int i = 0; i < 80 && !gotIp && !gWiFiShutdown.load() && gen == gWiFiConnectGen.load(); ++i)
+    {
+        gotIp = GetInterfaceIPv4Address("wlan0", ipBuf, sizeof(ipBuf));
+        if (!gotIp)
+        {
+            usleep(100000);
+        }
+    }
+    if (gWiFiShutdown.load() || gen != gWiFiConnectGen.load())
+    {
+        return;
+    }
+    if (gotIp)
+    {
+        ChipLogProgress(NetworkProvisioning, "[SILABS-WIFI] wlan0 DHCPv4 lease %s", ipBuf);
+    }
+    else
+    {
+        ChipLogError(NetworkProvisioning, "[SILABS-WIFI] no DHCPv4 lease on wlan0 within 8s");
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(gWiFiStateMutex);
+        gSilabsWiFiConnected = true;
+        gConnectedSsid       = work.ssid;
+    }
+
+    (void) DeviceLayer::SystemLayer().ScheduleLambda([callback, gen]() {
+        if (gWiFiShutdown.load() || gen != gWiFiConnectGen.load())
+        {
+            return;
+        }
+        if (callback != nullptr)
+        {
+            callback->OnResult(Status::kSuccess, CharSpan(), 0);
+        }
+
+        ChipDeviceEvent wifiEvt{};
+        wifiEvt.Type                          = DeviceEventType::kWiFiConnectivityChange;
+        wifiEvt.WiFiConnectivityChange.Result = kConnectivity_Established;
+        (void) PlatformMgr().PostEvent(&wifiEvt);
+
+        for (chip::Inet::InterfaceAddressIterator it; it.HasCurrent(); it.Next())
+        {
+            char ifName[Inet::InterfaceId::kMaxIfNameLength] = { 0 };
+            if (it.IsUp() && CHIP_NO_ERROR == it.GetInterfaceName(ifName, sizeof(ifName)) &&
+                std::strncmp(ifName, "wlan0", sizeof(ifName)) == 0)
+            {
+                chip::Inet::IPAddress addr;
+                if (it.GetAddress(addr) != CHIP_NO_ERROR)
+                {
+                    continue;
+                }
+                ChipDeviceEvent ipEvt{};
+                ipEvt.Type                                 = DeviceEventType::kInternetConnectivityChange;
+                ipEvt.InternetConnectivityChange.ipAddress = addr;
+                if (addr.IsIPv4())
+                {
+                    ipEvt.InternetConnectivityChange.IPv4 = kConnectivity_Established;
+                    ipEvt.InternetConnectivityChange.IPv6 = kConnectivity_NoChange;
+                }
+                else
+                {
+                    ipEvt.InternetConnectivityChange.IPv4 = kConnectivity_NoChange;
+                    ipEvt.InternetConnectivityChange.IPv6 = kConnectivity_Established;
+                }
+                (void) PlatformMgr().PostEvent(&ipEvt);
+            }
+        }
+
+        (void) DeviceLayer::SystemLayer().StartTimer(
+            System::Clock::Milliseconds32(1500), [](System::Layer *, void *) { app::DnssdServer::Instance().StartServer(); },
+            nullptr);
+    });
+}
+
+void ExecuteClearProvisionWork()
+{
+    std::vector<std::string> lines;
+    (void) RunWpaDbusHelper("{\"cmd\":\"disconnect\"}", lines, false, 0, 6000);
+    NotifyWiFiConnectivityLostIfNeeded();
+}
+
+void WiFiWorkerLoop()
+{
+    while (true)
+    {
+        WiFiWorkItem item;
+        {
+            std::unique_lock<std::mutex> lock(gWiFiWorkerMutex);
+            gWiFiWorkerCv.wait(lock, []() { return gWiFiShutdown.load() || !gWiFiWorkQueue.empty(); });
+            if (gWiFiShutdown.load())
+            {
+                break;
+            }
+            item = std::move(gWiFiWorkQueue.front());
+            gWiFiWorkQueue.pop_front();
+        }
+
+        switch (item.kind)
+        {
+        case WiFiWorkKind::kScan:
+            ExecuteScanWork(item);
+            break;
+        case WiFiWorkKind::kConnect:
+            ExecuteConnectWork(item);
+            break;
+        case WiFiWorkKind::kClearProvision:
+            ExecuteClearProvisionWork();
+            break;
+        }
+    }
+}
+
+void EnsureWiFiWorkerStartedLocked()
+{
+    if (!gWiFiWorkerRunning)
+    {
+        gWiFiWorkerRunning = true;
+        gWiFiWorkerThread  = std::thread(WiFiWorkerLoop);
+    }
 }
 
 } // namespace
@@ -2244,15 +3505,52 @@ void ShutdownSilabsWiFiPosix()
 {
     gWiFiShutdown.store(true);
     gWiFiConnectGen.fetch_add(1);
+    const pid_t pid = gActiveHelperPid.load();
+    if (pid > 0)
+    {
+        (void) kill(pid, SIGTERM);
+    }
     std::thread toJoin;
     {
-        std::lock_guard<std::mutex> lock(gWiFiThreadMutex);
-        toJoin = std::move(gWiFiConnectThread);
+        std::lock_guard<std::mutex> lock(gWiFiWorkerMutex);
+        gWiFiWorkQueue.clear();
+        gWiFiWorkerCv.notify_all();
+        toJoin             = std::move(gWiFiWorkerThread);
+        gWiFiWorkerRunning = false;
     }
     if (toJoin.joinable())
     {
         toJoin.join();
     }
+}
+
+void SilabsPosixWiFiCancelConnect()
+{
+    gWiFiConnectGen.fetch_add(1);
+    CancelActiveConnectHelper();
+    std::lock_guard<std::mutex> lock(gWiFiWorkerMutex);
+    gWiFiWorkQueue.erase(std::remove_if(gWiFiWorkQueue.begin(), gWiFiWorkQueue.end(),
+                                        [](const WiFiWorkItem & w) { return w.kind == WiFiWorkKind::kConnect; }),
+                         gWiFiWorkQueue.end());
+}
+
+CHIP_ERROR SilabsPosixWiFiClearProvision()
+{
+    if (gWiFiShutdown.load())
+    {
+        return CHIP_ERROR_INCORRECT_STATE;
+    }
+    SilabsPosixWiFiCancelConnect();
+    NotifyWiFiConnectivityLostIfNeeded();
+    {
+        std::lock_guard<std::mutex> lock(gWiFiWorkerMutex);
+        EnsureWiFiWorkerStartedLocked();
+        WiFiWorkItem item;
+        item.kind = WiFiWorkKind::kClearProvision;
+        gWiFiWorkQueue.push_back(std::move(item));
+    }
+    gWiFiWorkerCv.notify_one();
+    return CHIP_NO_ERROR;
 }
 
 CHIP_ERROR SilabsPosixWiFiScan(ByteSpan ssid, WiFiDriver::ScanCallback * callback)
@@ -2261,57 +3559,24 @@ CHIP_ERROR SilabsPosixWiFiScan(ByteSpan ssid, WiFiDriver::ScanCallback * callbac
     {
         return CHIP_ERROR_INVALID_ARGUMENT;
     }
-
-    std::vector<std::string> lines;
-    const int rc = RunWpaDbusHelper("{\"cmd\":\"scan\"}", lines);
-    if (rc != 0)
+    if (gWiFiShutdown.load())
     {
-        for (const auto & l : lines)
-        {
-            ChipLogError(NetworkProvisioning, "[SILABS-WIFI] scan helper: %s", l.c_str());
-        }
-        ChipLogError(NetworkProvisioning, "[SILABS-WIFI] wpa_supplicant D-Bus scan failed (rc=%d)", rc);
-        callback->OnFinished(Status::kUnknownError, CharSpan(), nullptr);
-        return CHIP_NO_ERROR;
+        return CHIP_ERROR_INCORRECT_STATE;
     }
 
-    std::vector<WiFiScanResponse> results;
-    for (const auto & l : lines)
+    WiFiWorkItem item;
+    item.kind         = WiFiWorkKind::kScan;
+    item.scanCallback = callback;
+    if (!ssid.empty())
     {
-        char ssidHex[68]  = { 0 }; // 32-byte SSID as hex + NUL
-        char bssidHex[16] = { 0 };
-        int signal        = 0;
-        int freq          = 0;
-        if (std::sscanf(l.c_str(), "BSS %66s %15s %d %d", ssidHex, bssidHex, &signal, &freq) != 4)
-        {
-            continue;
-        }
-        WiFiScanResponse resp{};
-        size_t ssidLen  = 0;
-        size_t bssidLen = 0;
-        if (!HexToBytes(ssidHex, resp.ssid, sizeof(resp.ssid), ssidLen) ||
-            !HexToBytes(bssidHex, resp.bssid, sizeof(resp.bssid), bssidLen) || bssidLen != 6)
-        {
-            continue;
-        }
-        resp.ssidLen = static_cast<uint8_t>(ssidLen);
-        if (!ssid.empty() && !ssid.data_equal(ByteSpan(resp.ssid, resp.ssidLen)))
-        {
-            continue;
-        }
-        resp.security.Set(app::Clusters::NetworkCommissioning::WiFiSecurityBitmap::kWpa2Personal);
-        resp.wiFiBand        = (freq >= 5000) ? WiFiBand::k5g : WiFiBand::k2g4;
-        resp.channel         = static_cast<uint16_t>((freq >= 5000) ? (freq - 5000) / 5 : (freq - 2407) / 5);
-        resp.signal.type     = WirelessSignalType::kdBm;
-        resp.signal.strength = static_cast<int8_t>(signal);
-        results.push_back(resp);
+        item.ssid.assign(ssid.data(), ssid.data() + ssid.size());
     }
-    ChipLogProgress(NetworkProvisioning, "[SILABS-WIFI] wpa_supplicant D-Bus scan returned %u matching BSS(s)",
-                    static_cast<unsigned>(results.size()));
-
-    const Status status = (!ssid.empty() && results.empty()) ? Status::kNetworkNotFound : Status::kSuccess;
-    SilabsScanResponseIterator iter(std::move(results));
-    callback->OnFinished(status, CharSpan(), &iter);
+    {
+        std::lock_guard<std::mutex> lock(gWiFiWorkerMutex);
+        EnsureWiFiWorkerStartedLocked();
+        gWiFiWorkQueue.push_back(std::move(item));
+    }
+    gWiFiWorkerCv.notify_one();
     return CHIP_NO_ERROR;
 }
 
@@ -2322,139 +3587,39 @@ CHIP_ERROR SilabsPosixWiFiConnect(ByteSpan ssid, ByteSpan credentials, WiFiDrive
         return CHIP_ERROR_INCORRECT_STATE;
     }
 
-    const std::string ssidStr(reinterpret_cast<const char *>(ssid.data()), ssid.size());
-    const std::string pskStr(reinterpret_cast<const char *>(credentials.data()), credentials.size());
+    ChipLogProgress(NetworkProvisioning, "[SILABS-WIFI] Queuing station connect (ssid_len=%u)", static_cast<unsigned>(ssid.size()));
 
-    ChipLogProgress(NetworkProvisioning, "[SILABS-WIFI] Connecting station to SSID '%s'", ssidStr.c_str());
+    const uint64_t gen = gWiFiConnectGen.fetch_add(1) + 1;
+    CancelActiveConnectHelper();
 
-    std::thread prevThread;
-    uint64_t gen = 0;
+    WiFiWorkItem item;
+    item.kind            = WiFiWorkKind::kConnect;
+    item.connectCallback = callback;
+    item.gen             = gen;
+    if (!ssid.empty())
     {
-        std::lock_guard<std::mutex> lock(gWiFiThreadMutex);
-        gen        = gWiFiConnectGen.fetch_add(1) + 1;
-        prevThread = std::move(gWiFiConnectThread);
+        item.ssid.assign(ssid.data(), ssid.data() + ssid.size());
     }
-    if (prevThread.joinable() && prevThread.get_id() != std::this_thread::get_id())
+    if (!credentials.empty())
     {
-        prevThread.join();
-    }
-
-    std::lock_guard<std::mutex> lock(gWiFiThreadMutex);
-    if (gWiFiShutdown.load() || gen != gWiFiConnectGen.load())
-    {
-        return CHIP_ERROR_INCORRECT_STATE;
+        item.credentials.assign(credentials.data(), credentials.data() + credentials.size());
     }
 
-    gWiFiConnectThread = std::thread([ssidStr, pskStr, callback, gen]() {
-        const std::string payload = std::string("{\"cmd\":\"connect\",\"ssid\":\"") + JsonEscape(ssidStr) +
-            std::string("\",\"psk\":\"") + JsonEscape(pskStr) + "\"}";
-        std::vector<std::string> lines;
-        const int rc = RunWpaDbusHelper(payload, lines);
-        for (const auto & l : lines)
-        {
-            ChipLogProgress(NetworkProvisioning, "[SILABS-WIFI] connect helper: %s", l.c_str());
-        }
-
+    {
+        std::lock_guard<std::mutex> lock(gWiFiWorkerMutex);
         if (gWiFiShutdown.load() || gen != gWiFiConnectGen.load())
         {
-            return;
+            return CHIP_ERROR_INCORRECT_STATE;
         }
-
-        if (rc != 0)
-        {
-            ChipLogError(NetworkProvisioning, "[SILABS-WIFI] wpa_supplicant did not reach State='completed' (rc=%d)", rc);
-            gSilabsWiFiConnected.store(false);
-            DeviceLayer::SystemLayer().ScheduleLambda([callback, gen]() {
-                if (gWiFiShutdown.load() || gen != gWiFiConnectGen.load())
-                {
-                    return;
-                }
-                if (callback != nullptr)
-                {
-                    callback->OnResult(Status::kOtherConnectionFailure, CharSpan(), 0);
-                }
-            });
-            return;
-        }
-
-        ChipLogProgress(DeviceLayer, "[SILABS-WIFI] wpa_supplicant State='completed' (read over D-Bus)");
-
-        char ipBuf[Inet::IPAddress::kMaxStringLength] = { 0 };
-        bool gotIp                                    = false;
-        for (int i = 0; i < 80 && !gotIp && !gWiFiShutdown.load() && gen == gWiFiConnectGen.load(); ++i)
-        {
-            gotIp = GetInterfaceIPv4Address("wlan0", ipBuf, sizeof(ipBuf));
-            if (!gotIp)
-            {
-                usleep(100000);
-            }
-        }
-        if (gWiFiShutdown.load() || gen != gWiFiConnectGen.load())
-        {
-            return;
-        }
-        if (gotIp)
-        {
-            ChipLogProgress(NetworkProvisioning, "[SILABS-WIFI] wlan0 DHCPv4 lease %s", ipBuf);
-        }
-        else
-        {
-            // Matter operational traffic in this build uses IPv6
-            // (chip_inet_config_enable_ipv4=false); report the missing lease
-            // instead of inventing an address.
-            ChipLogError(NetworkProvisioning, "[SILABS-WIFI] no DHCPv4 lease on wlan0 within 8s");
-        }
-
-        gSilabsWiFiConnected.store(true);
-        DeviceLayer::SystemLayer().ScheduleLambda([callback, gen]() {
-            if (gWiFiShutdown.load() || gen != gWiFiConnectGen.load())
-            {
-                return;
-            }
-            if (callback != nullptr)
-            {
-                callback->OnResult(Status::kSuccess, CharSpan(), 0);
-            }
-
-            ChipDeviceEvent wifiEvt{};
-            wifiEvt.Type                          = DeviceEventType::kWiFiConnectivityChange;
-            wifiEvt.WiFiConnectivityChange.Result = kConnectivity_Established;
-            (void) PlatformMgr().PostEvent(&wifiEvt);
-
-            for (chip::Inet::InterfaceAddressIterator it; it.HasCurrent(); it.Next())
-            {
-                char ifName[Inet::InterfaceId::kMaxIfNameLength] = { 0 };
-                if (it.IsUp() && CHIP_NO_ERROR == it.GetInterfaceName(ifName, sizeof(ifName)) &&
-                    std::strncmp(ifName, "wlan0", sizeof(ifName)) == 0)
-                {
-                    chip::Inet::IPAddress addr;
-                    if (it.GetAddress(addr) != CHIP_NO_ERROR)
-                    {
-                        continue;
-                    }
-                    ChipDeviceEvent ipEvt{};
-                    ipEvt.Type                                 = DeviceEventType::kInternetConnectivityChange;
-                    ipEvt.InternetConnectivityChange.ipAddress = addr;
-                    if (addr.IsIPv4())
-                    {
-                        ipEvt.InternetConnectivityChange.IPv4 = kConnectivity_Established;
-                        ipEvt.InternetConnectivityChange.IPv6 = kConnectivity_NoChange;
-                    }
-                    else
-                    {
-                        ipEvt.InternetConnectivityChange.IPv4 = kConnectivity_NoChange;
-                        ipEvt.InternetConnectivityChange.IPv6 = kConnectivity_Established;
-                    }
-                    (void) PlatformMgr().PostEvent(&ipEvt);
-                }
-            }
-
-            (void) DeviceLayer::SystemLayer().StartTimer(
-                System::Clock::Milliseconds32(1500), [](System::Layer *, void *) { app::DnssdServer::Instance().StartServer(); },
-                nullptr);
-        });
-    });
-
+        // Drop any superseded queued connect items so the worker proceeds directly
+        // to the latest connect request after reaping any active helper.
+        gWiFiWorkQueue.erase(std::remove_if(gWiFiWorkQueue.begin(), gWiFiWorkQueue.end(),
+                                            [](const WiFiWorkItem & w) { return w.kind == WiFiWorkKind::kConnect; }),
+                             gWiFiWorkQueue.end());
+        EnsureWiFiWorkerStartedLocked();
+        gWiFiWorkQueue.push_back(std::move(item));
+    }
+    gWiFiWorkerCv.notify_one();
     return CHIP_NO_ERROR;
 }
 
@@ -2463,9 +3628,18 @@ CHIP_ERROR SilabsPosixWiFiCommit()
     return CHIP_NO_ERROR;
 }
 
-bool SilabsPosixWiFiIsConnected(ByteSpan /* ssid */)
+bool SilabsPosixWiFiIsConnected(ByteSpan ssid)
 {
-    return gSilabsWiFiConnected.load();
+    std::lock_guard<std::mutex> lock(gWiFiStateMutex);
+    if (!gSilabsWiFiConnected)
+    {
+        return false;
+    }
+    if (ssid.empty())
+    {
+        return true;
+    }
+    return gConnectedSsid.size() == ssid.size() && std::memcmp(gConnectedSsid.data(), ssid.data(), ssid.size()) == 0;
 }
 
 } // namespace NetworkCommissioning

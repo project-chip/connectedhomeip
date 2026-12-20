@@ -41,6 +41,8 @@ CHIP_ERROR SilabsPosixWiFiConnect(ByteSpan ssid, ByteSpan credentials,
                                   NetworkCommissioning::Internal::WirelessDriver::ConnectCallback * connectCallback);
 CHIP_ERROR SilabsPosixWiFiScan(ByteSpan ssid, NetworkCommissioning::WiFiDriver::ScanCallback * callback);
 bool SilabsPosixWiFiIsConnected(ByteSpan ssid);
+__attribute__((weak)) void SilabsPosixWiFiCancelConnect();
+__attribute__((weak)) CHIP_ERROR SilabsPosixWiFiClearProvision();
 #endif
 // TODO(#14172): Here, most interfaces are just calling ConnectivityManager interfaces, this is because the ConnectivityProvides
 // some bootstrap code for the wpa_supplicant. However, we can wrap the wpa_supplicant dbus api directly (and remove the related
@@ -127,6 +129,17 @@ CHIP_ERROR LinuxWiFiDriver::Init(BaseDriver::NetworkStatusChangeCallback * netwo
     }
 
     ConnectivityMgrImpl().SetNetworkStatusChangeCallback(networkStatusChangeCallback);
+#if defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI && !CHIP_DEVICE_CONFIG_ENABLE_WPA
+    if (!mSavedNetwork.Empty())
+    {
+        CHIP_ERROR connectErr = ConnectToNetwork(mSavedNetwork, nullptr);
+        if (connectErr != CHIP_NO_ERROR)
+        {
+            ChipLogError(NetworkProvisioning, "LinuxWiFiDriver: Failed to reconnect saved network on init: %" CHIP_ERROR_FORMAT,
+                         connectErr.Format());
+        }
+    }
+#endif
     return CHIP_NO_ERROR;
 
 exit:
@@ -188,11 +201,21 @@ CHIP_ERROR LinuxWiFiDriver::RevertConfiguration()
     ChipLogProgress(NetworkProvisioning, "LinuxWiFiDriver: Restoring saved network configuration");
 #if CHIP_DEVICE_CONFIG_ENABLE_WPA
     ConnectivityMgrImpl().CancelConnectWiFiNetwork();
+#elif defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI
+    if (SilabsPosixWiFiCancelConnect != nullptr)
+    {
+        SilabsPosixWiFiCancelConnect();
+    }
 #endif
     if (mSavedNetwork.Empty())
     {
 #if CHIP_DEVICE_CONFIG_ENABLE_WPA
         ConnectivityMgrImpl().ClearWiFiStationProvision();
+#elif defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI
+        if (SilabsPosixWiFiClearProvision != nullptr)
+        {
+            return SilabsPosixWiFiClearProvision();
+        }
 #endif
         return CHIP_NO_ERROR;
     }

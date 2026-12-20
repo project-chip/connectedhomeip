@@ -29,6 +29,9 @@ import sys
 import tty
 
 
+_MAX_PENDING_BYTES = 64 * 1024
+
+
 def _unlink_if_owned(symlink_path: str, slave_name: str) -> None:
     try:
         target = os.readlink(symlink_path)
@@ -37,22 +40,6 @@ def _unlink_if_owned(symlink_path: str, slave_name: str) -> None:
     if target == slave_name:
         with contextlib.suppress(OSError):
             os.unlink(symlink_path)
-
-
-def _write_all_pty(master_fd: int, data: bytes) -> None:
-    view = memoryview(data)
-    while view:
-        try:
-            written = os.write(master_fd, view)
-            if written <= 0:
-                return
-            view = view[written:]
-        except BlockingIOError:
-            select.select([], [master_fd], [], 0.1)
-        except OSError as exc:
-            if exc.errno == errno.EIO:
-                return
-            raise
 
 
 def run_bridge(symlink_path: str, unix_socket_path: str) -> int:
@@ -81,8 +68,47 @@ def run_bridge(symlink_path: str, unix_socket_path: str) -> int:
         signal.signal(signal.SIGINT, _stop)
         print(f'[silabs_pty_unix_bridge] {symlink_path} -> {slave_name} <-> {unix_socket_path}', flush=True)
 
+        pty_to_sock = bytearray()
+        sock_to_pty = bytearray()
+
         while running:
-            rlist, _, _ = select.select([master_fd, sock], [], [], 0.5)
+            rlist_in = []
+            wlist_in = []
+            if len(pty_to_sock) < _MAX_PENDING_BYTES:
+                rlist_in.append(master_fd)
+            if len(sock_to_pty) < _MAX_PENDING_BYTES:
+                rlist_in.append(sock)
+            if pty_to_sock:
+                wlist_in.append(sock)
+            if sock_to_pty:
+                wlist_in.append(master_fd)
+
+            rlist, wlist, _ = select.select(rlist_in, wlist_in, [], 0.1)
+
+            if sock in wlist and pty_to_sock:
+                try:
+                    sent = sock.send(pty_to_sock)
+                except BlockingIOError:
+                    sent = 0
+                except OSError:
+                    break
+                if sent > 0:
+                    del pty_to_sock[:sent]
+
+            if master_fd in wlist and sock_to_pty:
+                try:
+                    written = os.write(master_fd, sock_to_pty)
+                except BlockingIOError:
+                    written = 0
+                except OSError as exc:
+                    if exc.errno == errno.EIO:
+                        sock_to_pty.clear()
+                        written = 0
+                    else:
+                        break
+                if written > 0:
+                    del sock_to_pty[:written]
+
             if master_fd in rlist:
                 try:
                     chunk = os.read(master_fd, 4096)
@@ -96,7 +122,8 @@ def run_bridge(symlink_path: str, unix_socket_path: str) -> int:
                 if chunk is not None:
                     if not chunk:
                         break
-                    sock.sendall(chunk)
+                    pty_to_sock.extend(chunk)
+
             if sock in rlist:
                 try:
                     chunk = sock.recv(4096)
@@ -107,7 +134,7 @@ def run_bridge(symlink_path: str, unix_socket_path: str) -> int:
                 if chunk is not None:
                     if not chunk:
                         break
-                    _write_all_pty(master_fd, chunk)
+                    sock_to_pty.extend(chunk)
     finally:
         _unlink_if_owned(symlink_path, slave_name)
         with contextlib.suppress(OSError):

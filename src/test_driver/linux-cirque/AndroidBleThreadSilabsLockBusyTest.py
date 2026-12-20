@@ -160,7 +160,10 @@ class TestAndroidBleThreadSilabsLockBusy(
 
         offset_read1 = get_log_offset()
         self.logger.info('Triggering CHIPTool Read #1 (CASE timeout attempt)')
-        self._tap_ui_element(req_device_id, 'Toggle', wait_s=1.0)
+        self.assertTrue(
+            self._tap_ui_element(req_device_id, 'Toggle', wait_s=1.0),
+            'Failed to tap Toggle for Read #1',
+        )
 
         self.logger.info('Waiting for lock to receive Sigma1 and send Sigma2...')
         self.assertTrue(
@@ -195,17 +198,50 @@ class TestAndroidBleThreadSilabsLockBusy(
         self.logger.info('Opening LIGHT ON/OFF cluster fragment again')
         self._tap_ui_element(req_device_id, 'onOffClusterBtn', wait_s=2.0)
 
+        self.execute_device_cmd(req_device_id, 'adb logcat -c')
         offset_read2 = get_log_offset()
         self.logger.info('Triggering CHIPTool Read #2 (should get BUSY)')
 
         found_busy = False
         for _ in range(2):
-            self._tap_ui_element(req_device_id, 'Toggle', wait_s=1.0)
+            self.assertTrue(
+                self._tap_ui_element(req_device_id, 'Toggle', wait_s=1.0),
+                'Failed to tap Toggle for Read #2 (BUSY check)',
+            )
             if wait_for_lock_log('sending busy status report', offset_read2, timeout_s=4.0):
                 found_busy = True
                 break
 
-        self.assertTrue(found_busy, 'Lock did not send BUSY')
+        self.assertTrue(found_busy, 'Lock did not log sending busy status report')
+        self.assertTrue(
+            wait_for_lock_log(
+                'Type 0000:40 (SecureChannel:StatusReport)',
+                offset_read2,
+                timeout_s=5.0,
+            )
+            or wait_for_lock_log(
+                'Sending status report, exchange',
+                offset_read2,
+                timeout_s=2.0,
+            ),
+            'Lock did not transmit SecureChannel:StatusReport after logging BUSY',
+        )
+        android_received_busy = (
+            self._wait_for_android_log(
+                req_device_id, 'Received error (protocol code 4)', timeout_s=10.0
+            )
+            or self._wait_for_android_log(
+                req_device_id, 'CHIP_ERROR_BUSY', timeout_s=2.0
+            )
+            or self._wait_for_android_log(
+                req_device_id, 'OnResponderBusy', timeout_s=2.0
+            )
+        )
+        self.assertTrue(
+            android_received_busy,
+            'Android CHIPTool did not log receiving CASE BUSY StatusReport'
+            ' (protocol code 4 / CHIP_ERROR_BUSY)',
+        )
 
         # Read the fault counters to log the BUSY wait value/StatusReport block if any
         fault_status = self._rf_api('rf_channel')
@@ -225,7 +261,10 @@ class TestAndroidBleThreadSilabsLockBusy(
 
         offset_read3 = get_log_offset()
         self.logger.info('Triggering CHIPTool Read #3 (should succeed)')
-        self._tap_ui_element(req_device_id, 'Toggle', wait_s=5.0)
+        self.assertTrue(
+            self._tap_ui_element(req_device_id, 'Toggle', wait_s=5.0),
+            'Failed to tap Toggle for Read #3',
+        )
 
         self.assertTrue(
             wait_for_lock_log('CASE Session established', offset_read3, timeout_s=20.0)
@@ -238,7 +277,31 @@ class TestAndroidBleThreadSilabsLockBusy(
             'Negative control: Triggering CHIPTool Read #4 (should succeed'
             ' instantly)'
         )
-        self._tap_ui_element(req_device_id, 'Toggle', wait_s=5.0)
+        self.assertTrue(
+            self._tap_ui_element(req_device_id, 'Toggle', wait_s=5.0),
+            'Negative control failed: could not tap Toggle for Read #4',
+        )
+        read4_processed = False
+        start_r4 = time.time()
+        while time.time() - start_r4 < 15.0:
+            diff_read4 = get_log_diff(offset_read4)
+            if any(
+                marker in diff_read4
+                for marker in (
+                    'IM:InvokeCommandResponse',
+                    'InvokeRequestMessage',
+                    'Received command:',
+                    'Toggle',
+                    'IM:ReportData',
+                )
+            ):
+                read4_processed = True
+                break
+            time.sleep(0.5)
+        self.assertTrue(
+            read4_processed,
+            'Negative control is vacuous: lock did not process Read #4 request',
+        )
 
         # Negative control oracle: ZERO busy reports in the window after disarming
         diff_read4 = get_log_diff(offset_read4)
@@ -246,22 +309,6 @@ class TestAndroidBleThreadSilabsLockBusy(
             'sending busy status report' in diff_read4,
             'Negative control failed: sent BUSY when disarmed',
         )
-
-        # Check CHIPTool logcat for CHIP_ERROR_BUSY
-        log_check = self.execute_device_cmd(req_device_id, 'adb shell "logcat -d"')
-        logcat_out = (
-            log_check.get('output', '')
-            if isinstance(log_check, dict)
-            else str(log_check)
-        )
-        if (
-            'CHIP_ERROR_BUSY' not in logcat_out
-            and 'status report' not in logcat_out.lower()
-        ):
-            self.logger.info(
-                'BUSY might not be explicitly printed in CHIPTool logs without higher'
-                ' detail, relying on Lock logs.'
-            )
 
         self.logger.info('ALL REMAINING TESTS PASSED!')
         return
