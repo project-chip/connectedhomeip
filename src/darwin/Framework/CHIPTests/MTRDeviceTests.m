@@ -8911,6 +8911,16 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     delegate.skipSetupSubscription = YES;
     [device setDelegate:delegate queue:dispatch_queue_create("busy-wait-recheck", DISPATCH_QUEUE_SERIAL)];
 
+    // Install the handler before the Busy wait starts, so a slow test thread cannot miss the notification.
+    __auto_type * becameUnreachable = [self expectationWithDescription:@"Device became unreachable after the Busy wait"];
+    __block BOOL fulfilled = NO;
+    delegate.onNotReachable = ^{
+        if (!fulfilled) {
+            fulfilled = YES;
+            [becameUnreachable fulfill];
+        }
+    };
+
     NSError * busy = [NSError errorWithDomain:MTRErrorDomain code:MTRErrorCodeGeneralError userInfo:nil];
     [controller syncRunOnWorkQueue:^{
         device.reattemptingSubscription = NO;
@@ -8924,14 +8934,6 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     XCTAssertNotEqual(device.state, MTRDeviceStateUnreachable);
 
     // No further check is scheduled by the test; the device must still become unreachable after the wait.
-    __auto_type * becameUnreachable = [self expectationWithDescription:@"Device became unreachable after the Busy wait"];
-    __block BOOL fulfilled = NO;
-    delegate.onNotReachable = ^{
-        if (!fulfilled) {
-            fulfilled = YES;
-            [becameUnreachable fulfill];
-        }
-    };
     [self waitForExpectations:@[ becameUnreachable ] timeout:5];
     XCTAssertEqual(device.state, MTRDeviceStateUnreachable);
 
