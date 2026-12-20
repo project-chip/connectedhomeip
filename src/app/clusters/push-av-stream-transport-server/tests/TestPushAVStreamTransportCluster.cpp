@@ -15,6 +15,7 @@
  *    See the License for the specific language governing permissions and
  *    limitations under the License.
  */
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <vector>
@@ -428,6 +429,25 @@ public:
     std::vector<uint16_t> modifiedTLSEndpointIDs;
     std::map<uint16_t, TransportStatusEnum> statusByConnection;
     std::vector<SetStatusCall> setStatusCalls;
+};
+
+// Rejects activating any list that includes rejectedActivationID, as the camera app does for a connection whose restore
+// failed.
+class RejectingActivationDelegate : public RecordingDelegate
+{
+public:
+    Protocols::InteractionModel::Status SetTransportStatus(const std::vector<uint16_t> connectionIDList,
+                                                           TransportStatusEnum transportStatus) override
+    {
+        if (rejectedActivationID.has_value() && transportStatus == TransportStatusEnum::kActive &&
+            std::find(connectionIDList.begin(), connectionIDList.end(), *rejectedActivationID) != connectionIDList.end())
+        {
+            return Protocols::InteractionModel::Status::Failure;
+        }
+        return RecordingDelegate::SetTransportStatus(connectionIDList, transportStatus);
+    }
+
+    std::optional<uint16_t> rejectedActivationID;
 };
 
 class TestTLSClientManagementDelegate : public TLSClientManagementDelegate
@@ -1169,6 +1189,49 @@ TEST_F(TestPushAVStreamTransportServerLogic, FailedStoreOfTransportStatusRestore
     EXPECT_EQ(mockDelegate.setStatusCalls[1].status, TransportStatusEnum::kInactive);
 }
 
+// A connection the delegate cannot set back to Active must not keep the other connections from being set back when a
+// status change cannot be stored.
+TEST_F(TestPushAVStreamTransportServerLogic, FailedStoreOfTransportStatusRestoresEachConnectionOnItsOwn)
+{
+    RejectingActivationDelegate mockDelegate;
+    TestTLSClientManagementDelegateReportingCounts tlsClientManagementDelegate;
+
+    EXPECT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
+    mServer.GetLogic().SetDelegate(&mockDelegate);
+    mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
+
+    AllocateTransportUsingTLSEndpoint(mServer, 1);
+    AllocateTransportUsingTLSEndpoint(mServer, 1);
+    ASSERT_EQ(mServer.GetLogic().mCurrentConnections.size(), (size_t) 2);
+    uint16_t healthyID = mServer.GetLogic().mCurrentConnections[0].connectionID;
+    uint16_t brokenID  = mServer.GetLogic().mCurrentConnections[1].connectionID;
+
+    ConcreteCommandPath kSetStatusPath{ 1, Clusters::PushAvStreamTransport::Id, Commands::SetTransportStatus::Id };
+    Commands::SetTransportStatus::DecodableType commandData;
+    commandData.connectionID.SetNull();
+    {
+        Testing::MockCommandHandler handler;
+        handler.SetFabricIndex(1);
+        commandData.transportStatus = TransportStatusEnum::kActive;
+        EXPECT_EQ(mServer.GetLogic().HandleSetTransportStatus(handler, kSetStatusPath, commandData), std::nullopt);
+        EXPECT_TRUE(handler.GetLastStatus().status.IsSuccess());
+    }
+
+    mockDelegate.rejectedActivationID = brokenID;
+    mClusterTester.GetTestContext().StorageDelegate().SetRejectWrites(true);
+
+    Testing::MockCommandHandler handler;
+    handler.SetFabricIndex(1);
+    commandData.transportStatus = TransportStatusEnum::kInactive;
+    EXPECT_EQ(mServer.GetLogic().HandleSetTransportStatus(handler, kSetStatusPath, commandData), std::nullopt);
+
+    EXPECT_EQ(handler.GetLastStatus().status.GetStatus(), Status::Failure);
+    EXPECT_EQ(mServer.GetLogic().mCurrentConnections[0].transportStatus, TransportStatusEnum::kActive);
+    EXPECT_EQ(mServer.GetLogic().mCurrentConnections[1].transportStatus, TransportStatusEnum::kActive);
+    EXPECT_EQ(mockDelegate.statusByConnection[healthyID], TransportStatusEnum::kActive);
+    EXPECT_EQ(mockDelegate.statusByConnection[brokenID], TransportStatusEnum::kInactive);
+}
+
 // The two tests below cover upgrading from firmware that did not count push transports in the ReferenceCount of their
 // TLS endpoint. That firmware persisted CurrentConnections, but the TLS endpoints those transports use kept a stored
 // ReferenceCount of 0. The first boot of the upgraded firmware must give the restored transports their references, and
@@ -1303,6 +1366,76 @@ TEST_F(TestPushAVStreamTransportServerLogic, ModifyPushTransportChecksTLSEndpoin
         EXPECT_EQ(mockDelegate.setTLSCertsCalls, 2);
         EXPECT_EQ(mServer.GetLogic().mCurrentConnections[0].GetTransportOptionsPtr()->TLSEndpointID, 2);
     }
+}
+
+// Provisions any endpoint ID with a client certificate ID derived from it and records the lookups.
+class TestTLSClientManagementDelegateRecordingLookups : public TestTLSClientManagementDelegate
+{
+public:
+    struct Lookup
+    {
+        FabricIndex fabric;
+        uint16_t endpointID;
+    };
+
+    CHIP_ERROR FindProvisionedEndpointByID(EndpointId matterEndpoint, FabricIndex fabric, uint16_t endpointID,
+                                           LoadedEndpointCallback callback) override
+    {
+        mLookups.push_back({ fabric, endpointID });
+        TlsClientManagement::Structs::TLSEndpointStruct::DecodableType endpoint;
+        endpoint.endpointID = endpointID;
+        endpoint.caid       = 0;
+        endpoint.ccdid.SetNonNull(static_cast<uint16_t>(endpointID + 10));
+        return callback(endpoint);
+    }
+
+    std::vector<Lookup> mLookups;
+};
+
+TEST_F(TestPushAVStreamTransportServerLogic, LoadTLSEndpointCertificatesRequiresTLSClientManagementDelegate)
+{
+    TestPushAVStreamTransportDelegateImpl mockDelegate;
+
+    EXPECT_EQ(mServer.GetLogic().LoadTLSEndpointCertificates(1, 1), CHIP_ERROR_INCORRECT_STATE);
+
+    mServer.GetLogic().SetDelegate(&mockDelegate);
+    EXPECT_EQ(mServer.GetLogic().LoadTLSEndpointCertificates(1, 1), CHIP_ERROR_INCORRECT_STATE);
+    EXPECT_EQ(mockDelegate.setTLSCertsCalls, 0);
+}
+
+TEST_F(TestPushAVStreamTransportServerLogic, LoadTLSEndpointCertificatesRequiresDelegate)
+{
+    TestTLSClientManagementDelegateRecordingLookups tlsClientManagementDelegate;
+    mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
+
+    EXPECT_EQ(mServer.GetLogic().LoadTLSEndpointCertificates(1, 1), CHIP_ERROR_INCORRECT_STATE);
+    EXPECT_TRUE(tlsClientManagementDelegate.mLookups.empty());
+}
+
+TEST_F(TestPushAVStreamTransportServerLogic, LoadTLSEndpointCertificatesLooksUpGivenFabricAndEndpoint)
+{
+    TestPushAVStreamTransportDelegateImpl mockDelegate;
+    TestTLSClientManagementDelegateRecordingLookups tlsClientManagementDelegate;
+    mServer.GetLogic().SetDelegate(&mockDelegate);
+    mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
+
+    ASSERT_SUCCESS(mServer.GetLogic().LoadTLSEndpointCertificates(2, 7));
+
+    EXPECT_EQ(mockDelegate.setTLSCertsCalls, 1);
+    ASSERT_EQ(tlsClientManagementDelegate.mLookups.size(), (size_t) 1);
+    EXPECT_EQ(tlsClientManagementDelegate.mLookups[0].fabric, 2);
+    EXPECT_EQ(tlsClientManagementDelegate.mLookups[0].endpointID, 7);
+}
+
+TEST_F(TestPushAVStreamTransportServerLogic, LoadTLSEndpointCertificatesRejectsEndpointWithNullClientCertificateId)
+{
+    TestPushAVStreamTransportDelegateImpl mockDelegate;
+    TestTLSClientManagementDelegateNullClientCertId tlsClientManagementDelegate;
+    mServer.GetLogic().SetDelegate(&mockDelegate);
+    mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
+
+    EXPECT_EQ(mServer.GetLogic().LoadTLSEndpointCertificates(1, 1), CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(mockDelegate.setTLSCertsCalls, 0);
 }
 
 TEST_F(TestPushAVStreamTransportServerLogic, TestTransportOptionsConstraints)
