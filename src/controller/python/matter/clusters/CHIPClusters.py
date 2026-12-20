@@ -7604,13 +7604,6 @@ class ChipClusters:
         "clusterName": "ElectricalProtectionAlarm",
         "clusterId": 0x000000A3,
         "commands": {
-            0x00000001: {
-                "commandId": 0x00000001,
-                "commandName": "ModifyEnabledAlarms",
-                "args": {
-                    "mask": "int",
-                },
-            },
         },
         "attributes": {
             0x00000000: {
@@ -13650,7 +13643,7 @@ class ChipClusters:
                     "contentHeaders": "str",
                     "offsetMillisecs": "int",
                     "queueType": "int",
-                    "nextUrl": "str",
+                    "nextURL": "str",
                 },
             },
             0x00000003: {

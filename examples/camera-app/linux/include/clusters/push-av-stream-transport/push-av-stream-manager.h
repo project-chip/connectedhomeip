@@ -68,6 +68,9 @@ public:
     Protocols::InteractionModel::Status ModifyPushTransport(const uint16_t connectionID,
                                                             const TransportOptionsStorage transportOptions) override;
 
+    Protocols::InteractionModel::Status UpdateMotionZoneOptions(const uint16_t connectionID,
+                                                                const TransportOptionsStorage & transportOptions) override;
+
     Protocols::InteractionModel::Status SetTransportStatus(const std::vector<uint16_t> connectionIDList,
                                                            TransportStatusEnum transportStatus) override;
 
@@ -181,6 +184,13 @@ private:
                                                             bool isRestored);
 
     void ApplyMotionZoneOptions(PushAVTransport & transport, const TransportOptionsStruct & transportOptions);
+
+    /// Applies new transport options to a runtime transport, without changing its certificates.
+    Protocols::InteractionModel::Status ApplyTransportOptions(const uint16_t connectionID,
+                                                              const TransportOptionsStorage & transportOptions);
+
+    /// Zeroes the private key and clears all certificate buffers.
+    void ClearTLSCertBuffers();
 
     /**
      * @brief Checks if the specified CMAF interface type is supported.

@@ -23,6 +23,8 @@
 #include <app-common/zap-generated/ids/Attributes.h>
 #include <app-common/zap-generated/ids/Clusters.h>
 #include <app/ConcreteAttributePath.h>
+#include <app/util/attribute-storage.h>
+#include <app/util/config.h>
 #include <lib/support/logging/CHIPLogging.h>
 #include <platform/CHIPDeviceConfig.h>
 
@@ -58,7 +60,7 @@ static LowPowerManager lowPowerManager;
 static MediaInputManager mediaInputManager;
 static MediaPlaybackManager mediaPlaybackManager;
 static MessagesManager messagesManager;
-static TargetNavigatorManager targetNavigatorManager;
+static TargetNavigatorManager targetNavigatorManager[MATTER_DM_TARGET_NAVIGATOR_CLUSTER_SERVER_ENDPOINT_COUNT];
 static WakeOnLanManager wakeOnLanManager;
 } // namespace
 
@@ -187,7 +189,13 @@ MessagesManager * GetMessagesManager()
 void emberAfTargetNavigatorClusterInitCallback(EndpointId endpoint)
 {
     ChipLogProgress(Zcl, "TV Linux App: TargetNavigator::SetDefaultDelegate");
-    TargetNavigator::SetDefaultDelegate(endpoint, &targetNavigatorManager);
+    uint16_t ep = emberAfGetClusterServerEndpointIndex(endpoint, TargetNavigator::Id,
+                                                       MATTER_DM_TARGET_NAVIGATOR_CLUSTER_SERVER_ENDPOINT_COUNT);
+    if (ep < MATTER_DM_TARGET_NAVIGATOR_CLUSTER_SERVER_ENDPOINT_COUNT)
+    {
+        targetNavigatorManager[ep].SetEndpointId(endpoint);
+        TargetNavigator::SetDefaultDelegate(endpoint, &targetNavigatorManager[ep]);
+    }
 }
 
 void emberAfWakeOnLanClusterInitCallback(EndpointId endpoint)

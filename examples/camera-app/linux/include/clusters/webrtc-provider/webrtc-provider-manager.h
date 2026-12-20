@@ -136,9 +136,12 @@ private:
 
     static void OnDeviceConnectionFailure(void * context, const chip::ScopedNodeId & peerId, CHIP_ERROR error);
 
-    // WebRTC Callbacks
+    // WebRTC Callbacks. libdatachannel calls these on its own threads; they post their work to the Matter thread.
     void OnLocalDescription(const std::string & sdp, SDPType type, const uint16_t sessionId);
+    void OnICECandidate(const ICECandidateInfo & candidateInfo, const uint16_t sessionId);
     void OnConnectionStateChanged(bool connected, const uint16_t sessionId);
+
+    void HandleLocalDescription(const std::string & sdp, SDPType type, uint16_t sessionId);
 
     // Releases the session's streams, destroys its transport and removes it from CurrentSessions. Must be called on the Matter
     // thread.
