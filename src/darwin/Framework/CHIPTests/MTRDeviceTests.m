@@ -8540,6 +8540,11 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     }];
     [self waitForExpectations:@[ expectedValueDelivered ] timeout:kTimeoutInSeconds];
 
+    // The command that set the expected value succeeds. Checked first, so the test runs against a framework without it.
+    if ([device respondsToSelector:@selector(noteCommandSucceededForExpectedValuesAtAttributePaths:expectedValueID:)]) {
+        [device noteCommandSucceededForExpectedValuesAtAttributePaths:@[ path ] expectedValueID:expectedValueID];
+    }
+
     // The device confirms the expected value. Delegates already have it, so nothing is reported.
     NSMutableArray<NSDictionary<NSString *, id> *> * receivedAttributes = [NSMutableArray array];
     delegate.onAttributeDataReceived = ^(NSArray<NSDictionary<NSString *, id> *> * data) {

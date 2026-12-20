@@ -272,7 +272,9 @@ NSString * InternalDeviceStateString(MTRInternalDeviceState state)
 typedef NS_ENUM(NSUInteger, MTRDeviceExpectedValueFieldIndex) {
     MTRDeviceExpectedValueFieldExpirationTimeIndex = 0,
     MTRDeviceExpectedValueFieldValueIndex = 1,
-    MTRDeviceExpectedValueFieldIDIndex = 2
+    MTRDeviceExpectedValueFieldIDIndex = 2,
+    // Present, with value YES, once the command that set the expected value has succeeded.
+    MTRDeviceExpectedValueFieldCommandSucceededIndex = 3
 };
 
 typedef NS_ENUM(NSUInteger, MTRDeviceWriteRequestFieldIndex) {
@@ -3919,6 +3921,9 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
                                            NSNumber * expectedValueID = request[MTRDeviceWriteRequestFieldExpectedValueIDIndex];
                                            [self removeExpectedValueForAttributePath:attributePath expectedValueID:expectedValueID.unsignedLongLongValue];
                                        }
+                                   } else if (useValueAsExpectedValue) {
+                                       NSNumber * expectedValueID = request[MTRDeviceWriteRequestFieldExpectedValueIDIndex];
+                                       [self noteCommandSucceededForExpectedValuesAtAttributePaths:@[ attributePath ] expectedValueID:expectedValueID.unsignedLongLongValue];
                                    }
                                    completion(MTRAsyncWorkComplete);
                                }];
@@ -4069,6 +4074,8 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
             // Remove a failed invoke's expected values first, so its completion sees the cached value.
             if (error && expectedValues) {
                 [self removeExpectedValuesForAttributePaths:attributePaths expectedValueID:expectedValueID];
+            } else if (expectedValues) {
+                [self noteCommandSucceededForExpectedValuesAtAttributePaths:attributePaths expectedValueID:expectedValueID];
             }
             dispatch_async(queue, ^{
                 completion(values, error);
@@ -4913,10 +4920,12 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
 
             NSArray * expectedValue = _expectedValueCache[attributePath];
 
-            // A report that matches the expected value confirms it, so retire it now: delegates already saw this value, and
-            // a later report that differs is the device's own change, not an intermediate state to hide.
+            // Once its command has succeeded, a report that matches the expected value confirms it, so retire it: delegates
+            // already saw this value, and a later report that differs is the device's own change. Before that, a matching
+            // report can come from an earlier command, so the expected value stays.
             BOOL confirmedExpectedValue = NO;
-            if (expectedValue && [self _attributeDataValue:attributeDataValue isEqualToDataValue:expectedValue[MTRDeviceExpectedValueFieldValueIndex]]) {
+            if (expectedValue.count > MTRDeviceExpectedValueFieldCommandSucceededIndex
+                && [self _attributeDataValue:attributeDataValue isEqualToDataValue:expectedValue[MTRDeviceExpectedValueFieldValueIndex]]) {
                 _expectedValueCache[attributePath] = nil;
                 confirmedExpectedValue = YES;
             }
@@ -5303,6 +5312,27 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
 
     for (MTRAttributePath * attributePath in attributePaths) {
         [self _removeExpectedValueForAttributePath:attributePath expectedValueID:expectedValueID];
+    }
+}
+
+- (void)noteCommandSucceededForExpectedValuesAtAttributePaths:(NSArray<MTRAttributePath *> *)attributePaths
+                                              expectedValueID:(uint64_t)expectedValueID
+{
+    std::lock_guard lock(_lock);
+
+    for (MTRAttributePath * attributePath in attributePaths) {
+        NSArray * expectedValue = _expectedValueCache[attributePath];
+        if (!expectedValue || [expectedValue[MTRDeviceExpectedValueFieldIDIndex] unsignedLongLongValue] != expectedValueID) {
+            // A later command set a newer expected value, which waits for its own command.
+            continue;
+        }
+        NSDictionary * cachedValue = [self _cachedAttributeValueForPath:attributePath];
+        if (cachedValue && [self _attributeDataValue:cachedValue isEqualToDataValue:expectedValue[MTRDeviceExpectedValueFieldValueIndex]]) {
+            // The device already reported this value, which delegates have, so the expected value has nothing left to hide.
+            _expectedValueCache[attributePath] = nil;
+            continue;
+        }
+        _expectedValueCache[attributePath] = [expectedValue arrayByAddingObject:@(YES)];
     }
 }
 
