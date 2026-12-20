@@ -8339,8 +8339,7 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
         ;
     } error:nil];
     // The reset clears the loss on the device queue.
-    [device unitTestSyncRunOnDeviceQueue:^{
-    }];
+    [device unitTestSyncRunOnDeviceQueue:^ {}];
 
     // That report will never end, so its loss must not carry over to whichever report ends next.
     XCTAssertFalse([device unitTestTimeSynchronizationLossDetected]);
@@ -8422,8 +8421,7 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
 
     // The queued report end runs after the reset and must still act on its report's loss.
     dispatch_semaphore_signal(deviceQueueBlocker);
-    [device unitTestSyncRunOnDeviceQueue:^{
-    }];
+    [device unitTestSyncRunOnDeviceQueue:^ {}];
     XCTAssertEqual([device unitTestTimeSynchronizationRepairCount], repairsBefore + 1,
         @"The report end queued before the reset did not schedule a repair for its loss");
 }
