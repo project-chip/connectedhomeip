@@ -179,6 +179,7 @@ CodeDrivenClusters:
     - Thermostat
     - Thermostat Mode
     - Thermostat User Interface Configuration
+    - Thread Border Router Diagnostics
     - Thread Border Router Management
     - Thread Network Diagnostics
     - Time Format Localization
