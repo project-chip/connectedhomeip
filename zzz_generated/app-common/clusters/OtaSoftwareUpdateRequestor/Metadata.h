@@ -52,8 +52,9 @@ constexpr std::array<DataModel::AttributeEntry, 4> kMandatoryMetadata = {
 namespace Commands {
 
 namespace AnnounceOTAProvider {
-inline constexpr DataModel::AcceptedCommandEntry kMetadataEntry(AnnounceOTAProvider::Id, BitFlags<DataModel::CommandQualityFlags>(),
-                                                                Access::Privilege::kAdminister);
+inline constexpr DataModel::AcceptedCommandEntry
+    kMetadataEntry(AnnounceOTAProvider::Id, BitFlags<DataModel::CommandQualityFlags>(DataModel::CommandQualityFlags::kFabricScoped),
+                   Access::Privilege::kAdminister);
 } // namespace AnnounceOTAProvider
 
 } // namespace Commands
