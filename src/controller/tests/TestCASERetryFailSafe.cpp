@@ -49,7 +49,7 @@ using namespace chip::Testing;
 
 namespace {
 
-constexpr NodeId kTestNodeId = 0x12344321;
+constexpr NodeId kTestNodeId  = 0x12344321;
 constexpr NodeId kOtherNodeId = 0x43211234;
 
 // Records how the commissioner completed each stage.
@@ -156,8 +156,8 @@ public:
         params.caseClientPool                   = &mCASEClientPool;
         params.timerDelegate                    = &mTimerDelegate;
         params.reportScheduler                  = &mReportScheduler;
-        mSystemState = new (&mSystemStateStorage) DeviceControllerSystemState(std::move(params));
-        mExchangeMgr = &context.GetExchangeManager();
+        mSystemState                            = new (&mSystemStateStorage) DeviceControllerSystemState(std::move(params));
+        mExchangeMgr                            = &context.GetExchangeManager();
         return CHIP_NO_ERROR;
     }
 
@@ -175,7 +175,10 @@ public:
         return mRecordingPool.Allocate(mCASEInitParams, &mCASEClientPool, peer, &mCASESessionManager);
     }
 
-    OperationalSessionSetup * FindSessionSetup(const ScopedNodeId & peer) { return mSessionSetupPool.FindSessionSetup(peer, false); }
+    OperationalSessionSetup * FindSessionSetup(const ScopedNodeId & peer)
+    {
+        return mSessionSetupPool.FindSessionSetup(peer, false);
+    }
 
     DeviceControllerSystemState * Get() { return mSystemState; }
     RecordingSessionSetupPool & Releases() { return mRecordingPool; }
@@ -243,7 +246,10 @@ protected:
 
     // Puts a commissionee in the pool whose PASE session is still held but can no longer carry
     // messages, as after the PASE transport (e.g. BLE) has gone away.
-    void AddCommissioneeWithInactivePASESession() { AddCommissioneeWithInactivePASESession(kTestNodeId, GetSessionBobToAlice(), mCommissionee); }
+    void AddCommissioneeWithInactivePASESession()
+    {
+        AddCommissioneeWithInactivePASESession(kTestNodeId, GetSessionBobToAlice(), mCommissionee);
+    }
 
     // Puts a commissionee in the pool whose PASE session is active.
     void AddCommissioneeWithActivePASESession()
