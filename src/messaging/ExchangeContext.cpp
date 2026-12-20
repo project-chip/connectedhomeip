@@ -469,6 +469,8 @@ void ExchangeContext::HandleResponseTimeout(System::Layer * aSystemLayer, void *
 
 void ExchangeContext::OnRetransmissionsExhausted()
 {
+    // A closed exchange has no response left to wait for, and nothing would cancel a timer started for it.
+    VerifyOrReturn(!mFlags.Has(Flags::kFlagClosed));
     VerifyOrReturn(mFlags.Has(Flags::kFlagTimeOutWhenRetransmissionsExhausted));
     VerifyOrReturn(IsResponseExpected() && WaitingForResponseOrAck());
     VerifyOrReturn(mResponseTimeout != System::Clock::kZero);

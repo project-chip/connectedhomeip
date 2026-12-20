@@ -37,6 +37,8 @@
 #include <messaging/ReliableMessageProtocolConfig.h>
 #include <protocols/Protocols.h>
 #include <protocols/echo/Echo.h>
+#include <transport/Session.h>
+#include <transport/SessionDelegate.h>
 #include <transport/SessionManager.h>
 #include <transport/TransportMgr.h>
 
@@ -571,6 +573,64 @@ TEST_F(TestReliableMessageProtocol, CheckCloseExchangeAndResendApplicationMessag
     EXPECT_GE(loopback.mSentMessageCount, 3u);
     EXPECT_EQ(loopback.mDroppedMessageCount, 2u);
     EXPECT_EQ(rm->TestGetCountRetransTable(), 0);
+}
+
+class HangCountingDelegate : public SessionDelegate
+{
+public:
+    void OnSessionReleased() override {}
+    void OnSessionHang() override { mHangCount++; }
+
+    int mHangCount = 0;
+};
+
+// Closing an exchange that expects a response leaves its unacknowledged message with the reliable messaging layer. When
+// those retransmissions run out, the closed exchange must not be timed out: nothing cancels that timeout once the last
+// reference to the exchange goes away.
+TEST_F(TestReliableMessageProtocol, CheckClosedExchangeNotTimedOutWhenRetransmissionsRunOut)
+{
+    chip::System::PacketBufferHandle buffer = chip::MessagePacketBuffer::NewWithData(PAYLOAD, sizeof(PAYLOAD));
+    EXPECT_FALSE(buffer.IsNull());
+
+    MockAppDelegate mockSender(*this);
+    ExchangeContext * exchange = NewExchangeToAlice(&mockSender);
+    ASSERT_NE(exchange, nullptr);
+
+    ReliableMessageMgr * rm = GetExchangeManager().GetReliableMessageMgr();
+    ASSERT_NE(rm, nullptr);
+
+    exchange->GetSessionHandle()->AsSecureSession()->SetRemoteSessionParameters(ReliableMessageProtocolConfig({
+        64_ms32, // CHIP_CONFIG_MRP_LOCAL_IDLE_RETRY_INTERVAL
+        64_ms32, // CHIP_CONFIG_MRP_LOCAL_ACTIVE_RETRY_INTERVAL
+    }));
+    exchange->SetResponseTimeout(30000_ms32);
+    exchange->SetTimeOutWhenRetransmissionsExhausted(true);
+
+    // Keep the exchange allocated after the close, so a timeout that still fires does not touch freed memory.
+    ExchangeHandle exchangeRef(*exchange);
+    HangCountingDelegate hangDelegate;
+    SessionHolderWithDelegate sessionHolder(exchange->GetSessionHandle(), hangDelegate);
+
+    // Drop the message and every retransmission of it.
+    auto & loopback               = GetLoopback();
+    loopback.mSentMessageCount    = 0;
+    loopback.mNumMessagesToDrop   = CHIP_CONFIG_RMP_DEFAULT_MAX_RETRANS + 1;
+    loopback.mDroppedMessageCount = 0;
+
+    EXPECT_SUCCESS(exchange->SendMessage(Echo::MsgType::EchoRequest, std::move(buffer), SendMessageFlags::kExpectResponse));
+    exchange->Close();
+    EXPECT_EQ(rm->TestGetCountRetransTable(), 1);
+
+    GetIOContext().DriveIOUntil(3000_ms32, [&] { return rm->TestGetCountRetransTable() == 0; });
+    DrainAndServiceIO();
+
+    EXPECT_EQ(loopback.mDroppedMessageCount, static_cast<uint32_t>(CHIP_CONFIG_RMP_DEFAULT_MAX_RETRANS + 1));
+    EXPECT_EQ(rm->TestGetCountRetransTable(), 0);
+    // A response timeout reports the session as hung; a closed exchange has no response to time out.
+    EXPECT_EQ(hangDelegate.mHangCount, 0);
+
+    loopback.mNumMessagesToDrop   = 0;
+    loopback.mDroppedMessageCount = 0;
 }
 
 TEST_F(TestReliableMessageProtocol, CheckFailedMessageRetainOnSend)
