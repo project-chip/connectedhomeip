@@ -351,10 +351,12 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
         self._backed_up_ini_files = {}
         self._restored_ini_paths = set()
         self._in_flight_ini_path = None
+        self._in_flight_ini_id = None
         self._ini_lock_fp = None
         self._ini_lock_stack = None
         self._ini_atexit_handler = None
         self._ini_isolated = False
+        self._session_keylog_owned = False
 
     def _restart_chiptool_and_register_srp(self, req_device_id: str, tbr_id: str):
         self.execute_device_cmd(req_device_id, 'adb logcat -c')
@@ -445,6 +447,8 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
 
     def _save_host_session_keylog(self):
         """Writes host-side CHIP_SESSION_KEYLOG_FILE to matter_session_keys.txt."""
+        if not (self._ini_isolated and self._session_keylog_owned):
+            return None
         out_dir = os.environ.get('CIRQUE_PCAP_DIR') or os.environ.get(
             'DEVICE_LOG_DIR'
         )
@@ -554,6 +558,7 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
         self._backed_up_ini_files = {}
         self._restored_ini_paths = set(self._HOST_INI_PATHS)
         self._in_flight_ini_path = None
+        self._in_flight_ini_id = None
         self._ini_isolated = True
 
         def _atexit_restore() -> None:
@@ -579,14 +584,81 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
                 backup_path = os.path.join(
                     run_tmpdir, f'backup_{os.path.basename(ini_path)}'
                 )
+                self._in_flight_ini_id = (st.st_dev, st.st_ino)
                 self._in_flight_ini_path = ini_path
                 self._backed_up_ini_files[ini_path] = backup_path
                 self._restored_ini_paths.discard(ini_path)
                 shutil.move(ini_path, backup_path)
                 self._in_flight_ini_path = None
+                self._in_flight_ini_id = None
         except BaseException:
             self._restore_host_ini_files()
             raise
+
+    def _handle_in_flight_ini_restore(
+        self, ini_path: str, backup_path: str | None
+    ) -> tuple[bool, bool]:
+        """Reconciles an INI path whose backup move was interrupted in flight.
+
+        Returns (handled, restored). When handled is False, the caller falls
+        through to normal backup restoration.
+        """
+        try:
+            ini_st = os.lstat(ini_path)
+        except FileNotFoundError:
+            self._in_flight_ini_path = None
+            self._in_flight_ini_id = None
+            return (False, True)
+        except OSError as exc:
+            self.logger.warning(
+                'Failed to stat in-flight host INI %s (preserving backup %s): %s',
+                ini_path,
+                backup_path,
+                exc,
+            )
+            return (True, False)
+
+        if backup_path:
+            try:
+                backup_st = os.lstat(backup_path)
+            except FileNotFoundError:
+                backup_st = None
+            except OSError as exc:
+                self.logger.warning(
+                    'Failed to stat in-flight backup %s (preserving backup): %s',
+                    backup_path,
+                    exc,
+                )
+                return (True, False)
+
+            if backup_st is not None:
+                orig_id = self._in_flight_ini_id
+                ini_id = (ini_st.st_dev, ini_st.st_ino)
+                backup_id = (backup_st.st_dev, backup_st.st_ino)
+                if orig_id is None or backup_id == orig_id or ini_id != orig_id:
+                    self.logger.warning(
+                        'Refusing to unlink backup %s because %s identity'
+                        ' changed during in-flight move; preserving backup',
+                        backup_path,
+                        ini_path,
+                    )
+                    return (True, False)
+                try:
+                    os.unlink(backup_path)
+                except FileNotFoundError:
+                    pass
+                except OSError as exc:
+                    self.logger.warning(
+                        'Failed to remove partial backup %s: %s',
+                        backup_path,
+                        exc,
+                    )
+
+        self._restored_ini_paths.add(ini_path)
+        self._backed_up_ini_files.pop(ini_path, None)
+        self._in_flight_ini_path = None
+        self._in_flight_ini_id = None
+        return (True, True)
 
     def _restore_host_ini_files(self) -> bool:
         """Removes test-created INI files and restores any backed-up originals.
@@ -602,24 +674,17 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
                 self._backed_up_ini_files.pop(ini_path, None)
                 if self._in_flight_ini_path == ini_path:
                     self._in_flight_ini_path = None
+                    self._in_flight_ini_id = None
                 continue
             backup_path = self._backed_up_ini_files.get(ini_path)
             if ini_path == self._in_flight_ini_path:
-                if os.path.lexists(ini_path):
-                    self._restored_ini_paths.add(ini_path)
-                    self._backed_up_ini_files.pop(ini_path, None)
-                    self._in_flight_ini_path = None
-                    if backup_path and os.path.lexists(backup_path):
-                        try:
-                            os.unlink(backup_path)
-                        except OSError as exc:
-                            self.logger.warning(
-                                'Failed to remove partial backup %s: %s',
-                                backup_path,
-                                exc,
-                            )
+                handled, restored = self._handle_in_flight_ini_restore(
+                    ini_path, backup_path
+                )
+                if not restored:
+                    all_restored = False
+                if handled:
                     continue
-                self._in_flight_ini_path = None
             if backup_path and not os.path.lexists(backup_path):
                 # Reconcile bookkeeping if a prior pass or interrupted move
                 # already moved the backup back to ini_path (or never created
@@ -911,13 +976,16 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
         app_log_path = None
         self._run_tmpdir = tempfile.mkdtemp(prefix='silabs_lit_icd_run_')
         try:
+            self._session_keylog_owned = False
             self._isolate_host_ini_files(self._run_tmpdir)
             ot_log_path = f'/tmp/chip_ot_node{node_id}.log'
             if os.path.exists(ot_log_path):
                 with contextlib.suppress(OSError):
                     os.remove(ot_log_path)
+            keylog_cleared = False
             try:
                 open(SESSION_KEYLOG_DEVICE_PATH, 'w').close()
+                keylog_cleared = True
             except OSError as e:
                 self.logger.warning('Failed to clear session keylog: %s', e)
             time.sleep(0.5)
@@ -976,6 +1044,7 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
                     start_new_session=True,
                     cwd=self._run_tmpdir,
                 )
+            self._session_keylog_owned = keylog_cleared
             time.sleep(8.0)
 
             tbr_ip = wait_for_device_wlan0_ipv4(self, tbr_ids[0])
@@ -1451,7 +1520,12 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
             self._restore_host_ini_files()
             # The OpenThread simulation log is buffered until the app exits.
             ot_log_path = f'/tmp/chip_ot_node{self._end_device_thread_node_id()}.log'
-            if log_dir and os.path.isdir(log_dir) and os.path.exists(ot_log_path):
+            if (
+                app_log_path is not None
+                and log_dir
+                and os.path.isdir(log_dir)
+                and os.path.exists(ot_log_path)
+            ):
                 try:
                     shutil.copy(
                         ot_log_path, os.path.join(log_dir, 'lit-icd-openthread.log')
