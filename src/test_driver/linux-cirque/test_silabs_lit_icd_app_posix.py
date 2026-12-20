@@ -507,9 +507,8 @@ class TestSilabsLitIcdAppPosix(unittest.TestCase):
             with mock.patch(
                 'AndroidBleThreadSilabsLitIcdTest.shutil.move',
                 side_effect=interrupted_move,
-            ):
-                with self.assertRaises(SystemExit):
-                    harness._restore_host_ini_files()
+            ), self.assertRaises(SystemExit):
+                harness._restore_host_ini_files()
 
             # Move succeeded on disk before SystemExit interrupted bookkeeping.
             self.assertIn(interrupted_target, harness._backed_up_ini_files)
