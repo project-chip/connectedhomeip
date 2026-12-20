@@ -8599,7 +8599,12 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     [device unitTestInjectAttributeReport:reportWithValue(1, 0) fromSubscription:YES];
     [self waitForExpectations:@[ primed ] timeout:kTimeoutInSeconds];
 
-    // Commands On (1), Off (0), On (1), none of them completed yet.
+    // Commands On (1), Off (0), On (1), none of them completed yet. Each expected value is reported to delegates.
+    XCTestExpectation * expectedValuesDelivered = [self expectationWithDescription:@"expected values delivered"];
+    expectedValuesDelivered.expectedFulfillmentCount = 3;
+    delegate.onAttributeDataReceived = ^(NSArray<NSDictionary<NSString *, id> *> * data) {
+        [expectedValuesDelivered fulfill];
+    };
     __block uint64_t lastExpectedValueID = 0;
     for (NSNumber * value in @[ @(1), @(0), @(1) ]) {
         uint64_t expectedValueID = 0;
@@ -8614,6 +8619,7 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     [self addTeardownBlock:^{
         [device removeExpectedValuesForAttributePaths:@[ path ] expectedValueID:lastExpectedValueID];
     }];
+    [self waitForExpectations:@[ expectedValuesDelivered ] timeout:kTimeoutInSeconds];
 
     NSMutableArray<NSDictionary<NSString *, id> *> * receivedAttributes = [NSMutableArray array];
     delegate.onAttributeDataReceived = ^(NSArray<NSDictionary<NSString *, id> *> * data) {
