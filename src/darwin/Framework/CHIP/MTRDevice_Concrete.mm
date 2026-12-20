@@ -273,9 +273,26 @@ typedef NS_ENUM(NSUInteger, MTRDeviceExpectedValueFieldIndex) {
     MTRDeviceExpectedValueFieldExpirationTimeIndex = 0,
     MTRDeviceExpectedValueFieldValueIndex = 1,
     MTRDeviceExpectedValueFieldIDIndex = 2,
-    // Present, with value YES, once the command that set the expected value has succeeded.
-    MTRDeviceExpectedValueFieldCommandSucceededIndex = 3
+    // Optional; YES once the command that set the expected value has succeeded.
+    MTRDeviceExpectedValueFieldCommandSucceededIndex = 3,
+    // Optional; YES while the latest report since the expected value was set matches it.
+    MTRDeviceExpectedValueFieldReportMatchesIndex = 4
 };
+
+static BOOL MTRExpectedValueFlag(NSArray * expectedValue, MTRDeviceExpectedValueFieldIndex index)
+{
+    return expectedValue.count > index && [expectedValue[index] boolValue];
+}
+
+static NSArray * MTRExpectedValueWithFlag(NSArray * expectedValue, MTRDeviceExpectedValueFieldIndex index, BOOL flag)
+{
+    NSMutableArray * updated = [expectedValue mutableCopy];
+    while (updated.count <= index) {
+        [updated addObject:@NO];
+    }
+    updated[index] = @(flag);
+    return [updated copy];
+}
 
 typedef NS_ENUM(NSUInteger, MTRDeviceWriteRequestFieldIndex) {
     MTRDeviceWriteRequestFieldPathIndex = 0,
@@ -4922,12 +4939,17 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
 
             // Once its command has succeeded, a report that matches the expected value confirms it, so retire it: delegates
             // already saw this value, and a later report that differs is the device's own change. Before that, a matching
-            // report can come from an earlier command, so the expected value stays.
+            // report can come from an earlier command, so the expected value stays and only notes whether the latest
+            // report matches it.
             BOOL confirmedExpectedValue = NO;
-            if (expectedValue.count > MTRDeviceExpectedValueFieldCommandSucceededIndex
-                && [self _attributeDataValue:attributeDataValue isEqualToDataValue:expectedValue[MTRDeviceExpectedValueFieldValueIndex]]) {
-                _expectedValueCache[attributePath] = nil;
-                confirmedExpectedValue = YES;
+            if (expectedValue) {
+                BOOL reportMatches = [self _attributeDataValue:attributeDataValue isEqualToDataValue:expectedValue[MTRDeviceExpectedValueFieldValueIndex]];
+                if (reportMatches && MTRExpectedValueFlag(expectedValue, MTRDeviceExpectedValueFieldCommandSucceededIndex)) {
+                    _expectedValueCache[attributePath] = nil;
+                    confirmedExpectedValue = YES;
+                } else if (reportMatches != MTRExpectedValueFlag(expectedValue, MTRDeviceExpectedValueFieldReportMatchesIndex)) {
+                    _expectedValueCache[attributePath] = MTRExpectedValueWithFlag(expectedValue, MTRDeviceExpectedValueFieldReportMatchesIndex, reportMatches);
+                }
             }
 
             // Report the attribute if a read would get a changed value.  This happens
@@ -5326,13 +5348,12 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
             // A later command set a newer expected value, which waits for its own command.
             continue;
         }
-        NSDictionary * cachedValue = [self _cachedAttributeValueForPath:attributePath];
-        if (cachedValue && [self _attributeDataValue:cachedValue isEqualToDataValue:expectedValue[MTRDeviceExpectedValueFieldValueIndex]]) {
+        if (MTRExpectedValueFlag(expectedValue, MTRDeviceExpectedValueFieldReportMatchesIndex)) {
             // The device already reported this value, which delegates have, so the expected value has nothing left to hide.
             _expectedValueCache[attributePath] = nil;
             continue;
         }
-        _expectedValueCache[attributePath] = [expectedValue arrayByAddingObject:@(YES)];
+        _expectedValueCache[attributePath] = MTRExpectedValueWithFlag(expectedValue, MTRDeviceExpectedValueFieldCommandSucceededIndex, YES);
     }
 }
 
