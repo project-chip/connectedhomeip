@@ -24,13 +24,14 @@
 #include <app-common/zap-generated/ids/Attributes.h>
 #include <app-common/zap-generated/ids/Clusters.h>
 #include <app/util/attribute-storage.h>
+#include <app/util/config.h>
 
 using namespace chip;
 
 namespace {
 static ApplicationBasicManager applicationBasicManager;
 static AudioOutputManager audioOutputManager;
-static TargetNavigatorManager targetNavigatorManager;
+static TargetNavigatorManager targetNavigatorManager[MATTER_DM_TARGET_NAVIGATOR_CLUSTER_SERVER_ENDPOINT_COUNT];
 } // namespace
 
 /** @brief Application Basic Cluster Init
@@ -75,5 +76,11 @@ void emberAfAudioOutputClusterInitCallback(EndpointId endpoint)
 void emberAfTargetNavigatorClusterInitCallback(EndpointId endpoint)
 {
     ChipLogProgress(Zcl, "TV Android App: TargetNavigator::SetDefaultDelegate");
-    chip::app::Clusters::TargetNavigator::SetDefaultDelegate(endpoint, &targetNavigatorManager);
+    uint16_t ep = emberAfGetClusterServerEndpointIndex(endpoint, chip::app::Clusters::TargetNavigator::Id,
+                                                       MATTER_DM_TARGET_NAVIGATOR_CLUSTER_SERVER_ENDPOINT_COUNT);
+    if (ep < MATTER_DM_TARGET_NAVIGATOR_CLUSTER_SERVER_ENDPOINT_COUNT)
+    {
+        targetNavigatorManager[ep].SetEndpointId(endpoint);
+        chip::app::Clusters::TargetNavigator::SetDefaultDelegate(endpoint, &targetNavigatorManager[ep]);
+    }
 }
