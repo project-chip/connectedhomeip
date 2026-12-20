@@ -27,6 +27,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from cirque.pcap.oracles import acked_mac_commands  # pylint: disable=g-import-not-at-top  # noqa: E402 isort:skip
 from helper import parent_restart as pr  # pylint: disable=g-import-not-at-top  # noqa: E402 isort:skip
+from helper.cirque_unit_stubs import install_cirque_runtime_stubs  # pylint: disable=g-import-not-at-top  # noqa: E402 isort:skip
+
+install_cirque_runtime_stubs()
+import silabs_lit_icd_parent_restart as parent_restart_test  # pylint: disable=g-import-not-at-top  # noqa: E402 isort:skip
 
 
 def _rec(key: int, value: bytes) -> bytes:
@@ -415,6 +419,65 @@ class BlackHoleHelpersTest(unittest.TestCase):
             pr.device_checkin_resolution_failures(log),
             [1793035671.123, 1793035673.789],
         )
+
+    def test_otbr_uptime_window_prefers_otbr_origin_over_pre_exec_t_start(self):
+        self.assertAlmostEqual(
+            pr.parse_otbr_uptime_s('00:01:23.456\nDone\n'), 83.456
+        )
+        self.assertIsNone(pr.parse_otbr_uptime_s('InvalidCommand\n'))
+
+        # Suppose pre-exec t_start was 1000.0, otbr-agent actually started at
+        # 1002.0 (t_otbr_origin), became leader at 1004.0, and blind_end=1034.0.
+        restart = {'t_start': 1000.0, 't_otbr_origin': 1002.0}
+        min_u, max_u = parent_restart_test._otbr_uptime_window(
+            restart, t_up=1004.0, blind_end=1034.0
+        )
+        self.assertAlmostEqual(min_u, 2.0)
+        self.assertAlmostEqual(max_u, 32.0)
+
+        # Fallback to t_start when t_otbr_origin is absent.
+        min_fb, max_fb = parent_restart_test._otbr_uptime_window(
+            {'t_start': 1001.5}, t_up=1004.0, blind_end=1034.0
+        )
+        self.assertAlmostEqual(min_fb, 2.5)
+        self.assertAlmostEqual(max_fb, 32.5)
+
+    def test_restart_parent_anchors_otbr_uptime_after_log_truncate(self):
+        harness = parent_restart_test.TestAndroidBleThreadSilabsLitIcdParentRestart(
+            parent_restart_test.PARENT_RESTART_DEVICE_CONFIG
+        )
+        harness._keep_child_info = lambda: True
+        sh_cmds = []
+
+        def fake_tbr_sh(_tbr_id, cmd):
+            sh_cmds.append(cmd)
+            if 'pidof otbr-agent' in cmd:
+                return '101\n' if len(sh_cmds) == 1 else '202\n'
+            if 'ls -la /var/lib/thread' in cmd:
+                return 'node.data\n'
+            if 'pkill' in cmd:
+                return 'stopped\n'
+            if 'nohup ' in cmd:
+                return '1700000010.250000000\n'
+            return ''
+
+        harness._tbr_sh = fake_tbr_sh
+        harness._tbr_state = lambda _tbr_id: 'leader'
+        harness._exec_tbr_ot_ctl = (
+            lambda _tbr_id, cmd: '00:00:01.500\nDone\n' if cmd == 'ot-ctl uptime' else 'Done\n'
+        )
+
+        info = harness._restart_parent('tbr0')
+        truncate_idx = next(
+            i for i, c in enumerate(sh_cmds) if ': > /tmp/otbr-agent-restart.log' in c
+        )
+        launch_idx = next(i for i, c in enumerate(sh_cmds) if 'nohup ' in c)
+        self.assertLess(truncate_idx, launch_idx)
+        self.assertIn('date +%s.%N', sh_cmds[launch_idx])
+        self.assertAlmostEqual(info['t_start'], 1700000010.25)
+        self.assertAlmostEqual(info['otbr_uptime_at_up_s'], 1.5)
+        self.assertIn('t_otbr_origin', info)
+        self.assertLess(info['t_otbr_origin'], info['t_up'])
 
 
 if __name__ == '__main__':

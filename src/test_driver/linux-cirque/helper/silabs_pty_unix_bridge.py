@@ -26,9 +26,11 @@ import select
 import signal
 import socket
 import sys
+import time
 import tty
 
 _MAX_PENDING_BYTES = 64 * 1024
+_EOF_DRAIN_TIMEOUT_S = 1.0
 
 
 def _unlink_if_owned(symlink_path: str, slave_name: str) -> None:
@@ -46,7 +48,7 @@ def run_bridge(symlink_path: str, unix_socket_path: str) -> int:
     tty.setraw(master_fd)
     tty.setraw(slave_fd)
     slave_name = os.ttyname(slave_fd)
-    os.chmod(slave_name, 0o666)
+    os.chmod(slave_name, 0o600)
 
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
@@ -69,20 +71,41 @@ def run_bridge(symlink_path: str, unix_socket_path: str) -> int:
 
         pty_to_sock = bytearray()
         sock_to_pty = bytearray()
+        sock_eof = False
+        pty_eof = False
+        sock_write_closed = False
+        pty_write_closed = False
+        drain_deadline: float | None = None
+
+        def _begin_drain() -> None:
+            nonlocal drain_deadline
+            if drain_deadline is None:
+                drain_deadline = time.monotonic() + _EOF_DRAIN_TIMEOUT_S
 
         while running:
+            if (sock_eof or pty_eof) and not pty_to_sock and not sock_to_pty:
+                break
+            if drain_deadline is not None and time.monotonic() >= drain_deadline:
+                break
+
             rlist_in = []
             wlist_in = []
-            if len(pty_to_sock) < _MAX_PENDING_BYTES:
-                rlist_in.append(master_fd)
-            if len(sock_to_pty) < _MAX_PENDING_BYTES:
-                rlist_in.append(sock)
-            if pty_to_sock:
+            if not sock_eof and not pty_eof:
+                if len(pty_to_sock) < _MAX_PENDING_BYTES:
+                    rlist_in.append(master_fd)
+                if len(sock_to_pty) < _MAX_PENDING_BYTES:
+                    rlist_in.append(sock)
+            if pty_to_sock and not sock_write_closed:
                 wlist_in.append(sock)
-            if sock_to_pty:
+            if sock_to_pty and not pty_write_closed:
                 wlist_in.append(master_fd)
+            if not rlist_in and not wlist_in:
+                break
 
-            rlist, wlist, _ = select.select(rlist_in, wlist_in, [], 0.1)
+            timeout = 0.1
+            if drain_deadline is not None:
+                timeout = max(0.0, min(0.1, drain_deadline - time.monotonic()))
+            rlist, wlist, _ = select.select(rlist_in, wlist_in, [], timeout)
 
             if sock in wlist and pty_to_sock:
                 try:
@@ -90,7 +113,11 @@ def run_bridge(symlink_path: str, unix_socket_path: str) -> int:
                 except BlockingIOError:
                     sent = 0
                 except OSError:
-                    break
+                    pty_to_sock.clear()
+                    sock_write_closed = True
+                    sock_eof = True
+                    _begin_drain()
+                    sent = 0
                 if sent > 0:
                     del pty_to_sock[:sent]
 
@@ -100,11 +127,12 @@ def run_bridge(symlink_path: str, unix_socket_path: str) -> int:
                 except BlockingIOError:
                     written = 0
                 except OSError as exc:
-                    if exc.errno == errno.EIO:
-                        sock_to_pty.clear()
-                        written = 0
-                    else:
-                        break
+                    sock_to_pty.clear()
+                    written = 0
+                    if exc.errno != errno.EIO:
+                        pty_write_closed = True
+                        pty_eof = True
+                        _begin_drain()
                 if written > 0:
                     del sock_to_pty[:written]
 
@@ -117,11 +145,15 @@ def run_bridge(symlink_path: str, unix_socket_path: str) -> int:
                     if exc.errno == errno.EIO:
                         chunk = None
                     else:
-                        break
+                        pty_eof = True
+                        _begin_drain()
+                        chunk = None
                 if chunk is not None:
                     if not chunk:
-                        break
-                    pty_to_sock.extend(chunk)
+                        pty_eof = True
+                        _begin_drain()
+                    else:
+                        pty_to_sock.extend(chunk)
 
             if sock in rlist:
                 try:
@@ -129,11 +161,15 @@ def run_bridge(symlink_path: str, unix_socket_path: str) -> int:
                 except BlockingIOError:
                     chunk = None
                 except OSError:
-                    break
+                    sock_eof = True
+                    _begin_drain()
+                    chunk = None
                 if chunk is not None:
                     if not chunk:
-                        break
-                    sock_to_pty.extend(chunk)
+                        sock_eof = True
+                        _begin_drain()
+                    else:
+                        sock_to_pty.extend(chunk)
     finally:
         _unlink_if_owned(symlink_path, slave_name)
         with contextlib.suppress(OSError):

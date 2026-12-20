@@ -370,7 +370,7 @@ class TestAndroidBleWiFiMobileDevice(AndroidCirqueTestBase):
                     ' [ -e /dev/ttySilabsBT0 ] && break; sleep 0.25; done;'
                     ' [ -e /dev/ttySilabsBT0 ]'
                     ' && kill -0 "$(cat /tmp/silabs_pty_bridge.pid 2>/dev/null)" 2>/dev/null'
-                    ' && chmod 666 /dev/ttySilabsBT0'
+                    ' && chmod 600 /dev/ttySilabsBT0'
                 )
                 silabs_bt_prep_cmd = f'sh -c {shlex.quote(silabs_bt_prep_script)}'
                 prep_res = self.execute_device_cmd(server_id, silabs_bt_prep_cmd)

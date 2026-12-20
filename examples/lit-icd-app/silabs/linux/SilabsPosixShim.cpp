@@ -285,9 +285,38 @@ void ArmFunctionTimer(uint32_t aTimeoutInMs, uint8_t phase)
     }
 }
 
-bool sIdentifyActive = false;
+std::atomic<bool> sIdentifyActive{ false };
 
 constexpr uint32_t kStatusLightTimerPeriodMs = 200;
+
+std::mutex sStatusLightTimerMutex;
+bool sStatusLightTimerRunning = false;
+bool sIdentifyLedTimerStarted = false;
+
+void StartIdentifyLedAnimation()
+{
+    std::lock_guard<std::mutex> lock(sStatusLightTimerMutex);
+    if (!sStatusLightTimerRunning && !sIdentifyLedTimerStarted && sStatusLightTimer != nullptr)
+    {
+        if (osTimerStart(sStatusLightTimer, kStatusLightTimerPeriodMs) == osOK)
+        {
+            sIdentifyLedTimerStarted = true;
+        }
+    }
+}
+
+void StopIdentifyLedAnimation()
+{
+    std::lock_guard<std::mutex> lock(sStatusLightTimerMutex);
+    if (sIdentifyLedTimerStarted)
+    {
+        sIdentifyLedTimerStarted = false;
+        if (!sStatusLightTimerRunning && sStatusLightTimer != nullptr)
+        {
+            (void) osTimerStop(sStatusLightTimer);
+        }
+    }
+}
 
 std::mutex gLedMutex;
 bool gLedStates[4]       = { false, false, false, false };
@@ -1052,38 +1081,48 @@ void BaseApplication::CancelFactoryResetSequence()
 
 void BaseApplication::StartStatusLEDTimer()
 {
+    std::lock_guard<std::mutex> lock(sStatusLightTimerMutex);
     if (sStatusLightTimer != nullptr)
     {
+        sStatusLightTimerRunning = true;
+        sIdentifyLedTimerStarted = false;
         (void) osTimerStart(sStatusLightTimer, kStatusLightTimerPeriodMs);
     }
 }
 
 void BaseApplication::StopStatusLEDTimer()
 {
-    sStatusLED.Set(false);
+    std::lock_guard<std::mutex> lock(sStatusLightTimerMutex);
+    sStatusLightTimerRunning = false;
+    sIdentifyLedTimerStarted = false;
     if (sStatusLightTimer != nullptr)
     {
         (void) osTimerStop(sStatusLightTimer);
     }
+    sStatusLED.Set(false);
 }
 
 #ifdef MATTER_DM_PLUGIN_IDENTIFY_SERVER
 void BaseApplication::OnIdentifyStart(Identify * /* identify */)
 {
     ChipLogDetail(Zcl, "onIdentifyStart");
+    (void) DeviceLayer::SystemLayer().CancelTimer(OnTriggerIdentifyEffectCompleted, nullptr);
     sIdentifyActive = true;
     sStatusLED.Blink(500);
     if (sAppActionLed != nullptr)
     {
         sAppActionLed->Blink(500);
     }
+    StartIdentifyLedAnimation();
 }
 
 void BaseApplication::OnIdentifyStop(Identify * /* identify */)
 {
     ChipLogDetail(Zcl, "onIdentifyStop");
+    (void) DeviceLayer::SystemLayer().CancelTimer(OnTriggerIdentifyEffectCompleted, nullptr);
     sIdentifyActive = false;
     sIdentifyEffect = Clusters::Identify::EffectIdentifierEnum::kStopEffect;
+    StopIdentifyLedAnimation();
     ActivateStatusLedPatterns();
 }
 
@@ -1091,6 +1130,7 @@ void BaseApplication::OnTriggerIdentifyEffectCompleted(chip::System::Layer * /* 
 {
     sIdentifyActive = false;
     sIdentifyEffect = Clusters::Identify::EffectIdentifierEnum::kStopEffect;
+    StopIdentifyLedAnimation();
     ActivateStatusLedPatterns();
 }
 
@@ -1100,6 +1140,7 @@ void BaseApplication::OnTriggerIdentifyEffect(Identify * identify)
     {
         return;
     }
+    (void) DeviceLayer::SystemLayer().CancelTimer(OnTriggerIdentifyEffectCompleted, nullptr);
     sIdentifyEffect = identify->mCurrentEffectIdentifier;
     if (sIdentifyEffect == Clusters::Identify::EffectIdentifierEnum::kStopEffect ||
         sIdentifyEffect == Clusters::Identify::EffectIdentifierEnum::kFinishEffect)
@@ -1113,6 +1154,7 @@ void BaseApplication::OnTriggerIdentifyEffect(Identify * identify)
     {
         sAppActionLed->Blink(250);
     }
+    StartIdentifyLedAnimation();
     (void) DeviceLayer::SystemLayer().StartTimer(System::Clock::Seconds16(2), OnTriggerIdentifyEffectCompleted, nullptr);
 }
 
@@ -1125,20 +1167,26 @@ void emberAfIdentifyClusterInitCallback(chip::EndpointId endpoint)
 
 void BaseApplication::NotifyCodeDrivenIdentifyStart()
 {
+#ifdef MATTER_DM_PLUGIN_IDENTIFY_SERVER
+    (void) DeviceLayer::SystemLayer().CancelTimer(OnTriggerIdentifyEffectCompleted, nullptr);
+#endif
     sIdentifyActive = true;
     sStatusLED.Blink(500);
     if (sAppActionLed != nullptr)
     {
         sAppActionLed->Blink(500);
     }
+    StartIdentifyLedAnimation();
 }
 
 void BaseApplication::NotifyCodeDrivenIdentifyStop()
 {
-    sIdentifyActive = false;
 #ifdef MATTER_DM_PLUGIN_IDENTIFY_SERVER
+    (void) DeviceLayer::SystemLayer().CancelTimer(OnTriggerIdentifyEffectCompleted, nullptr);
     sIdentifyEffect = Clusters::Identify::EffectIdentifierEnum::kStopEffect;
 #endif
+    sIdentifyActive = false;
+    StopIdentifyLedAnimation();
     ActivateStatusLedPatterns();
 }
 
@@ -1151,12 +1199,16 @@ void BaseApplication::NotifyCodeDrivenTriggerEffect(Clusters::Identify::EffectId
         NotifyCodeDrivenIdentifyStop();
         return;
     }
+#ifdef MATTER_DM_PLUGIN_IDENTIFY_SERVER
+    (void) DeviceLayer::SystemLayer().CancelTimer(OnTriggerIdentifyEffectCompleted, nullptr);
+#endif
     sIdentifyActive = true;
     sStatusLED.Blink(250);
     if (sAppActionLed != nullptr)
     {
         sAppActionLed->Blink(250);
     }
+    StartIdentifyLedAnimation();
 #ifdef MATTER_DM_PLUGIN_IDENTIFY_SERVER
     sIdentifyEffect = effect;
     (void) DeviceLayer::SystemLayer().StartTimer(System::Clock::Seconds16(2), OnTriggerIdentifyEffectCompleted, nullptr);
@@ -1336,20 +1388,39 @@ void BtSoftTimerCallback(void * arg)
     }
     {
         std::lock_guard<std::mutex> lock(gBtSoftTimerMutex);
-        auto & entry = gBtSoftTimers[handle];
+        const auto & entry = gBtSoftTimers[handle];
         if (!entry.active || (entry.gen & 0x00FFFFFFU) != gen)
         {
             return;
         }
-        if (entry.singleShot)
-        {
-            entry.active = false;
-        }
     }
-    sl_bt_msg_t evt{};
-    evt.header                            = sl_bt_evt_system_soft_timer_id;
-    evt.data.evt_system_soft_timer.handle = handle;
-    sl_bt_on_event(&evt);
+    const CHIP_ERROR err = DeviceLayer::SystemLayer().ScheduleLambda([handle, gen]() {
+        if (gBtReaderStop.load())
+        {
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> lock(gBtSoftTimerMutex);
+            auto & entry = gBtSoftTimers[handle];
+            if (!entry.active || (entry.gen & 0x00FFFFFFU) != gen)
+            {
+                return;
+            }
+            if (entry.singleShot)
+            {
+                entry.active = false;
+            }
+        }
+        sl_bt_msg_t evt{};
+        evt.header                            = sl_bt_evt_system_soft_timer_id;
+        evt.data.evt_system_soft_timer.handle = handle;
+        chip::DeviceLayer::Internal::BLEMgrImpl().HandleSoftTimerEvent(&evt);
+    });
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(DeviceLayer, "Failed to schedule BT soft timer %u: %" CHIP_ERROR_FORMAT, static_cast<unsigned>(handle),
+                     err.Format());
+    }
 }
 
 bool WriteAllToFd(int fd, const uint8_t * buf, size_t len)

@@ -87,16 +87,22 @@
  */
 #define CHIP_DEVICE_CONFIG_EVENT_LOGGING_DEBUG_BUFFER_SIZE (512)
 
-#if defined(__linux__)
 /**
  * @brief CHIP_CONFIG_ICD_OBSERVERS_POOL_SIZE
  *
- * The SDK default is 3; this app adds 1 (AppTask), plus Linux platform observers.
+ * The SDK default is 3; this app registers 4 observers on embedded targets
+ * (ICDManagementCluster, ReportScheduler, DnssdServer, and AppTask), and
+ * Linux builds need 5 slots to accommodate an additional platform observer.
  */
 #ifndef CHIP_CONFIG_ICD_OBSERVERS_POOL_SIZE
+#if defined(__linux__)
 #define CHIP_CONFIG_ICD_OBSERVERS_POOL_SIZE 5
+#else
+#define CHIP_CONFIG_ICD_OBSERVERS_POOL_SIZE 4
+#endif
 #endif
 
+#if defined(__linux__)
 #ifndef CONFIG_BUILD_FOR_HOST_UNIT_TEST
 #define CONFIG_BUILD_FOR_HOST_UNIT_TEST 0
 #endif

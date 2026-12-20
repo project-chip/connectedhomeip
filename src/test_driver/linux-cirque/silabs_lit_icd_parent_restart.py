@@ -107,6 +107,28 @@ def _out(res) -> str:
     return res.get('output', '') if isinstance(res, dict) else str(res)
 
 
+def _parse_epoch_line(text: str) -> float | None:
+    for line in text.splitlines():
+        token = line.strip()
+        if not token:
+            continue
+        try:
+            return float(token)
+        except ValueError:
+            continue
+    return None
+
+
+def _otbr_uptime_window(
+    restart: dict, t_up: float, blind_end: float
+) -> tuple[float, float]:
+    """Maps wall-clock [t_up, blind_end) to otbr-agent's uptime origin."""
+    t_origin = restart.get('t_otbr_origin')
+    if t_origin is None:
+        t_origin = restart.get('t_start', t_up)
+    return max(0.0, t_up - t_origin), max(0.0, blind_end - t_origin)
+
+
 class TestAndroidBleThreadSilabsLitIcdParentRestart(
     TestAndroidBleThreadSilabsLitIcdDevice
 ):
@@ -294,9 +316,14 @@ class TestAndroidBleThreadSilabsLitIcdParentRestart(
             info['child_info_removed'] = sum(
                 int(n) for n in re.findall(r'removed=(\d+)', info['strip_output'])
             )
-        info['t_start'] = time.time()
         self._tbr_sh(tbr_id, ': > /tmp/otbr-agent-restart.log\n')
-        self._tbr_sh(tbr_id, f'nohup {_OTBR_START_CMD} </dev/null &\n')
+        launch_out = self._tbr_sh(
+            tbr_id,
+            'date +%s.%N 2>/dev/null || date +%s\n'
+            f'nohup {_OTBR_START_CMD} </dev/null &\n',
+        )
+        t_launch_after = time.time()
+        info['t_start'] = _parse_epoch_line(launch_out) or t_launch_after
         t_up = None
         deadline = time.time() + _LEADER_TIMEOUT_S
         while time.time() < deadline:
@@ -305,6 +332,16 @@ class TestAndroidBleThreadSilabsLitIcdParentRestart(
                 break
             time.sleep(0.2)
         info['t_up'] = t_up
+        if t_up is not None:
+            t_uptime_before = time.time()
+            uptime_out = self._exec_tbr_ot_ctl(tbr_id, 'ot-ctl uptime')
+            t_uptime_after = time.time()
+            uptime_s = pr.parse_otbr_uptime_s(uptime_out)
+            if uptime_s is not None:
+                info['otbr_uptime_at_up_s'] = uptime_s
+                info['t_otbr_origin'] = (
+                    0.5 * (t_uptime_before + t_uptime_after) - uptime_s
+                )
         info['state_after'] = self._tbr_state(tbr_id)
         info['pid_after'] = self._tbr_sh(tbr_id, 'pidof otbr-agent\n').strip()
         return info
@@ -369,9 +406,9 @@ class TestAndroidBleThreadSilabsLitIcdParentRestart(
             tbr_id,
             'cat /tmp/otbr-agent-restart.log 2>/dev/null || true',
         )
-        t_start = restart.get('t_start', t_up)
-        min_uptime_s = max(0.0, t_up - t_start)
-        max_uptime_s = max(0.0, blind_end - t_start)
+        min_uptime_s, max_uptime_s = _otbr_uptime_window(
+            restart, t_up, blind_end
+        )
 
         otbr_drops = pr.otbr_unknown_neighbor_drops(
             restart_file_log,

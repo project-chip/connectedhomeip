@@ -338,12 +338,15 @@ def strip_ansi(text: str) -> str:
     return _ANSI_RE.sub('', text)
 
 
-def _parse_otbr_uptime_s(line: str) -> float | None:
+def parse_otbr_uptime_s(line: str) -> float | None:
     m = _OTBR_UPTIME_RE.search(line)
     if not m:
         return None
     hours, minutes, seconds, millis = (int(g) for g in m.groups())
     return hours * 3600.0 + minutes * 60.0 + seconds + millis / 1000.0
+
+
+_parse_otbr_uptime_s = parse_otbr_uptime_s
 
 
 def otbr_unknown_neighbor_drops(

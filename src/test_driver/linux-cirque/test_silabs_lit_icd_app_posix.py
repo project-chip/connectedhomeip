@@ -19,10 +19,16 @@ Unit and live binary tests for POSIX-hosted Silicon Labs LIT ICD App
 
 import os
 import re
+import shlex
+import shutil
+import socket
 import struct
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -287,6 +293,170 @@ class TestSilabsLitIcdAppPosix(unittest.TestCase):
             'output': '',
         }
         self.assertEqual(harness._poll_android_logcat('emu0', require_ok=True), '')
+
+    def test_android_poll_logcat_cmd_preserves_logcat_exit_status_and_url_safety(self):
+        # _build_request_url joins args without URL-encoding '?', so '?' would
+        # truncate the command as an HTTP query string.
+        self.assertNotIn('?', _ANDROID_POLL_LOGCAT_CMD)
+        tokens = shlex.split(_ANDROID_POLL_LOGCAT_CMD)
+        self.assertEqual(tokens[:2], ['adb', 'shell'])
+        inner_cmd = tokens[2]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fake_logcat = os.path.join(tmpdir, 'logcat')
+            env = dict(os.environ, PATH=f'{tmpdir}:{os.environ.get("PATH", "")}')
+
+            def _run_with_logcat(script_body: str) -> subprocess.CompletedProcess:
+                with open(fake_logcat, 'w', encoding='utf-8') as f:
+                    f.write(f'#!/bin/sh\n{script_body}\n')
+                os.chmod(fake_logcat, 0o755)
+                return subprocess.run(
+                    ['/bin/sh', '-c', inner_cmd],
+                    capture_output=True,
+                    text=True,
+                    env=env,
+                    check=False,
+                )
+
+            res_match = _run_with_logcat(
+                'printf "noise\\nI ICDListener: onCheckInComplete\\n"; exit 0'
+            )
+            self.assertEqual(res_match.returncode, 0)
+            self.assertIn('onCheckInComplete', res_match.stdout)
+
+            res_nomatch = _run_with_logcat('printf "unrelated line\\n"; exit 0')
+            self.assertEqual(res_nomatch.returncode, 0)
+            self.assertEqual(res_nomatch.stdout, '')
+
+            res_fail = _run_with_logcat('echo "logcat failed" >&2; exit 1')
+            self.assertNotEqual(res_fail.returncode, 0)
+
+    def test_restore_host_ini_files_preserves_backup_and_tmpdir_on_move_failure(self):
+        harness = TestAndroidBleThreadSilabsLitIcdDevice()
+        with tempfile.TemporaryDirectory() as base_dir:
+            ini_dir = os.path.join(base_dir, 'host_tmp')
+            os.makedirs(ini_dir)
+            ini_paths = tuple(
+                os.path.join(ini_dir, name)
+                for name in ('chip_factory.ini', 'chip_config.ini', 'chip_counters.ini')
+            )
+            for idx, path in enumerate(ini_paths):
+                with open(path, 'w', encoding='utf-8') as f:
+                    f.write(f'orig-{idx}')
+
+            run_tmpdir = tempfile.mkdtemp(dir=base_dir, prefix='run_')
+            harness._HOST_INI_PATHS = ini_paths
+            harness._run_tmpdir = run_tmpdir
+            harness._isolate_host_ini_files(run_tmpdir)
+            self.assertEqual(set(harness._backed_up_ini_files.keys()), set(ini_paths))
+            for path in ini_paths:
+                self.assertFalse(os.path.exists(path))
+
+            real_move = shutil.move
+            fail_target = ini_paths[1]
+
+            def flaky_move(src, dst, *args, **kwargs):
+                if dst == fail_target:
+                    raise OSError('simulated restore failure')
+                return real_move(src, dst, *args, **kwargs)
+
+            with mock.patch('AndroidBleThreadSilabsLitIcdTest.shutil.move', side_effect=flaky_move):
+                restored = harness._restore_host_ini_files()
+
+            self.assertFalse(restored)
+            self.assertEqual(list(harness._backed_up_ini_files.keys()), [fail_target])
+            self.assertTrue(os.path.exists(harness._backed_up_ini_files[fail_target]))
+            with open(ini_paths[0], encoding='utf-8') as f:
+                self.assertEqual(f.read(), 'orig-0')
+            with open(ini_paths[2], encoding='utf-8') as f:
+                self.assertEqual(f.read(), 'orig-2')
+
+            harness._cleanup_run_tmpdir()
+            self.assertEqual(harness._run_tmpdir, run_tmpdir)
+            self.assertTrue(os.path.isdir(run_tmpdir))
+            self.assertTrue(os.path.exists(harness._backed_up_ini_files[fail_target]))
+
+            restored_retry = harness._restore_host_ini_files()
+            self.assertTrue(restored_retry)
+            self.assertEqual(harness._backed_up_ini_files, {})
+            with open(fail_target, encoding='utf-8') as f:
+                self.assertEqual(f.read(), 'orig-1')
+            harness._cleanup_run_tmpdir()
+            self.assertIsNone(harness._run_tmpdir)
+            self.assertFalse(os.path.exists(run_tmpdir))
+
+    def test_pty_unix_bridge_drains_buffered_data_on_socket_eof(self):
+        bridge_script = (
+            CHIP_REPO_PATH
+            / 'src/test_driver/linux-cirque/helper/silabs_pty_unix_bridge.py'
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            sock_path = os.path.join(tmpdir, 'hci.sock')
+            link_path = os.path.join(tmpdir, 'ttyBT0')
+            server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                server.bind(sock_path)
+                server.listen(1)
+                with subprocess.Popen(
+                    [sys.executable, '-B', str(bridge_script), link_path, sock_path],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                ) as proc:
+                    try:
+                        server.settimeout(5.0)
+                        conn, _ = server.accept()
+                        try:
+                            deadline = time.monotonic() + 5.0
+                            while not os.path.islink(link_path) and time.monotonic() < deadline:
+                                time.sleep(0.02)
+                            self.assertTrue(os.path.islink(link_path))
+
+                            pty_fd = os.open(link_path, os.O_RDWR | os.O_NOCTTY)
+                            try:
+                                # Send payload from server then immediately half-close
+                                # its write end while the PTY writes a reply.
+                                payload_s2p = b'H4-EVT-FROM-SOCK-' * 200
+                                payload_p2s = b'H4-CMD-FROM-PTY-' * 64
+                                conn.sendall(payload_s2p)
+                                os.write(pty_fd, payload_p2s)
+                                conn.shutdown(socket.SHUT_WR)
+
+                                received_p2s = bytearray()
+                                conn.settimeout(2.0)
+                                while len(received_p2s) < len(payload_p2s):
+                                    chunk = conn.recv(4096)
+                                    if not chunk:
+                                        break
+                                    received_p2s.extend(chunk)
+
+                                os.set_blocking(pty_fd, False)
+                                received_s2p = bytearray()
+                                read_deadline = time.monotonic() + 2.0
+                                while (
+                                    len(received_s2p) < len(payload_s2p)
+                                    and time.monotonic() < read_deadline
+                                ):
+                                    try:
+                                        chunk = os.read(pty_fd, 4096)
+                                        if not chunk:
+                                            break
+                                        received_s2p.extend(chunk)
+                                    except BlockingIOError:
+                                        time.sleep(0.01)
+
+                                self.assertEqual(bytes(received_s2p), payload_s2p)
+                                self.assertEqual(bytes(received_p2s), payload_p2s)
+                            finally:
+                                os.close(pty_fd)
+                        finally:
+                            conn.close()
+                        self.assertEqual(proc.wait(timeout=5.0), 0)
+                    finally:
+                        if proc.poll() is None:
+                            proc.kill()
+                            proc.wait(timeout=3.0)
+            finally:
+                server.close()
 
     def test_register_chiptool_srp_service_shields_mdns_on_third_attempt(self):
         harness = TestAndroidBleThreadSilabsLitIcdDevice()

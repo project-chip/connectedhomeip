@@ -66,14 +66,18 @@ _MAX_BR_FORWARD_DELAY_S = 1.0
 
 # Tag filter used during 2-second logcat polling so each poll reads only the
 # Matter/CHIPTool lines instead of dumping the full ~3.5 MB Android framework
-# boot logcat into the test stdout log on every iteration.
+# boot logcat into the test stdout log on every iteration. Preserves logcat's
+# exit status (while tolerating grep's exit-1 on zero matching lines) without
+# using '?' so _build_request_url does not split the command into a query.
 _ANDROID_POLL_LOGCAT_CMD = (
-    'adb shell "logcat -d -v epoch | grep -E'
-    " 'NsdManagerServiceResolver|DeviceProvisioningFragment|"
+    "adb shell 'exec 4>&1; rc=$({ { logcat -d -v epoch && echo 0 >&3"
+    ' || echo 1 >&3; } | { grep -E'
+    ' "NsdManagerServiceResolver|DeviceProvisioningFragment|'
     'ChipDeviceController|ChipClient|ICDListener|Commissioning|'
     'OnReadCommissioningInfo|onICDRegistrationComplete|onCheckInComplete|'
     'Check In Message|SecureChannel:ICD_CheckInMessage|NsdService|'
-    'MdnsServiceTypeClient|AndroidRuntime\' || true"'
+    'MdnsServiceTypeClient|AndroidRuntime" >&4 || true; }; } 3>&1);'
+    ' [ "$rc" = 0 ]\''
 )
 
 _CHIPTOOL_OPERATIONAL_PUBLISH_RE = re.compile(
@@ -496,14 +500,16 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
         self._terminate_process_group(self.pty_proc, 'pty_proc')
         self.pty_proc = None
 
+    _HOST_INI_PATHS = (
+        '/tmp/chip_factory.ini',
+        '/tmp/chip_config.ini',
+        '/tmp/chip_counters.ini',
+    )
+
     def _isolate_host_ini_files(self, run_tmpdir: str) -> None:
         """Moves any pre-existing Linux Matter INI files aside for the run."""
         self._backed_up_ini_files = {}
-        for ini_path in (
-            '/tmp/chip_factory.ini',
-            '/tmp/chip_config.ini',
-            '/tmp/chip_counters.ini',
-        ):
+        for ini_path in self._HOST_INI_PATHS:
             if os.path.exists(ini_path):
                 backup_path = os.path.join(
                     run_tmpdir, f'backup_{os.path.basename(ini_path)}'
@@ -511,22 +517,50 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
                 shutil.move(ini_path, backup_path)
                 self._backed_up_ini_files[ini_path] = backup_path
 
-    def _restore_host_ini_files(self) -> None:
-        """Removes test-created INI files and restores any backed-up originals."""
-        for ini_path in (
-            '/tmp/chip_factory.ini',
-            '/tmp/chip_config.ini',
-            '/tmp/chip_counters.ini',
-        ):
+    def _restore_host_ini_files(self) -> bool:
+        """Removes test-created INI files and restores any backed-up originals.
+
+        Returns True if every backed-up INI file was restored (or none existed),
+        False if any restore failed and its backup remains preserved on disk.
+        """
+        all_restored = True
+        for ini_path in self._HOST_INI_PATHS:
             if os.path.exists(ini_path):
                 with contextlib.suppress(OSError):
                     os.remove(ini_path)
-            backup_path = self._backed_up_ini_files.pop(ini_path, None)
-            if backup_path and os.path.exists(backup_path):
-                try:
-                    shutil.move(backup_path, ini_path)
-                except OSError as exc:
-                    self.logger.warning('Failed to restore %s: %s', ini_path, exc)
+            backup_path = self._backed_up_ini_files.get(ini_path)
+            if not backup_path:
+                continue
+            if not os.path.exists(backup_path):
+                self._backed_up_ini_files.pop(ini_path, None)
+                continue
+            try:
+                shutil.move(backup_path, ini_path)
+            except OSError as exc:
+                all_restored = False
+                self.logger.warning(
+                    'Failed to restore %s from %s (preserving backup): %s',
+                    ini_path,
+                    backup_path,
+                    exc,
+                )
+            else:
+                self._backed_up_ini_files.pop(ini_path, None)
+        return all_restored
+
+    def _cleanup_run_tmpdir(self) -> None:
+        if not (self._run_tmpdir and os.path.isdir(self._run_tmpdir)):
+            return
+        if not self._backed_up_ini_files:
+            shutil.rmtree(self._run_tmpdir, ignore_errors=True)
+            self._run_tmpdir = None
+        else:
+            self.logger.warning(
+                'Preserving %s because host INI backups were not fully'
+                ' restored: %s',
+                self._run_tmpdir,
+                self._backed_up_ini_files,
+            )
 
     def _exec_tbr_ot_ctl(
         self, tbr_id: str, shell_body: str, timeout: float | None = None
@@ -811,7 +845,7 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
             time.sleep(1.0)
             if os.path.exists('/tmp/ttySilabsBT0'):
                 with contextlib.suppress(OSError):
-                    os.chmod('/tmp/ttySilabsBT0', 0o666)
+                    os.chmod('/tmp/ttySilabsBT0', 0o600)
 
             app_log_path = '/tmp/chip-all-clusters.log'
             with open(app_log_path, 'w'):
@@ -1315,9 +1349,7 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
                     )
                 except OSError as exc:
                     self.logger.warning('Failed to copy lit-icd-openthread.log: %s', exc)
-            if self._run_tmpdir and os.path.isdir(self._run_tmpdir):
-                shutil.rmtree(self._run_tmpdir, ignore_errors=True)
-                self._run_tmpdir = None
+            self._cleanup_run_tmpdir()
 
 
 if __name__ == '__main__':

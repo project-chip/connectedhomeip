@@ -42,11 +42,14 @@
 #endif
 
 #ifndef CHIP_DEVICE_CONFIG_WITH_GLIB_MAIN_LOOP
-#if defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI
+#if CHIP_DEVICE_CONFIG_ENABLE_THREAD && !CHIP_SYSTEM_CONFIG_USE_OPENTHREAD_ENDPOINT
+// Start GLib main event loop when Thread uses OTBR over D-Bus, even if
+// Silabs BLE/WiFi shims are enabled.
+#define CHIP_DEVICE_CONFIG_WITH_GLIB_MAIN_LOOP 1
+#elif defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI
 #define CHIP_DEVICE_CONFIG_WITH_GLIB_MAIN_LOOP 0
-#elif CHIP_DEVICE_CONFIG_ENABLE_CHIPOBLE || CHIP_DEVICE_CONFIG_ENABLE_WIFI ||                                                      \
-    (CHIP_DEVICE_CONFIG_ENABLE_THREAD && !CHIP_SYSTEM_CONFIG_USE_OPENTHREAD_ENDPOINT)
-// Start GLib main event loop if BLE, Thread or WiFi is enabled. This is needed
+#elif CHIP_DEVICE_CONFIG_ENABLE_CHIPOBLE || CHIP_DEVICE_CONFIG_ENABLE_WIFI
+// Start GLib main event loop if BLE or WiFi is enabled. This is needed
 // to handle D-Bus communication with BlueZ or wpa_supplicant.
 #define CHIP_DEVICE_CONFIG_WITH_GLIB_MAIN_LOOP 1
 #else

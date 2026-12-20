@@ -196,7 +196,6 @@ CHIP_ERROR LinuxWiFiDriver::RevertConfiguration()
 {
     mStagingNetwork = mSavedNetwork;
     VerifyOrReturnError(mStagingNetworkApplied, CHIP_NO_ERROR);
-    mStagingNetworkApplied = false;
 
     ChipLogProgress(NetworkProvisioning, "LinuxWiFiDriver: Restoring saved network configuration");
 #if CHIP_DEVICE_CONFIG_ENABLE_WPA
@@ -207,6 +206,7 @@ CHIP_ERROR LinuxWiFiDriver::RevertConfiguration()
         SilabsPosixWiFiCancelConnect();
     }
 #endif
+    CHIP_ERROR err = CHIP_NO_ERROR;
     if (mSavedNetwork.Empty())
     {
 #if CHIP_DEVICE_CONFIG_ENABLE_WPA
@@ -214,12 +214,30 @@ CHIP_ERROR LinuxWiFiDriver::RevertConfiguration()
 #elif defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI
         if (SilabsPosixWiFiClearProvision != nullptr)
         {
-            return SilabsPosixWiFiClearProvision();
+            err = SilabsPosixWiFiClearProvision();
         }
 #endif
-        return CHIP_NO_ERROR;
     }
-    return ConnectToNetwork(mSavedNetwork, nullptr);
+    else
+    {
+#if defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI && !CHIP_DEVICE_CONFIG_ENABLE_WPA
+        if (SilabsPosixWiFiClearProvision != nullptr)
+        {
+            err = SilabsPosixWiFiClearProvision();
+        }
+        if (err == CHIP_NO_ERROR)
+        {
+            err = ConnectToNetwork(mSavedNetwork, nullptr);
+        }
+#else
+        err = ConnectToNetwork(mSavedNetwork, nullptr);
+#endif
+    }
+    if (err == CHIP_NO_ERROR)
+    {
+        mStagingNetworkApplied = false;
+    }
+    return err;
 }
 
 Status LinuxWiFiDriver::AddOrUpdateNetwork(ByteSpan ssid, ByteSpan credentials, MutableCharSpan & outDebugText,
