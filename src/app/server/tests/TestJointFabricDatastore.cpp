@@ -2428,6 +2428,33 @@ TEST(JointFabricDatastoreTest, RefreshWithFullAclListAdoptsIntoRoomOfDroppedEntr
     EXPECT_EQ(NodeState(store, 123), State::kCommitted);
 }
 
+// A Committed entry the node no longer holds is erased by the same refresh, so its room is free for the node's new entry.
+TEST(JointFabricDatastoreTest, RefreshWithFullAclListReplacesAnEntryTheNodeDropped)
+{
+    StoredDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    SeedAcl(store, 123, 7, Privilege::kManage, AuthMode::kCase, { 0x1111 }, State::kCommitted);
+    FillAclList(store);
+
+    datastore::ACLEntryStruct held;
+    held.ACLEntry.privilege = Privilege::kAdminister;
+    held.ACLEntry.authMode  = AuthMode::kCase;
+    held.ACLEntry.subjects  = { 0x2222 };
+    delegate.aclListToFetch.push_back(held);
+
+    ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+
+    EXPECT_EQ(FindAcl(store, 123, 7), nullptr);
+    EXPECT_EQ(store.GetNodeACLList().size(), kMaxAclEntries);
+    const auto adopted = std::find_if(store.GetNodeACLList().begin(), store.GetNodeACLList().end(),
+                                      [](const auto & entry) { return entry.nodeID == 123; });
+    ASSERT_NE(adopted, store.GetNodeACLList().end());
+    EXPECT_TRUE(adopted->ACLEntry.subjects == std::vector<uint64_t>{ 0x2222 });
+    EXPECT_EQ(NodeState(store, 123), State::kCommitted);
+}
+
 // A tombstoned value the node still holds is added back to be removed if the ACL list has room. Otherwise the ACL
 // write leaves the value out, which removes it as well, and the tombstone stays until the node no longer holds the
 // value: if the node still holds it at a later refresh, the value is removed again instead of being adopted.
@@ -5076,6 +5103,45 @@ TEST(JointFabricDatastoreTest, RefreshStopsWhenBindingListIsFull)
     EXPECT_TRUE(delegate.bindingListSyncs.empty());
     EXPECT_EQ(store.GetEndpointBindingList().size(), JointFabricDatastore::kMaxEndpointBindingEntries);
     EXPECT_EQ(NodeState(store, 123), State::kPending);
+}
+
+// The node's binding whose add failed for good is dropped by the refresh triage, so its room is free for the node's binding.
+TEST(JointFabricDatastoreTest, RefreshAdoptsABindingIntoRoomOfAFailedAdd)
+{
+    StoredDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    ASSERT_EQ(store.TestAddEndpointEntry(1, 123, "ep"_span), CHIP_NO_ERROR);
+    EndpointEntryType endpoint;
+    endpoint.nodeID     = 123;
+    endpoint.endpointID = 1;
+    delegate.endpointsToFetch.push_back(endpoint);
+
+    BindingEntryType failed;
+    failed.nodeID     = 123;
+    failed.endpointID = 1;
+    failed.listID     = 9;
+    failed.binding.group.SetValue(10);
+    failed.statusEntry.state       = State::kCommitFailed;
+    failed.statusEntry.failureCode = to_underlying(Protocols::InteractionModel::Status::ConstraintError);
+    store.GetEndpointBindingList().push_back({ failed });
+    FillBindingList(store);
+
+    BindingEntryType held;
+    held.nodeID     = 123;
+    held.endpointID = 1;
+    held.binding.node.SetValue(0x2000);
+    held.binding.endpoint.SetValue(2);
+    delegate.bindingsToFetch.push_back(held);
+
+    ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+
+    const auto & bindings = store.GetEndpointBindingList();
+    EXPECT_EQ(bindings.size(), JointFabricDatastore::kMaxEndpointBindingEntries);
+    const auto isNode123 = [](const auto & entry) { return entry.nodeID == 123; };
+    ASSERT_EQ(std::count_if(bindings.begin(), bindings.end(), isNode123), 1);
+    EXPECT_TRUE(std::find_if(bindings.begin(), bindings.end(), isNode123)->binding.node.HasValue());
 }
 
 TEST(JointFabricDatastoreTest, RefreshReplacesABindingInAFullList)

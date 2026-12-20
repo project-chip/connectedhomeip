@@ -305,6 +305,7 @@ public:
     // Bounds a walk of the stored node list. It does not depend on kMaxNodes, so that a node list stored by a build
     // with a higher limit still loads.
     static constexpr size_t kMaxStoredNodeListLength = UINT16_MAX;
+    static_assert(kMaxNodes <= kMaxStoredNodeListLength, "CHIP_CONFIG_JFDS_MAX_NODES must be at most 65535");
 
     static JointFabricDatastore & GetInstance()
     {
@@ -1077,6 +1078,10 @@ private:
     std::unordered_set<NodeId> NodesInGroup(GroupId groupId) const;
     // True if NodeKeySetList has room for an entry of `groupKeySetId` for each node in the group that lacks one.
     bool HasNodeKeySetRoom(GroupId groupId, uint16_t groupKeySetId) const;
+    // The number of the refreshing node's entries whose sync failed for good. The refresh triage drops them, so a room
+    // check counts them as free.
+    template <typename Entries>
+    size_t CountUnrecoverableEntries(const Entries & entries) const;
     CHIP_ERROR AddNodeKeySetEntry(GroupId groupId, uint16_t groupKeySetId);
     CHIP_ERROR RemoveNodeKeySetEntry(GroupId groupId, uint16_t groupKeySetId);
 

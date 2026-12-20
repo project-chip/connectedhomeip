@@ -226,6 +226,14 @@ CHIP_ERROR JointFabricDatastore::LoadNodeList(NodeListRecord & list)
     return err;
 }
 
+template <typename Entries>
+size_t JointFabricDatastore::CountUnrecoverableEntries(const Entries & entries) const
+{
+    return static_cast<size_t>(std::count_if(entries.begin(), entries.end(), [this](const auto & entry) {
+        return entry.nodeID == mRefreshingNodeId && IsUnrecoverableCommitFailure(entry.statusEntry);
+    }));
+}
+
 template <typename F>
 CHIP_ERROR JointFabricDatastore::WalkNodeList(NodeId firstEntry, NodeEntryRecord & record, F && fn)
 {
@@ -715,7 +723,8 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
 
                             if (it == mEndpointGroupIDEntries.end())
                             {
-                                if (mEndpointGroupIDEntries.size() >= kMaxEndpointGroupIDEntries)
+                                if (mEndpointGroupIDEntries.size() - CountUnrecoverableEntries(mEndpointGroupIDEntries) >=
+                                    kMaxEndpointGroupIDEntries)
                                 {
                                     FinishRefresh(CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
                                     return;
@@ -916,7 +925,8 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
 
                             if (it == mEndpointBindingEntries.end())
                             {
-                                if (mEndpointBindingEntries.size() >= kMaxEndpointBindingEntries)
+                                if (mEndpointBindingEntries.size() - CountUnrecoverableEntries(mEndpointBindingEntries) >=
+                                    kMaxEndpointBindingEntries)
                                 {
                                     FinishRefresh(CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
                                     return;
@@ -1398,14 +1408,31 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                 VerifyOrReturn(generation == mSyncGeneration);
                 if (err == CHIP_NO_ERROR)
                 {
-                    // The kRefreshingACLs triage drops the node's entries whose sync failed for good, other than updates
-                    // whose old value the node still holds, which the merge below restores. The merge counts their room
-                    // as free: otherwise a full ACL list would end every refresh of the node before that triage.
+                    // The merge counts as free the room of the entries this refresh drops: otherwise a full ACL list would
+                    // end every refresh of the node before they are dropped. These are the entries the node does not hold
+                    // (erased below), and the entries whose sync failed for good (dropped by the kRefreshingACLs triage),
+                    // other than updates whose old value the node still holds, which the merge restores.
                     size_t droppedEntries = 0;
                     for (const auto & entry : mACLEntries)
                     {
-                        if (entry.nodeID != mRefreshingNodeId || !IsUnrecoverableCommitFailure(entry.statusEntry))
+                        if (entry.nodeID != mRefreshingNodeId)
                         {
+                            continue;
+                        }
+                        if (!IsUnrecoverableCommitFailure(entry.statusEntry))
+                        {
+                            const bool held = std::any_of(acls.begin(), acls.end(), [this, &entry](const auto & acl) {
+                                return detail::AclEntryValueEquals(acl.ACLEntry, EncodeAclEntryForSync(entry).ACLEntry) ||
+                                    (entry.supersededValue.has_value() &&
+                                     detail::AclEntryValueEquals(acl.ACLEntry, EncodeAccessControlEntry(*entry.supersededValue)));
+                            });
+                            const bool erasedIfNotHeld =
+                                entry.statusEntry.state == Clusters::JointFabricDatastore::DatastoreStateEnum::kCommitted ||
+                                HasRemovalIntent(entry);
+                            if (!held && erasedIfNotHeld)
+                            {
+                                ++droppedEntries;
+                            }
                             continue;
                         }
                         const bool restored = !HasRemovalIntent(entry) && entry.supersededValue.has_value() &&
