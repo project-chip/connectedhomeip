@@ -463,9 +463,15 @@ class BlackHoleHelpersTest(unittest.TestCase):
 
         harness._tbr_sh = fake_tbr_sh
         harness._tbr_state = lambda _tbr_id: 'leader'
-        harness._exec_tbr_ot_ctl = (
-            lambda _tbr_id, cmd: '00:00:01.500\nDone\n' if cmd == 'ot-ctl uptime' else 'Done\n'
-        )
+        ot_ctl_cmds = []
+
+        def fake_exec_ot_ctl(_tbr_id, cmd):
+            ot_ctl_cmds.append(cmd)
+            if 'ot-ctl uptime' in cmd:
+                return '1700000012.750000000\n00:00:01.500\nDone\n'
+            return 'Done\n'
+
+        harness._exec_tbr_ot_ctl = fake_exec_ot_ctl
 
         info = harness._restart_parent('tbr0')
         truncate_idx = next(
@@ -474,7 +480,30 @@ class BlackHoleHelpersTest(unittest.TestCase):
         launch_idx = next(i for i, c in enumerate(sh_cmds) if 'nohup ' in c)
         self.assertLess(truncate_idx, launch_idx)
         self.assertIn('date +%s.%N', sh_cmds[launch_idx])
+        self.assertTrue(
+            any('date +%s.%N' in c and 'ot-ctl uptime' in c for c in ot_ctl_cmds),
+            f'Expected single-call epoch+uptime command, got {ot_ctl_cmds!r}',
+        )
         self.assertAlmostEqual(info['t_start'], 1700000010.25)
+        self.assertAlmostEqual(info['otbr_uptime_at_up_s'], 1.5)
+        self.assertAlmostEqual(info['t_otbr_origin'], 1700000011.25)
+
+    def test_restart_parent_otbr_uptime_falls_back_to_midpoint_without_epoch(self):
+        harness = parent_restart_test.TestAndroidBleThreadSilabsLitIcdParentRestart(
+            parent_restart_test.PARENT_RESTART_DEVICE_CONFIG
+        )
+        harness._keep_child_info = lambda: True
+        harness._tbr_sh = lambda _tbr_id, cmd: (
+            '1700000010.250000000\n' if 'nohup ' in cmd else '101\n'
+        )
+        harness._tbr_state = lambda _tbr_id: 'leader'
+        harness._exec_tbr_ot_ctl = (
+            lambda _tbr_id, cmd: '00:00:01.500\nDone\n'
+            if 'ot-ctl uptime' in cmd
+            else 'Done\n'
+        )
+
+        info = harness._restart_parent('tbr0')
         self.assertAlmostEqual(info['otbr_uptime_at_up_s'], 1.5)
         self.assertIn('t_otbr_origin', info)
         self.assertLess(info['t_otbr_origin'], info['t_up'])

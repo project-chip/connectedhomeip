@@ -14,9 +14,12 @@ See the License for the specific language governing permissions and
 limitations under the License.
 """
 
+import atexit
 import base64
 import contextlib
 import copy
+import errno
+import fcntl
 import glob
 import os
 import re
@@ -346,6 +349,10 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
         self.app_log_path = None
         self._run_tmpdir = None
         self._backed_up_ini_files = {}
+        self._restored_ini_paths = set()
+        self._ini_lock_fp = None
+        self._ini_atexit_handler = None
+        self._ini_isolated = False
 
     def _restart_chiptool_and_register_srp(self, req_device_id: str, tbr_id: str):
         self.execute_device_cmd(req_device_id, 'adb logcat -c')
@@ -506,16 +513,69 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
         '/tmp/chip_counters.ini',
     )
 
+    def _release_host_ini_lock(self) -> None:
+        """Unregisters the atexit cleanup handler and releases the INI lock."""
+        if self._ini_atexit_handler is not None:
+            atexit.unregister(self._ini_atexit_handler)
+            self._ini_atexit_handler = None
+        if self._ini_lock_fp is not None:
+            with contextlib.suppress(OSError):
+                fcntl.flock(self._ini_lock_fp.fileno(), fcntl.LOCK_UN)
+            with contextlib.suppress(OSError):
+                self._ini_lock_fp.close()
+            self._ini_lock_fp = None
+
     def _isolate_host_ini_files(self, run_tmpdir: str) -> None:
         """Moves any pre-existing Linux Matter INI files aside for the run."""
+        lock_dir = os.path.dirname(self._HOST_INI_PATHS[0]) or '/tmp'
+        lock_path = os.path.join(lock_dir, '.chip_host_ini.lock')
+        lock_fp = open(lock_path, 'a+', encoding='utf-8')
+        try:
+            fcntl.flock(lock_fp.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            lock_fp.close()
+            if exc.errno in (errno.EAGAIN, errno.EACCES):
+                raise RuntimeError(
+                    f'Another Cirque test holds host INI lock {lock_path}'
+                ) from exc
+            raise
+
+        self._ini_lock_fp = lock_fp
         self._backed_up_ini_files = {}
-        for ini_path in self._HOST_INI_PATHS:
-            if os.path.exists(ini_path):
+        self._restored_ini_paths = set()
+        self._ini_isolated = True
+
+        def _atexit_restore() -> None:
+            with contextlib.suppress(Exception):
+                self._restore_host_ini_files()
+
+        self._ini_atexit_handler = _atexit_restore
+        atexit.register(_atexit_restore)
+
+        euid = os.geteuid()
+        try:
+            for idx, ini_path in enumerate(self._HOST_INI_PATHS):
+                try:
+                    st = os.lstat(ini_path)
+                except FileNotFoundError:
+                    continue
+                if st.st_uid != euid:
+                    raise PermissionError(
+                        f'Refusing to isolate host INI {ini_path} owned by'
+                        f' uid {st.st_uid} (euid={euid})'
+                    )
                 backup_path = os.path.join(
                     run_tmpdir, f'backup_{os.path.basename(ini_path)}'
                 )
                 shutil.move(ini_path, backup_path)
                 self._backed_up_ini_files[ini_path] = backup_path
+        except Exception:
+            # Mark un-isolated trailing paths so rollback only restores files
+            # this call actually moved and never deletes untouched paths.
+            for untouched in self._HOST_INI_PATHS[idx:]:
+                self._restored_ini_paths.add(untouched)
+            self._restore_host_ini_files()
+            raise
 
     def _restore_host_ini_files(self) -> bool:
         """Removes test-created INI files and restores any backed-up originals.
@@ -523,16 +583,28 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
         Returns True if every backed-up INI file was restored (or none existed),
         False if any restore failed and its backup remains preserved on disk.
         """
+        if not self._ini_isolated:
+            return True
         all_restored = True
         for ini_path in self._HOST_INI_PATHS:
-            if os.path.exists(ini_path):
-                with contextlib.suppress(OSError):
+            if ini_path in self._restored_ini_paths:
+                continue
+            if os.path.lexists(ini_path):
+                try:
                     os.remove(ini_path)
+                except OSError as exc:
+                    all_restored = False
+                    self.logger.warning(
+                        'Failed to remove test-created %s: %s', ini_path, exc
+                    )
+                    continue
             backup_path = self._backed_up_ini_files.get(ini_path)
             if not backup_path:
+                self._restored_ini_paths.add(ini_path)
                 continue
             if not os.path.exists(backup_path):
                 self._backed_up_ini_files.pop(ini_path, None)
+                self._restored_ini_paths.add(ini_path)
                 continue
             try:
                 shutil.move(backup_path, ini_path)
@@ -546,6 +618,10 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
                 )
             else:
                 self._backed_up_ini_files.pop(ini_path, None)
+                self._restored_ini_paths.add(ini_path)
+        if all_restored:
+            self._ini_isolated = False
+            self._release_host_ini_lock()
         return all_restored
 
     def _cleanup_run_tmpdir(self) -> None:

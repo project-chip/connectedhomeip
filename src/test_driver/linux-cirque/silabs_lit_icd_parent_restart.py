@@ -334,14 +334,18 @@ class TestAndroidBleThreadSilabsLitIcdParentRestart(
         info['t_up'] = t_up
         if t_up is not None:
             t_uptime_before = time.time()
-            uptime_out = self._exec_tbr_ot_ctl(tbr_id, 'ot-ctl uptime')
+            uptime_out = self._exec_tbr_ot_ctl(
+                tbr_id,
+                '(date +%s.%N 2>/dev/null || date +%s); ot-ctl uptime',
+            )
             t_uptime_after = time.time()
             uptime_s = pr.parse_otbr_uptime_s(uptime_out)
             if uptime_s is not None:
+                t_uptime_sample = _parse_epoch_line(uptime_out)
+                if t_uptime_sample is None:
+                    t_uptime_sample = 0.5 * (t_uptime_before + t_uptime_after)
                 info['otbr_uptime_at_up_s'] = uptime_s
-                info['t_otbr_origin'] = (
-                    0.5 * (t_uptime_before + t_uptime_after) - uptime_s
-                )
+                info['t_otbr_origin'] = t_uptime_sample - uptime_s
         info['state_after'] = self._tbr_state(tbr_id)
         info['pid_after'] = self._tbr_sh(tbr_id, 'pidof otbr-agent\n').strip()
         return info

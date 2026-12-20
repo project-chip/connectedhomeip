@@ -295,6 +295,18 @@ std::mutex sStatusLightTimerMutex;
 bool sStatusLightTimerRunning = false;
 bool sIdentifyLedTimerStarted = false;
 
+// Leaf mutex serializing all sStatusLED / sAppActionLed accesses across the
+// CMSIS timer worker thread and the CHIP/App threads. Never acquire
+// sStatusLightTimerMutex, gTimerMutex, or mChipStackLock while holding this.
+std::mutex sLedWidgetMutex;
+std::atomic<uint64_t> sLedAnimGen{ 0 };
+
+bool IsStatusLightTimerActive()
+{
+    std::lock_guard<std::mutex> lock(sStatusLightTimerMutex);
+    return sStatusLightTimerRunning || sIdentifyLedTimerStarted;
+}
+
 void StartIdentifyLedAnimation()
 {
     std::lock_guard<std::mutex> lock(sStatusLightTimerMutex);
@@ -318,6 +330,34 @@ void StopIdentifyLedAnimation()
             (void) osTimerStop(sStatusLightTimer);
         }
     }
+}
+
+void ApplyIdentifyLedBlink(uint32_t blinkPeriodMs, LEDWidget * actionLed)
+{
+    sLedAnimGen.fetch_add(1);
+    {
+        std::lock_guard<std::mutex> ledLock(sLedWidgetMutex);
+        sIdentifyActive = true;
+        sStatusLED.Blink(blinkPeriodMs);
+        if (actionLed != nullptr)
+        {
+            actionLed->Blink(blinkPeriodMs);
+        }
+    }
+    StartIdentifyLedAnimation();
+}
+
+void ClearIdentifyLedBlink(LEDWidget * actionLed, bool isProvisioned)
+{
+    StopIdentifyLedAnimation();
+    sLedAnimGen.fetch_add(1);
+    std::lock_guard<std::mutex> ledLock(sLedWidgetMutex);
+    sIdentifyActive = false;
+    if (actionLed != nullptr)
+    {
+        actionLed->Blink(0);
+    }
+    sStatusLED.Set(isProvisioned);
 }
 
 std::mutex gLedMutex;
@@ -986,7 +1026,10 @@ CHIP_ERROR BaseApplication::BaseInit()
     ChipLogProgress(AppServer, "Current Software Version: %d", CHIP_DEVICE_CONFIG_DEVICE_SOFTWARE_VERSION);
 
     LEDWidget::InitGpio();
-    sStatusLED.Init(SYSTEM_STATE_LED);
+    {
+        std::lock_guard<std::mutex> ledLock(sLedWidgetMutex);
+        sStatusLED.Init(SYSTEM_STATE_LED);
+    }
 
     BaseApplication::sIsProvisioned = ConnectivityMgr().IsWiFiStationProvisioned();
 
@@ -1026,24 +1069,36 @@ void BaseApplication::FunctionEventHandler(AppEvent * aEvent)
 
 bool BaseApplication::ActivateStatusLedPatterns()
 {
+    std::lock_guard<std::mutex> ledLock(sLedWidgetMutex);
     sStatusLED.Set(BaseApplication::sIsProvisioned);
     return true;
 }
 
 void BaseApplication::UpdateCommissioningStatus(bool newState)
 {
+    std::lock_guard<std::mutex> ledLock(sLedWidgetMutex);
     BaseApplication::sIsProvisioned = newState;
     if (!sIdentifyActive)
     {
-        ActivateStatusLedPatterns();
+        sStatusLED.Set(BaseApplication::sIsProvisioned);
     }
 }
 
 void BaseApplication::LightEventHandler()
 {
+    const uint64_t gen = sLedAnimGen.load();
+    if (!IsStatusLightTimerActive())
+    {
+        return;
+    }
+    std::lock_guard<std::mutex> ledLock(sLedWidgetMutex);
+    if (gen != sLedAnimGen.load())
+    {
+        return;
+    }
     if (!sIsFactoryResetTriggered && !sIdentifyActive)
     {
-        ActivateStatusLedPatterns();
+        sStatusLED.Set(BaseApplication::sIsProvisioned);
     }
     sStatusLED.Animate();
     if (sAppActionLed != nullptr)
@@ -1130,6 +1185,7 @@ void BaseApplication::CancelFactoryResetSequence()
 
 void BaseApplication::StartStatusLEDTimer()
 {
+    sLedAnimGen.fetch_add(1);
     std::lock_guard<std::mutex> lock(sStatusLightTimerMutex);
     if (sStatusLightTimer != nullptr)
     {
@@ -1141,13 +1197,17 @@ void BaseApplication::StartStatusLEDTimer()
 
 void BaseApplication::StopStatusLEDTimer()
 {
-    std::lock_guard<std::mutex> lock(sStatusLightTimerMutex);
-    sStatusLightTimerRunning = false;
-    sIdentifyLedTimerStarted = false;
-    if (sStatusLightTimer != nullptr)
     {
-        (void) osTimerStop(sStatusLightTimer);
+        std::lock_guard<std::mutex> lock(sStatusLightTimerMutex);
+        sStatusLightTimerRunning = false;
+        sIdentifyLedTimerStarted = false;
+        if (sStatusLightTimer != nullptr)
+        {
+            (void) osTimerStop(sStatusLightTimer);
+        }
     }
+    sLedAnimGen.fetch_add(1);
+    std::lock_guard<std::mutex> ledLock(sLedWidgetMutex);
     sStatusLED.Set(false);
 }
 
@@ -1156,31 +1216,21 @@ void BaseApplication::OnIdentifyStart(Identify * /* identify */)
 {
     ChipLogDetail(Zcl, "onIdentifyStart");
     (void) DeviceLayer::SystemLayer().CancelTimer(OnTriggerIdentifyEffectCompleted, nullptr);
-    sIdentifyActive = true;
-    sStatusLED.Blink(500);
-    if (sAppActionLed != nullptr)
-    {
-        sAppActionLed->Blink(500);
-    }
-    StartIdentifyLedAnimation();
+    ApplyIdentifyLedBlink(500, sAppActionLed);
 }
 
 void BaseApplication::OnIdentifyStop(Identify * /* identify */)
 {
     ChipLogDetail(Zcl, "onIdentifyStop");
     (void) DeviceLayer::SystemLayer().CancelTimer(OnTriggerIdentifyEffectCompleted, nullptr);
-    sIdentifyActive = false;
     sIdentifyEffect = Clusters::Identify::EffectIdentifierEnum::kStopEffect;
-    StopIdentifyLedAnimation();
-    ActivateStatusLedPatterns();
+    ClearIdentifyLedBlink(sAppActionLed, BaseApplication::sIsProvisioned);
 }
 
 void BaseApplication::OnTriggerIdentifyEffectCompleted(chip::System::Layer * /* systemLayer */, void * /* appState */)
 {
-    sIdentifyActive = false;
     sIdentifyEffect = Clusters::Identify::EffectIdentifierEnum::kStopEffect;
-    StopIdentifyLedAnimation();
-    ActivateStatusLedPatterns();
+    ClearIdentifyLedBlink(sAppActionLed, BaseApplication::sIsProvisioned);
 }
 
 void BaseApplication::OnTriggerIdentifyEffect(Identify * identify)
@@ -1197,13 +1247,7 @@ void BaseApplication::OnTriggerIdentifyEffect(Identify * identify)
         OnIdentifyStop(identify);
         return;
     }
-    sIdentifyActive = true;
-    sStatusLED.Blink(250);
-    if (sAppActionLed != nullptr)
-    {
-        sAppActionLed->Blink(250);
-    }
-    StartIdentifyLedAnimation();
+    ApplyIdentifyLedBlink(250, sAppActionLed);
     (void) DeviceLayer::SystemLayer().StartTimer(System::Clock::Seconds16(2), OnTriggerIdentifyEffectCompleted, nullptr);
 }
 
@@ -1219,13 +1263,7 @@ void BaseApplication::NotifyCodeDrivenIdentifyStart()
 #ifdef MATTER_DM_PLUGIN_IDENTIFY_SERVER
     (void) DeviceLayer::SystemLayer().CancelTimer(OnTriggerIdentifyEffectCompleted, nullptr);
 #endif
-    sIdentifyActive = true;
-    sStatusLED.Blink(500);
-    if (sAppActionLed != nullptr)
-    {
-        sAppActionLed->Blink(500);
-    }
-    StartIdentifyLedAnimation();
+    ApplyIdentifyLedBlink(500, sAppActionLed);
 }
 
 void BaseApplication::NotifyCodeDrivenIdentifyStop()
@@ -1234,9 +1272,7 @@ void BaseApplication::NotifyCodeDrivenIdentifyStop()
     (void) DeviceLayer::SystemLayer().CancelTimer(OnTriggerIdentifyEffectCompleted, nullptr);
     sIdentifyEffect = Clusters::Identify::EffectIdentifierEnum::kStopEffect;
 #endif
-    sIdentifyActive = false;
-    StopIdentifyLedAnimation();
-    ActivateStatusLedPatterns();
+    ClearIdentifyLedBlink(sAppActionLed, BaseApplication::sIsProvisioned);
 }
 
 void BaseApplication::NotifyCodeDrivenTriggerEffect(Clusters::Identify::EffectIdentifierEnum effect,
@@ -1251,13 +1287,7 @@ void BaseApplication::NotifyCodeDrivenTriggerEffect(Clusters::Identify::EffectId
 #ifdef MATTER_DM_PLUGIN_IDENTIFY_SERVER
     (void) DeviceLayer::SystemLayer().CancelTimer(OnTriggerIdentifyEffectCompleted, nullptr);
 #endif
-    sIdentifyActive = true;
-    sStatusLED.Blink(250);
-    if (sAppActionLed != nullptr)
-    {
-        sAppActionLed->Blink(250);
-    }
-    StartIdentifyLedAnimation();
+    ApplyIdentifyLedBlink(250, sAppActionLed);
 #ifdef MATTER_DM_PLUGIN_IDENTIFY_SERVER
     sIdentifyEffect = effect;
     (void) DeviceLayer::SystemLayer().StartTimer(System::Clock::Seconds16(2), OnTriggerIdentifyEffectCompleted, nullptr);

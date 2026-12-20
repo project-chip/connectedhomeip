@@ -18,19 +18,23 @@ Cirque Docker containers (where /dev/virtual_bt/hci_bridge.sock proxies directly
 to the container's dedicated VirtualBluetoothServer controller).
 """
 
+import array
 import contextlib
 import errno
+import fcntl
 import os
 import pty
 import select
 import signal
 import socket
 import sys
+import termios
 import time
 import tty
 
 _MAX_PENDING_BYTES = 64 * 1024
 _EOF_DRAIN_TIMEOUT_S = 1.0
+_PTY_LDISC_SETTLE_S = 0.025
 
 
 def _unlink_if_owned(symlink_path: str, slave_name: str) -> None:
@@ -41,6 +45,22 @@ def _unlink_if_owned(symlink_path: str, slave_name: str) -> None:
     if target == slave_name:
         with contextlib.suppress(OSError):
             os.unlink(symlink_path)
+
+
+def _ioctl_int(fd: int, request: int) -> int:
+    buf = array.array('i', [0])
+    try:
+        fcntl.ioctl(fd, request, buf)
+    except OSError:
+        return 0
+    return max(0, int(buf[0]))
+
+
+def _pty_kernel_pending_bytes(master_fd: int, slave_fd: int) -> int:
+    return (
+        _ioctl_int(master_fd, termios.TIOCOUTQ)
+        + _ioctl_int(slave_fd, termios.FIONREAD)
+    )
 
 
 def run_bridge(symlink_path: str, unix_socket_path: str) -> int:
@@ -76,6 +96,7 @@ def run_bridge(symlink_path: str, unix_socket_path: str) -> int:
         sock_write_closed = False
         pty_write_closed = False
         drain_deadline: float | None = None
+        last_pty_write_at: float | None = None
 
         def _begin_drain() -> None:
             nonlocal drain_deadline
@@ -84,6 +105,25 @@ def run_bridge(symlink_path: str, unix_socket_path: str) -> int:
 
         while running:
             if (sock_eof or pty_eof) and not pty_to_sock and not sock_to_pty:
+                if sock_eof and not pty_write_closed:
+                    now = time.monotonic()
+                    ldisc_settling = (
+                        last_pty_write_at is not None
+                        and (now - last_pty_write_at) < _PTY_LDISC_SETTLE_S
+                    )
+                    if (
+                        _pty_kernel_pending_bytes(master_fd, slave_fd) > 0
+                        or ldisc_settling
+                    ):
+                        if drain_deadline is not None and now >= drain_deadline:
+                            break
+                        remaining = (
+                            max(0.0, drain_deadline - now)
+                            if drain_deadline is not None
+                            else 0.01
+                        )
+                        time.sleep(min(0.005, remaining))
+                        continue
                 break
             if drain_deadline is not None and time.monotonic() >= drain_deadline:
                 break
@@ -135,6 +175,7 @@ def run_bridge(symlink_path: str, unix_socket_path: str) -> int:
                         _begin_drain()
                 if written > 0:
                     del sock_to_pty[:written]
+                    last_pty_write_at = time.monotonic()
 
             if master_fd in rlist:
                 try:

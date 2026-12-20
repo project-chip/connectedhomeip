@@ -305,6 +305,18 @@ std::mutex sStatusLightTimerMutex;
 bool sStatusLightTimerRunning = false;
 bool sIdentifyLedTimerStarted = false;
 
+// Leaf mutex serializing all sStatusLED / sAppActionLed accesses across the
+// CMSIS timer worker thread and the CHIP/App threads. Never acquire
+// sStatusLightTimerMutex, gTimerMutex, or mChipStackLock while holding this.
+std::mutex sLedWidgetMutex;
+std::atomic<uint64_t> sLedAnimGen{ 0 };
+
+bool IsStatusLightTimerActive()
+{
+    std::lock_guard<std::mutex> lock(sStatusLightTimerMutex);
+    return sStatusLightTimerRunning || sIdentifyLedTimerStarted;
+}
+
 void StartIdentifyLedAnimation()
 {
     std::lock_guard<std::mutex> lock(sStatusLightTimerMutex);
@@ -328,6 +340,34 @@ void StopIdentifyLedAnimation()
             (void) osTimerStop(sStatusLightTimer);
         }
     }
+}
+
+void ApplyIdentifyLedBlink(uint32_t blinkPeriodMs, LEDWidget * actionLed)
+{
+    sLedAnimGen.fetch_add(1);
+    {
+        std::lock_guard<std::mutex> ledLock(sLedWidgetMutex);
+        sIdentifyActive = true;
+        sStatusLED.Blink(blinkPeriodMs);
+        if (actionLed != nullptr)
+        {
+            actionLed->Blink(blinkPeriodMs);
+        }
+    }
+    StartIdentifyLedAnimation();
+}
+
+void ClearIdentifyLedBlink(LEDWidget * actionLed, bool isProvisioned)
+{
+    StopIdentifyLedAnimation();
+    sLedAnimGen.fetch_add(1);
+    std::lock_guard<std::mutex> ledLock(sLedWidgetMutex);
+    sIdentifyActive = false;
+    if (actionLed != nullptr)
+    {
+        actionLed->Blink(0);
+    }
+    sStatusLED.Set(isProvisioned);
 }
 
 std::mutex gLedMutex;
@@ -959,7 +999,10 @@ CHIP_ERROR BaseApplication::BaseInit()
     ChipLogProgress(AppServer, "Current Software Version: %d", CHIP_DEVICE_CONFIG_DEVICE_SOFTWARE_VERSION);
 
     LEDWidget::InitGpio();
-    sStatusLED.Init(SYSTEM_STATE_LED);
+    {
+        std::lock_guard<std::mutex> ledLock(sLedWidgetMutex);
+        sStatusLED.Init(SYSTEM_STATE_LED);
+    }
 
     BaseApplication::sIsProvisioned = ConnectivityMgr().IsWiFiStationProvisioned();
 
@@ -999,24 +1042,36 @@ void BaseApplication::FunctionEventHandler(AppEvent * aEvent)
 
 bool BaseApplication::ActivateStatusLedPatterns()
 {
+    std::lock_guard<std::mutex> ledLock(sLedWidgetMutex);
     sStatusLED.Set(BaseApplication::sIsProvisioned);
     return true;
 }
 
 void BaseApplication::UpdateCommissioningStatus(bool newState)
 {
+    std::lock_guard<std::mutex> ledLock(sLedWidgetMutex);
     BaseApplication::sIsProvisioned = newState;
     if (!sIdentifyActive)
     {
-        ActivateStatusLedPatterns();
+        sStatusLED.Set(BaseApplication::sIsProvisioned);
     }
 }
 
 void BaseApplication::LightEventHandler()
 {
+    const uint64_t gen = sLedAnimGen.load();
+    if (!IsStatusLightTimerActive())
+    {
+        return;
+    }
+    std::lock_guard<std::mutex> ledLock(sLedWidgetMutex);
+    if (gen != sLedAnimGen.load())
+    {
+        return;
+    }
     if (!sIsFactoryResetTriggered && !sIdentifyActive)
     {
-        ActivateStatusLedPatterns();
+        sStatusLED.Set(BaseApplication::sIsProvisioned);
     }
     sStatusLED.Animate();
     if (sAppActionLed != nullptr)
@@ -1103,6 +1158,7 @@ void BaseApplication::CancelFactoryResetSequence()
 
 void BaseApplication::StartStatusLEDTimer()
 {
+    sLedAnimGen.fetch_add(1);
     std::lock_guard<std::mutex> lock(sStatusLightTimerMutex);
     if (sStatusLightTimer != nullptr)
     {
@@ -1114,13 +1170,17 @@ void BaseApplication::StartStatusLEDTimer()
 
 void BaseApplication::StopStatusLEDTimer()
 {
-    std::lock_guard<std::mutex> lock(sStatusLightTimerMutex);
-    sStatusLightTimerRunning = false;
-    sIdentifyLedTimerStarted = false;
-    if (sStatusLightTimer != nullptr)
     {
-        (void) osTimerStop(sStatusLightTimer);
+        std::lock_guard<std::mutex> lock(sStatusLightTimerMutex);
+        sStatusLightTimerRunning = false;
+        sIdentifyLedTimerStarted = false;
+        if (sStatusLightTimer != nullptr)
+        {
+            (void) osTimerStop(sStatusLightTimer);
+        }
     }
+    sLedAnimGen.fetch_add(1);
+    std::lock_guard<std::mutex> ledLock(sLedWidgetMutex);
     sStatusLED.Set(false);
 }
 
@@ -1129,31 +1189,21 @@ void BaseApplication::OnIdentifyStart(Identify * /* identify */)
 {
     ChipLogDetail(Zcl, "onIdentifyStart");
     (void) DeviceLayer::SystemLayer().CancelTimer(OnTriggerIdentifyEffectCompleted, nullptr);
-    sIdentifyActive = true;
-    sStatusLED.Blink(500);
-    if (sAppActionLed != nullptr)
-    {
-        sAppActionLed->Blink(500);
-    }
-    StartIdentifyLedAnimation();
+    ApplyIdentifyLedBlink(500, sAppActionLed);
 }
 
 void BaseApplication::OnIdentifyStop(Identify * /* identify */)
 {
     ChipLogDetail(Zcl, "onIdentifyStop");
     (void) DeviceLayer::SystemLayer().CancelTimer(OnTriggerIdentifyEffectCompleted, nullptr);
-    sIdentifyActive = false;
     sIdentifyEffect = Clusters::Identify::EffectIdentifierEnum::kStopEffect;
-    StopIdentifyLedAnimation();
-    ActivateStatusLedPatterns();
+    ClearIdentifyLedBlink(sAppActionLed, BaseApplication::sIsProvisioned);
 }
 
 void BaseApplication::OnTriggerIdentifyEffectCompleted(chip::System::Layer * /* systemLayer */, void * /* appState */)
 {
-    sIdentifyActive = false;
     sIdentifyEffect = Clusters::Identify::EffectIdentifierEnum::kStopEffect;
-    StopIdentifyLedAnimation();
-    ActivateStatusLedPatterns();
+    ClearIdentifyLedBlink(sAppActionLed, BaseApplication::sIsProvisioned);
 }
 
 void BaseApplication::OnTriggerIdentifyEffect(Identify * identify)
@@ -1170,13 +1220,7 @@ void BaseApplication::OnTriggerIdentifyEffect(Identify * identify)
         OnIdentifyStop(identify);
         return;
     }
-    sIdentifyActive = true;
-    sStatusLED.Blink(250);
-    if (sAppActionLed != nullptr)
-    {
-        sAppActionLed->Blink(250);
-    }
-    StartIdentifyLedAnimation();
+    ApplyIdentifyLedBlink(250, sAppActionLed);
     (void) DeviceLayer::SystemLayer().StartTimer(System::Clock::Seconds16(2), OnTriggerIdentifyEffectCompleted, nullptr);
 }
 
@@ -1192,13 +1236,7 @@ void BaseApplication::NotifyCodeDrivenIdentifyStart()
 #ifdef MATTER_DM_PLUGIN_IDENTIFY_SERVER
     (void) DeviceLayer::SystemLayer().CancelTimer(OnTriggerIdentifyEffectCompleted, nullptr);
 #endif
-    sIdentifyActive = true;
-    sStatusLED.Blink(500);
-    if (sAppActionLed != nullptr)
-    {
-        sAppActionLed->Blink(500);
-    }
-    StartIdentifyLedAnimation();
+    ApplyIdentifyLedBlink(500, sAppActionLed);
 }
 
 void BaseApplication::NotifyCodeDrivenIdentifyStop()
@@ -1207,9 +1245,7 @@ void BaseApplication::NotifyCodeDrivenIdentifyStop()
     (void) DeviceLayer::SystemLayer().CancelTimer(OnTriggerIdentifyEffectCompleted, nullptr);
     sIdentifyEffect = Clusters::Identify::EffectIdentifierEnum::kStopEffect;
 #endif
-    sIdentifyActive = false;
-    StopIdentifyLedAnimation();
-    ActivateStatusLedPatterns();
+    ClearIdentifyLedBlink(sAppActionLed, BaseApplication::sIsProvisioned);
 }
 
 void BaseApplication::NotifyCodeDrivenTriggerEffect(Clusters::Identify::EffectIdentifierEnum effect,
@@ -1224,13 +1260,7 @@ void BaseApplication::NotifyCodeDrivenTriggerEffect(Clusters::Identify::EffectId
 #ifdef MATTER_DM_PLUGIN_IDENTIFY_SERVER
     (void) DeviceLayer::SystemLayer().CancelTimer(OnTriggerIdentifyEffectCompleted, nullptr);
 #endif
-    sIdentifyActive = true;
-    sStatusLED.Blink(250);
-    if (sAppActionLed != nullptr)
-    {
-        sAppActionLed->Blink(250);
-    }
-    StartIdentifyLedAnimation();
+    ApplyIdentifyLedBlink(250, sAppActionLed);
 #ifdef MATTER_DM_PLUGIN_IDENTIFY_SERVER
     sIdentifyEffect = effect;
     (void) DeviceLayer::SystemLayer().StartTimer(System::Clock::Seconds16(2), OnTriggerIdentifyEffectCompleted, nullptr);
@@ -2470,7 +2500,7 @@ private:
 // Pure-Python AF_UNIX D-Bus helper (zero gdbus subprocesses, zero credentials in argv).
 // Talks directly to fi.w1.wpa_supplicant1 on the system bus using D-Bus wire protocol
 // with SASL EXTERNAL auth. Reports only what is read back; errors are redacted to op+type.
-constexpr char kWpaDbusHelperSource[] = R"PY(import json, os, select, socket, struct, sys, time
+constexpr char kWpaDbusHelperSource[] = R"PY(import json, os, select, signal, socket, struct, sys, time
 
 DEST = 'fi.w1.wpa_supplicant1'
 ROOT_PATH = '/fi/w1/wpa_supplicant1'
@@ -2897,9 +2927,28 @@ def do_scan(ifname, ssid_hex):
     finally:
         cli.close()
 
+def _cleanup_failed_network(cli, iface_path, net_path):
+    if not iface_path or not net_path:
+        return
+    cleanup_deadline = time.monotonic() + 2.0
+    try:
+        cli.call(DEST, iface_path, IFACE, 'RemoveNetwork', 'o', (net_path,), cleanup_deadline)
+    except Exception:
+        pass
+    try:
+        cli.call(DEST, iface_path, IFACE, 'Disconnect', '', (), cleanup_deadline)
+    except DBusError as e:
+        if str(e) != 'fi.w1.wpa_supplicant1.NotConnected':
+            pass
+    except Exception:
+        pass
+
 def do_connect(ifname, ssid_hex, psk_hex):
     deadline = time.monotonic() + 15.0
     cli = DBusClient(deadline)
+    iface_path = ''
+    net_path = ''
+    completed = False
     try:
         iface_path = _resolve_iface_path(cli, ifname, deadline)
         ssid_bytes = bytes.fromhex(ssid_hex)
@@ -2921,11 +2970,14 @@ def do_connect(ifname, ssid_hex, psk_hex):
         while time.monotonic() < deadline:
             state = str(cli.call(DEST, iface_path, DBUS_PROPS, 'Get', 'ss', (IFACE, 'State'), deadline)[0])
             if state == 'completed':
+                completed = True
                 break
             time.sleep(0.2)
         print('STATE %s' % state)
-        return 0 if state == 'completed' else 3
+        return 0 if completed else 3
     finally:
+        if not completed and net_path:
+            _cleanup_failed_network(cli, iface_path, net_path)
         cli.close()
 
 def do_disconnect(ifname):
@@ -2944,6 +2996,7 @@ def do_disconnect(ifname):
         cli.close()
 
 if __name__ == '__main__':
+    signal.signal(signal.SIGTERM, lambda _signum, _frame: sys.exit(143))
     op = 'parse'
     try:
         req = json.load(sys.stdin)
@@ -3063,21 +3116,23 @@ void MapWiFiFrequencyToBandAndChannel(int freq, WiFiBand & outBand, uint16_t & o
         : 0;
 }
 
-std::mutex gWiFiWorkerMutex;
-std::condition_variable gWiFiWorkerCv;
-std::thread gWiFiWorkerThread;
-bool gWiFiWorkerRunning = false;
-std::atomic<uint64_t> gWiFiConnectGen{ 0 };
-std::atomic<bool> gWiFiShutdown{ false };
-std::atomic<pid_t> gActiveHelperPid{ -1 };
-std::atomic<bool> gActiveHelperIsConnect{ false };
-
 enum class WiFiWorkKind : uint8_t
 {
     kScan,
     kConnect,
     kClearProvision,
 };
+
+std::mutex gWiFiWorkerMutex;
+std::condition_variable gWiFiWorkerCv;
+std::thread gWiFiWorkerThread;
+bool gWiFiWorkerRunning = false;
+std::atomic<uint64_t> gWiFiConnectGen{ 0 };
+std::atomic<uint64_t> gWiFiScanGen{ 0 };
+std::atomic<bool> gWiFiShutdown{ false };
+std::mutex gActiveHelperMutex;
+pid_t gActiveHelperPid         = -1;
+WiFiWorkKind gActiveHelperKind = WiFiWorkKind::kScan;
 
 std::string GetWiFiInterfaceName()
 {
@@ -3091,15 +3146,46 @@ std::string GetWiFiInterfaceName()
 
 std::string JsonEscape(const std::string & input)
 {
+    static constexpr char kHex[] = "0123456789abcdef";
     std::string out;
     out.reserve(input.size());
-    for (char c : input)
+    for (unsigned char c : input)
     {
         if (c == '\\' || c == '"')
         {
             out.push_back('\\');
+            out.push_back(static_cast<char>(c));
         }
-        out.push_back(c);
+        else if (c == '\b')
+        {
+            out.append("\\b");
+        }
+        else if (c == '\f')
+        {
+            out.append("\\f");
+        }
+        else if (c == '\n')
+        {
+            out.append("\\n");
+        }
+        else if (c == '\r')
+        {
+            out.append("\\r");
+        }
+        else if (c == '\t')
+        {
+            out.append("\\t");
+        }
+        else if (c < 0x20)
+        {
+            out.append("\\u00");
+            out.push_back(kHex[(c >> 4) & 0x0F]);
+            out.push_back(kHex[c & 0x0F]);
+        }
+        else
+        {
+            out.push_back(static_cast<char>(c));
+        }
     }
     return out;
 }
@@ -3108,7 +3194,8 @@ struct ClearProvisionSync
 {
     std::mutex mutex;
     std::condition_variable cv;
-    bool done         = false;
+    bool done = false;
+    std::atomic<bool> cancelled{ false };
     CHIP_ERROR result = CHIP_ERROR_CANCELLED;
 };
 
@@ -3125,21 +3212,32 @@ struct WiFiWorkItem
 
 std::deque<WiFiWorkItem> gWiFiWorkQueue;
 
-void CancelActiveConnectHelper()
+void CancelActiveHelper(bool cancelConnect, bool cancelScan)
 {
-    if (gActiveHelperIsConnect.load())
+    std::lock_guard<std::mutex> lock(gActiveHelperMutex);
+    if (gActiveHelperPid > 0)
     {
-        const pid_t pid = gActiveHelperPid.load();
-        if (pid > 0)
+        const bool shouldCancel = (cancelConnect && gActiveHelperKind == WiFiWorkKind::kConnect) ||
+            (cancelScan && gActiveHelperKind == WiFiWorkKind::kScan);
+        if (shouldCancel)
         {
-            (void) kill(pid, SIGTERM);
+            (void) kill(gActiveHelperPid, SIGTERM);
         }
+    }
+}
+
+void CancelAnyActiveHelper()
+{
+    std::lock_guard<std::mutex> lock(gActiveHelperMutex);
+    if (gActiveHelperPid > 0)
+    {
+        (void) kill(gActiveHelperPid, SIGTERM);
     }
 }
 
 // Runs the pure-Python AF_UNIX D-Bus helper with a 0600 mkstemp script and JSON via
 // stdin pipe, avoiding secrets in process argv/cmdline and /tmp fixed-path races.
-int RunWpaDbusHelper(const std::string & jsonInput, std::vector<std::string> & lines, bool isConnectOp, uint64_t connectGen,
+int RunWpaDbusHelper(const std::string & jsonInput, std::vector<std::string> & lines, WiFiWorkKind workKind, uint64_t workGen,
                      int timeoutMs)
 {
     EnsureSigpipeIgnored();
@@ -3199,8 +3297,11 @@ int RunWpaDbusHelper(const std::string & jsonInput, std::vector<std::string> & l
         _exit(127);
     }
 
-    gActiveHelperIsConnect.store(isConnectOp);
-    gActiveHelperPid.store(pid);
+    {
+        std::lock_guard<std::mutex> lock(gActiveHelperMutex);
+        gActiveHelperKind = workKind;
+        gActiveHelperPid  = pid;
+    }
 
     close(stdinPipe[0]);
     close(stdoutPipe[1]);
@@ -3212,12 +3313,14 @@ int RunWpaDbusHelper(const std::string & jsonInput, std::vector<std::string> & l
         ChipLogError(NetworkProvisioning, "[SILABS-WIFI] Failed to write request to D-Bus helper");
         (void) kill(pid, SIGTERM);
         close(stdoutPipe[0]);
+        {
+            std::lock_guard<std::mutex> lock(gActiveHelperMutex);
+            gActiveHelperPid = -1;
+        }
         int status = 0;
         while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
         {
         }
-        gActiveHelperPid.store(-1);
-        gActiveHelperIsConnect.store(false);
         unlink(tmpl);
         return -1;
     }
@@ -3235,7 +3338,8 @@ int RunWpaDbusHelper(const std::string & jsonInput, std::vector<std::string> & l
 
     while (true)
     {
-        const bool cancelled = gWiFiShutdown.load() || (isConnectOp && connectGen != gWiFiConnectGen.load());
+        const bool cancelled = gWiFiShutdown.load() || (workKind == WiFiWorkKind::kConnect && workGen != gWiFiConnectGen.load()) ||
+            (workKind == WiFiWorkKind::kScan && workGen != gWiFiScanGen.load());
         if (cancelled || std::chrono::steady_clock::now() >= deadline)
         {
             if (!terminated)
@@ -3283,6 +3387,13 @@ int RunWpaDbusHelper(const std::string & jsonInput, std::vector<std::string> & l
     }
     close(stdoutPipe[0]);
 
+    // Clear gActiveHelperPid under gActiveHelperMutex before reaping pid so no
+    // concurrent cancellation can ever signal a recycled PID after waitpid().
+    {
+        std::lock_guard<std::mutex> lock(gActiveHelperMutex);
+        gActiveHelperPid = -1;
+    }
+
     int status = 0;
     if (terminated)
     {
@@ -3308,8 +3419,6 @@ int RunWpaDbusHelper(const std::string & jsonInput, std::vector<std::string> & l
         }
     }
 
-    gActiveHelperPid.store(-1);
-    gActiveHelperIsConnect.store(false);
     unlink(tmpl);
 
     size_t start = 0;
@@ -3340,11 +3449,33 @@ int RunWpaDbusHelper(const std::string & jsonInput, std::vector<std::string> & l
 
 void ExecuteScanWork(const WiFiWorkItem & work)
 {
+    if (gWiFiShutdown.load())
+    {
+        return;
+    }
+
+    if (work.gen != gWiFiScanGen.load())
+    {
+        WiFiDriver::ScanCallback * cb = work.scanCallback;
+        const CHIP_ERROR scheduleErr  = DeviceLayer::SystemLayer().ScheduleLambda([cb]() {
+            if (!gWiFiShutdown.load() && cb != nullptr)
+            {
+                cb->OnFinished(Status::kUnknownError, CharSpan(), nullptr);
+            }
+        });
+        if (scheduleErr != CHIP_NO_ERROR)
+        {
+            ChipLogError(NetworkProvisioning, "[SILABS-WIFI] Failed to schedule cancelled scan callback: %" CHIP_ERROR_FORMAT,
+                         scheduleErr.Format());
+        }
+        return;
+    }
+
     const std::string ifName  = JsonEscape(GetWiFiInterfaceName());
     const std::string ssidHex = BytesToHex(work.ssid.data(), work.ssid.size());
     const std::string payload = std::string("{\"cmd\":\"scan\",\"ifname\":\"") + ifName + "\",\"ssid_hex\":\"" + ssidHex + "\"}";
     std::vector<std::string> lines;
-    const int rc = RunWpaDbusHelper(payload, lines, false, 0, 15000);
+    const int rc = RunWpaDbusHelper(payload, lines, WiFiWorkKind::kScan, work.gen, 15000);
 
     if (gWiFiShutdown.load())
     {
@@ -3466,7 +3597,7 @@ void ExecuteConnectWork(const WiFiWorkItem & work)
         BytesToHex(work.ssid.data(), work.ssid.size()) + "\",\"psk_hex\":\"" +
         BytesToHex(work.credentials.data(), work.credentials.size()) + "\"}";
     std::vector<std::string> lines;
-    const int rc = RunWpaDbusHelper(payload, lines, true, work.gen, 20000);
+    const int rc = RunWpaDbusHelper(payload, lines, WiFiWorkKind::kConnect, work.gen, 20000);
     for (const auto & l : lines)
     {
         ChipLogProgress(NetworkProvisioning, "[SILABS-WIFI] connect helper: %s", l.c_str());
@@ -3591,9 +3722,13 @@ void ExecuteConnectWork(const WiFiWorkItem & work)
 
 void ExecuteClearProvisionWork(const WiFiWorkItem & work)
 {
+    if (gWiFiShutdown.load() || (work.clearSync != nullptr && work.clearSync->cancelled.load()))
+    {
+        return;
+    }
     const std::string payload = std::string("{\"cmd\":\"disconnect\",\"ifname\":\"") + JsonEscape(GetWiFiInterfaceName()) + "\"}";
     std::vector<std::string> lines;
-    const int rc = RunWpaDbusHelper(payload, lines, false, 0, 6000);
+    const int rc = RunWpaDbusHelper(payload, lines, WiFiWorkKind::kClearProvision, 0, 6000);
     if (rc != 0)
     {
         for (const auto & l : lines)
@@ -3662,11 +3797,8 @@ void ShutdownSilabsWiFiPosix()
 {
     gWiFiShutdown.store(true);
     gWiFiConnectGen.fetch_add(1);
-    const pid_t pid = gActiveHelperPid.load();
-    if (pid > 0)
-    {
-        (void) kill(pid, SIGTERM);
-    }
+    gWiFiScanGen.fetch_add(1);
+    CancelAnyActiveHelper();
     std::vector<std::shared_ptr<ClearProvisionSync>> pendingClears;
     std::thread toJoin;
     {
@@ -3701,7 +3833,7 @@ void ShutdownSilabsWiFiPosix()
 void SilabsPosixWiFiCancelConnect()
 {
     gWiFiConnectGen.fetch_add(1);
-    CancelActiveConnectHelper();
+    CancelActiveHelper(/* cancelConnect = */ true, /* cancelScan = */ false);
     std::lock_guard<std::mutex> lock(gWiFiWorkerMutex);
     gWiFiWorkQueue.erase(std::remove_if(gWiFiWorkQueue.begin(), gWiFiWorkQueue.end(),
                                         [](const WiFiWorkItem & w) { return w.kind == WiFiWorkKind::kConnect; }),
@@ -3715,6 +3847,8 @@ CHIP_ERROR SilabsPosixWiFiClearProvision()
         return CHIP_ERROR_INCORRECT_STATE;
     }
     SilabsPosixWiFiCancelConnect();
+    gWiFiScanGen.fetch_add(1);
+    CancelActiveHelper(/* cancelConnect = */ true, /* cancelScan = */ true);
     NotifyWiFiConnectivityLostIfNeeded();
 
     auto sync = std::make_shared<ClearProvisionSync>();
@@ -3732,13 +3866,31 @@ CHIP_ERROR SilabsPosixWiFiClearProvision()
     }
     gWiFiWorkerCv.notify_one();
 
-    std::unique_lock<std::mutex> lock(sync->mutex);
-    if (!sync->cv.wait_for(lock, std::chrono::seconds(8), [&sync]() { return sync->done; }))
+    bool completed = false;
+    CHIP_ERROR res = CHIP_ERROR_TIMEOUT;
     {
+        std::unique_lock<std::mutex> lock(sync->mutex);
+        completed = sync->cv.wait_for(lock, std::chrono::seconds(8), [&sync]() { return sync->done; });
+        if (completed)
+        {
+            res = sync->result;
+        }
+    }
+    if (!completed)
+    {
+        sync->cancelled.store(true);
+        {
+            std::lock_guard<std::mutex> lock(gWiFiWorkerMutex);
+            gWiFiWorkQueue.erase(std::remove_if(gWiFiWorkQueue.begin(), gWiFiWorkQueue.end(),
+                                                [&sync](const WiFiWorkItem & w) {
+                                                    return w.kind == WiFiWorkKind::kClearProvision && w.clearSync == sync;
+                                                }),
+                                 gWiFiWorkQueue.end());
+        }
         ChipLogError(NetworkProvisioning, "[SILABS-WIFI] Timed out waiting for clear provision completion");
         return CHIP_ERROR_TIMEOUT;
     }
-    return sync->result;
+    return res;
 }
 
 CHIP_ERROR SilabsPosixWiFiScan(ByteSpan ssid, WiFiDriver::ScanCallback * callback)
@@ -3761,6 +3913,7 @@ CHIP_ERROR SilabsPosixWiFiScan(ByteSpan ssid, WiFiDriver::ScanCallback * callbac
     }
     {
         std::lock_guard<std::mutex> lock(gWiFiWorkerMutex);
+        item.gen = gWiFiScanGen.load();
         EnsureWiFiWorkerStartedLocked();
         gWiFiWorkQueue.push_back(std::move(item));
     }
@@ -3778,7 +3931,7 @@ CHIP_ERROR SilabsPosixWiFiConnect(ByteSpan ssid, ByteSpan credentials, WiFiDrive
     ChipLogProgress(NetworkProvisioning, "[SILABS-WIFI] Queuing station connect (ssid_len=%u)", static_cast<unsigned>(ssid.size()));
 
     const uint64_t gen = gWiFiConnectGen.fetch_add(1) + 1;
-    CancelActiveConnectHelper();
+    CancelActiveHelper(/* cancelConnect = */ true, /* cancelScan = */ false);
 
     WiFiWorkItem item;
     item.kind            = WiFiWorkKind::kConnect;

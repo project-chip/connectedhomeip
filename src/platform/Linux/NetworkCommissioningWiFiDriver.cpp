@@ -221,13 +221,22 @@ CHIP_ERROR LinuxWiFiDriver::RevertConfiguration()
     else
     {
 #if defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI && !CHIP_DEVICE_CONFIG_ENABLE_WPA
+        CHIP_ERROR clearErr = CHIP_NO_ERROR;
         if (SilabsPosixWiFiClearProvision != nullptr)
         {
-            err = SilabsPosixWiFiClearProvision();
+            clearErr = SilabsPosixWiFiClearProvision();
+            if (clearErr != CHIP_NO_ERROR)
+            {
+                ChipLogError(NetworkProvisioning,
+                             "LinuxWiFiDriver: ClearProvision failed during revert (%" CHIP_ERROR_FORMAT
+                             "), still attempting saved network reconnect",
+                             clearErr.Format());
+            }
         }
-        if (err == CHIP_NO_ERROR)
+        err = ConnectToNetwork(mSavedNetwork, nullptr);
+        if (err == CHIP_NO_ERROR && clearErr != CHIP_NO_ERROR)
         {
-            err = ConnectToNetwork(mSavedNetwork, nullptr);
+            err = clearErr;
         }
 #else
         err = ConnectToNetwork(mSavedNetwork, nullptr);

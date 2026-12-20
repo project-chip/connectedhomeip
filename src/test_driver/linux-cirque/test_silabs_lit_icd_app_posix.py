@@ -379,11 +379,166 @@ class TestSilabsLitIcdAppPosix(unittest.TestCase):
             restored_retry = harness._restore_host_ini_files()
             self.assertTrue(restored_retry)
             self.assertEqual(harness._backed_up_ini_files, {})
-            with open(fail_target, encoding='utf-8') as f:
-                self.assertEqual(f.read(), 'orig-1')
+            self.assertIsNone(harness._ini_lock_fp)
+            for idx, path in enumerate(ini_paths):
+                with open(path, encoding='utf-8') as f:
+                    self.assertEqual(f.read(), f'orig-{idx}')
             harness._cleanup_run_tmpdir()
             self.assertIsNone(harness._run_tmpdir)
             self.assertFalse(os.path.exists(run_tmpdir))
+
+    def test_restore_host_ini_files_no_backup_retry_idempotency(self):
+        harness = TestAndroidBleThreadSilabsLitIcdDevice()
+        with tempfile.TemporaryDirectory() as base_dir:
+            ini_dir = os.path.join(base_dir, 'host_tmp')
+            os.makedirs(ini_dir)
+            ini_paths = tuple(
+                os.path.join(ini_dir, name)
+                for name in ('chip_factory.ini', 'chip_config.ini', 'chip_counters.ini')
+            )
+            with open(ini_paths[1], 'w', encoding='utf-8') as f:
+                f.write('orig-1')
+
+            run_tmpdir = tempfile.mkdtemp(dir=base_dir, prefix='run_')
+            harness._HOST_INI_PATHS = ini_paths
+            harness._run_tmpdir = run_tmpdir
+            harness._isolate_host_ini_files(run_tmpdir)
+
+            # Simulate test-created files for paths that had no original backup.
+            with open(ini_paths[0], 'w', encoding='utf-8') as f:
+                f.write('test-0')
+            with open(ini_paths[2], 'w', encoding='utf-8') as f:
+                f.write('test-2')
+
+            real_move = shutil.move
+
+            def flaky_move(src, dst, *args, **kwargs):
+                if dst == ini_paths[1]:
+                    raise OSError('simulated restore failure')
+                return real_move(src, dst, *args, **kwargs)
+
+            with mock.patch('AndroidBleThreadSilabsLitIcdTest.shutil.move', side_effect=flaky_move):
+                self.assertFalse(harness._restore_host_ini_files())
+
+            self.assertFalse(os.path.exists(ini_paths[0]))
+            self.assertFalse(os.path.exists(ini_paths[2]))
+            self.assertIsNotNone(harness._ini_lock_fp)
+
+            # A newly created file at an already-restored no-backup path must
+            # not be deleted by a subsequent retry.
+            with open(ini_paths[0], 'w', encoding='utf-8') as f:
+                f.write('post-restore-0')
+
+            self.assertTrue(harness._restore_host_ini_files())
+            self.assertIsNone(harness._ini_lock_fp)
+            with open(ini_paths[0], encoding='utf-8') as f:
+                self.assertEqual(f.read(), 'post-restore-0')
+            with open(ini_paths[1], encoding='utf-8') as f:
+                self.assertEqual(f.read(), 'orig-1')
+            harness._cleanup_run_tmpdir()
+
+    def test_isolate_host_ini_files_flock_contention(self):
+        harness1 = TestAndroidBleThreadSilabsLitIcdDevice()
+        harness2 = TestAndroidBleThreadSilabsLitIcdDevice()
+        with tempfile.TemporaryDirectory() as base_dir:
+            ini_dir = os.path.join(base_dir, 'host_tmp')
+            os.makedirs(ini_dir)
+            ini_paths = tuple(
+                os.path.join(ini_dir, name)
+                for name in ('chip_factory.ini', 'chip_config.ini', 'chip_counters.ini')
+            )
+            run_tmpdir1 = tempfile.mkdtemp(dir=base_dir, prefix='run1_')
+            run_tmpdir2 = tempfile.mkdtemp(dir=base_dir, prefix='run2_')
+            harness1._HOST_INI_PATHS = ini_paths
+            harness2._HOST_INI_PATHS = ini_paths
+            harness1._run_tmpdir = run_tmpdir1
+            harness2._run_tmpdir = run_tmpdir2
+
+            harness1._isolate_host_ini_files(run_tmpdir1)
+            try:
+                with open(ini_paths[0], 'w', encoding='utf-8') as f:
+                    f.write('in-flight-harness1')
+                with self.assertRaises(RuntimeError):
+                    harness2._isolate_host_ini_files(run_tmpdir2)
+                # Failed contender's finally-block restore must be a no-op.
+                self.assertTrue(harness2._restore_host_ini_files())
+                with open(ini_paths[0], encoding='utf-8') as f:
+                    self.assertEqual(f.read(), 'in-flight-harness1')
+            finally:
+                self.assertTrue(harness1._restore_host_ini_files())
+                harness1._cleanup_run_tmpdir()
+
+            # Once harness1 releases the lock, harness2 can isolate and restore.
+            harness2._isolate_host_ini_files(run_tmpdir2)
+            self.assertTrue(harness2._restore_host_ini_files())
+            harness2._cleanup_run_tmpdir()
+
+    def test_pty_unix_bridge_waits_for_kernel_pty_drain_on_socket_eof(self):
+        bridge_script = (
+            CHIP_REPO_PATH
+            / 'src/test_driver/linux-cirque/helper/silabs_pty_unix_bridge.py'
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            sock_path = os.path.join(tmpdir, 'hci.sock')
+            link_path = os.path.join(tmpdir, 'ttyBT0')
+            server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                server.bind(sock_path)
+                server.listen(1)
+                with subprocess.Popen(
+                    [sys.executable, '-B', str(bridge_script), link_path, sock_path],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                ) as proc:
+                    try:
+                        server.settimeout(5.0)
+                        conn, _ = server.accept()
+                        try:
+                            deadline = time.monotonic() + 5.0
+                            while not os.path.islink(link_path) and time.monotonic() < deadline:
+                                time.sleep(0.02)
+                            self.assertTrue(os.path.islink(link_path))
+
+                            pty_fd = os.open(link_path, os.O_RDWR | os.O_NOCTTY)
+                            try:
+                                payload = b'H4-KERNEL-DRAIN-' * 128
+                                conn.sendall(payload)
+                                conn.shutdown(socket.SHUT_WR)
+                                # Delay slave read so bridge empties Python buffers
+                                # into the kernel PTY buffer before we consume it.
+                                time.sleep(0.15)
+                                self.assertIsNone(
+                                    proc.poll(),
+                                    'Bridge exited before kernel PTY buffer drained',
+                                )
+
+                                os.set_blocking(pty_fd, False)
+                                received = bytearray()
+                                read_deadline = time.monotonic() + 2.0
+                                while (
+                                    len(received) < len(payload)
+                                    and time.monotonic() < read_deadline
+                                ):
+                                    try:
+                                        chunk = os.read(pty_fd, 4096)
+                                        if not chunk:
+                                            break
+                                        received.extend(chunk)
+                                    except BlockingIOError:
+                                        time.sleep(0.01)
+
+                                self.assertEqual(bytes(received), payload)
+                            finally:
+                                os.close(pty_fd)
+                        finally:
+                            conn.close()
+                        self.assertEqual(proc.wait(timeout=5.0), 0)
+                    finally:
+                        if proc.poll() is None:
+                            proc.kill()
+                            proc.wait(timeout=3.0)
+            finally:
+                server.close()
 
     def test_pty_unix_bridge_drains_buffered_data_on_socket_eof(self):
         bridge_script = (
