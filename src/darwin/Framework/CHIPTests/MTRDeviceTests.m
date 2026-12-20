@@ -8567,6 +8567,69 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     XCTAssertEqualObjects([device readAttributeWithEndpointID:@(1) clusterID:@(MTRClusterIDTypeUnitTestingID) attributeID:@(attributeIndex) params:nil][MTRValueKey], @(600));
 }
 
+// Three quick commands On, Off, On leave only the last expected value (On) cached. The device's reports of the first two
+// commands, On then Off, must not get the Off through to delegates while the last command is still pending.
+- (void)test049i_ReportsOfEarlierCommandsStayHiddenWhileLaterExpectedValuePending
+{
+    dispatch_queue_t queue = dispatch_get_main_queue();
+
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(kDeviceId1) controller:sController];
+    __auto_type * delegate = [[MTRDeviceTestDelegateWithSubscriptionSetupOverride alloc] init];
+    delegate.skipSetupSubscription = YES;
+    [device setDelegate:delegate queue:queue];
+
+    const NSUInteger attributeIndex = 4;
+    __auto_type * path = [MTRAttributePath attributePathWithEndpointID:@(1) clusterID:@(MTRClusterIDTypeUnitTestingID) attributeID:@(attributeIndex)];
+    NSArray * (^reportWithValue)(unsigned int, NSUInteger) = ^(unsigned int dataVersion, NSUInteger value) {
+        return @[ @{
+            MTRAttributePathKey : path,
+            MTRDataKey : @ { MTRDataVersionKey : @(dataVersion), MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : @(value) },
+        } ];
+    };
+
+    XCTestExpectation * primed = [self expectationWithDescription:@"priming report end"];
+    delegate.onReportEnd = ^{
+        [primed fulfill];
+    };
+    [device unitTestInjectAttributeReport:reportWithValue(1, 0) fromSubscription:YES];
+    [self waitForExpectations:@[ primed ] timeout:kTimeoutInSeconds];
+
+    // Commands On (1), Off (0), On (1), none of them completed yet.
+    __block uint64_t lastExpectedValueID = 0;
+    for (NSNumber * value in @[ @(1), @(0), @(1) ]) {
+        uint64_t expectedValueID = 0;
+        [device setExpectedValues:@[ @{
+            MTRAttributePathKey : path,
+            MTRDataKey : @ { MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : value },
+        } ]
+            expectedValueInterval:@(60000)
+                  expectedValueID:&expectedValueID];
+        lastExpectedValueID = expectedValueID;
+    }
+    [self addTeardownBlock:^{
+        [device removeExpectedValuesForAttributePaths:@[ path ] expectedValueID:lastExpectedValueID];
+    }];
+
+    NSMutableArray<NSDictionary<NSString *, id> *> * receivedAttributes = [NSMutableArray array];
+    delegate.onAttributeDataReceived = ^(NSArray<NSDictionary<NSString *, id> *> * data) {
+        [receivedAttributes addObjectsFromArray:data];
+    };
+
+    // The device reports the first command's On, then the second command's Off.
+    unsigned int dataVersion = 2;
+    for (NSNumber * value in @[ @(1), @(0) ]) {
+        XCTestExpectation * reportEnd = [self expectationWithDescription:[NSString stringWithFormat:@"report %@ end", value]];
+        delegate.onReportEnd = ^{
+            [reportEnd fulfill];
+        };
+        [device unitTestInjectAttributeReport:reportWithValue(dataVersion++, value.unsignedIntegerValue) fromSubscription:YES];
+        [self waitForExpectations:@[ reportEnd ] timeout:kTimeoutInSeconds];
+    }
+
+    XCTAssertEqual(receivedAttributes.count, 0);
+    XCTAssertEqualObjects([device readAttributeWithEndpointID:@(1) clusterID:@(MTRClusterIDTypeUnitTestingID) attributeID:@(attributeIndex) params:nil][MTRValueKey], @(1));
+}
+
 - (void)test049g_ReportPathDefaultLogsCarryNodeIDNotDeviceDescription
 {
     dispatch_queue_t queue = dispatch_get_main_queue();
