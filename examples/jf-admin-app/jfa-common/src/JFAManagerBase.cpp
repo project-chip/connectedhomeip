@@ -449,7 +449,8 @@ void JFAManagerBase::AddDefaultDatastoreEntries(const FabricInfo & fabricInfo)
         }
     }
 
-    if (!datastore.IsGroupKeySetEntryPresent(0))
+    // Without the IPK, key set 0 is left out, so that a later start adds it instead of keeping a null key.
+    if (!datastore.IsGroupKeySetEntryPresent(0) && !defaultGroupKeySetEntry.epochKey0.IsNull())
     {
         LogErrorOnFailure(datastore.AddGroupKeySetEntry(defaultGroupKeySetEntry));
     }
