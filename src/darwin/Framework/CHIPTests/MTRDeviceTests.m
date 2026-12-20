@@ -8426,6 +8426,47 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
         @"The report end queued before the reset did not schedule a repair for its loss");
 }
 
+- (void)test049j_TimeSynchronizationLossClearedWhenDeviceMayBeReachable
+{
+    MTRDeviceController * controller = [self createControllerOnTestFabric];
+    XCTAssertNotNil(controller);
+
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(0x12344406) controller:controller];
+    __auto_type * delegate = [[MTRDeviceTestDelegateWithSubscriptionSetupOverride alloc] init];
+    delegate.skipSetupSubscription = YES;
+    [device setDelegate:delegate queue:dispatch_get_main_queue()];
+
+    NSArray * nullTimeSyncReport = @[ @{
+        MTRAttributePathKey : [MTRAttributePath attributePathWithEndpointID:@(0)
+                                                                  clusterID:@(MTRClusterIDTypeTimeSynchronizationID)
+                                                                attributeID:@(MTRAttributeIDTypeClusterTimeSynchronizationAttributeUTCTimeID)],
+        MTRDataKey : @ {
+            MTRTypeKey : MTRNullValueType,
+        }
+    } ];
+
+    // A report detects a time synchronization loss and never ends.
+    [controller syncRunOnWorkQueue:^{
+        [device _handleReportBegin];
+        [device unitTestSyncRunOnDeviceQueue:^{
+            [device _handleAttributeReport:nullTimeSyncReport fromSubscription:YES];
+        }];
+    } error:nil];
+    XCTAssertTrue([device unitTestTimeSynchronizationLossDetected]);
+
+    // _deviceMayBeReachable resets the subscription without going through the subscription reset handler.
+    [device _deviceMayBeReachable];
+    [controller syncRunOnWorkQueue:^{
+        ;
+    } error:nil];
+    [device unitTestSyncRunOnDeviceQueue:^ {}];
+
+    // The abandoned report's loss must not carry over to whichever report ends next.
+    XCTAssertFalse([device unitTestTimeSynchronizationLossDetected]);
+
+    [controller shutdown];
+}
+
 - (NSArray<NSDictionary<NSString *, id> *> *)_unitTestingClusterReportWithAttributeCount:(NSUInteger)count dataVersion:(unsigned int)dataVersion changedAttributeIndex:(NSUInteger)changedIndex
 {
     NSMutableArray * report = [NSMutableArray array];
