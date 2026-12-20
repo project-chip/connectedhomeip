@@ -19,7 +19,7 @@
 #include "chef-application-launch-delegate.h"
 
 #include <app-common/zap-generated/attributes/Accessors.h>
-#include <app/clusters/application-basic-server/application-basic-delegate.h>
+#include <app/clusters/application-basic-server/CodegenIntegration.h>
 #include <app/clusters/application-launcher-server/application-launcher-server.h>
 #include <app/reporting/reporting.h>
 #include <app/util/config.h>
@@ -60,15 +60,11 @@ void PlatformDelegate::HandleLaunchApp(CommandResponseHelper<LauncherResponseTyp
         if (mCurrentApp != nullptr)
         {
             mCurrentApp->SetApplicationStatus(ApplicationBasic::ApplicationStatusEnum::kActiveVisibleNotFocus);
-            MatterReportingAttributeChangeCallback(mCurrentApp->GetEndpointId(), ApplicationBasic::Id,
-                                                   ApplicationBasic::Attributes::Status::Id);
         }
         mCurrentApp = app;
         MatterReportingAttributeChangeCallback(mEndpointId, ApplicationLauncher::Id,
                                                ApplicationLauncher::Attributes::CurrentApp::Id);
         mCurrentApp->SetApplicationStatus(ApplicationBasic::ApplicationStatusEnum::kActiveVisibleFocus);
-        MatterReportingAttributeChangeCallback(mCurrentApp->GetEndpointId(), ApplicationBasic::Id,
-                                               ApplicationBasic::Attributes::Status::Id);
         response.status = StatusEnum::kSuccess;
     }
     else // Launching current in-focus app. Nothing to do.
@@ -96,8 +92,6 @@ void PlatformDelegate::HandleStopApp(CommandResponseHelper<LauncherResponseType>
     else
     {
         app->SetApplicationStatus(ApplicationBasic::ApplicationStatusEnum::kStopped);
-        MatterReportingAttributeChangeCallback(app->GetEndpointId(), ApplicationBasic::Id,
-                                               ApplicationBasic::Attributes::Status::Id);
         if (app == mCurrentApp)
         {
             mCurrentApp = nullptr;
@@ -129,8 +123,6 @@ void PlatformDelegate::HandleHideApp(CommandResponseHelper<LauncherResponseType>
             status == ApplicationBasic::ApplicationStatusEnum::kActiveHidden)
         {
             app->SetApplicationStatus(ApplicationBasic::ApplicationStatusEnum::kActiveHidden);
-            MatterReportingAttributeChangeCallback(app->GetEndpointId(), ApplicationBasic::Id,
-                                                   ApplicationBasic::Attributes::Status::Id);
         }
         if (app == mCurrentApp)
         {
@@ -276,6 +268,16 @@ CHIP_ERROR AppDelegate::HandleGetCatalogList(app::AttributeValueEncoder & aEncod
 {
     ChipLogProgress(Zcl, "ApplicationLauncher::Chef::AppDelegate::HandleGetCatalogList returning unsupported");
     return CHIP_ERROR_UNSUPPORTED_CHIP_FEATURE;
+}
+
+void AppDelegate::SetApplicationStatus(ApplicationBasic::ApplicationStatusEnum status)
+{
+    VerifyOrReturn(status != GetApplicationStatus());
+    mAppBasicDelegate->SetApplicationStatus(status);
+
+    ApplicationBasicCluster * cluster = ApplicationBasic::FindClusterOnEndpoint(mEndpointId);
+    VerifyOrReturn(cluster != nullptr);
+    cluster->NotifyAttributeChanged(ApplicationBasic::Attributes::Status::Id);
 }
 
 void AppDelegate::Register()
