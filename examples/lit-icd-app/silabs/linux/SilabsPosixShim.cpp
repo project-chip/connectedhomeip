@@ -859,7 +859,7 @@ CHIP_ERROR BaseApplication::StartAppTask(osThreadFunc_t taskFunction)
     if (!ready)
     {
         ChipLogError(AppServer, "Timed out waiting for Silabs AppTask initialization");
-        ShutdownSilabsPosixRuntime();
+        appError(CHIP_ERROR_TIMEOUT);
         return CHIP_ERROR_TIMEOUT;
     }
 
