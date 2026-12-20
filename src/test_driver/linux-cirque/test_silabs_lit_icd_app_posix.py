@@ -737,9 +737,8 @@ class TestSilabsLitIcdAppPosix(unittest.TestCase):
                 with mock.patch(
                     'AndroidBleThreadSilabsLitIcdTest.shutil.move',
                     side_effect=move_then_external_recreate,
-                ), self.assertLogs(harness.logger, level='WARNING') as first_logs:
-                    with self.assertRaises(SystemExit):
-                        harness._isolate_host_ini_files(run_tmpdir)
+                ), self.assertLogs(harness.logger, level='WARNING') as first_logs, self.assertRaises(SystemExit):
+                    harness._isolate_host_ini_files(run_tmpdir)
 
                 self.assertTrue(any(backup in msg for msg in first_logs.output))
                 self.assertTrue(harness._ini_isolated)
@@ -939,9 +938,8 @@ class TestSilabsLitIcdAppPosix(unittest.TestCase):
             ), mock.patch(
                 'AndroidBleThreadSilabsLitIcdTest.os.unlink',
                 side_effect=failing_unlink,
-            ), self.assertLogs(harness.logger, level='WARNING') as logs:
-                with self.assertRaises(SystemExit):
-                    harness._isolate_host_ini_files(run_tmpdir)
+            ), self.assertLogs(harness.logger, level='WARNING') as logs, self.assertRaises(SystemExit):
+                harness._isolate_host_ini_files(run_tmpdir)
 
             self.assertTrue(any(backup in msg for msg in logs.output))
             self.assertEqual(harness._backed_up_ini_files, {})
@@ -1009,9 +1007,8 @@ class TestSilabsLitIcdAppPosix(unittest.TestCase):
                         ), mock.patch(
                             'AndroidBleThreadSilabsLitIcdTest.os.lstat',
                             side_effect=failing_lstat,
-                        ), self.assertLogs(harness.logger, level='WARNING') as logs:
-                            with self.assertRaises(SystemExit):
-                                harness._isolate_host_ini_files(run_tmpdir)
+                        ), self.assertLogs(harness.logger, level='WARNING') as logs, self.assertRaises(SystemExit):
+                            harness._isolate_host_ini_files(run_tmpdir)
 
                         self.assertTrue(any(backup in msg for msg in logs.output))
                         self.assertTrue(harness._ini_isolated)
