@@ -8338,9 +8338,94 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     [controller syncRunOnWorkQueue:^{
         ;
     } error:nil];
+    // The reset clears the loss on the device queue.
+    [device unitTestSyncRunOnDeviceQueue:^{
+    }];
 
     // That report will never end, so its loss must not carry over to whichever report ends next.
     XCTAssertFalse([device unitTestTimeSynchronizationLossDetected]);
+}
+
+- (void)test049i_TimeSynchronizationLossKeptForReportEndQueuedBeforeSubscriptionReset
+{
+    MTRDeviceController * controller = [self createControllerOnTestFabric];
+    XCTAssertNotNil(controller);
+
+    MTRTestCaseServerApp * app = [self startCommissionedAppWithName:@"all-clusters"
+                                                          arguments:@[ @"--use_mock_clock", @"0" ]
+                                                         controller:controller
+                                                            payload:kOnboardingPayload2
+                                                             nodeID:@(kDeviceId2)];
+    XCTAssertNotNil(app);
+
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(kDeviceId2) controller:controller];
+    __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
+    delegate.forceTimeUpdateShortDelayToZero = YES;
+
+    XCTestExpectation * baselineTimeSet = [self expectationWithDescription:@"Baseline SetUTCTime"];
+    __weak __auto_type weakDelegate = delegate;
+    delegate.onUTCTimeSet = ^(NSError * error) {
+        __strong __auto_type strongDelegate = weakDelegate;
+        strongDelegate.onUTCTimeSet = nil;
+        XCTAssertNil(error);
+        [baselineTimeSet fulfill];
+    };
+
+    [device setDelegate:delegate queue:dispatch_get_main_queue()];
+
+    [self waitForExpectations:@[ baselineTimeSet ] timeout:60];
+
+    NSArray * nullTimeSyncReport = @[ @{
+        MTRAttributePathKey : [MTRAttributePath attributePathWithEndpointID:@(0)
+                                                                  clusterID:@(MTRClusterIDTypeTimeSynchronizationID)
+                                                                attributeID:@(MTRAttributeIDTypeClusterTimeSynchronizationAttributeUTCTimeID)],
+        MTRDataKey : @ {
+            MTRTypeKey : MTRNullValueType,
+        }
+    } ];
+
+    NSUInteger repairsBefore = [device unitTestTimeSynchronizationRepairCount];
+
+    // Hold the device queue, so the report end below waits on it the way a queued one does.
+    dispatch_semaphore_t deviceQueueBlocker = dispatch_semaphore_create(0);
+    [self addTeardownBlock:^{
+        dispatch_semaphore_signal(deviceQueueBlocker);
+    }];
+
+    // A report detects a time synchronization loss and ends; its report end is queued on the
+    // device queue before the subscription resets.
+    [controller syncRunOnWorkQueue:^{
+        [device unitTestSyncRunOnDeviceQueue:^ {}];
+        [device _handleReportBegin];
+        [device unitTestSyncRunOnDeviceQueue:^{
+            [device _handleAttributeReport:nullTimeSyncReport fromSubscription:YES];
+        }];
+        dispatch_async(device.queue, ^{
+            dispatch_semaphore_wait(deviceQueueBlocker, DISPATCH_TIME_FOREVER);
+        });
+        dispatch_async(device.queue, ^{
+            [device _handleReportEnd];
+        });
+    } error:nil];
+
+    XCTestExpectation * subscriptionReset = [self expectationWithDescription:@"Subscription reset"];
+    delegate.onSubscriptionReset = ^{
+        __strong __auto_type strongDelegate = weakDelegate;
+        strongDelegate.onSubscriptionReset = nil;
+        [subscriptionReset fulfill];
+    };
+    [device unitTestResetSubscription];
+    [self waitForExpectations:@[ subscriptionReset ] timeout:kTimeoutInSeconds];
+    [controller syncRunOnWorkQueue:^{
+        ;
+    } error:nil];
+
+    // The queued report end runs after the reset and must still act on its report's loss.
+    dispatch_semaphore_signal(deviceQueueBlocker);
+    [device unitTestSyncRunOnDeviceQueue:^{
+    }];
+    XCTAssertEqual([device unitTestTimeSynchronizationRepairCount], repairsBefore + 1,
+        @"The report end queued before the reset did not schedule a repair for its loss");
 }
 
 - (NSArray<NSDictionary<NSString *, id> *> *)_unitTestingClusterReportWithAttributeCount:(NSUInteger)count dataVersion:(unsigned int)dataVersion changedAttributeIndex:(NSUInteger)changedIndex

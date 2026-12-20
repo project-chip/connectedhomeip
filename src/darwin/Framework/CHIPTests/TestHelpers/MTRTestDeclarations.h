@@ -137,6 +137,7 @@ MTR_TESTABLE_DIRECT_MEMBERS
 - (void)unitTestNoteTimeSynchronizationRepairScheduledAt:(NSDate *)date;
 - (BOOL)unitTestShouldDetectTimeSynchronizationLoss;
 - (BOOL)unitTestTimeSynchronizationLossDetected;
+- (NSUInteger)unitTestTimeSynchronizationRepairCount;
 - (NSUInteger)unitTestInterestedPathsChangedCount;
 - (NSUInteger)unitTestAttributesReportedSinceLastCheck;
 - (NSUInteger)unitTestEventsReportedSinceLastCheck;
