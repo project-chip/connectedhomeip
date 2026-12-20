@@ -1744,6 +1744,9 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
         [self _changeInternalState:MTRInternalDeviceStateResubscribing];
     }
 
+    // The ReadClient will resubscribe on its own, so a report it was in the middle of never ends.
+    [self _clearTimeSynchronizationLossAfterQueuedDeviceWork];
+
     uint64_t readClientGeneration = _readClientGeneration;
 
     mtr_weakify(self);

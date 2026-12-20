@@ -8467,6 +8467,46 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     [controller shutdown];
 }
 
+- (void)test049k_TimeSynchronizationLossClearedWhenReadClientResubscribes
+{
+    MTRDeviceController * controller = [self createControllerOnTestFabric];
+    XCTAssertNotNil(controller);
+
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(0x12344407) controller:controller];
+    __auto_type * delegate = [[MTRDeviceTestDelegateWithSubscriptionSetupOverride alloc] init];
+    delegate.skipSetupSubscription = YES;
+    [device setDelegate:delegate queue:dispatch_get_main_queue()];
+
+    NSArray * nullTimeSyncReport = @[ @{
+        MTRAttributePathKey : [MTRAttributePath attributePathWithEndpointID:@(0)
+                                                                  clusterID:@(MTRClusterIDTypeTimeSynchronizationID)
+                                                                attributeID:@(MTRAttributeIDTypeClusterTimeSynchronizationAttributeUTCTimeID)],
+        MTRDataKey : @ {
+            MTRTypeKey : MTRNullValueType,
+        }
+    } ];
+
+    // A report detects a time synchronization loss and never ends.
+    [controller syncRunOnWorkQueue:^{
+        [device _handleReportBegin];
+        [device unitTestSyncRunOnDeviceQueue:^{
+            [device _handleAttributeReport:nullTimeSyncReport fromSubscription:YES];
+        }];
+    } error:nil];
+    XCTAssertTrue([device unitTestTimeSynchronizationLossDetected]);
+
+    // The ReadClient asks for a resubscription; it resubscribes on its own, so this report never ends.
+    [controller syncRunOnWorkQueue:^{
+        [device _handleResubscriptionNeededWithDelay:@(60000)];
+    } error:nil];
+    [device unitTestSyncRunOnDeviceQueue:^ {}];
+
+    // The abandoned report's loss must not carry over to whichever report ends next.
+    XCTAssertFalse([device unitTestTimeSynchronizationLossDetected]);
+
+    [controller shutdown];
+}
+
 - (NSArray<NSDictionary<NSString *, id> *> *)_unitTestingClusterReportWithAttributeCount:(NSUInteger)count dataVersion:(unsigned int)dataVersion changedAttributeIndex:(NSUInteger)changedIndex
 {
     NSMutableArray * report = [NSMutableArray array];
