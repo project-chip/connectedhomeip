@@ -100,7 +100,7 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
     encoder.Encode(to_underlying(Fields::kContentHeaders), contentHeaders);
     encoder.Encode(to_underlying(Fields::kOffsetMillisecs), offsetMillisecs);
     encoder.Encode(to_underlying(Fields::kQueueType), queueType);
-    encoder.Encode(to_underlying(Fields::kNextUrl), nextUrl);
+    encoder.Encode(to_underlying(Fields::kNextURL), nextURL);
     return encoder.Finalize();
 }
 
@@ -146,9 +146,9 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         {
             err = DataModel::Decode(reader, queueType);
         }
-        else if (__context_tag == to_underlying(Fields::kNextUrl))
+        else if (__context_tag == to_underlying(Fields::kNextURL))
         {
-            err = DataModel::Decode(reader, nextUrl);
+            err = DataModel::Decode(reader, nextURL);
         }
 
         ReturnErrorOnFailure(err);
