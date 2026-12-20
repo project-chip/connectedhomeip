@@ -2269,6 +2269,10 @@ JointFabricDatastore::UpdateGroupKeySetEntry(
                                     Clusters::JointFabricDatastore::DatastoreGroupKeySecurityPolicyEnum::kUnknownEnumValue,
                                 CHIP_IM_GLOBAL_STATUS(ConstraintError));
 
+            // The update is sent to the nodes with KeySetWrite, which rejects a null or zero EpochStartTime0.
+            VerifyOrReturnError(!groupKeySet.epochStartTime0.IsNull() && groupKeySet.epochStartTime0.Value() != 0,
+                                CHIP_IM_GLOBAL_STATUS(ConstraintError));
+
             // Checked before any change, so that a BUSY rejection leaves the datastore as it was.
             std::map<NodeId, size_t> syncsPerNode;
             for (const auto & nodeKeySet : mNodeKeySetEntries)
@@ -2280,9 +2284,6 @@ JointFabricDatastore::UpdateGroupKeySetEntry(
             }
             VerifyOrReturnError(HasNodeSyncCapacity(syncsPerNode), CHIP_IM_GLOBAL_STATUS(Busy));
             VerifyOrReturnError(IsStorableGroupKeySet(groupKeySet), CHIP_IM_GLOBAL_STATUS(ConstraintError));
-            // The update is sent to the nodes with KeySetWrite, which rejects a null or zero EpochStartTime0.
-            VerifyOrReturnError(!groupKeySet.epochStartTime0.IsNull() && groupKeySet.epochStartTime0.Value() != 0,
-                                CHIP_IM_GLOBAL_STATUS(ConstraintError));
             ReturnErrorOnFailure(SaveGroupKeySet(groupKeySet));
 
             ReturnErrorOnFailure(CopyGroupKeySetWithOwnedSpans(groupKeySet, entry));

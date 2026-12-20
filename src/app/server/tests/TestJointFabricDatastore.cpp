@@ -5301,6 +5301,24 @@ TEST(JointFabricDatastoreTest, KeySetZeroRequiresEpochKey0)
 }
 
 // KeySetWrite can set the IPK, so an update of key set 0 is sent to the nodes that hold it, as for any key set.
+// An update that nodes would reject is a CONSTRAINT_ERROR even while the node's sync queue is full.
+TEST(JointFabricDatastoreTest, UpdateKeySetChecksStartTimeBeforeSyncQueue)
+{
+    StoredDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddGroupKeySetEntry(MakeKeySet(11, kEpochKeyA, 1)), CHIP_NO_ERROR);
+    ASSERT_EQ(store.ForceAddNodeKeySetEntry(11, 123), CHIP_NO_ERROR);
+    SeedAcls(store, JointFabricDatastore::kMaxQueuedNodeSyncs + 1);
+    FillSyncQueue(store, delegate);
+
+    auto unsendable = MakeKeySet(11, kEpochKeyB, 0);
+    EXPECT_EQ(store.UpdateGroupKeySetEntry(unsendable), CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    auto valid = MakeKeySet(11, kEpochKeyB, 2);
+    EXPECT_EQ(store.UpdateGroupKeySetEntry(valid), CHIP_IM_GLOBAL_STATUS(Busy));
+}
+
 TEST(JointFabricDatastoreTest, UpdateKeySetZeroIsSyncedToNodes)
 {
     StoredDatastore store;
