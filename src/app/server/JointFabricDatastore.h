@@ -752,7 +752,8 @@ private:
         {
             if (--mDatastore.mPersistListsDepth == 0)
             {
-                mDatastore.PersistLists();
+                // PersistLists logs its failures, and a later change stores the records again.
+                RETURN_SAFELY_IGNORED mDatastore.PersistLists();
             }
         }
 
@@ -761,7 +762,8 @@ private:
     };
     unsigned mPersistListsDepth = 0;
 
-    void PersistLists();
+    // Stores the changed node records. Each failure is logged, and the first one is returned.
+    CHIP_ERROR PersistLists();
     CHIP_ERROR LoadLists();
     template <typename Entry, typename Tombstone, typename EncodeEntry, typename EncodeTombstone>
     CHIP_ERROR FlushList(StoredList list, const std::vector<Entry> & entries, const std::vector<Tombstone> * tombstones,

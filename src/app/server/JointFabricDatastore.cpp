@@ -705,6 +705,8 @@ CHIP_ERROR DecodeStoredArray(TLV::TLVReader & reader, std::vector<Item> & items,
         CHIP_ERROR err = decode(reader, item);
         if (err == CHIP_END_OF_TLV)
         {
+            // The end of an item's own fields is a truncated item, not the end of the array.
+            VerifyOrReturnError(reader.GetContainerType() == TLV::kTLVType_Array, CHIP_ERROR_INVALID_TLV_ELEMENT);
             break;
         }
         ReturnErrorOnFailure(err);
@@ -924,9 +926,9 @@ CHIP_ERROR DecodeStoredAclTombstone(TLV::TLVReader & reader, NodeId & nodeId, da
 
 } // namespace
 
-void JointFabricDatastore::PersistLists()
+CHIP_ERROR JointFabricDatastore::PersistLists()
 {
-    VerifyOrReturn(mStorageDelegate != nullptr);
+    VerifyOrReturnError(mStorageDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE);
 
     auto encodeAclTombstone = [](TLV::TLVWriter & writer, const AclTombstone & tombstone) {
         return EncodeStoredAclTombstone(writer, tombstone.nodeID, tombstone.value, tombstone.supersededValue);
@@ -939,14 +941,17 @@ void JointFabricDatastore::PersistLists()
         FlushList(StoredList::kEndpoint, mEndpointEntries, static_cast<const std::vector<BindingEntryType> *>(nullptr),
                   encodeStruct, encodeStruct),
     };
+    CHIP_ERROR firstErr = CHIP_NO_ERROR;
     for (size_t list = 0; list < MATTER_ARRAY_SIZE(errors); ++list)
     {
         if (errors[list] != CHIP_NO_ERROR)
         {
             ChipLogError(JointFabric, "Failed to store the %s list: %" CHIP_ERROR_FORMAT, kStoredListNames[list],
                          errors[list].Format());
+            firstErr = (firstErr == CHIP_NO_ERROR) ? errors[list] : firstErr;
         }
     }
+    return firstErr;
 }
 
 CHIP_ERROR JointFabricDatastore::LoadLists()
@@ -966,14 +971,16 @@ CHIP_ERROR JointFabricDatastore::LoadLists()
     auto decodeBindingTombstone = [](TLV::TLVReader & reader, BindingEntryType & entry) {
         return DecodeStoredStruct(reader, entry);
     };
-    auto decodeEndpoint = [this](TLV::TLVReader & reader,
-                                 Clusters::JointFabricDatastore::Structs::DatastoreEndpointEntryStruct::Type & entry) {
-        ReturnErrorOnFailure(DecodeStoredStruct(reader, entry));
-        SetEndpointFriendlyNameWithOwnedStorage(entry.nodeID, entry.endpointID, entry.friendlyName, entry);
-        return CHIP_NO_ERROR;
-    };
     for (const NodeId nodeId : nodeIds)
     {
+        // The name storage is shared by all records, so an entry of another node is rejected before its name is stored.
+        auto decodeEndpoint = [this, nodeId](TLV::TLVReader & reader,
+                                             Clusters::JointFabricDatastore::Structs::DatastoreEndpointEntryStruct::Type & entry) {
+            ReturnErrorOnFailure(DecodeStoredStruct(reader, entry));
+            VerifyOrReturnError(entry.nodeID == nodeId, CHIP_ERROR_INTEGRITY_CHECK_FAILED);
+            SetEndpointFriendlyNameWithOwnedStorage(entry.nodeID, entry.endpointID, entry.friendlyName, entry);
+            return CHIP_NO_ERROR;
+        };
         ReturnErrorOnFailure(LoadList(StoredList::kAcl, nodeId, mACLEntries, &mAclTombstones, DecodeStoredAcl, decodeAclTombstone));
         ReturnErrorOnFailure(LoadList(StoredList::kBinding, nodeId, mEndpointBindingEntries, &mBindingTombstones,
                                       DecodeStoredBinding, decodeBindingTombstone));
@@ -2597,8 +2604,13 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                     return;
                 }
 
-                // 6.
-                CHIP_ERROR setErr = SetNode(refreshingNodeId, Clusters::JointFabricDatastore::DatastoreStateEnum::kCommitted);
+                // 6. The lists are stored first, so that a stored Committed node never has stored entries from before
+                // the refresh.
+                CHIP_ERROR setErr = PersistLists();
+                if (setErr == CHIP_NO_ERROR)
+                {
+                    setErr = SetNode(refreshingNodeId, Clusters::JointFabricDatastore::DatastoreStateEnum::kCommitted);
+                }
                 if (setErr != CHIP_NO_ERROR)
                 {
                     FinishRefresh(setErr);

@@ -5440,6 +5440,88 @@ TEST(JointFabricDatastorePersistenceTest, InitDropsUnreadableNodeRecord)
     EXPECT_EQ(reloaded.GetNodeEndpointList()[0].nodeID, 456u);
 }
 
+// A record holding another node's endpoint is dropped without changing the name of that node's loaded endpoint.
+TEST(JointFabricDatastorePersistenceTest, InitKeepsNamesWhenARecordNamesAnotherNode)
+{
+    chip::TestPersistentStorageDelegate storage;
+    StoreTwoNodesWithEndpoints(storage);
+
+    uint8_t buffer[128];
+    TLV::TLVWriter writer;
+    writer.Init(buffer);
+    TLV::TLVType record, array;
+    ASSERT_EQ(writer.StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Structure, record), CHIP_NO_ERROR);
+    ASSERT_EQ(writer.StartContainer(TLV::ContextTag(1), TLV::kTLVType_Array, array), CHIP_NO_ERROR);
+    EndpointEntryType misplaced;
+    misplaced.nodeID       = 123;
+    misplaced.endpointID   = 1;
+    misplaced.friendlyName = "other"_span;
+    ASSERT_EQ(misplaced.Encode(writer, TLV::AnonymousTag()), CHIP_NO_ERROR);
+    ASSERT_EQ(writer.EndContainer(array), CHIP_NO_ERROR);
+    ASSERT_EQ(writer.EndContainer(record), CHIP_NO_ERROR);
+    ASSERT_EQ(writer.Finalize(), CHIP_NO_ERROR);
+    ASSERT_EQ(storage.SyncSetKeyValue(DefaultStorageKeyAllocator::JointFabricDatastoreNodeRecord("ep", 456).KeyName(), buffer,
+                                      static_cast<uint16_t>(writer.GetLengthWritten())),
+              CHIP_NO_ERROR);
+
+    JointFabricDatastore reloaded;
+    ASSERT_EQ(reloaded.Init(&storage), CHIP_NO_ERROR);
+    const auto & endpoints = reloaded.GetNodeEndpointList();
+    ASSERT_EQ(endpoints.size(), 2u);
+    const auto first = std::find_if(endpoints.begin(), endpoints.end(),
+                                    [](const auto & entry) { return entry.nodeID == 123 && entry.endpointID == 1; });
+    ASSERT_NE(first, endpoints.end());
+    EXPECT_TRUE(first->friendlyName.data_equal("first"_span));
+}
+
+// A truncated item makes the whole record unreadable, so the record is dropped instead of loading only the items before it.
+TEST(JointFabricDatastorePersistenceTest, InitDropsRecordWithTruncatedItem)
+{
+    chip::TestPersistentStorageDelegate storage;
+    {
+        JointFabricDatastore store;
+        ASSERT_EQ(store.Init(&storage), CHIP_NO_ERROR);
+        ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    }
+
+    uint8_t buffer[256];
+    TLV::TLVWriter writer;
+    writer.Init(buffer);
+    TLV::TLVType record, array, item;
+    ASSERT_EQ(writer.StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Structure, record), CHIP_NO_ERROR);
+    ASSERT_EQ(writer.StartContainer(TLV::ContextTag(1), TLV::kTLVType_Array, array), CHIP_NO_ERROR);
+
+    ASSERT_EQ(writer.StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Structure, item), CHIP_NO_ERROR);
+    ASSERT_EQ(writer.Put(TLV::ContextTag(1), static_cast<NodeId>(123)), CHIP_NO_ERROR);
+    ASSERT_EQ(writer.Put(TLV::ContextTag(2), static_cast<uint16_t>(7)), CHIP_NO_ERROR);
+    JointFabricCluster::Structs::DatastoreAccessControlEntryStruct::Type value;
+    value.privilege = Privilege::kView;
+    value.authMode  = AuthMode::kCase;
+    value.subjects.SetNull();
+    value.targets.SetNull();
+    ASSERT_EQ(value.Encode(writer, TLV::ContextTag(3)), CHIP_NO_ERROR);
+    JointFabricCluster::Structs::DatastoreStatusEntryStruct::Type status;
+    status.state = State::kCommitted;
+    ASSERT_EQ(status.Encode(writer, TLV::ContextTag(4)), CHIP_NO_ERROR);
+    ASSERT_EQ(writer.PutBoolean(TLV::ContextTag(6), false), CHIP_NO_ERROR);
+    ASSERT_EQ(writer.EndContainer(item), CHIP_NO_ERROR);
+
+    ASSERT_EQ(writer.StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Structure, item), CHIP_NO_ERROR);
+    ASSERT_EQ(writer.Put(TLV::ContextTag(1), static_cast<NodeId>(123)), CHIP_NO_ERROR);
+    ASSERT_EQ(writer.EndContainer(item), CHIP_NO_ERROR);
+
+    ASSERT_EQ(writer.EndContainer(array), CHIP_NO_ERROR);
+    ASSERT_EQ(writer.EndContainer(record), CHIP_NO_ERROR);
+    ASSERT_EQ(writer.Finalize(), CHIP_NO_ERROR);
+    ASSERT_EQ(storage.SyncSetKeyValue(DefaultStorageKeyAllocator::JointFabricDatastoreNodeRecord("ac", 123).KeyName(), buffer,
+                                      static_cast<uint16_t>(writer.GetLengthWritten())),
+              CHIP_NO_ERROR);
+
+    JointFabricDatastore reloaded;
+    ASSERT_EQ(reloaded.Init(&storage), CHIP_NO_ERROR);
+    EXPECT_TRUE(reloaded.GetNodeACLList().empty());
+}
+
 // A read error is not treated as a missing record, which the next PersistLists would delete.
 TEST(JointFabricDatastorePersistenceTest, InitFailsOnStorageReadError)
 {
@@ -5462,6 +5544,41 @@ public:
     }
     std::map<std::string, int> mWrites;
 };
+
+// The node is stored as Committed only after the lists the refresh changed are stored.
+TEST(JointFabricDatastorePersistenceTest, RefreshLeavesNodePendingWhenListsCannotBeStored)
+{
+    class RejectingStorage : public chip::TestPersistentStorageDelegate
+    {
+    public:
+        CHIP_ERROR SyncSetKeyValue(const char * key, const void * value, uint16_t size) override
+        {
+            if (mRejectedKey == key)
+            {
+                return CHIP_ERROR_PERSISTED_STORAGE_FAILED;
+            }
+            return TestPersistentStorageDelegate::SyncSetKeyValue(key, value, size);
+        }
+        std::string mRejectedKey;
+    };
+
+    RejectingStorage storage;
+    JointFabricDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.Init(&storage), CHIP_NO_ERROR);
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+
+    datastore::ACLEntryStruct held;
+    held.ACLEntry.privilege = Privilege::kAdminister;
+    held.ACLEntry.authMode  = AuthMode::kCase;
+    held.ACLEntry.subjects  = { 0x2222 };
+    delegate.aclListToFetch.push_back(held);
+    storage.mRejectedKey = DefaultStorageKeyAllocator::JointFabricDatastoreNodeRecord("ac", 123).KeyName();
+
+    ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+    EXPECT_EQ(NodeState(store, 123), State::kPending);
+}
 
 // Each node's entries are stored in their own record, so removing an entry doesn't write the other nodes' records.
 TEST(JointFabricDatastorePersistenceTest, RemovalRewritesOnlyTheNodesRecord)
