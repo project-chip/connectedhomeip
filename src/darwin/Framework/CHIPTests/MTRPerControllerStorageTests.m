@@ -835,6 +835,58 @@ static void OnBrowse(DNSServiceRef serviceRef, DNSServiceFlags flags, uint32_t i
     [secondController shutdown];
 }
 
+// A controller whose shutdown is pending because of a run assertion can be reused by one start with the same identity.
+// Two concurrent starts look it up without the factory's lock, so only one of them may claim it.
+- (void)testPendingShutdownControllerIsClaimedOnce
+{
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+
+    __auto_type * operationalKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(operationalKeys);
+
+    __auto_type * storageDelegate = [[MTRTestPerControllerStorage alloc] initWithControllerID:[NSUUID UUID]];
+
+    NSNumber * nodeID = @(123);
+    NSNumber * fabricID = @(456);
+
+    NSError * error;
+    MTRDeviceController * controller = [self startControllerWithRootKeys:rootKeys
+                                                         operationalKeys:operationalKeys
+                                                                fabricID:fabricID
+                                                                  nodeID:nodeID
+                                                                 storage:storageDelegate
+                                                                   error:&error];
+    XCTAssertNil(error);
+    XCTAssertNotNil(controller);
+
+    [controller addRunAssertion];
+    [controller shutdown];
+    XCTAssertTrue([controller isRunning]);
+
+    // The same certificates startControllerWithRootKeys: builds for this identity.
+    __auto_type * root = [MTRCertificates createRootCertificate:rootKeys issuerID:@(1) fabricID:nil error:&error];
+    XCTAssertNotNil(root);
+    __auto_type * operationalPublicKey = [operationalKeys copyPublicKey];
+    __auto_type * operational = [MTRCertificates createOperationalCertificate:rootKeys
+                                                           signingCertificate:root
+                                                         operationalPublicKey:operationalPublicKey
+                                                                     fabricID:fabricID
+                                                                       nodeID:nodeID
+                                                        caseAuthenticatedTags:nil
+                                                                        error:&error];
+    CFRelease(operationalPublicKey);
+    XCTAssertNotNil(operational);
+
+    XCTAssertTrue([controller claimPendingShutdownWithOperationalCertificate:operational andRootCertificate:root]);
+    XCTAssertFalse([controller claimPendingShutdownWithOperationalCertificate:operational andRootCertificate:root]);
+
+    [controller removeRunAssertion];
+    XCTAssertTrue([controller isRunning]);
+    [controller shutdown];
+    XCTAssertFalse([controller isRunning]);
+}
+
 - (void)test002_TryStartingTwoControllersWithSameNodeID
 {
     __auto_type * rootKeys = [[MTRTestKeys alloc] init];

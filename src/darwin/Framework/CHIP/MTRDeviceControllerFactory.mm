@@ -1174,12 +1174,10 @@ MTR_DIRECT_MEMBERS
         controllers = [_controllers copy];
     }
     for (MTRDeviceController_Concrete * controller in controllers) {
-        // TODO: Once we know our controllers are MTRDeviceController_Concrete, move
-        // matchesPendingShutdownControllerWithOperationalCertificate and clearPendingShutdown to that
-        // interface and remove them from base MTRDeviceController_Internal.
-        if ([controller matchesPendingShutdownControllerWithOperationalCertificate:operationalCertificate andRootCertificate:rootCertificate]) {
+        // The controller checks and clears its pending shutdown under its own lock, so two concurrent lookups
+        // cannot both reuse it.
+        if ([controller claimPendingShutdownWithOperationalCertificate:operationalCertificate andRootCertificate:rootCertificate]) {
             MTR_LOG("%@ Found existing controller %@ that is pending shutdown and matching parameters, re-using it", self, controller);
-            [controller clearPendingShutdown];
             return controller;
         }
     }

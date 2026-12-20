@@ -388,7 +388,7 @@ typedef void (^CommissionDeviceBlock)(MTRCommissioningParameters *);
     });
 }
 
-- (BOOL)matchesPendingShutdownControllerWithOperationalCertificate:(nullable MTRCertificateDERBytes)operationalCertificate andRootCertificate:(nullable MTRCertificateDERBytes)rootCertificate
+- (BOOL)claimPendingShutdownWithOperationalCertificate:(nullable MTRCertificateDERBytes)operationalCertificate andRootCertificate:(nullable MTRCertificateDERBytes)rootCertificate
 {
     if (!operationalCertificate || !rootCertificate) {
         return FALSE;
@@ -399,8 +399,12 @@ typedef void (^CommissionDeviceBlock)(MTRCommissioningParameters *);
 
     std::lock_guard lock(_assertionLock);
 
-    // If any of the local above are nil, the return will be false since MTREqualObjects handles them correctly
-    return _keepRunningAssertionCounter > 0 && _shutdownPending && MTREqualObjects(nodeID, self.nodeID) && MTREqualObjects(fabricID, self.fabricID) && MTREqualObjects(publicKey, self.rootPublicKey);
+    // If any of the local above are nil, the match fails since MTREqualObjects handles them correctly
+    if (!(_keepRunningAssertionCounter > 0 && _shutdownPending && MTREqualObjects(nodeID, self.nodeID) && MTREqualObjects(fabricID, self.fabricID) && MTREqualObjects(publicKey, self.rootPublicKey))) {
+        return NO;
+    }
+    _shutdownPending = NO;
+    return YES;
 }
 
 - (void)addRunAssertion
@@ -427,12 +431,6 @@ typedef void (^CommissionDeviceBlock)(MTRCommissioningParameters *);
             [self finalShutdown];
         }
     }
-}
-
-- (void)clearPendingShutdown
-{
-    std::lock_guard lock(_assertionLock);
-    _shutdownPending = NO;
 }
 
 - (void)shutdown
