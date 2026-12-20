@@ -8921,10 +8921,11 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
         }
     };
 
+    // The wait is long enough that a paused test thread still makes its check below during the wait.
     NSError * busy = [NSError errorWithDomain:MTRErrorDomain code:MTRErrorCodeGeneralError userInfo:nil];
     [controller syncRunOnWorkQueue:^{
         device.reattemptingSubscription = NO;
-        [device _handleSessionError:busy retryDelay:@(0.5)];
+        [device _handleSessionError:busy retryDelay:@(3)];
     } error:nil];
 
     // The only check runs during the wait, so it must not mark the device unreachable yet.
@@ -8934,7 +8935,7 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     XCTAssertNotEqual(device.state, MTRDeviceStateUnreachable);
 
     // No further check is scheduled by the test; the device must still become unreachable after the wait.
-    [self waitForExpectations:@[ becameUnreachable ] timeout:5];
+    [self waitForExpectations:@[ becameUnreachable ] timeout:10];
     XCTAssertEqual(device.state, MTRDeviceStateUnreachable);
 
     [controller shutdown];
