@@ -1101,7 +1101,9 @@ private:
     // check counts them as free.
     template <typename Entries>
     size_t CountUnrecoverableEntries(const Entries & entries) const;
-    // Logs and notifies the listeners that `list` is full, then returns RESOURCE_EXHAUSTED.
+    // Logs and notifies the listeners that `list` is full.
+    void NotifyStorageLimitReached(DatastoreList list);
+    // Calls NotifyStorageLimitReached, then returns RESOURCE_EXHAUSTED.
     CHIP_ERROR StorageLimitReached(DatastoreList list);
     CHIP_ERROR AddNodeKeySetEntry(GroupId groupId, uint16_t groupKeySetId);
     CHIP_ERROR RemoveNodeKeySetEntry(GroupId groupId, uint16_t groupKeySetId);

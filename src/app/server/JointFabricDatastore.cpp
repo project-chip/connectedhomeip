@@ -369,13 +369,18 @@ void JointFabricDatastore::RemoveListener(Listener & listener)
     }
 }
 
-CHIP_ERROR JointFabricDatastore::StorageLimitReached(DatastoreList list)
+void JointFabricDatastore::NotifyStorageLimitReached(DatastoreList list)
 {
     ChipLogError(AppServer, "Joint Fabric Datastore list %u is full", to_underlying(list));
     for (Listener * listener = mListeners; listener != nullptr; listener = listener->mNext)
     {
         listener->OnStorageLimitReached(list);
     }
+}
+
+CHIP_ERROR JointFabricDatastore::StorageLimitReached(DatastoreList list)
+{
+    NotifyStorageLimitReached(list);
     return CHIP_IM_GLOBAL_STATUS(ResourceExhausted);
 }
 
@@ -1129,7 +1134,7 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                             if (mNodeKeySetEntries.size() >= kMaxNodeKeySetEntries)
                             {
                                 // The tombstone is kept so a later refresh can retry once there is room.
-                                TEMPORARY_RETURN_IGNORED StorageLimitReached(DatastoreList::kNodeKeySets);
+                                NotifyStorageLimitReached(DatastoreList::kNodeKeySets);
                                 mRefreshHadFailure = true;
                                 ++tombstone;
                                 continue;
