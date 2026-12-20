@@ -17,6 +17,7 @@
 
 #include "ChannelManager.h"
 #include <app-common/zap-generated/attributes/Accessors.h>
+#include <app/util/attribute-storage.h>
 #include <app/util/config.h>
 
 #include <string>
@@ -72,6 +73,7 @@ ChannelManager::ChannelManager()
     program1.startTime  = 0;
     program1.endTime    = 30 * 60;
 
+    program1.recordingFlag = MakeOptional(BitMask<RecordingFlagBitmap>());
     mPrograms.push_back(program1);
 
     ProgramType program_pbs1;
@@ -82,6 +84,7 @@ ChannelManager::ChannelManager()
     program_pbs1.startTime  = 0;
     program_pbs1.endTime    = 30 * 60;
 
+    program_pbs1.recordingFlag = MakeOptional(BitMask<RecordingFlagBitmap>());
     mPrograms.push_back(program_pbs1);
 
     ProgramType program2;
@@ -92,6 +95,7 @@ ChannelManager::ChannelManager()
     program2.startTime  = 30 * 60;
     program2.endTime    = 60 * 60;
 
+    program2.recordingFlag = MakeOptional(BitMask<RecordingFlagBitmap>());
     mPrograms.push_back(program2);
 
     ProgramType program3;
@@ -102,6 +106,7 @@ ChannelManager::ChannelManager()
     program3.startTime  = 0;
     program3.endTime    = 60 * 60;
 
+    program3.recordingFlag = MakeOptional(BitMask<RecordingFlagBitmap>());
     mPrograms.push_back(program3);
 }
 
@@ -330,7 +335,7 @@ bool ChannelManager::HandleCancelRecordProgram(const chip::CharSpan & programIde
 
 uint32_t ChannelManager::GetFeatureMap(chip::EndpointId endpoint)
 {
-    if (endpoint >= MATTER_DM_CONTENT_LAUNCHER_CLUSTER_SERVER_ENDPOINT_COUNT)
+    if (emberAfGetDynamicIndexFromEndpoint(endpoint) != kEmberInvalidEndpointIndex)
     {
         return kEndpointFeatureMap;
     }
