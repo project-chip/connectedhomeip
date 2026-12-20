@@ -36,7 +36,7 @@ from cirque.protocols.matter.session import write_matter_session_key_file
 from cirque.virtual_wifi.lease import wait_for_device_wlan0_ipv4
 from helper import parent_restart as pr
 from helper.CHIPTestBase import REQUEST_TIMEOUT_SEC
-from helper.paths import (ARM_SYSROOT_ESC, CHIP_SILABS_LIT_ICD_APP_ESC, PTY_BRIDGE_LINUX_PATH, QEMU_ARM_ESC)
+from helper.paths import ARM_SYSROOT_ESC, CHIP_SILABS_LIT_ICD_APP_ESC, PTY_BRIDGE_LINUX_PATH, QEMU_ARM_ESC
 
 SESSION_KEYLOG_DEVICE_PATH = '/tmp/matter_session_keys.log'
 SESSION_KEYLOG_ENV = f'CHIP_SESSION_KEYLOG_FILE={SESSION_KEYLOG_DEVICE_PATH}'

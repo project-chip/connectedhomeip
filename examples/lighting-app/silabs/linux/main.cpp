@@ -151,7 +151,9 @@ void ApplicationInit()
     std::string path = std::string(LinuxDeviceOptions::GetInstance().app_pipe);
     if (!path.empty())
     {
-        struct stat st{};
+        struct stat st
+        {
+        };
         if (lstat(path.c_str(), &st) == 0 && !S_ISFIFO(st.st_mode))
         {
             ChipLogError(AppServer, "Refusing to start CHIP NamedPipeCommands on non-FIFO path: %s", path.c_str());

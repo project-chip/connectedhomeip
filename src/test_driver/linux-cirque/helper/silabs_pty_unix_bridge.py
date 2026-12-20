@@ -28,7 +28,6 @@ import socket
 import sys
 import tty
 
-
 _MAX_PENDING_BYTES = 64 * 1024
 
 
