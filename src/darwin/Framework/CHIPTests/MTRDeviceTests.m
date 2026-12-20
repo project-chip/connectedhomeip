@@ -8691,10 +8691,9 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     }];
     [self waitForExpectations:@[ expectedValuesDelivered ] timeout:kTimeoutInSeconds];
 
-    // The On command succeeds before any report of the two commands.
-    if ([device respondsToSelector:@selector(noteCommandSucceededForExpectedValuesAtAttributePaths:expectedValueID:)]) {
-        [device noteCommandSucceededForExpectedValuesAtAttributePaths:@[ path ] expectedValueID:lastExpectedValueID];
-    }
+    // The On command succeeds before any report of the two commands. Without the success step the test checks nothing.
+    XCTAssertTrue([device respondsToSelector:@selector(noteCommandSucceededForExpectedValuesAtAttributePaths:expectedValueID:)]);
+    [device noteCommandSucceededForExpectedValuesAtAttributePaths:@[ path ] expectedValueID:lastExpectedValueID];
 
     NSMutableArray<NSDictionary<NSString *, id> *> * receivedAttributes = [NSMutableArray array];
     delegate.onAttributeDataReceived = ^(NSArray<NSDictionary<NSString *, id> *> * data) {
