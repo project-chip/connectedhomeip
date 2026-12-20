@@ -351,6 +351,7 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
         self._backed_up_ini_files = {}
         self._restored_ini_paths = set()
         self._ini_lock_fp = None
+        self._ini_lock_stack = None
         self._ini_atexit_handler = None
         self._ini_isolated = False
 
@@ -521,26 +522,34 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
         if self._ini_lock_fp is not None:
             with contextlib.suppress(OSError):
                 fcntl.flock(self._ini_lock_fp.fileno(), fcntl.LOCK_UN)
-            with contextlib.suppress(OSError):
-                self._ini_lock_fp.close()
+            if self._ini_lock_stack is None:
+                with contextlib.suppress(OSError):
+                    self._ini_lock_fp.close()
             self._ini_lock_fp = None
+        if self._ini_lock_stack is not None:
+            with contextlib.suppress(OSError):
+                self._ini_lock_stack.close()
+            self._ini_lock_stack = None
 
     def _isolate_host_ini_files(self, run_tmpdir: str) -> None:
         """Moves any pre-existing Linux Matter INI files aside for the run."""
         lock_dir = os.path.dirname(self._HOST_INI_PATHS[0]) or '/tmp'
         lock_path = os.path.join(lock_dir, '.chip_host_ini.lock')
-        lock_fp = open(lock_path, 'a+', encoding='utf-8')
-        try:
-            fcntl.flock(lock_fp.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as exc:
-            lock_fp.close()
-            if exc.errno in (errno.EAGAIN, errno.EACCES):
-                raise RuntimeError(
-                    f'Another Cirque test holds host INI lock {lock_path}'
-                ) from exc
-            raise
+        with contextlib.ExitStack() as lock_stack:
+            lock_fp = lock_stack.enter_context(
+                open(lock_path, 'a+', encoding='utf-8')
+            )
+            try:
+                fcntl.flock(lock_fp.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as exc:
+                if exc.errno in (errno.EAGAIN, errno.EACCES):
+                    raise RuntimeError(
+                        f'Another Cirque test holds host INI lock {lock_path}'
+                    ) from exc
+                raise
+            self._ini_lock_stack = lock_stack.pop_all()
+            self._ini_lock_fp = lock_fp
 
-        self._ini_lock_fp = lock_fp
         self._backed_up_ini_files = {}
         self._restored_ini_paths = set()
         self._ini_isolated = True
@@ -553,6 +562,7 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
         atexit.register(_atexit_restore)
 
         euid = os.geteuid()
+        idx = 0
         try:
             for idx, ini_path in enumerate(self._HOST_INI_PATHS):
                 try:
@@ -567,13 +577,15 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
                 backup_path = os.path.join(
                     run_tmpdir, f'backup_{os.path.basename(ini_path)}'
                 )
-                shutil.move(ini_path, backup_path)
                 self._backed_up_ini_files[ini_path] = backup_path
-        except Exception:
+                shutil.move(ini_path, backup_path)
+        except BaseException:
             # Mark un-isolated trailing paths so rollback only restores files
-            # this call actually moved and never deletes untouched paths.
+            # this call actually moved (or started moving) and never deletes
+            # untouched paths.
             for untouched in self._HOST_INI_PATHS[idx:]:
-                self._restored_ini_paths.add(untouched)
+                if untouched not in self._backed_up_ini_files:
+                    self._restored_ini_paths.add(untouched)
             self._restore_host_ini_files()
             raise
 
@@ -589,6 +601,14 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
         for ini_path in self._HOST_INI_PATHS:
             if ini_path in self._restored_ini_paths:
                 continue
+            backup_path = self._backed_up_ini_files.get(ini_path)
+            if backup_path and not os.path.lexists(backup_path):
+                # Reconcile bookkeeping if a prior pass or interrupted move
+                # already moved the backup back to ini_path (or never created
+                # backup_path), without deleting ini_path.
+                self._backed_up_ini_files.pop(ini_path, None)
+                self._restored_ini_paths.add(ini_path)
+                continue
             if os.path.lexists(ini_path):
                 try:
                     os.remove(ini_path)
@@ -598,12 +618,7 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
                         'Failed to remove test-created %s: %s', ini_path, exc
                     )
                     continue
-            backup_path = self._backed_up_ini_files.get(ini_path)
             if not backup_path:
-                self._restored_ini_paths.add(ini_path)
-                continue
-            if not os.path.exists(backup_path):
-                self._backed_up_ini_files.pop(ini_path, None)
                 self._restored_ini_paths.add(ini_path)
                 continue
             try:

@@ -42,6 +42,7 @@ CHIP_ERROR SilabsPosixWiFiConnect(ByteSpan ssid, ByteSpan credentials,
 CHIP_ERROR SilabsPosixWiFiScan(ByteSpan ssid, NetworkCommissioning::WiFiDriver::ScanCallback * callback);
 bool SilabsPosixWiFiIsConnected(ByteSpan ssid);
 __attribute__((weak)) void SilabsPosixWiFiCancelConnect();
+__attribute__((weak)) void SilabsPosixWiFiCancelScan();
 __attribute__((weak)) CHIP_ERROR SilabsPosixWiFiClearProvision();
 #endif
 // TODO(#14172): Here, most interfaces are just calling ConnectivityManager interfaces, this is because the ConnectivityProvides
@@ -150,6 +151,12 @@ exit:
 
 void LinuxWiFiDriver::Shutdown()
 {
+#if defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI && !CHIP_DEVICE_CONFIG_ENABLE_WPA
+    if (SilabsPosixWiFiCancelScan != nullptr)
+    {
+        SilabsPosixWiFiCancelScan();
+    }
+#endif
     ConnectivityMgrImpl().SetNetworkStatusChangeCallback(nullptr);
 }
 
@@ -194,6 +201,12 @@ CHIP_ERROR LinuxWiFiDriver::CommitConfiguration()
 
 CHIP_ERROR LinuxWiFiDriver::RevertConfiguration()
 {
+#if defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI && !CHIP_DEVICE_CONFIG_ENABLE_WPA
+    if (SilabsPosixWiFiCancelScan != nullptr)
+    {
+        SilabsPosixWiFiCancelScan();
+    }
+#endif
     mStagingNetwork = mSavedNetwork;
     VerifyOrReturnError(mStagingNetworkApplied, CHIP_NO_ERROR);
 

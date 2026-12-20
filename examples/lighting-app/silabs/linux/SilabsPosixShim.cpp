@@ -2927,21 +2927,32 @@ def do_scan(ifname, ssid_hex):
     finally:
         cli.close()
 
+def _safe_warn(msg):
+    try:
+        print('WARN %s' % msg, flush=True)
+    except OSError:
+        pass
+
+def _handle_sigterm(_signum, _frame):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    sys.exit(143)
+
 def _cleanup_failed_network(cli, iface_path, net_path):
     if not iface_path or not net_path:
         return
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
     cleanup_deadline = time.monotonic() + 2.0
     try:
         cli.call(DEST, iface_path, IFACE, 'RemoveNetwork', 'o', (net_path,), cleanup_deadline)
-    except Exception:
-        pass
+    except Exception as e:
+        _safe_warn('cleanup_remove_network %s %s' % (type(e).__name__, e))
     try:
         cli.call(DEST, iface_path, IFACE, 'Disconnect', '', (), cleanup_deadline)
     except DBusError as e:
         if str(e) != 'fi.w1.wpa_supplicant1.NotConnected':
-            pass
-    except Exception:
-        pass
+            _safe_warn('cleanup_disconnect %s %s' % (type(e).__name__, e))
+    except Exception as e:
+        _safe_warn('cleanup_disconnect %s %s' % (type(e).__name__, e))
 
 def do_connect(ifname, ssid_hex, psk_hex):
     deadline = time.monotonic() + 15.0
@@ -2996,7 +3007,7 @@ def do_disconnect(ifname):
         cli.close()
 
 if __name__ == '__main__':
-    signal.signal(signal.SIGTERM, lambda _signum, _frame: sys.exit(143))
+    signal.signal(signal.SIGTERM, _handle_sigterm)
     op = 'parse'
     try:
         req = json.load(sys.stdin)
@@ -3397,8 +3408,10 @@ int RunWpaDbusHelper(const std::string & jsonInput, std::vector<std::string> & l
     int status = 0;
     if (terminated)
     {
-        // Give SIGTERM a brief grace window before escalating to SIGKILL.
-        const auto killDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+        // Connect cleanup can take up to 2.0s (RemoveNetwork + Disconnect); give kConnect
+        // a 2500ms SIGTERM grace window while keeping 500ms for kScan / kClearProvision.
+        const int graceMs       = (workKind == WiFiWorkKind::kConnect) ? 2500 : 500;
+        const auto killDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(graceMs);
         pid_t w                 = 0;
         while ((w = waitpid(pid, &status, WNOHANG)) == 0 && std::chrono::steady_clock::now() < killDeadline)
         {
@@ -3449,25 +3462,9 @@ int RunWpaDbusHelper(const std::string & jsonInput, std::vector<std::string> & l
 
 void ExecuteScanWork(const WiFiWorkItem & work)
 {
-    if (gWiFiShutdown.load())
+    const uint64_t scanGen = work.gen;
+    if (gWiFiShutdown.load() || scanGen != gWiFiScanGen.load())
     {
-        return;
-    }
-
-    if (work.gen != gWiFiScanGen.load())
-    {
-        WiFiDriver::ScanCallback * cb = work.scanCallback;
-        const CHIP_ERROR scheduleErr  = DeviceLayer::SystemLayer().ScheduleLambda([cb]() {
-            if (!gWiFiShutdown.load() && cb != nullptr)
-            {
-                cb->OnFinished(Status::kUnknownError, CharSpan(), nullptr);
-            }
-        });
-        if (scheduleErr != CHIP_NO_ERROR)
-        {
-            ChipLogError(NetworkProvisioning, "[SILABS-WIFI] Failed to schedule cancelled scan callback: %" CHIP_ERROR_FORMAT,
-                         scheduleErr.Format());
-        }
         return;
     }
 
@@ -3475,9 +3472,9 @@ void ExecuteScanWork(const WiFiWorkItem & work)
     const std::string ssidHex = BytesToHex(work.ssid.data(), work.ssid.size());
     const std::string payload = std::string("{\"cmd\":\"scan\",\"ifname\":\"") + ifName + "\",\"ssid_hex\":\"" + ssidHex + "\"}";
     std::vector<std::string> lines;
-    const int rc = RunWpaDbusHelper(payload, lines, WiFiWorkKind::kScan, work.gen, 15000);
+    const int rc = RunWpaDbusHelper(payload, lines, WiFiWorkKind::kScan, scanGen, 15000);
 
-    if (gWiFiShutdown.load())
+    if (gWiFiShutdown.load() || scanGen != gWiFiScanGen.load())
     {
         return;
     }
@@ -3490,11 +3487,12 @@ void ExecuteScanWork(const WiFiWorkItem & work)
         }
         ChipLogError(NetworkProvisioning, "[SILABS-WIFI] wpa_supplicant D-Bus scan failed (rc=%d)", rc);
         WiFiDriver::ScanCallback * cb = work.scanCallback;
-        const CHIP_ERROR scheduleErr  = DeviceLayer::SystemLayer().ScheduleLambda([cb]() {
-            if (!gWiFiShutdown.load() && cb != nullptr)
+        const CHIP_ERROR scheduleErr  = DeviceLayer::SystemLayer().ScheduleLambda([cb, scanGen]() {
+            if (gWiFiShutdown.load() || scanGen != gWiFiScanGen.load() || cb == nullptr)
             {
-                cb->OnFinished(Status::kUnknownError, CharSpan(), nullptr);
+                return;
             }
+            cb->OnFinished(Status::kUnknownError, CharSpan(), nullptr);
         });
         if (scheduleErr != CHIP_NO_ERROR)
         {
@@ -3568,9 +3566,9 @@ void ExecuteScanWork(const WiFiWorkItem & work)
     const Status status           = (!work.ssid.empty() && results.empty()) ? Status::kNetworkNotFound : Status::kSuccess;
     WiFiDriver::ScanCallback * cb = work.scanCallback;
     auto * heapResults            = new std::vector<WiFiScanResponse>(std::move(results));
-    const CHIP_ERROR scheduleErr  = DeviceLayer::SystemLayer().ScheduleLambda([cb, status, heapResults]() {
+    const CHIP_ERROR scheduleErr  = DeviceLayer::SystemLayer().ScheduleLambda([cb, scanGen, status, heapResults]() {
         std::unique_ptr<std::vector<WiFiScanResponse>> ownedResults(heapResults);
-        if (gWiFiShutdown.load() || cb == nullptr)
+        if (gWiFiShutdown.load() || scanGen != gWiFiScanGen.load() || cb == nullptr)
         {
             return;
         }
@@ -3840,6 +3838,16 @@ void SilabsPosixWiFiCancelConnect()
                          gWiFiWorkQueue.end());
 }
 
+void SilabsPosixWiFiCancelScan()
+{
+    gWiFiScanGen.fetch_add(1);
+    CancelActiveHelper(/* cancelConnect = */ false, /* cancelScan = */ true);
+    std::lock_guard<std::mutex> lock(gWiFiWorkerMutex);
+    gWiFiWorkQueue.erase(std::remove_if(gWiFiWorkQueue.begin(), gWiFiWorkQueue.end(),
+                                        [](const WiFiWorkItem & w) { return w.kind == WiFiWorkKind::kScan; }),
+                         gWiFiWorkQueue.end());
+}
+
 CHIP_ERROR SilabsPosixWiFiClearProvision()
 {
     if (gWiFiShutdown.load())
@@ -3847,8 +3855,7 @@ CHIP_ERROR SilabsPosixWiFiClearProvision()
         return CHIP_ERROR_INCORRECT_STATE;
     }
     SilabsPosixWiFiCancelConnect();
-    gWiFiScanGen.fetch_add(1);
-    CancelActiveHelper(/* cancelConnect = */ true, /* cancelScan = */ true);
+    SilabsPosixWiFiCancelScan();
     NotifyWiFiConnectivityLostIfNeeded();
 
     auto sync = std::make_shared<ClearProvisionSync>();
@@ -3904,16 +3911,26 @@ CHIP_ERROR SilabsPosixWiFiScan(ByteSpan ssid, WiFiDriver::ScanCallback * callbac
         return CHIP_ERROR_INCORRECT_STATE;
     }
 
+    const uint64_t gen = gWiFiScanGen.fetch_add(1) + 1;
+    CancelActiveHelper(/* cancelConnect = */ false, /* cancelScan = */ true);
+
     WiFiWorkItem item;
     item.kind         = WiFiWorkKind::kScan;
     item.scanCallback = callback;
+    item.gen          = gen;
     if (!ssid.empty())
     {
         item.ssid.assign(ssid.data(), ssid.data() + ssid.size());
     }
     {
         std::lock_guard<std::mutex> lock(gWiFiWorkerMutex);
-        item.gen = gWiFiScanGen.load();
+        if (gWiFiShutdown.load() || gen != gWiFiScanGen.load())
+        {
+            return CHIP_ERROR_INCORRECT_STATE;
+        }
+        gWiFiWorkQueue.erase(std::remove_if(gWiFiWorkQueue.begin(), gWiFiWorkQueue.end(),
+                                            [](const WiFiWorkItem & w) { return w.kind == WiFiWorkKind::kScan; }),
+                             gWiFiWorkQueue.end());
         EnsureWiFiWorkerStartedLocked();
         gWiFiWorkQueue.push_back(std::move(item));
     }
@@ -3929,6 +3946,11 @@ CHIP_ERROR SilabsPosixWiFiConnect(ByteSpan ssid, ByteSpan credentials, WiFiDrive
     }
 
     ChipLogProgress(NetworkProvisioning, "[SILABS-WIFI] Queuing station connect (ssid_len=%u)", static_cast<unsigned>(ssid.size()));
+
+    if (callback != nullptr)
+    {
+        SilabsPosixWiFiCancelScan();
+    }
 
     const uint64_t gen = gWiFiConnectGen.fetch_add(1) + 1;
     CancelActiveHelper(/* cancelConnect = */ true, /* cancelScan = */ false);

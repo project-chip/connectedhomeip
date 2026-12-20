@@ -473,6 +473,110 @@ class TestSilabsLitIcdAppPosix(unittest.TestCase):
             self.assertTrue(harness2._restore_host_ini_files())
             harness2._cleanup_run_tmpdir()
 
+    def test_restore_host_ini_files_reconciles_interrupted_move_without_deleting_original(
+        self,
+    ):
+        harness = TestAndroidBleThreadSilabsLitIcdDevice()
+        with tempfile.TemporaryDirectory() as base_dir:
+            ini_dir = os.path.join(base_dir, 'host_tmp')
+            os.makedirs(ini_dir)
+            ini_paths = tuple(
+                os.path.join(ini_dir, name)
+                for name in ('chip_factory.ini', 'chip_config.ini', 'chip_counters.ini')
+            )
+            for idx, path in enumerate(ini_paths):
+                with open(path, 'w', encoding='utf-8') as f:
+                    f.write(f'orig-{idx}')
+
+            run_tmpdir = tempfile.mkdtemp(dir=base_dir, prefix='run_')
+            harness._HOST_INI_PATHS = ini_paths
+            harness._run_tmpdir = run_tmpdir
+            harness._isolate_host_ini_files(run_tmpdir)
+            self.assertIsNotNone(harness._ini_lock_stack)
+            self.assertIsNotNone(harness._ini_lock_fp)
+
+            real_move = shutil.move
+            interrupted_target = ini_paths[1]
+
+            def interrupted_move(src, dst, *args, **kwargs):
+                result = real_move(src, dst, *args, **kwargs)
+                if dst == interrupted_target:
+                    raise SystemExit(143)
+                return result
+
+            with mock.patch(
+                'AndroidBleThreadSilabsLitIcdTest.shutil.move',
+                side_effect=interrupted_move,
+            ):
+                with self.assertRaises(SystemExit):
+                    harness._restore_host_ini_files()
+
+            # Move succeeded on disk before SystemExit interrupted bookkeeping.
+            self.assertIn(interrupted_target, harness._backed_up_ini_files)
+            self.assertFalse(
+                os.path.lexists(harness._backed_up_ini_files[interrupted_target])
+            )
+            with open(interrupted_target, encoding='utf-8') as f:
+                self.assertEqual(f.read(), 'orig-1')
+
+            # Retry / atexit pass must reconcile bookkeeping without deleting
+            # the already-restored original at interrupted_target.
+            self.assertTrue(harness._restore_host_ini_files())
+            self.assertEqual(harness._backed_up_ini_files, {})
+            self.assertIsNone(harness._ini_lock_fp)
+            self.assertIsNone(harness._ini_lock_stack)
+            for idx, path in enumerate(ini_paths):
+                with open(path, encoding='utf-8') as f:
+                    self.assertEqual(f.read(), f'orig-{idx}')
+            harness._cleanup_run_tmpdir()
+            self.assertIsNone(harness._run_tmpdir)
+            self.assertFalse(os.path.exists(run_tmpdir))
+
+    def test_isolate_and_restore_host_ini_files_preserves_dangling_symlinks(self):
+        harness = TestAndroidBleThreadSilabsLitIcdDevice()
+        with tempfile.TemporaryDirectory() as base_dir:
+            ini_dir = os.path.join(base_dir, 'host_tmp')
+            os.makedirs(ini_dir)
+            ini_paths = tuple(
+                os.path.join(ini_dir, name)
+                for name in ('chip_factory.ini', 'chip_config.ini', 'chip_counters.ini')
+            )
+            targets = tuple(
+                os.path.join(base_dir, f'nonexistent_target_{idx}.ini')
+                for idx in range(len(ini_paths))
+            )
+            for path, target in zip(ini_paths, targets):
+                os.symlink(target, path)
+                self.assertTrue(os.path.lexists(path))
+                self.assertFalse(os.path.exists(path))
+
+            run_tmpdir = tempfile.mkdtemp(dir=base_dir, prefix='run_')
+            harness._HOST_INI_PATHS = ini_paths
+            harness._run_tmpdir = run_tmpdir
+            harness._isolate_host_ini_files(run_tmpdir)
+
+            for path in ini_paths:
+                self.assertFalse(os.path.lexists(path))
+                backup_path = harness._backed_up_ini_files[path]
+                self.assertTrue(os.path.lexists(backup_path))
+                self.assertFalse(os.path.exists(backup_path))
+                with open(path, 'w', encoding='utf-8') as f:
+                    f.write('test-created')
+
+            self.assertTrue(harness._restore_host_ini_files())
+            self.assertEqual(harness._backed_up_ini_files, {})
+            self.assertIsNone(harness._ini_lock_fp)
+            self.assertIsNone(harness._ini_lock_stack)
+            for path, target in zip(ini_paths, targets):
+                self.assertTrue(os.path.islink(path))
+                self.assertTrue(os.path.lexists(path))
+                self.assertFalse(os.path.exists(path))
+                self.assertEqual(os.readlink(path), target)
+
+            harness._cleanup_run_tmpdir()
+            self.assertIsNone(harness._run_tmpdir)
+            self.assertFalse(os.path.exists(run_tmpdir))
+
     def test_pty_unix_bridge_waits_for_kernel_pty_drain_on_socket_eof(self):
         bridge_script = (
             CHIP_REPO_PATH
