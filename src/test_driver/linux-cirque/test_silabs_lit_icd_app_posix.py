@@ -1259,6 +1259,118 @@ class TestSilabsLitIcdAppPosix(unittest.TestCase):
         self.assertTrue(any('iptables -D INPUT -i wlan0 -p udp --dport 5353 -j DROP' in c for c in cmds))
         self.assertTrue(cmds[-1].startswith('sh -c "iptables -D INPUT'))
 
+    def test_ot_sim_flash_path_validates_port_offset(self):
+        harness = TestAndroidBleThreadSilabsLitIcdDevice()
+        self.assertEqual(
+            harness._ot_sim_flash_path('34', 2),
+            '/tmp/openthread-simulation/34_2.flash',
+        )
+        for bad_offset in ('../34', '', '34;id'):
+            with self.subTest(port_offset=bad_offset), self.assertRaises(ValueError):
+                harness._ot_sim_flash_path(bad_offset, 2)
+
+    def test_isolate_extra_paths_removes_test_created_flash_when_initially_absent(self):
+        harness = TestAndroidBleThreadSilabsLitIcdDevice()
+        with tempfile.TemporaryDirectory() as base_dir:
+            ini_dir = os.path.join(base_dir, 'host_tmp')
+            os.makedirs(ini_dir)
+            ini_names = ('chip_factory.ini', 'chip_config.ini', 'chip_counters.ini')
+            ini_paths = tuple(os.path.join(ini_dir, name) for name in ini_names)
+            flash_dir = os.path.join(base_dir, 'openthread-simulation')
+            flash_path = os.path.join(flash_dir, '34_2.flash')
+            run_tmpdir = tempfile.mkdtemp(dir=base_dir, prefix='run_')
+            harness._HOST_INI_PATHS = ini_paths
+            harness._run_tmpdir = run_tmpdir
+
+            harness._isolate_host_ini_files(run_tmpdir, extra_paths=(flash_path,))
+            os.makedirs(flash_dir)
+            with open(flash_path, 'w', encoding='utf-8') as f:
+                f.write('test-created-flash')
+            self.assertTrue(os.path.exists(flash_path))
+
+            self.assertTrue(harness._restore_host_ini_files())
+            self.assertFalse(os.path.lexists(flash_path))
+            self.assertEqual(harness._isolated_host_paths, ())
+            harness._cleanup_run_tmpdir()
+            self.assertIsNone(harness._run_tmpdir)
+            self.assertFalse(os.path.exists(run_tmpdir))
+
+    def test_isolate_extra_paths_restores_preexisting_flash_and_rejects_dup_basename(
+        self,
+    ):
+        harness = TestAndroidBleThreadSilabsLitIcdDevice()
+        with tempfile.TemporaryDirectory() as base_dir:
+            ini_dir = os.path.join(base_dir, 'host_tmp')
+            flash_dir = os.path.join(base_dir, 'openthread-simulation')
+            os.makedirs(ini_dir)
+            os.makedirs(flash_dir)
+            ini_names = ('chip_factory.ini', 'chip_config.ini', 'chip_counters.ini')
+            ini_paths = tuple(os.path.join(ini_dir, name) for name in ini_names)
+            flash_path = os.path.join(flash_dir, '34_2.flash')
+            with open(flash_path, 'w', encoding='utf-8') as f:
+                f.write('orig-flash')
+            run_tmpdir = tempfile.mkdtemp(dir=base_dir, prefix='run_')
+            harness._HOST_INI_PATHS = ini_paths
+            harness._run_tmpdir = run_tmpdir
+
+            dup_path = os.path.join(flash_dir, 'chip_factory.ini')
+            with self.assertRaises(ValueError):
+                harness._isolate_host_ini_files(run_tmpdir, extra_paths=(dup_path,))
+            self.assertFalse(harness._ini_isolated)
+            self.assertIsNone(harness._ini_lock_fp)
+            self.assertIsNone(harness._ini_lock_stack)
+            self.assertFalse(os.path.exists(os.path.join(ini_dir, '.chip_host_ini.lock')))
+
+            harness._isolate_host_ini_files(run_tmpdir, extra_paths=(flash_path,))
+            self.assertFalse(os.path.lexists(flash_path))
+            with open(flash_path, 'w', encoding='utf-8') as f:
+                f.write('run-flash')
+
+            self.assertTrue(harness._restore_host_ini_files())
+            with open(flash_path, encoding='utf-8') as f:
+                self.assertEqual(f.read(), 'orig-flash')
+            self.assertEqual(harness._isolated_host_paths, ())
+            harness._cleanup_run_tmpdir()
+            self.assertIsNone(harness._run_tmpdir)
+            self.assertFalse(os.path.exists(run_tmpdir))
+
+    def test_commissioning_test_isolates_resolved_ot_sim_flash_path(self):
+        harness = TestAndroidBleThreadSilabsLitIcdDevice()
+        for idx, dev in enumerate(harness.device_config.values()):
+            dev['id'] = f'dev-{idx}'
+        recorded = []
+
+        def record_and_stop(run_tmpdir, extra_paths=()):
+            recorded.append((run_tmpdir, extra_paths))
+            raise RuntimeError('stop-after-isolate')
+
+        with (
+            mock.patch.object(harness, '_setup_android_emulator_node'),
+            mock.patch(
+                'AndroidBleThreadSilabsLitIcdTest.'
+                'TestAndroidBleThreadMobileDevice._isolate_eth0_and_start_avahi'
+            ),
+            mock.patch.object(
+                harness, '_setup_thread_border_routers', return_value='dataset'
+            ),
+            mock.patch.object(harness, '_install_enhanced_srp_bridger'),
+            mock.patch(
+                'AndroidBleThreadSilabsLitIcdTest._resolve_tbr_port_offset',
+                return_value='34',
+            ),
+            mock.patch.object(
+                harness, '_isolate_host_ini_files', side_effect=record_and_stop
+            ),
+            self.assertRaisesRegex(RuntimeError, 'stop-after-isolate'),
+        ):
+            harness.run_android_ble_thread_commissioning_test()
+
+        self.assertEqual(len(recorded), 1)
+        run_tmpdir_arg, extra_paths_arg = recorded[0]
+        self.assertEqual(extra_paths_arg, ('/tmp/openthread-simulation/34_2.flash',))
+        self.assertIsNone(harness._run_tmpdir)
+        self.assertFalse(os.path.exists(run_tmpdir_arg))
+
     @unittest.skipUnless(
         CHIP_SILABS_LIT_ICD_APP_PATH.is_file(),
         f'{CHIP_SILABS_LIT_ICD_APP_PATH} not built',

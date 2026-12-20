@@ -350,6 +350,7 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
         self._run_tmpdir = None
         self._backed_up_ini_files = {}
         self._restored_ini_paths = set()
+        self._isolated_host_paths = ()
         self._in_flight_ini_path = None
         self._in_flight_ini_id = None
         self._ini_lock_fp = None
@@ -518,6 +519,15 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
         '/tmp/chip_config.ini',
         '/tmp/chip_counters.ini',
     )
+    _OT_SIM_SETTINGS_DIR = '/tmp/openthread-simulation'
+
+    def _ot_sim_flash_path(self, port_offset: str, node_id: int) -> str:
+        """Returns the OpenThread simulation flash file path for this run."""
+        if not re.fullmatch(r'[0-9]+', port_offset):
+            raise ValueError(f'Invalid OpenThread PORT_OFFSET: {port_offset!r}')
+        return os.path.join(
+            self._OT_SIM_SETTINGS_DIR, f'{port_offset}_{node_id}.flash'
+        )
 
     def _release_host_ini_lock(self) -> None:
         """Unregisters the atexit cleanup handler and releases the INI lock."""
@@ -536,8 +546,20 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
                 self._ini_lock_stack.close()
             self._ini_lock_stack = None
 
-    def _isolate_host_ini_files(self, run_tmpdir: str) -> None:
+    def _isolate_host_ini_files(
+        self, run_tmpdir: str, extra_paths: tuple[str, ...] = ()
+    ) -> None:
         """Moves any pre-existing Linux Matter INI files aside for the run."""
+        target_paths = tuple(dict.fromkeys((*self._HOST_INI_PATHS, *extra_paths)))
+        seen_basenames: set[str] = set()
+        for path in target_paths:
+            basename = os.path.basename(path)
+            if not basename or basename in seen_basenames:
+                raise ValueError(
+                    f'Invalid or duplicate isolated host path basename: {path!r}'
+                )
+            seen_basenames.add(basename)
+
         lock_dir = os.path.dirname(self._HOST_INI_PATHS[0]) or '/tmp'
         lock_path = os.path.join(lock_dir, '.chip_host_ini.lock')
         with contextlib.ExitStack() as lock_stack:
@@ -556,7 +578,8 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
             self._ini_lock_fp = lock_fp
 
         self._backed_up_ini_files = {}
-        self._restored_ini_paths = set(self._HOST_INI_PATHS)
+        self._isolated_host_paths = target_paths
+        self._restored_ini_paths = set(target_paths)
         self._in_flight_ini_path = None
         self._in_flight_ini_id = None
         self._ini_isolated = True
@@ -570,7 +593,7 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
 
         euid = os.geteuid()
         try:
-            for ini_path in self._HOST_INI_PATHS:
+            for ini_path in target_paths:
                 try:
                     st = os.lstat(ini_path)
                 except FileNotFoundError:
@@ -669,7 +692,7 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
         if not self._ini_isolated:
             return True
         all_restored = True
-        for ini_path in self._HOST_INI_PATHS:
+        for ini_path in self._isolated_host_paths:
             if ini_path in self._restored_ini_paths:
                 self._backed_up_ini_files.pop(ini_path, None)
                 if self._in_flight_ini_path == ini_path:
@@ -719,6 +742,7 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
                 self._backed_up_ini_files.pop(ini_path, None)
         if all_restored:
             self._ini_isolated = False
+            self._isolated_host_paths = ()
             self._release_host_ini_lock()
         return all_restored
 
@@ -977,7 +1001,11 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
         self._run_tmpdir = tempfile.mkdtemp(prefix='silabs_lit_icd_run_')
         try:
             self._session_keylog_owned = False
-            self._isolate_host_ini_files(self._run_tmpdir)
+            port_offset = _resolve_tbr_port_offset(pcap_dir)
+            ot_flash_path = self._ot_sim_flash_path(port_offset, node_id)
+            self._isolate_host_ini_files(
+                self._run_tmpdir, extra_paths=(ot_flash_path,)
+            )
             ot_log_path = f'/tmp/chip_ot_node{node_id}.log'
             if os.path.exists(ot_log_path):
                 with contextlib.suppress(OSError):
@@ -1001,8 +1029,6 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
                     exc,
                     hci_port,
                 )
-
-            port_offset = _resolve_tbr_port_offset(pcap_dir)
 
             self.logger.info(
                 'Starting pty_bridge_linux on host (/tmp/ttySilabsBT0 -> silabs_hci0)'
