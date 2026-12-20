@@ -1572,7 +1572,8 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 
 // Returns @YES if the cached Networks attributes of this device's NetworkCommissioning clusters
 // show a connected network only on Thread interfaces, @NO if only on other interfaces, and nil if
-// they show neither or both, or if the device does not have both a Thread and a non-Thread
+// they show neither or both, if either kind of interface has no connected network and an uncached
+// or undecodable Networks attribute, or if the device does not have both a Thread and a non-Thread
 // NetworkCommissioning cluster.
 - (nullable NSNumber *)_connectedNetworkInterfaceUsesThread
 {
@@ -1598,26 +1599,29 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
         return nil;
     }
 
-    BOOL threadConnected = [self _hasConnectedNetworkOnNetworkCommissioningEndpoints:threadEndpoints];
-    BOOL otherConnected = [self _hasConnectedNetworkOnNetworkCommissioningEndpoints:otherEndpoints];
-    if (threadConnected == otherConnected) {
+    NSNumber * threadConnected = [self _connectedNetworkStateOnNetworkCommissioningEndpoints:threadEndpoints];
+    NSNumber * otherConnected = [self _connectedNetworkStateOnNetworkCommissioningEndpoints:otherEndpoints];
+    if (threadConnected == nil || otherConnected == nil || threadConnected.boolValue == otherConnected.boolValue) {
         return nil;
     }
-    return @(threadConnected);
+    return threadConnected;
 }
 
-// Whether the cached Networks attribute of the NetworkCommissioning cluster on any of these
-// endpoints lists a connected network.
-- (BOOL)_hasConnectedNetworkOnNetworkCommissioningEndpoints:(NSArray<NSNumber *> *)endpoints
+// Returns @YES if the cached Networks attribute of the NetworkCommissioning cluster on any of these
+// endpoints lists a connected network, @NO if every one of them is cached and lists none, and nil
+// otherwise.
+- (nullable NSNumber *)_connectedNetworkStateOnNetworkCommissioningEndpoints:(NSArray<NSNumber *> *)endpoints
 {
     os_unfair_lock_assert_owner(&self->_lock);
 
+    BOOL allKnown = YES;
     for (NSNumber * endpoint in endpoints) {
         auto * networksPath = [MTRAttributePath attributePathWithEndpointID:endpoint
                                                                   clusterID:@(MTRClusterIDTypeNetworkCommissioningID)
                                                                 attributeID:@(MTRAttributeIDTypeClusterNetworkCommissioningAttributeNetworksID)];
         MTRDeviceDataValueDictionary networksValue = [self _cachedAttributeValueForPath:networksPath];
         if (networksValue == nil) {
+            allKnown = NO;
             continue;
         }
 
@@ -1627,17 +1631,18 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
         }
                                                                             error:nil];
         if (![networksReport.value isKindOfClass:NSArray.class]) {
+            allKnown = NO;
             continue;
         }
 
         for (id network in networksReport.value) {
             if ([network isKindOfClass:MTRNetworkCommissioningClusterNetworkInfoStruct.class]
                 && [static_cast<MTRNetworkCommissioningClusterNetworkInfoStruct *>(network).connected boolValue]) {
-                return YES;
+                return @YES;
             }
         }
     }
-    return NO;
+    return allKnown ? @NO : nil;
 }
 
 - (BOOL)deviceUsesThread
