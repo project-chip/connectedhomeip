@@ -350,6 +350,7 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
         self._run_tmpdir = None
         self._backed_up_ini_files = {}
         self._restored_ini_paths = set()
+        self._in_flight_ini_path = None
         self._ini_lock_fp = None
         self._ini_lock_stack = None
         self._ini_atexit_handler = None
@@ -551,7 +552,8 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
             self._ini_lock_fp = lock_fp
 
         self._backed_up_ini_files = {}
-        self._restored_ini_paths = set()
+        self._restored_ini_paths = set(self._HOST_INI_PATHS)
+        self._in_flight_ini_path = None
         self._ini_isolated = True
 
         def _atexit_restore() -> None:
@@ -562,12 +564,12 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
         atexit.register(_atexit_restore)
 
         euid = os.geteuid()
-        idx = 0
         try:
-            for idx, ini_path in enumerate(self._HOST_INI_PATHS):
+            for ini_path in self._HOST_INI_PATHS:
                 try:
                     st = os.lstat(ini_path)
                 except FileNotFoundError:
+                    self._restored_ini_paths.discard(ini_path)
                     continue
                 if st.st_uid != euid:
                     raise PermissionError(
@@ -577,15 +579,12 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
                 backup_path = os.path.join(
                     run_tmpdir, f'backup_{os.path.basename(ini_path)}'
                 )
+                self._in_flight_ini_path = ini_path
                 self._backed_up_ini_files[ini_path] = backup_path
+                self._restored_ini_paths.discard(ini_path)
                 shutil.move(ini_path, backup_path)
+                self._in_flight_ini_path = None
         except BaseException:
-            # Mark un-isolated trailing paths so rollback only restores files
-            # this call actually moved (or started moving) and never deletes
-            # untouched paths.
-            for untouched in self._HOST_INI_PATHS[idx:]:
-                if untouched not in self._backed_up_ini_files:
-                    self._restored_ini_paths.add(untouched)
             self._restore_host_ini_files()
             raise
 
@@ -600,14 +599,33 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
         all_restored = True
         for ini_path in self._HOST_INI_PATHS:
             if ini_path in self._restored_ini_paths:
+                self._backed_up_ini_files.pop(ini_path, None)
+                if self._in_flight_ini_path == ini_path:
+                    self._in_flight_ini_path = None
                 continue
             backup_path = self._backed_up_ini_files.get(ini_path)
+            if ini_path == self._in_flight_ini_path:
+                if os.path.lexists(ini_path):
+                    self._restored_ini_paths.add(ini_path)
+                    self._backed_up_ini_files.pop(ini_path, None)
+                    self._in_flight_ini_path = None
+                    if backup_path and os.path.lexists(backup_path):
+                        try:
+                            os.unlink(backup_path)
+                        except OSError as exc:
+                            self.logger.warning(
+                                'Failed to remove partial backup %s: %s',
+                                backup_path,
+                                exc,
+                            )
+                    continue
+                self._in_flight_ini_path = None
             if backup_path and not os.path.lexists(backup_path):
                 # Reconcile bookkeeping if a prior pass or interrupted move
                 # already moved the backup back to ini_path (or never created
                 # backup_path), without deleting ini_path.
-                self._backed_up_ini_files.pop(ini_path, None)
                 self._restored_ini_paths.add(ini_path)
+                self._backed_up_ini_files.pop(ini_path, None)
                 continue
             if os.path.lexists(ini_path):
                 try:
@@ -632,8 +650,8 @@ class TestAndroidBleThreadSilabsLitIcdDevice(TestAndroidBleThreadMobileDevice):
                     exc,
                 )
             else:
-                self._backed_up_ini_files.pop(ini_path, None)
                 self._restored_ini_paths.add(ini_path)
+                self._backed_up_ini_files.pop(ini_path, None)
         if all_restored:
             self._ini_isolated = False
             self._release_host_ini_lock()
