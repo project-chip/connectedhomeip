@@ -3004,6 +3004,64 @@ class RealChipTestBaseIntegrationTest(unittest.TestCase):
             with self.subTest(suite=cls_name):
                 self._assert_precondition_patch_gates_suite(tag, filename, cls_name)
 
+    def test_dump_emulator_diagnostics_real_http_stalled_adb_completes_remaining_cmds(self):
+        mod = self._load_suite_with_real_base(
+            'diag_http_timeout', os.path.join('helper', 'AndroidCirqueTestBase.py'), []
+        )
+        stop_event = threading.Event()
+        seen_paths = []
+        completed_paths = []
+
+        class _StalledAdbDiagHandler(http.server.BaseHTTPRequestHandler):
+            protocol_version = 'HTTP/1.1'
+
+            def do_GET(self):
+                seen_paths.append(self.path)
+                if 'adb' in self.path:
+                    stop_event.wait(timeout=2.5)
+                    self.close_connection = True
+                    return
+                completed_paths.append(self.path)
+                body = b'{"return_code": "0", "output": "diag-ok\\n"}'
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, fmt, *args):
+                del fmt, args
+
+        class _DaemonServer(http.server.ThreadingHTTPServer):
+            daemon_threads = True
+
+        server = _DaemonServer(('127.0.0.1', 0), _StalledAdbDiagHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            harness = mod.AndroidCirqueTestBase(f'http://127.0.0.1:{server.server_address[1]}/', {})
+            harness.home_id = 'home-1'
+            harness.logger = logging.getLogger('test_diag_real_http')
+            t0 = time.monotonic()
+            with (
+                mock.patch.object(mod, 'EMULATOR_DIAG_CMD_TIMEOUT_SEC', 0.25),
+                self.assertLogs(harness.logger, level='WARNING') as logs,
+            ):
+                harness._dump_emulator_diagnostics('emu-1')
+            elapsed = time.monotonic() - t0
+        finally:
+            stop_event.set()
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2.0)
+
+        self.assertLess(elapsed, 2.0)
+        self.assertEqual(len(seen_paths), len(mod.EMULATOR_DIAG_CMDS))
+        self.assertEqual(len(completed_paths), len(mod.EMULATOR_DIAG_CMDS) - 1)
+        for marker in ('kvm', 'loadavg', 'emulator.log'):
+            self.assertTrue(any(marker in p for p in completed_paths), completed_paths)
+        self.assertTrue(any('adb devices -l' in line for line in logs.output), logs.output)
+
 
 class RealChipTestBaseDeadlineTest(unittest.TestCase):
     """Tests real CHIPTestBase query_api deadline clamping."""
@@ -3748,6 +3806,64 @@ class ReviewHardeningRegressionTest(unittest.TestCase):
         )
         self.assertIn('adb logcat -d -v threadtime', parsed_scripts[1][0])
         self.assertEqual(parsed_scripts[1][1], ['adb', 'logcat', '-d', '-v', 'threadtime', '2>&1'])
+
+    def test_wifi_end_device_disables_accept_ra_at_container_creation(self):
+        end_device = WIFI_MOD.DEVICE_CONFIG['device1']
+        self.assertEqual(end_device['type'], 'CHIPEndDevice')
+        self.assertIn('WiFi', end_device['capability'])
+        self.assertIs(end_device.get('wifi_accept_ra'), False)
+
+    def test_emulator_diag_cmds_have_bounded_shell_timeouts(self):
+        self.assertTrue(BASE_MOD.EMULATOR_DIAG_CMDS)
+        self.assertTrue(any('adb devices -l' in cmd for cmd in BASE_MOD.EMULATOR_DIAG_CMDS))
+        for cmd in BASE_MOD.EMULATOR_DIAG_CMDS:
+            match = re.match(r'^timeout\s+(\d+)\s+', cmd)
+            self.assertIsNotNone(match, f'Unbounded diagnostic command: {cmd!r}')
+            timeout_val = int(match.group(1))
+            self.assertGreaterEqual(timeout_val, 1)
+            self.assertLessEqual(timeout_val, 30)
+            if 'adb ' in cmd:
+                self.assertRegex(cmd, r'^timeout\s+\d+\s+adb\b')
+            argv = shlex.split(cmd)
+            if argv[2:4] == ['sh', '-c']:
+                self.assertEqual(len(argv), 5)
+                subprocess.run(['sh', '-n', '-c', argv[4]], check=True)
+
+    def test_dump_emulator_diagnostics_bounds_timeout_and_continues_after_error(self):
+        self.assertGreater(BASE_MOD.EMULATOR_DIAG_CMD_TIMEOUT_SEC, 0)
+        self.assertLessEqual(BASE_MOD.EMULATOR_DIAG_CMD_TIMEOUT_SEC, 30.0)
+        self.assertLess(BASE_MOD.EMULATOR_DIAG_CMD_TIMEOUT_SEC, BASE_MOD.REQUEST_TIMEOUT_SEC)
+
+        harness = BASE_MOD.AndroidCirqueTestBase('http://localhost:5000', {})
+        harness.logger = logging.getLogger('test_diag_bounds')
+        recorded = []
+
+        def fake_exec(_dev_id, cmd, *, timeout=None):
+            recorded.append((cmd, timeout))
+            if 'adb devices -l' in cmd:
+                raise requests.exceptions.ReadTimeout('wedged adb server')
+            return {'return_code': '0', 'output': 'ok'}
+
+        harness.execute_device_cmd = fake_exec
+        with self.assertLogs(harness.logger, level='WARNING') as logs:
+            harness._dump_emulator_diagnostics('emu1')
+
+        self.assertEqual([cmd for cmd, _t in recorded], list(BASE_MOD.EMULATOR_DIAG_CMDS))
+        self.assertEqual(
+            [t for _cmd, t in recorded],
+            [BASE_MOD.EMULATOR_DIAG_CMD_TIMEOUT_SEC] * len(BASE_MOD.EMULATOR_DIAG_CMDS),
+        )
+        self.assertTrue(any('adb devices -l' in line for line in logs.output), logs.output)
+
+        # Ensure a diagnostic timeout inside _try_rest_emulator_init does not mask the init AssertionError.
+        recorded.clear()
+        harness.query_api = mock.MagicMock(side_effect=requests.exceptions.Timeout('init timed out'))
+        with (
+            self.assertLogs(harness.logger, level='WARNING'),
+            self.assertRaises(AssertionError),
+        ):
+            harness._try_rest_emulator_init('emu1', 30.0)
+        self.assertEqual([cmd for cmd, _t in recorded], list(BASE_MOD.EMULATOR_DIAG_CMDS))
 
 
 if __name__ == '__main__':
