@@ -592,7 +592,7 @@ cluster AccessControl = 31 {
     fabric_idx fabricIndex = 254;
   }
 
-  provisional fabric_sensitive info event access(read: administer) AuxiliaryAccessUpdated = 3 {
+  fabric_sensitive info event access(read: administer) AuxiliaryAccessUpdated = 3 {
     nullable node_id adminNodeID = 0;
     fabric_idx fabricIndex = 254;
   }
@@ -604,7 +604,7 @@ cluster AccessControl = 31 {
   readonly fixed attribute int16u accessControlEntriesPerFabric = 4;
   readonly fixed attribute optional CommissioningAccessRestrictionEntryStruct commissioningARL[] = 5;
   readonly attribute optional AccessRestrictionEntryStruct arl[] = 6;
-  provisional readonly changes_omitted attribute access(read: administer) optional AccessControlEntryStruct auxiliaryACL[] = 7;
+  readonly changes_omitted attribute access(read: administer) optional AccessControlEntryStruct auxiliaryACL[] = 7;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -828,7 +828,7 @@ cluster GeneralCommissioning = 48 {
 
 /** Functionality to configure, enable, disable network credentials and access on a Matter device. */
 cluster NetworkCommissioning = 49 {
-  revision 3;
+  revision 2;
 
   enum NetworkCommissioningStatusEnum : enum8 {
     kSuccess = 0;
@@ -1312,7 +1312,7 @@ cluster OperationalCredentials = 62 {
   readonly attribute int8u commissionedFabrics = 3;
   readonly changes_omitted attribute octet_string trustedRootCertificates[] = 4;
   readonly attribute int8u currentFabricIndex = 5;
-  provisional readonly changes_omitted attribute optional PQCDeviceAttestationProfileStruct PQCDeviceAttestationProfile = 6;
+  readonly changes_omitted attribute optional PQCDeviceAttestationProfileStruct PQCDeviceAttestationProfile = 6;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -1500,7 +1500,7 @@ cluster GroupKeyManagement = 63 {
 }
 
 /** This cluster is used to allow clients to control the operation of a hot water heating appliance so that it can be used with energy management. */
-provisional cluster WaterHeaterManagement = 148 {
+cluster WaterHeaterManagement = 148 {
   revision 2;
 
   enum BoostStateEnum : enum8 {
@@ -1875,43 +1875,43 @@ cluster Thermostat = 513 {
     nullable temperature coolSetpoint = 2;
   }
 
-  provisional info event SystemModeChange = 0 {
+  info event SystemModeChange = 0 {
     optional SystemModeEnum previousSystemMode = 0;
     SystemModeEnum currentSystemMode = 1;
   }
 
-  provisional info event LocalTemperatureChange = 1 {
+  info event LocalTemperatureChange = 1 {
     nullable temperature currentLocalTemperature = 0;
   }
 
-  provisional info event OccupancyChange = 2 {
+  info event OccupancyChange = 2 {
     optional OccupancyBitmap previousOccupancy = 0;
     OccupancyBitmap currentOccupancy = 1;
   }
 
-  provisional info event SetpointChange = 3 {
+  info event SetpointChange = 3 {
     SystemModeEnum systemMode = 0;
     optional OccupancyBitmap occupancy = 1;
     optional temperature previousSetpoint = 2;
     temperature currentSetpoint = 3;
   }
 
-  provisional info event RunningStateChange = 4 {
+  info event RunningStateChange = 4 {
     optional RelayStateBitmap previousRunningState = 0;
     RelayStateBitmap currentRunningState = 1;
   }
 
-  provisional info event RunningModeChange = 5 {
+  info event RunningModeChange = 5 {
     optional ThermostatRunningModeEnum previousRunningMode = 0;
     ThermostatRunningModeEnum currentRunningMode = 1;
   }
 
-  provisional info event ActiveScheduleChange = 6 {
+  info event ActiveScheduleChange = 6 {
     optional nullable octet_string previousScheduleHandle = 0;
     nullable octet_string currentScheduleHandle = 1;
   }
 
-  provisional info event ActivePresetChange = 7 {
+  info event ActivePresetChange = 7 {
     optional nullable octet_string previousPresetHandle = 0;
     nullable octet_string currentPresetHandle = 1;
   }
@@ -1980,13 +1980,13 @@ cluster Thermostat = 513 {
   readonly attribute optional ThermostatSuggestionStruct thermostatSuggestions[] = 84;
   readonly attribute optional nullable ThermostatSuggestionStruct currentThermostatSuggestion = 85;
   readonly attribute optional nullable ThermostatSuggestionNotFollowingReasonBitmap thermostatSuggestionNotFollowingReason = 86;
-  provisional readonly attribute optional boolean criticalFreezeProtection = 87;
-  provisional readonly attribute optional boolean criticalOverheatProtection = 88;
-  provisional readonly attribute optional ThermostatSensorStruct sensors[] = 89;
-  provisional attribute access(write: manage) optional octet_string availableSensorHandles[] = 90;
-  provisional attribute access(write: manage) optional octet_string enabledSensorHandles[] = 91;
-  provisional readonly fixed attribute optional int8u numberOfSensorScheduleTransitions = 92;
-  provisional attribute access(write: manage) optional SensorScheduleTransitionStruct sensorSchedule[] = 93;
+  readonly attribute optional boolean criticalFreezeProtection = 87;
+  readonly attribute optional boolean criticalOverheatProtection = 88;
+  readonly attribute optional ThermostatSensorStruct sensors[] = 89;
+  attribute access(write: manage) optional octet_string availableSensorHandles[] = 90;
+  attribute access(write: manage) optional octet_string enabledSensorHandles[] = 91;
+  readonly fixed attribute optional int8u numberOfSensorScheduleTransitions = 92;
+  attribute access(write: manage) optional SensorScheduleTransitionStruct sensorSchedule[] = 93;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;

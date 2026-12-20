@@ -30,6 +30,7 @@
 #include <vector>
 
 using OnTransportLocalDescriptionCallback = std::function<void(const std::string & sdp, SDPType type, uint16_t sessionId)>;
+using OnTransportICECandidateCallback     = std::function<void(const ICECandidateInfo & candidateInfo, uint16_t sessionId)>;
 using OnTransportConnectionStateCallback  = std::function<void(bool connected, uint16_t sessionId)>;
 
 // Derived class for WebRTC transport
@@ -70,7 +71,10 @@ public:
 
     ~WebrtcTransport();
 
-    void SetCallbacks(OnTransportLocalDescriptionCallback onLocalDescription, OnTransportConnectionStateCallback onConnectionState);
+    // Call before Start(). libdatachannel calls the callbacks on its own threads, so they must not use the transport; the receiver
+    // handles them on the Matter thread.
+    void SetCallbacks(OnTransportLocalDescriptionCallback onLocalDescription, OnTransportICECandidateCallback onICECandidate,
+                      OnTransportConnectionStateCallback onConnectionState);
 
     void MoveToState(const State targetState);
     const char * GetStateStr() const;
@@ -150,11 +154,9 @@ public:
     void SetHeldStreams(HeldStreams streams) { mHeldStreams = std::move(streams); }
     const HeldStreams & GetHeldStreams() const { return mHeldStreams; }
 
-    // WebRTC Callbacks
-    void OnLocalDescription(const std::string & sdp, SDPType type);
-    void OnICECandidate(const ICECandidateInfo & candidateInfo);
-    void OnConnectionStateChanged(bool connected);
-    void OnTrack(std::shared_ptr<WebRTCTrack> track);
+    // Stores the local description if it is the type the current state is producing. Returns false if it was ignored.
+    bool SetLocalDescription(const std::string & sdp, SDPType type);
+    void AddLocalCandidate(const ICECandidateInfo & candidateInfo);
 
     void SetRequestArgs(const RequestArgs & args);
     RequestArgs & GetRequestArgs();
@@ -185,6 +187,7 @@ private:
 
     RequestArgs mRequestArgs;
     OnTransportLocalDescriptionCallback mOnLocalDescription = nullptr;
+    OnTransportICECandidateCallback mOnICECandidate         = nullptr;
     OnTransportConnectionStateCallback mOnConnectionState   = nullptr;
     std::vector<ICEServerInfo> mICEServers;
 

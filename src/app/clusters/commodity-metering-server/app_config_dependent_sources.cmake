@@ -16,7 +16,7 @@
 TARGET_SOURCES(
   ${APP_TARGET}
   PRIVATE
-  "${CLUSTER_DIR}/CommodityMeteringTestEventTriggerHandler.h"
-  "${CLUSTER_DIR}/CommodityMeteringCluster.cpp"
-  "${CLUSTER_DIR}/CommodityMeteringCluster.h"
+    "${CLUSTER_DIR}/CodegenIntegration.cpp"
+    "${CLUSTER_DIR}/CodegenIntegration.h"
+    "${CLUSTER_DIR}/commodity-metering-server.h"
 )
