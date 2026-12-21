@@ -317,7 +317,7 @@ bool WiFiPAFLayer::OnWiFiPAFMessageReceived(WiFiPAFSession & RxInfo, System::Pac
     WiFiPAFEndPoint * endPoint = sWiFiPAFEndPointPool.Find(reinterpret_cast<WIFIPAF_CONNECTION_OBJECT>(&RxInfo));
     if (endPoint == nullptr)
     {
-        endPoint = AcceptHandshakeBeforeReplied(RxInfo, msg);
+        endPoint = NewPublisherEndPointForHandshake(RxInfo, msg);
     }
     VerifyOrReturnError(endPoint != nullptr, false, ChipLogDetail(WiFiPAF, "No endpoint for received indication"));
     RxInfo.role    = endPoint->mSessionInfo.role;
@@ -337,41 +337,66 @@ CHIP_ERROR WiFiPAFLayer::OnWiFiPAFMsgRxComplete(WiFiPAFSession & RxInfo, System:
     return CHIP_ERROR_INCORRECT_STATE;
 }
 
-WiFiPAFEndPoint * WiFiPAFLayer::AcceptHandshakeBeforeReplied(const WiFiPAFSession & RxInfo, const System::PacketBufferHandle & msg)
+WiFiPAFEndPoint * WiFiPAFLayer::NewPublisherEndPointForHandshake(const WiFiPAFSession & RxInfo,
+                                                                 const System::PacketBufferHandle & msg)
 {
     PAFTransportCapabilitiesRequestMessage req;
     VerifyOrReturnValue(!msg.IsNull(), nullptr);
     VerifyOrReturnValue(PAFTransportCapabilitiesRequestMessage::Decode(msg, req) == CHIP_NO_ERROR, nullptr);
-    VerifyOrReturnValue(RxInfo.id != kUndefinedWiFiPafSessionId, nullptr);
+    VerifyOrReturnValue(WiFiPAFEndPoint::CheckCapabilitiesRequest(req) == CHIP_NO_ERROR, nullptr);
 
-    WiFiPAFSession * pSlot = nullptr;
-    for (WiFiPAFSession & slot : mPafInfoVect)
-    {
-        if (slot.role == kWiFiPafRole_Publisher && slot.id == RxInfo.id)
-        {
-            pSlot = &slot;
-            break;
-        }
-    }
+    WiFiPAFSession * pSlot = FindPublisherSession(RxInfo.id);
     VerifyOrReturnValue(pSlot != nullptr, nullptr);
 
-    VerifyOrReturnValue(sWiFiPAFEndPointPool.FindPublisher(RxInfo.id) == nullptr, nullptr);
+    const WiFiPAFEndPoint * pOther = sWiFiPAFEndPointPool.FindPublisher(RxInfo.id);
+    if (pOther != nullptr)
+    {
+        ChipLogProgress(WiFiPAF, "Handshake request from peer_id %u dropped: publish_id %u has an endpoint for peer_id %u",
+                        RxInfo.peer_id, RxInfo.id, pOther->mSessionInfo.peer_id);
+        return nullptr;
+    }
 
     ChipLogProgress(WiFiPAF, "Handshake request with no endpoint (publish_id %u, peer_id %u): creating the endpoint", RxInfo.id,
                     RxInfo.peer_id);
-    const WiFiPAFSession previous = *pSlot;
-    pSlot->peer_id                = RxInfo.peer_id;
-    memcpy(pSlot->peer_addr, RxInfo.peer_addr, kMACAddressLength);
+    VerifyOrReturnValue(StartPublisherSession(*pSlot, RxInfo) == CHIP_NO_ERROR, nullptr);
+    return sWiFiPAFEndPointPool.Find(reinterpret_cast<WIFIPAF_CONNECTION_OBJECT>(pSlot));
+}
 
-    CHIP_ERROR err = HandleTransportConnectionInitiated(*pSlot);
+CHIP_ERROR WiFiPAFLayer::OnPublisherReplied(const WiFiPAFSession & Reply)
+{
+    WiFiPAFSession * pSlot = FindPublisherSession(Reply.id);
+    VerifyOrReturnError(pSlot != nullptr, CHIP_ERROR_NOT_FOUND);
+    return StartPublisherSession(*pSlot, Reply);
+}
+
+WiFiPAFSession * WiFiPAFLayer::FindPublisherSession(uint32_t publishId)
+{
+    VerifyOrReturnValue(publishId != 0 && publishId != kUndefinedWiFiPafSessionId, nullptr);
+    for (WiFiPAFSession & slot : mPafInfoVect)
+    {
+        if (slot.role == kWiFiPafRole_Publisher && slot.id == publishId)
+        {
+            return &slot;
+        }
+    }
+    return nullptr;
+}
+
+CHIP_ERROR WiFiPAFLayer::StartPublisherSession(WiFiPAFSession & Slot, const WiFiPAFSession & Peer)
+{
+    WiFiPAFSession session = Slot;
+    session.peer_id        = Peer.peer_id;
+    memcpy(session.peer_addr, Peer.peer_addr, kMACAddressLength);
+
+    CHIP_ERROR err = HandleTransportConnectionInitiated(session);
     if (err != CHIP_NO_ERROR)
     {
-        ChipLogError(WiFiPAF, "Creating the endpoint for publish_id %u failed: %" CHIP_ERROR_FORMAT, RxInfo.id, err.Format());
-        pSlot->peer_id = previous.peer_id;
-        memcpy(pSlot->peer_addr, previous.peer_addr, kMACAddressLength);
-        return nullptr;
+        ChipLogError(WiFiPAF, "Creating the endpoint for publish_id %u failed: %" CHIP_ERROR_FORMAT, Slot.id, err.Format());
+        return err;
     }
-    return sWiFiPAFEndPointPool.Find(reinterpret_cast<WIFIPAF_CONNECTION_OBJECT>(pSlot));
+    Slot.peer_id = session.peer_id;
+    memcpy(Slot.peer_addr, session.peer_addr, kMACAddressLength);
+    return CHIP_NO_ERROR;
 }
 
 void WiFiPAFLayer::SetWiFiPAFState(State state)

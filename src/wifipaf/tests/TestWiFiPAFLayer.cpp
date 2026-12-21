@@ -78,7 +78,11 @@ public:
             (!msg.IsNull() && msg->DataLength() >= 2) ? static_cast<uint16_t>((msg->Start()[0] << 8) | msg->Start()[1]) : 0;
         return CHIP_NO_ERROR;
     }
-    CHIP_ERROR WiFiPAFCloseSession(WiFiPAFSession & SessionInfo) override { return mCloseSessionError; }
+    CHIP_ERROR WiFiPAFCloseSession(WiFiPAFSession & SessionInfo) override
+    {
+        mCloseSessionCount++;
+        return mCloseSessionError;
+    }
     bool WiFiPAFResourceAvailable() override { return mResourceAvailable; }
     static constexpr size_t kTestPacketLength     = 100;
     static constexpr size_t kTestPacketLengthLong = 500;
@@ -94,6 +98,7 @@ public:
     bool mResourceAvailable       = true;
     CHIP_ERROR mRxError           = CHIP_NO_ERROR;
     CHIP_ERROR mCloseSessionError = CHIP_NO_ERROR;
+    size_t mCloseSessionCount     = 0; // platform close-session calls, each of which cancels a publish
     uint8_t EpGetItemsInReorderQueue() { return mEndPoint->ItemsInReorderQueue; }
     void EpSetItemsInReorderQueue(uint8_t count) { mEndPoint->ItemsInReorderQueue = count; }
     bool isSendQueueNull() { return mEndPoint->mSendQueue.IsNull(); }
@@ -641,9 +646,8 @@ TEST_F(TestWiFiPAFLayer, CommissioneeAcceptsHandshakeBeforeReplied)
     EXPECT_EQ(CountFreeEndPoints(), static_cast<size_t>(WIFIPAF_LAYER_NUM_PAF_ENDPOINTS - 1));
 }
 
-// The session can already hold a peer with no endpoint: the Replied event recorded it and the endpoint it asked
-// for does not exist yet, or a cancel failed and left an old peer. With no endpoint for the publish, the request
-// is accepted and its sender becomes the session's peer.
+// The session can hold a peer with no endpoint: a cancel failed and left the old peer. With no endpoint for the
+// publish, the request is accepted and its sender becomes the session's peer.
 TEST_F(TestWiFiPAFLayer, CommissioneeAcceptsHandshakeWhenSessionHoldsAPeerWithoutEndpoint)
 {
     const uint8_t(*heldAddrs[])[kMACAddressLength] = { &kPeerAddr, &kOtherPeerAddr };
@@ -672,7 +676,10 @@ TEST_F(TestWiFiPAFLayer, CommissioneeDropsFramesThatCannotStartASession)
 {
     constexpr uint8_t kStandAloneAck[] = { 0x08, 0x01, 0x02 };
     constexpr uint8_t kBadCheckByte[]  = { 0x65, 0x6d, 0x04, 0x00, 0x00, 0x00, 0x5e, 0x01, 0x06 };
-    const WiFiPAFSession fromPeer      = RxFromPeer(kPublishId, kPeerSubscribeId, kPeerAddr);
+    // Valid requests the endpoint rejects: window size 2, and an MTU of 1 byte.
+    constexpr uint8_t kSmallWindow[] = { 0x65, 0x6c, 0x04, 0x00, 0x00, 0x00, 0x5e, 0x01, 0x02 };
+    constexpr uint8_t kSmallMtu[]    = { 0x65, 0x6c, 0x04, 0x00, 0x00, 0x00, 0x01, 0x00, 0x06 };
+    const WiFiPAFSession fromPeer    = RxFromPeer(kPublishId, kPeerSubscribeId, kPeerAddr);
 
     struct Case
     {
@@ -694,6 +701,10 @@ TEST_F(TestWiFiPAFLayer, CommissioneeDropsFramesThatCannotStartASession)
           RxFromPeer(kUndefinedWiFiPafSessionId, kPeerSubscribeId, kPeerAddr), kHandshakeRequest, sizeof(kHandshakeRequest) },
         { "subscriber session", kWiFiPafRole_Subscriber, kUndefinedWiFiPafSessionId, fromPeer, kHandshakeRequest,
           sizeof(kHandshakeRequest) },
+        { "window below minimum", kWiFiPafRole_Publisher, kUndefinedWiFiPafSessionId, fromPeer, kSmallWindow,
+          sizeof(kSmallWindow) },
+        { "MTU below minimum fragment size", kWiFiPafRole_Publisher, kUndefinedWiFiPafSessionId, fromPeer, kSmallMtu,
+          sizeof(kSmallMtu) },
     };
 
     for (const Case & c : cases)
@@ -705,9 +716,12 @@ TEST_F(TestWiFiPAFLayer, CommissioneeDropsFramesThatCannotStartASession)
         PafInfoWithId(kPublishId).peer_id = c.slotPeerId;
         memcpy(PafInfoWithId(kPublishId).peer_addr, kPeerAddr, kMACAddressLength);
         const WiFiPAFSession before = PafInfoWithId(kPublishId);
+        mCloseSessionCount          = 0;
 
         WiFiPAFSession rxInfo = c.rxInfo;
         EXPECT_FALSE(OnWiFiPAFMessageReceived(rxInfo, Packet(c.data, c.length)));
+        // The publish is not cancelled.
+        EXPECT_EQ(mCloseSessionCount, 0u);
         EXPECT_EQ(PafInfoWithId(kPublishId).role, before.role);
         EXPECT_EQ(PafInfoWithId(kPublishId).id, before.id);
         EXPECT_EQ(PafInfoWithId(kPublishId).peer_id, before.peer_id);
@@ -716,12 +730,14 @@ TEST_F(TestWiFiPAFLayer, CommissioneeDropsFramesThatCannotStartASession)
     }
 }
 
-// When the endpoint cannot be created, the session forgets the peer, so a later request or Replied event from
-// that peer can still start the session.
-TEST_F(TestWiFiPAFLayer, CommissioneeRestoresSessionWhenEndpointCannotBeCreated)
+// When the endpoint cannot be created, the session keeps the peer it held, so a later request or Replied event
+// from the new peer can still start the session.
+TEST_F(TestWiFiPAFLayer, CommissioneeLeavesSessionUnchangedWhenEndpointCannotBeCreated)
 {
     WiFiPAFSession slot = PublisherSlot();
     ASSERT_EQ(AddPafSession(PafInfoAccess::kAccSessionId, slot), CHIP_NO_ERROR);
+    PafInfoWithId(kPublishId).peer_id = kPeerSubscribeId + 1;
+    memcpy(PafInfoWithId(kPublishId).peer_addr, kOtherPeerAddr, kMACAddressLength);
     for (uint32_t i = 0; i < WIFIPAF_LAYER_NUM_PAF_ENDPOINTS; i++)
     {
         WiFiPAFSession other = { .role = kWiFiPafRole_Subscriber, .id = 100 + i };
@@ -731,14 +747,13 @@ TEST_F(TestWiFiPAFLayer, CommissioneeRestoresSessionWhenEndpointCannotBeCreated)
     WiFiPAFSession rxInfo = RxFromPeer(kPublishId, kPeerSubscribeId, kPeerAddr);
 
     EXPECT_FALSE(OnWiFiPAFMessageReceived(rxInfo, Packet(kHandshakeRequest, sizeof(kHandshakeRequest))));
-    EXPECT_EQ(PafInfoWithId(kPublishId).peer_id, kUndefinedWiFiPafSessionId);
-    constexpr uint8_t kNoAddr[kMACAddressLength] = {};
-    EXPECT_EQ(memcmp(PafInfoWithId(kPublishId).peer_addr, kNoAddr, kMACAddressLength), 0);
+    EXPECT_EQ(PafInfoWithId(kPublishId).peer_id, kPeerSubscribeId + 1);
+    EXPECT_EQ(memcmp(PafInfoWithId(kPublishId).peer_addr, kOtherPeerAddr, kMACAddressLength), 0);
 }
 
 // A Replied event that arrives after the handshake request created the endpoint, for the same peer, creates
-// nothing. A second Commissioner's request is dropped while that endpoint exists; its Replied event creates its
-// own endpoint.
+// nothing. A second Commissioner's request is dropped while that endpoint exists. A Replied event for the second
+// Commissioner creates its endpoint and makes it the session's peer, so the first session does not survive it.
 TEST_F(TestWiFiPAFLayer, CommissioneeRepliedAfterHandshakeCreatesNoSecondEndpoint)
 {
     WiFiPAFSession slot = PublisherSlot();
@@ -746,19 +761,119 @@ TEST_F(TestWiFiPAFLayer, CommissioneeRepliedAfterHandshakeCreatesNoSecondEndpoin
     WiFiPAFSession rxInfo = RxFromPeer(kPublishId, kPeerSubscribeId, kPeerAddr);
     ASSERT_TRUE(OnWiFiPAFMessageReceived(rxInfo, Packet(kHandshakeRequest, sizeof(kHandshakeRequest))));
 
-    WiFiPAFSession samePeer = PafInfoWithId(kPublishId);
-    EXPECT_EQ(HandleTransportConnectionInitiated(samePeer), CHIP_NO_ERROR);
+    EXPECT_EQ(OnPublisherReplied(RxFromPeer(kPublishId, kPeerSubscribeId, kPeerAddr)), CHIP_NO_ERROR);
     EXPECT_EQ(CountFreeEndPoints(), static_cast<size_t>(WIFIPAF_LAYER_NUM_PAF_ENDPOINTS - 1));
 
     WiFiPAFSession rxOther = RxFromPeer(kPublishId, kPeerSubscribeId + 1, kOtherPeerAddr);
     EXPECT_FALSE(OnWiFiPAFMessageReceived(rxOther, Packet(kHandshakeRequest, sizeof(kHandshakeRequest))));
 
-    // The platform records the other peer in the session, then asks for its endpoint.
-    PafInfoWithId(kPublishId).peer_id = kPeerSubscribeId + 1;
-    memcpy(PafInfoWithId(kPublishId).peer_addr, kOtherPeerAddr, kMACAddressLength);
-    WiFiPAFSession otherPeer = PafInfoWithId(kPublishId);
-    EXPECT_EQ(HandleTransportConnectionInitiated(otherPeer), CHIP_NO_ERROR);
+    EXPECT_EQ(OnPublisherReplied(rxOther), CHIP_NO_ERROR);
+    EXPECT_EQ(PafInfoWithId(kPublishId).peer_id, kPeerSubscribeId + 1);
+    EXPECT_EQ(memcmp(PafInfoWithId(kPublishId).peer_addr, kOtherPeerAddr, kMACAddressLength), 0);
     EXPECT_EQ(CountFreeEndPoints(), static_cast<size_t>(WIFIPAF_LAYER_NUM_PAF_ENDPOINTS - 2));
+}
+
+// A handshake request that shares no PAFTP version with the device still gets a response, which tells the
+// Commissioner that no version was selected.
+TEST_F(TestWiFiPAFLayer, CommissioneeAnswersHandshakeWithNoCommonVersion)
+{
+    constexpr uint8_t kNoVersions[] = { 0x65, 0x6c, 0x00, 0x00, 0x00, 0x00, 0x5e, 0x01, 0x06 };
+    WiFiPAFSession slot             = PublisherSlot();
+    ASSERT_EQ(AddPafSession(PafInfoAccess::kAccSessionId, slot), CHIP_NO_ERROR);
+    WiFiPAFSession rxInfo = RxFromPeer(kPublishId, kPeerSubscribeId, kPeerAddr);
+
+    EXPECT_TRUE(OnWiFiPAFMessageReceived(rxInfo, Packet(kNoVersions, sizeof(kNoVersions))));
+    EXPECT_EQ(mSentCount, 1u);
+    EXPECT_EQ(mLastSentStart, 0x656c);
+}
+
+// An endpoint that a Replied event created closes when the peer's handshake request has a window or MTU it cannot
+// use, and the publish is cancelled.
+TEST_F(TestWiFiPAFLayer, CommissioneeEndpointClosesOnHandshakeItCannotUse)
+{
+    constexpr uint8_t kSmallWindow[] = { 0x65, 0x6c, 0x04, 0x00, 0x00, 0x00, 0x5e, 0x01, 0x02 };
+    WiFiPAFSession slot              = PublisherSlot();
+    ASSERT_EQ(AddPafSession(PafInfoAccess::kAccSessionId, slot), CHIP_NO_ERROR);
+    ASSERT_EQ(OnPublisherReplied(RxFromPeer(kPublishId, kPeerSubscribeId, kPeerAddr)), CHIP_NO_ERROR);
+    mCloseSessionCount = 0;
+
+    WiFiPAFSession rxInfo = RxFromPeer(kPublishId, kPeerSubscribeId, kPeerAddr);
+    EXPECT_FALSE(OnWiFiPAFMessageReceived(rxInfo, Packet(kSmallWindow, sizeof(kSmallWindow))));
+    EXPECT_EQ(mSentCount, 0u);
+    EXPECT_EQ(mCloseSessionCount, 1u);
+    EXPECT_EQ(CountFreeEndPoints(), static_cast<size_t>(WIFIPAF_LAYER_NUM_PAF_ENDPOINTS));
+}
+
+// The platform reports a Replied event for a Subscribe it answered: the publisher session records the peer and
+// gets an endpoint, which answers the peer's handshake request. A repeated event for the same peer creates nothing.
+TEST_F(TestWiFiPAFLayer, CommissioneeRepliedStartsTheSession)
+{
+    WiFiPAFSession slot = PublisherSlot();
+    ASSERT_EQ(AddPafSession(PafInfoAccess::kAccSessionId, slot), CHIP_NO_ERROR);
+    const WiFiPAFSession reply = RxFromPeer(kPublishId, kPeerSubscribeId, kPeerAddr);
+
+    EXPECT_EQ(OnPublisherReplied(reply), CHIP_NO_ERROR);
+    EXPECT_EQ(PafInfoWithId(kPublishId).peer_id, kPeerSubscribeId);
+    EXPECT_EQ(memcmp(PafInfoWithId(kPublishId).peer_addr, kPeerAddr, kMACAddressLength), 0);
+    EXPECT_EQ(OnPublisherReplied(reply), CHIP_NO_ERROR);
+    EXPECT_EQ(CountFreeEndPoints(), static_cast<size_t>(WIFIPAF_LAYER_NUM_PAF_ENDPOINTS - 1));
+
+    WiFiPAFSession rxInfo = reply;
+    EXPECT_TRUE(OnWiFiPAFMessageReceived(rxInfo, Packet(kHandshakeRequest, sizeof(kHandshakeRequest))));
+    EXPECT_EQ(mSentCount, 1u);
+    EXPECT_EQ(mLastSentStart, 0x656c);
+}
+
+// A Replied event for a publish id with no publisher session, or one that cannot get an endpoint, creates no
+// endpoint and leaves the session unchanged.
+TEST_F(TestWiFiPAFLayer, CommissioneeRepliedThatCannotStartASessionChangesNothing)
+{
+    struct Case
+    {
+        const char * name;
+        WiFiPafRole slotRole;
+        uint32_t replyId;
+        CHIP_ERROR expected;
+    };
+    const Case cases[] = {
+        { "other publish id", kWiFiPafRole_Publisher, kPublishId + 1, CHIP_ERROR_NOT_FOUND },
+        { "undefined publish id", kWiFiPafRole_Publisher, kUndefinedWiFiPafSessionId, CHIP_ERROR_NOT_FOUND },
+        { "subscriber session", kWiFiPafRole_Subscriber, kPublishId, CHIP_ERROR_NOT_FOUND },
+    };
+    for (const Case & c : cases)
+    {
+        SCOPED_TRACE(c.name);
+        ResetPafInfo();
+        WiFiPAFSession slot = PublisherSlot(c.slotRole);
+        ASSERT_EQ(AddPafSession(PafInfoAccess::kAccSessionId, slot), CHIP_NO_ERROR);
+
+        EXPECT_EQ(OnPublisherReplied(RxFromPeer(c.replyId, kPeerSubscribeId, kPeerAddr)), c.expected);
+        EXPECT_EQ(PafInfoWithId(kPublishId).peer_id, kUndefinedWiFiPafSessionId);
+        EXPECT_EQ(CountFreeEndPoints(), static_cast<size_t>(WIFIPAF_LAYER_NUM_PAF_ENDPOINTS));
+    }
+
+    // Publish id 0 is not a publish instance, even when a session carries it.
+    ResetPafInfo();
+    WiFiPAFSession zeroSlot = { .role = kWiFiPafRole_Publisher, .id = 0 };
+    ASSERT_EQ(AddPafSession(PafInfoAccess::kAccSessionId, zeroSlot), CHIP_NO_ERROR);
+    EXPECT_EQ(OnPublisherReplied(RxFromPeer(0, kPeerSubscribeId, kPeerAddr)), CHIP_ERROR_NOT_FOUND);
+    WiFiPAFSession rxZero = RxFromPeer(0, kPeerSubscribeId, kPeerAddr);
+    EXPECT_FALSE(OnWiFiPAFMessageReceived(rxZero, Packet(kHandshakeRequest, sizeof(kHandshakeRequest))));
+    EXPECT_EQ(PafInfoWithId(0).peer_id, kUndefinedWiFiPafSessionId);
+    EXPECT_EQ(CountFreeEndPoints(), static_cast<size_t>(WIFIPAF_LAYER_NUM_PAF_ENDPOINTS));
+
+    // Endpoint pool full.
+    ResetPafInfo();
+    WiFiPAFSession slot = PublisherSlot();
+    ASSERT_EQ(AddPafSession(PafInfoAccess::kAccSessionId, slot), CHIP_NO_ERROR);
+    for (uint32_t i = 0; i < WIFIPAF_LAYER_NUM_PAF_ENDPOINTS; i++)
+    {
+        WiFiPAFSession other = { .role = kWiFiPafRole_Subscriber, .id = 100 + i };
+        WiFiPAFEndPoint * ep = nullptr;
+        ASSERT_EQ(NewEndPoint(&ep, other, other.role), CHIP_NO_ERROR);
+    }
+    EXPECT_EQ(OnPublisherReplied(RxFromPeer(kPublishId, kPeerSubscribeId, kPeerAddr)), CHIP_ERROR_ENDPOINT_POOL_FULL);
+    EXPECT_EQ(PafInfoWithId(kPublishId).peer_id, kUndefinedWiFiPafSessionId);
 }
 
 // A message completed from the reorder queue that the transport rejects closes the endpoint,
