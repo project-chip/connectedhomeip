@@ -148,6 +148,33 @@ TEST_F(TestCameraAvSettingsUserLevelManagementCluster, TestAttributes)
                                         }));
 }
 
+TEST_F(TestCameraAvSettingsUserLevelManagementCluster, MPTZPresetsAttributeGatedOnMechanicalPresetsFeature)
+{
+    // MechanicalPresets without MechanicalPan MUST still expose MPTZPresets (and MaxPresets).
+    CameraAvSettingsUserLevelManagementCluster tiltAndPresetsServer(
+        kTestEndpointId, chip::BitFlags<Feature>(Feature::kMechanicalTilt, Feature::kMechanicalPresets), testMaxPresets);
+    EXPECT_TRUE(IsAttributesListEqualTo(tiltAndPresetsServer,
+                                        {
+                                            Attributes::MPTZPosition::kMetadataEntry,
+                                            Attributes::MaxPresets::kMetadataEntry,
+                                            Attributes::MPTZPresets::kMetadataEntry,
+                                            Attributes::TiltMin::kMetadataEntry,
+                                            Attributes::TiltMax::kMetadataEntry,
+                                            Attributes::MovementState::kMetadataEntry,
+                                        }));
+
+    // MechanicalPan without MechanicalPresets MUST NOT expose MPTZPresets (or MaxPresets).
+    CameraAvSettingsUserLevelManagementCluster panOnlyServer(kTestEndpointId, chip::BitFlags<Feature>(Feature::kMechanicalPan),
+                                                             testMaxPresets);
+    EXPECT_TRUE(IsAttributesListEqualTo(panOnlyServer,
+                                        {
+                                            Attributes::MPTZPosition::kMetadataEntry,
+                                            Attributes::PanMin::kMetadataEntry,
+                                            Attributes::PanMax::kMetadataEntry,
+                                            Attributes::MovementState::kMetadataEntry,
+                                        }));
+}
+
 TEST_F(TestCameraAvSettingsUserLevelManagementCluster, TestCommands)
 {
     ASSERT_TRUE(IsAcceptedCommandsListEqualTo(mServer,
@@ -1082,6 +1109,25 @@ TEST_F(TestCameraAvSettingsUserLevelManagementCluster, ExecuteDPTZRelativeMoveCo
     {
         FAIL();
     }
+}
+
+TEST_F(TestCameraAvSettingsUserLevelManagementCluster, DPTZRelativeMoveRejectsMissingDeltaFields)
+{
+    Testing::MockCommandHandler commandHandler;
+    commandHandler.SetFabricIndex(1);
+    ConcreteCommandPath kCommandPath{ 1, Clusters::CameraAvSettingsUserLevelManagement::Id, Commands::DPTZRelativeMove::Id };
+
+    uint16_t videoStreamID                          = 1;
+    Globals::Structs::ViewportStruct::Type viewPort = { 0, 0, 1920, 1080 };
+    mServer.GetLogic().AddMoveCapableVideoStream(videoStreamID, viewPort);
+
+    // At least one of DeltaX, DeltaY, or ZoomDelta (O.d+) must be present.
+    Commands::DPTZRelativeMove::DecodableType emptyMoveData;
+    emptyMoveData.videoStreamID = videoStreamID;
+
+    auto response = mServer.GetLogic().HandleDPTZRelativeMove(commandHandler, kCommandPath, emptyMoveData);
+    ASSERT_TRUE(response.has_value());
+    EXPECT_EQ(response.value().GetStatusCode().GetStatus(), Status::InvalidCommand);
 }
 
 TEST_F(TestCameraAvSettingsUserLevelManagementCluster, ExecuteMPTZPositionPersistenceTest)
