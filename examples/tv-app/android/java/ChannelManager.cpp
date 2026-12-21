@@ -19,6 +19,7 @@
 #include "TvApp-JNI.h"
 #include <app-common/zap-generated/attributes/Accessors.h>
 #include <app-common/zap-generated/ids/Clusters.h>
+#include <app/util/attribute-storage.h>
 #include <app/util/config.h>
 #include <cstdlib>
 #include <jni.h>
@@ -763,29 +764,12 @@ void ChannelManager::InitializeWithObjects(jobject managerObject)
 
 uint32_t ChannelManager::GetFeatureMap(chip::EndpointId endpoint)
 {
-    if (endpoint >= MATTER_DM_CONTENT_LAUNCHER_CLUSTER_SERVER_ENDPOINT_COUNT)
+    if (emberAfGetDynamicIndexFromEndpoint(endpoint) != kEmberInvalidEndpointIndex)
     {
         return kEndpointFeatureMap;
     }
 
     uint32_t featureMap = 0;
-    Attributes::FeatureMap::Get(endpoint, &featureMap);
+    Attributes::FeatureMap::GetDefault(endpoint, featureMap);
     return featureMap;
-}
-
-uint16_t ChannelManager::GetClusterRevision(chip::EndpointId endpoint)
-{
-    if (endpoint >= MATTER_DM_CONTENT_LAUNCHER_CLUSTER_SERVER_ENDPOINT_COUNT)
-    {
-        return kClusterRevision;
-    }
-
-    uint16_t clusterRevision = 0;
-    bool success =
-        (Attributes::ClusterRevision::Get(endpoint, &clusterRevision) == chip::Protocols::InteractionModel::Status::Success);
-    if (!success)
-    {
-        ChipLogError(Zcl, "ChannelManager::GetClusterRevision error reading cluster revision");
-    }
-    return clusterRevision;
 }

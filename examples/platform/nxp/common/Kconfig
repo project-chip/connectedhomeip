@@ -29,6 +29,13 @@ config CHIP_APP_COMMON
     help
         Enable the common NXP Application implementation.
 
+config CHIP_DATA_MODEL_CODEDRIVEN
+    bool "Code-driven data model provider"
+    default n
+    help
+        Use the code-driven data model path in NXP shared example code instead
+        of the ZAP/codegen integration (the provider is always in libCHIP).
+
 config CHIP_APP_FAILSAFE_EARLY_EXPIRY
     bool "Expire the commissioning fail-safe early when the CHIPoBLE link is lost"
     default y

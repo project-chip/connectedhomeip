@@ -102,8 +102,10 @@ CHIP_ERROR PushAvStreamTransportServerLogic::Init(AttributePersistenceProvider &
     RemoveConnectionsForMissingFabrics(fabricTable);
     RaiseTLSEndpointReferenceCounts();
 
-    // Signal delegate that all persistent configuration attributes have been loaded.
-    TEMPORARY_RETURN_IGNORED mDelegate->PersistentAttributesLoadedCallback();
+    if (mDelegate != nullptr)
+    {
+        LogErrorOnFailure(mDelegate->PersistentAttributesLoadedCallback());
+    }
     return CHIP_NO_ERROR;
 }
 
@@ -113,6 +115,7 @@ void PushAvStreamTransportServerLogic::Shutdown()
     {
         DeviceLayer::SystemLayer().CancelTimer(PushAVStreamTransportDeallocateCallback, static_cast<void *>(timerContext.get()));
     }
+    mTimerContexts.clear();
     mAttributeStorage = nullptr;
 }
 
@@ -280,6 +283,8 @@ CHIP_ERROR PushAvStreamTransportServerLogic::LoadTLSEndpointCertificates(FabricI
     VerifyOrReturnError(
         mTLSClientManagementDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE,
         ChipLogError(Zcl, "Push AV Stream Transport[ep=%d]: TLS Client Management Delegate is not set", mEndpointId));
+    VerifyOrReturnError(mDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE,
+                        ChipLogError(Zcl, "Push AV Stream Transport[ep=%d]: Delegate is not set", mEndpointId));
 
     // Note: TLS clusters are always on EP0, per spec
     return mTLSClientManagementDelegate->FindProvisionedEndpointByID(
@@ -1345,6 +1350,12 @@ PushAvStreamTransportServerLogic::HandleAllocatePushTransport(CommandHandler & h
 
         if (UpsertStreamTransportConnection(outTransportConfiguration) == UpsertResultEnum::kFailed)
         {
+            Status rollbackStatus = mDelegate->DeallocatePushTransport(connectionID);
+            if (rollbackStatus != Status::Success)
+            {
+                ChipLogError(Zcl, "HandleAllocatePushTransport[ep=%d]: Delegate rollback failed: %u", mEndpointId,
+                             to_underlying(rollbackStatus));
+            }
             LogErrorOnFailure(MutateTLSEndpointReferenceCount(accessingFabricIndex, transportOptions.TLSEndpointID, -1));
             handler.AddStatus(commandPath, Status::Failure);
             return std::nullopt;
@@ -1519,6 +1530,20 @@ PushAvStreamTransportServerLogic::HandleModifyPushTransport(CommandHandler & han
             ChipLogError(Zcl, "Failed to store modified connection, reverting: %" CHIP_ERROR_FORMAT, err.Format());
             transportConfiguration->SetTransportOptionsPtr(oldTransportOptionsPtr); // Revert
             status = Status::Failure;                                               // Reflect storage failure
+
+            // The delegate takes the certificates of the TLS endpoint that the options name before it modifies a transport.
+            // Without them, the delegate would combine the previous options with the new endpoint's certificates, so the
+            // undo is not attempted.
+            CHIP_ERROR certErr    = LoadTLSEndpointCertificates(fabricIndex, previousTLSEndpointID);
+            Status rollbackStatus = (certErr == CHIP_NO_ERROR)
+                ? mDelegate->ModifyPushTransport(connectionID, *oldTransportOptionsPtr)
+                : Status::Failure;
+            if (rollbackStatus != Status::Success)
+            {
+                ChipLogError(Zcl,
+                             "HandleModifyPushTransport[ep=%d]: Delegate rollback failed: %u, certificates: %" CHIP_ERROR_FORMAT,
+                             mEndpointId, to_underlying(rollbackStatus), certErr.Format());
+            }
         }
         else
         {
@@ -1606,6 +1631,26 @@ PushAvStreamTransportServerLogic::HandleSetTransportStatus(CommandHandler & hand
             ChipLogError(Zcl, "Failed to store status update, reverting: %" CHIP_ERROR_FORMAT, err.Format());
             mCurrentConnections = originalConnections; // Revert
             status              = Status::Failure;     // Reflect storage failure
+
+            // Roll back only connections whose status changed. TransportStatusEnum has two values, so every changed
+            // connection returns to previousStatus. Each is set back on its own, so one the delegate cannot set back does
+            // not keep the others from returning to their previous status.
+            const TransportStatusEnum previousStatus =
+                (transportStatus == TransportStatusEnum::kActive) ? TransportStatusEnum::kInactive : TransportStatusEnum::kActive;
+            for (uint16_t connID : connectionIDList)
+            {
+                const TransportConfigurationStorage * connection = FindStreamTransportConnection(connID);
+                if (connection == nullptr || connection->transportStatus != previousStatus)
+                {
+                    continue;
+                }
+                Status rollbackStatus = mDelegate->SetTransportStatus({ connID }, previousStatus);
+                if (rollbackStatus != Status::Success)
+                {
+                    ChipLogError(Zcl, "HandleSetTransportStatus[ep=%d]: Delegate rollback of connection %u failed: %u", mEndpointId,
+                                 connID, to_underlying(rollbackStatus));
+                }
+            }
         }
         else
         {
@@ -2082,14 +2127,21 @@ Status PushAvStreamTransportServerLogic::GeneratePushTransportBeginEvent(
     const Optional<TriggerActivationReasonEnum> activationReason, const ContainerFormatEnum containerType,
     const Optional<uint64_t> cmafSessionNumber)
 {
+    // Per spec, ActivationReason is mandatory when TriggerType is Command and omitted otherwise.
+    if (triggerType == TransportTriggerTypeEnum::kCommand && !activationReason.HasValue())
+    {
+        ChipLogError(Zcl, "GeneratePushTransportBeginEvent: ActivationReason is required when TriggerType is Command");
+        return Status::ConstraintError;
+    }
+
     Events::PushTransportBegin::Type event;
     EventNumber eventNumber;
 
     event.connectionID     = connectionID;
     event.triggerType      = triggerType;
-    event.activationReason = activationReason;
+    event.activationReason = (triggerType == TransportTriggerTypeEnum::kCommand) ? activationReason : NullOptional;
     event.containerType.SetValue(containerType);
-    event.CMAFSessionNumber = cmafSessionNumber;
+    event.CMAFSessionNumber = (containerType == ContainerFormatEnum::kCmaf) ? cmafSessionNumber : NullOptional;
 
     CHIP_ERROR err = LogEvent(event, mEndpointId, eventNumber);
     if (CHIP_NO_ERROR != err)
@@ -2122,14 +2174,14 @@ Status PushAvStreamTransportServerLogic::GeneratePushTransportEndEvent(const uin
         }
         else
         {
-            event.CMAFSessionNumber = Optional<uint64_t>();
+            event.CMAFSessionNumber = NullOptional;
         }
     }
     else
     {
-        // Fallback values if transport config not found
-        event.containerType.SetValue(ContainerFormatEnum::kCmaf); // Default fallback
-        event.CMAFSessionNumber = Optional<uint64_t>();
+        // Connection was already removed from CurrentConnections; report CMAF container and the caller-supplied session number.
+        event.containerType.SetValue(ContainerFormatEnum::kCmaf);
+        event.CMAFSessionNumber = cmafSessionNumber;
     }
 
     CHIP_ERROR err = LogEvent(event, mEndpointId, eventNumber);
@@ -2149,12 +2201,18 @@ Status PushAvStreamTransportServerLogic::NotifyTransportStarted(uint16_t connect
     ChipLogProgress(Zcl, "NotifyTransportStarted called for connectionID %u with triggerType %u", connectionID,
                     to_underlying(triggerType));
 
-    // Validate that the connection exists
+    // Validate that the connection exists, unless a recorded CMAF session number was supplied for a connection whose
+    // start notification was queued before synchronous removal.
     TransportConfigurationStorage * transportConfig = FindStreamTransportConnection(connectionID);
     if (transportConfig == nullptr)
     {
-        ChipLogError(Zcl, "NotifyTransportStarted: ConnectionID %u not found", connectionID);
-        return Status::NotFound;
+        if (!cmafSessionNumber.HasValue())
+        {
+            ChipLogError(Zcl, "NotifyTransportStarted: ConnectionID %u not found", connectionID);
+            return Status::NotFound;
+        }
+        return GeneratePushTransportBeginEvent(connectionID, triggerType, activationReason, ContainerFormatEnum::kCmaf,
+                                               cmafSessionNumber);
     }
 
     // Get container type from transport configuration
@@ -2192,9 +2250,10 @@ Status PushAvStreamTransportServerLogic::NotifyTransportStopped(uint16_t connect
     ChipLogProgress(Zcl, "NotifyTransportStopped called for connectionID %u with triggerType %u", connectionID,
                     to_underlying(triggerType));
 
-    // Validate that the connection exists
+    // If the connection was already removed (e.g. by DeallocatePushTransport or ExpiryTime before a queued stop
+    // notification ran), we can still emit PushTransportEnd when the caller supplied the recorded CMAF session number.
     TransportConfigurationStorage * transportConfig = FindStreamTransportConnection(connectionID);
-    if (transportConfig == nullptr)
+    if (transportConfig == nullptr && !cmafSessionNumber.HasValue())
     {
         ChipLogError(Zcl, "NotifyTransportStopped: ConnectionID %u not found", connectionID);
         return Status::NotFound;

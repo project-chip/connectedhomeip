@@ -3271,6 +3271,16 @@
             } else {
                 value.track = nil;
             }
+            if (_cppValue.Value().imageURL.HasValue()) {
+                value.imageURL = AsString(_cppValue.Value().imageURL.Value());
+                if (value.imageURL == nil) {
+                    CHIP_ERROR err = CHIP_ERROR_INVALID_ARGUMENT;
+                    *aError = err;
+                    return nil;
+                }
+            } else {
+                value.imageURL = nil;
+            }
         }
         return value;
     }

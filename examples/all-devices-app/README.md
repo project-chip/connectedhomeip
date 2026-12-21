@@ -74,6 +74,7 @@ The application supports the following device types (specified via the
 -   `air-quality-sensor-full-simulated`
 -   `air-quality-sensor-simulated`
 -   `ambient-context-sensor`
+-   `basic-video-player`
 -   `battery-storage-simulated`
 -   `bridged-node`
 -   `chime`
@@ -151,6 +152,7 @@ The application supports the following device types (specified via the
 -   `temperature-sensor`
 -   `temperature-sensor-simulated`
 -   `thermostat`
+-   `thermostat-controller`
 -   `thread-border-router-simulated`
 -   `water-freeze-detector`
 -   `water-heater`
