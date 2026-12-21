@@ -122,6 +122,7 @@ public:
     void SetEndpointId(EndpointId id) override
     {
         ContentApp::SetEndpointId(id);
+        mTargetNavigatorDelegate.SetEndpointId(id);
         if (mOAuthAccountLoginDelegate != nullptr)
         {
             mOAuthAccountLoginDelegate->SetEndpointId(id);
