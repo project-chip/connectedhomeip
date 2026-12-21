@@ -99,19 +99,14 @@ public:
 
     std::vector<PushAvStreamTransport::TransportConfigurationStorage> mCurrentConnections;
 
-<<<<<<< HEAD
-    CHIP_ERROR Init();
-=======
     /**
-     * Loads the persisted CurrentConnections from `attributeStorage` and notifies the delegate.
+     * Loads the persisted CurrentConnections and notifies the delegate.
      *
      * Connections whose fabric no longer exists in `fabricTable` are dropped before the
      * delegate is notified, so the delegate does not re-allocate transports for removed
-     * fabrics. `attributeStorage` is used for all later CurrentConnections writes and must
-     * stay valid until Shutdown().
+     * fabrics.
      */
-    CHIP_ERROR Init(AttributePersistenceProvider & attributeStorage, const FabricTable & fabricTable);
->>>>>>> ac3336d ([push-av-stream-transport] [webrtc] Tear down sessions when the creating fabric is removed. (#75317))
+    CHIP_ERROR Init(const FabricTable & fabricTable);
 
     void Shutdown();
 

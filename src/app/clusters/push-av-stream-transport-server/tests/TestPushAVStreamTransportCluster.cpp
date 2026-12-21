@@ -75,39 +75,31 @@ public:
         EventManagement::CreateEventManagement(&GetExchangeManager(), std::size(logStorageResources), gCircularEventBuffer,
                                                logStorageResources, &mEventCounter);
 
-<<<<<<< HEAD
         ASSERT_EQ(mPersistenceProvider.Init(&mClusterTester.GetServerClusterContext().storage), CHIP_NO_ERROR);
         app::SetSafeAttributePersistenceProvider(&mPersistenceProvider);
-=======
+
         ASSERT_EQ(mFabricHelper.SetUpTestFabric(mFabricIndex), CHIP_NO_ERROR);
->>>>>>> ac3336d ([push-av-stream-transport] [webrtc] Tear down sessions when the creating fabric is removed. (#75317))
     }
 
     void TearDown() override
     {
-<<<<<<< HEAD
-        app::SetSafeAttributePersistenceProvider(nullptr);
-=======
         mServer.Shutdown(ClusterShutdownType::kClusterShutdown);
         ASSERT_EQ(mFabricHelper.TearDownTestFabric(mFabricIndex), CHIP_NO_ERROR);
->>>>>>> ac3336d ([push-av-stream-transport] [webrtc] Tear down sessions when the creating fabric is removed. (#75317))
+
+        app::SetSafeAttributePersistenceProvider(nullptr);
         EventManagement::DestroyEventManagement();
         AppContext::TearDown();
     }
 
 protected:
     MonotonicallyIncreasingCounter<EventNumber> mEventCounter;
-<<<<<<< HEAD
     app::DefaultSafeAttributePersistenceProvider mPersistenceProvider;
-    Clusters::PushAvStreamTransportServer mServer{ 1, BitFlags<Clusters::PushAvStreamTransport::Feature>(1) };
-=======
     // Connections are fabric-scoped, so the cluster is tested against a commissioned test fabric.
     FabricIndex mFabricIndex = 1;
     chip::Testing::TestServerClusterContext mFabricContext; // provides storage for the test fabric
     chip::Testing::FabricTestFixture mFabricHelper{ &mFabricContext.StorageDelegate() };
     Clusters::PushAvStreamTransportServer mServer{ 1, BitFlags<Clusters::PushAvStreamTransport::Feature>(1),
                                                    mFabricHelper.GetFabricTable() };
->>>>>>> ac3336d ([push-av-stream-transport] [webrtc] Tear down sessions when the creating fabric is removed. (#75317))
     chip::Testing::ClusterTester mClusterTester;
 };
 
@@ -131,38 +123,31 @@ public:
         EventManagement::CreateEventManagement(&GetExchangeManager(), std::size(logStorageResources), gCircularEventBuffer,
                                                logStorageResources, &mEventCounter);
 
-<<<<<<< HEAD
         ASSERT_EQ(mPersistenceProvider.Init(&mClusterTester.GetServerClusterContext().storage), CHIP_NO_ERROR);
         app::SetSafeAttributePersistenceProvider(&mPersistenceProvider);
-=======
+
         ASSERT_EQ(mFabricHelper.SetUpTestFabric(mFabricIndex), CHIP_NO_ERROR);
->>>>>>> ac3336d ([push-av-stream-transport] [webrtc] Tear down sessions when the creating fabric is removed. (#75317))
     }
 
     void TearDown() override
     {
-<<<<<<< HEAD
-        app::SetSafeAttributePersistenceProvider(nullptr);
-=======
         mServer.Shutdown(ClusterShutdownType::kClusterShutdown);
         ASSERT_EQ(mFabricHelper.TearDownTestFabric(mFabricIndex), CHIP_NO_ERROR);
->>>>>>> ac3336d ([push-av-stream-transport] [webrtc] Tear down sessions when the creating fabric is removed. (#75317))
+
+        app::SetSafeAttributePersistenceProvider(nullptr);
         EventManagement::DestroyEventManagement();
         AppContext::TearDown();
     }
 
 protected:
     MonotonicallyIncreasingCounter<EventNumber> mEventCounter;
-<<<<<<< HEAD
     app::DefaultSafeAttributePersistenceProvider mPersistenceProvider;
-    Clusters::PushAvStreamTransportServer mServer{ 1, BitFlags<Clusters::PushAvStreamTransport::Feature>() };
-=======
+    // Connections are fabric-scoped, so the cluster is tested against a commissioned test fabric.
     FabricIndex mFabricIndex = 1;
     chip::Testing::TestServerClusterContext mFabricContext; // provides storage for the test fabric
     chip::Testing::FabricTestFixture mFabricHelper{ &mFabricContext.StorageDelegate() };
     Clusters::PushAvStreamTransportServer mServer{ 1, BitFlags<Clusters::PushAvStreamTransport::Feature>(),
                                                    mFabricHelper.GetFabricTable() };
->>>>>>> ac3336d ([push-av-stream-transport] [webrtc] Tear down sessions when the creating fabric is removed. (#75317))
     chip::Testing::ClusterTester mClusterTester;
 };
 
@@ -491,33 +476,29 @@ public:
     static void SetUpTestSuite() { ASSERT_EQ(Platform::MemoryInit(), CHIP_NO_ERROR); }
     static void TearDownTestSuite() { Platform::MemoryShutdown(); }
 
-<<<<<<< HEAD
     void SetUp() override
     {
         ASSERT_EQ(mPersistenceProvider.Init(&mClusterTester.GetServerClusterContext().storage), CHIP_NO_ERROR);
         app::SetSafeAttributePersistenceProvider(&mPersistenceProvider);
+
+        ASSERT_EQ(mFabricHelper.SetUpTestFabric(mFabricIndex), CHIP_NO_ERROR);
     }
 
-    void TearDown() override { app::SetSafeAttributePersistenceProvider(nullptr); }
-
-protected:
-    app::DefaultSafeAttributePersistenceProvider mPersistenceProvider;
-    PushAvStreamTransportServer mServer{ 1, BitFlags<Feature>(1) };
-=======
-    void SetUp() override { ASSERT_EQ(mFabricHelper.SetUpTestFabric(mFabricIndex), CHIP_NO_ERROR); }
     void TearDown() override
     {
         mServer.Shutdown(ClusterShutdownType::kClusterShutdown);
         ASSERT_EQ(mFabricHelper.TearDownTestFabric(mFabricIndex), CHIP_NO_ERROR);
+
+        app::SetSafeAttributePersistenceProvider(nullptr);
     }
 
 protected:
+    app::DefaultSafeAttributePersistenceProvider mPersistenceProvider;
     // Connections are fabric-scoped, so the cluster is tested against a commissioned test fabric.
     FabricIndex mFabricIndex = 1;
     chip::Testing::TestServerClusterContext mFabricContext; // provides storage for the test fabric
     chip::Testing::FabricTestFixture mFabricHelper{ &mFabricContext.StorageDelegate() };
     PushAvStreamTransportServer mServer{ 1, BitFlags<Feature>(1), mFabricHelper.GetFabricTable() };
->>>>>>> ac3336d ([push-av-stream-transport] [webrtc] Tear down sessions when the creating fabric is removed. (#75317))
     chip::Testing::ClusterTester mClusterTester;
 };
 

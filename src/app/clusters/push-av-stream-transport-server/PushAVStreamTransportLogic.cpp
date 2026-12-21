@@ -94,24 +94,15 @@ PushAvStreamTransportServerLogic::PushAvStreamTransportServerLogic(EndpointId aE
 
 PushAvStreamTransportServerLogic::~PushAvStreamTransportServerLogic() {}
 
-<<<<<<< HEAD
-CHIP_ERROR PushAvStreamTransportServerLogic::Init()
+CHIP_ERROR PushAvStreamTransportServerLogic::Init(const FabricTable & fabricTable)
 {
     VerifyOrDie(mCluster != nullptr);
 
-    LoadPersistentAttributes();
-=======
-CHIP_ERROR PushAvStreamTransportServerLogic::Init(AttributePersistenceProvider & attributeStorage, const FabricTable & fabricTable)
-{
-    VerifyOrDie(mCluster != nullptr);
-
-    mAttributeStorage = &attributeStorage;
     LogErrorOnFailure(LoadCurrentConnections());
     RemoveConnectionsForMissingFabrics(fabricTable);
 
     // Signal delegate that all persistent configuration attributes have been loaded.
     TEMPORARY_RETURN_IGNORED mDelegate->PersistentAttributesLoadedCallback();
->>>>>>> ac3336d ([push-av-stream-transport] [webrtc] Tear down sessions when the creating fabric is removed. (#75317))
     return CHIP_NO_ERROR;
 }
 

@@ -110,9 +110,6 @@ public:
         return mLogic.NotifyTransportStopped(connectionID, triggerType);
     }
 
-<<<<<<< HEAD
-    CHIP_ERROR Init() { return mLogic.Init(); }
-=======
     /**
      * Loads the persisted CurrentConnections and drops entries whose fabric no longer
      * exists. Must be called after Startup().
@@ -120,7 +117,7 @@ public:
     CHIP_ERROR Init()
     {
         VerifyOrReturnError(mContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
-        return mLogic.Init(mContext->attributeStorage, mFabricTable);
+        return mLogic.Init(mFabricTable);
     }
 
     CHIP_ERROR Startup(ServerClusterContext & context) override
@@ -128,7 +125,6 @@ public:
         ReturnErrorOnFailure(DefaultServerCluster::Startup(context));
         return mFabricTable.AddFabricDelegate(this);
     }
->>>>>>> ac3336d ([push-av-stream-transport] [webrtc] Tear down sessions when the creating fabric is removed. (#75317))
 
     void Shutdown(ClusterShutdownType shutdownType) override
     {
