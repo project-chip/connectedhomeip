@@ -697,7 +697,7 @@ static void AddressCallback(
 
 - (void)unitTestHandleIPv6Address:(NSString *)address ofHost:(NSString *)hostName interfaceIndex:(uint32_t)interfaceIndex added:(BOOL)added
 {
-    struct sockaddr_in6 sockAddress = { };
+    struct sockaddr_in6 sockAddress = {};
     sockAddress.sin6_len = sizeof(sockAddress);
     sockAddress.sin6_family = AF_INET6;
     VerifyOrDie(inet_pton(AF_INET6, address.UTF8String, &sockAddress.sin6_addr) == 1);
