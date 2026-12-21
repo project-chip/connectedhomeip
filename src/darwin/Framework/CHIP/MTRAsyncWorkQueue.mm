@@ -21,9 +21,15 @@
 #import "MTRUnfairLock.h"
 
 #import <atomic>
+#import <chrono>
 #import <os/lock.h>
 
 NS_ASSUME_NONNULL_BEGIN
+
+// A running work item that has been running this long when another item is enqueued behind it is logged, once per run, so
+// that a capture taken while the queue is stuck names the item holding it.
+static constexpr NSTimeInterval kRunningWorkItemLogThreshold = 60;
+static std::atomic<NSTimeInterval> sRunningWorkItemLogThreshold(kRunningWorkItemLogThreshold);
 
 typedef NS_ENUM(NSInteger, MTRAsyncWorkItemState) {
     MTRAsyncWorkItemMutable,
@@ -37,6 +43,9 @@ MTR_DIRECT_MEMBERS
 @implementation MTRAsyncWorkItem {
     dispatch_queue_t _queue;
     MTRAsyncWorkItemState _state; // protected by queue lock once enqueued
+    NSString * _Nullable _enqueueDescription; // protected by queue lock once enqueued
+    std::chrono::steady_clock::time_point _runStartTime; // protected by queue lock
+    BOOL _reportedLongRun; // protected by queue lock
 }
 
 #pragma mark Configuration by the client
@@ -89,10 +98,31 @@ MTR_DIRECT_MEMBERS
 
 #pragma mark Management by the work queue (queue lock held)
 
-- (void)markEnqueued
+- (void)markEnqueuedWithDescription:(nullable NSString *)description
 {
     [self assertMutable];
     _state = MTRAsyncWorkItemEnqueued;
+    _enqueueDescription = [description copy];
+}
+
+- (nullable NSString *)enqueueDescription
+{
+    return _enqueueDescription;
+}
+
+// Returns YES, once per run, when the item has been running for at least `threshold` seconds.
+- (BOOL)shouldReportRunLongerThan:(NSTimeInterval)threshold runDuration:(NSTimeInterval *)runDuration
+{
+    if (_state < MTRAsyncWorkItemRunning || _reportedLongRun) {
+        return NO;
+    }
+    NSTimeInterval duration = std::chrono::duration<NSTimeInterval>(std::chrono::steady_clock::now() - _runStartTime).count();
+    if (duration < threshold) {
+        return NO;
+    }
+    _reportedLongRun = YES;
+    *runDuration = duration;
+    return YES;
 }
 
 - (NSInteger)retryCount
@@ -119,6 +149,8 @@ MTR_DIRECT_MEMBERS
     } else {
         return; // asserted above
     }
+    _runStartTime = std::chrono::steady_clock::now();
+    _reportedLongRun = NO;
 
     // Always dispatch even if there is no readyHandler as this avoids synchronously
     // re-entering the MTRAsyncWorkQueueCode, simplifying the implementation.
@@ -261,7 +293,7 @@ struct ContextSnapshot {
     NSAssert(context.reference, @"context has been lost");
 
     std::lock_guard lock(_lock);
-    [item markEnqueued];
+    [item markEnqueuedWithDescription:description];
     [_items addObject:item];
 
     if (description) {
@@ -273,7 +305,29 @@ struct ContextSnapshot {
         MTR_LOG("MTRAsyncWorkQueue<%@, items count: %lu> enqueued work item [%llu]", context.description, static_cast<unsigned long>(_items.count), item.uniqueID);
     }
 
+    if (_runningWorkItemCount == _width) {
+        [self _logLongRunningWorkItemsWithContext:context];
+    }
+
     [self _callNextReadyWorkItemWithContext:context];
+}
+
+- (void)_logLongRunningWorkItemsWithContext:(ContextSnapshot const &)context
+{
+    os_unfair_lock_assert_owner(&_lock);
+
+    // The running items are the first _runningWorkItemCount entries of _items.
+    NSTimeInterval threshold = sRunningWorkItemLogThreshold;
+    unsigned long waiting = static_cast<unsigned long>(_items.count - _runningWorkItemCount);
+    for (NSUInteger i = 0; i < _runningWorkItemCount && i < _items.count; i++) {
+        MTRAsyncWorkItem * item = _items[i];
+        NSTimeInterval runDuration = 0;
+        if ([item shouldReportRunLongerThan:threshold runDuration:&runDuration]) {
+            MTR_LOG("MTRAsyncWorkQueue<%@, items count: %lu> work item [%llu] running for %.0f s (retry %ld), %lu waiting: %@",
+                context.description, static_cast<unsigned long>(_items.count), item.uniqueID, runDuration,
+                static_cast<long>(item.retryCount), waiting, item.enqueueDescription ?: @"(no description)");
+        }
+    }
 }
 
 - (void)invalidate
@@ -440,5 +494,16 @@ struct ContextSnapshot {
 }
 
 @end
+
+#ifdef DEBUG
+@implementation MTRAsyncWorkQueue (TestSupport)
+
++ (void)setRunningWorkItemLogThresholdForTesting:(NSTimeInterval)threshold
+{
+    sRunningWorkItemLogThreshold = (threshold > 0) ? threshold : kRunningWorkItemLogThreshold;
+}
+
+@end
+#endif
 
 NS_ASSUME_NONNULL_END
