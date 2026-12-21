@@ -21,6 +21,8 @@
 #include <app/server/Server.h>
 #include <platform/CHIPDeviceLayer.h>
 
+#include <cstring>
+
 using namespace chip::app;
 using namespace chip::app::Clusters;
 using namespace chip::app::Clusters::EnergyEvse;
@@ -149,14 +151,27 @@ CHIP_ERROR EnergyEvseManager::LoadPersistentValues()
     }
 
     // UserMaximumChargeCurrent, RandomizationDelayWindow, and ApproximateEVEfficiency are restored by
-    // EnergyEvseCluster::Startup(). A missing or invalid UserMaximumChargeCurrent defaults to CircuitCapacity.
-    int64_t storedUserMaximumChargeCurrent = 0;
-    const bool userMaximumChargeCurrentValid =
-        persistence.LoadNativeEndianValue(
-            ConcreteAttributePath(aEndpointId, EnergyEvse::Id, Attributes::UserMaximumChargeCurrent::Id),
-            storedUserMaximumChargeCurrent, int64_t(0)) &&
-        storedUserMaximumChargeCurrent >= 0;
-    if (!userMaximumChargeCurrentValid)
+    // EnergyEvseCluster::Startup(). A missing, wrong-size or negative UserMaximumChargeCurrent defaults to
+    // CircuitCapacity. Other read errors keep the current value so a transient failure does not replace it.
+    uint8_t userMaximumBuffer[sizeof(int64_t)];
+    MutableByteSpan userMaximumSpan(userMaximumBuffer);
+    CHIP_ERROR err = aProvider->ReadValue(
+        ConcreteAttributePath(aEndpointId, EnergyEvse::Id, Attributes::UserMaximumChargeCurrent::Id), userMaximumSpan);
+    int64_t storedUserMaximumChargeCurrent = -1;
+    if (err == CHIP_NO_ERROR && userMaximumSpan.size() == sizeof(storedUserMaximumChargeCurrent))
+    {
+        memcpy(&storedUserMaximumChargeCurrent, userMaximumSpan.data(), sizeof(storedUserMaximumChargeCurrent));
+    }
+
+    if (err != CHIP_NO_ERROR && err != CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND && err != CHIP_ERROR_BUFFER_TOO_SMALL)
+    {
+        ChipLogError(AppServer, "EVSE: Unable to read persisted UserMaximumChargeCurrent: %" CHIP_ERROR_FORMAT, err.Format());
+    }
+    else if (storedUserMaximumChargeCurrent >= 0)
+    {
+        LogErrorOnFailure(SetUserMaximumChargeCurrent(storedUserMaximumChargeCurrent));
+    }
+    else
     {
         ReturnErrorOnFailure(mDelegate->InitializeUserMaximumChargeCurrent());
     }

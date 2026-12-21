@@ -924,6 +924,35 @@ TEST_F(TestEnergyEvseManagerLoad, WrongSizeStoredUserMaximumDefaultsToCircuitCap
     EXPECT_EQ(stored, kCircuitCapacity_mA);
 }
 
+TEST_F(TestEnergyEvseManagerLoad, UserMaximumReadErrorKeepsRestoredValue)
+{
+    WritePersisted(Attributes::UserMaximumChargeCurrent::Id, int64_t(16000));
+    mManager.GetCluster().Shutdown(ClusterShutdownType::kClusterShutdown);
+    ASSERT_SUCCESS(mManager.GetCluster().Startup(mClusterContext.Get()));
+    ASSERT_EQ(mManager.GetUserMaximumChargeCurrent(), 16000);
+
+    mStorage.AddPoisonKey(PoisonKey(Attributes::UserMaximumChargeCurrent::Id), 0, -1);
+    ASSERT_EQ(mManager.LoadPersistentValues(), CHIP_NO_ERROR);
+    mStorage.ClearPoisonKeys();
+
+    ASSERT_EQ(mManagerDelegate.HwSetCircuitCapacity(kCircuitCapacity_mA), Status::Success);
+    EXPECT_EQ(mManager.GetUserMaximumChargeCurrent(), 16000);
+
+    int64_t stored = -1;
+    ASSERT_EQ(ReadPersisted(Attributes::UserMaximumChargeCurrent::Id, stored), CHIP_NO_ERROR);
+    EXPECT_EQ(stored, 16000);
+}
+
+TEST_F(TestEnergyEvseManagerLoad, UserMaximumMissedAtStartupIsAppliedOnLoad)
+{
+    ASSERT_EQ(mManager.GetUserMaximumChargeCurrent(), 0);
+    WritePersisted(Attributes::UserMaximumChargeCurrent::Id, int64_t(16000));
+
+    ASSERT_EQ(mManagerDelegate.HwSetCircuitCapacity(kCircuitCapacity_mA), Status::Success);
+    ASSERT_EQ(mManager.LoadPersistentValues(), CHIP_NO_ERROR);
+    EXPECT_EQ(mManager.GetUserMaximumChargeCurrent(), 16000);
+}
+
 TEST_F(TestEnergyEvseManagerLoad, ExpiredChargingDeadlineClearsRestoredChargingValuesOnly)
 {
     // Deadline 1 is long past (and 0 is an explicit disable); discharging stays enabled indefinitely
