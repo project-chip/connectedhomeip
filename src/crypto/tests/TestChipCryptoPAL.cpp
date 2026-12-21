@@ -1770,15 +1770,20 @@ TEST_F(TestChipCryptoPAL, TestECDH_RemotePublicKeyNotOnCurve)
     ASSERT_SUCCESS(keypair.Initialize(ECPKeyTarget::ECDH));
 
     // Without the on-curve check, ECDH would compute a shared secret on a different curve, which is the basis of
-    // invalid-curve attacks. The failure must also release everything allocated and publish no secret.
-    P256PublicKey invalid_remote_public_key(kOffCurvePublicKey);
+    // invalid-curve attacks. (0, 0) is also checked because some libraries use it internally for the point at infinity.
+    // The failure must also release everything allocated and publish no secret.
+    static constexpr uint8_t kAllZeroPoint[kP256_PublicKey_Length] = { 0x04 };
+    const P256PublicKey invalidRemotePublicKeys[] = { P256PublicKey(kOffCurvePublicKey), P256PublicKey(kAllZeroPoint) };
 
-    P256ECDHDerivedSecret out_secret;
-    ASSERT_EQ(out_secret.Length(), 0u);
+    for (const auto & invalidRemotePublicKey : invalidRemotePublicKeys)
+    {
+        P256ECDHDerivedSecret out_secret;
+        ASSERT_EQ(out_secret.Length(), 0u);
 
-    CHIP_ERROR err = keypair.ECDH_derive_secret(invalid_remote_public_key, out_secret);
-    EXPECT_NE(err, CHIP_NO_ERROR);
-    EXPECT_EQ(out_secret.Length(), 0u);
+        CHIP_ERROR err = keypair.ECDH_derive_secret(invalidRemotePublicKey, out_secret);
+        EXPECT_NE(err, CHIP_NO_ERROR);
+        EXPECT_EQ(out_secret.Length(), 0u);
+    }
 }
 
 #if CHIP_CRYPTO_OPENSSL
