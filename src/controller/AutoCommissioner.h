@@ -185,7 +185,7 @@ private:
     // An AddOrUpdateWiFiNetwork that found the network list full is retried once per attempt, after
     // removing the other networks on the list (kReadWiFiNetworks, then kRemoveOtherWiFiNetwork for each).
     // The list is read again while a read has more networks than WiFiNetworksInfo keeps, as long as each read finds the
-    // list shorter than the one before.
+    // list shorter than the one before. A failed read or removal goes straight to the retry.
     bool mMadeRoomInWiFiNetworkList = false;
     WiFiNetworksInfo mWiFiNetworksToRemove;
     size_t mWiFiNetworksRemoved  = 0;

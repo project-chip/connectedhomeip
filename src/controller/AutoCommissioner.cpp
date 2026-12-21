@@ -975,17 +975,7 @@ CHIP_ERROR AutoCommissioner::CommissioningStepFinished(CHIP_ERROR err, Commissio
     {
         ChipLogError(Controller, "Failed to make room in the Wi-Fi network list at step '%s': %" CHIP_ERROR_FORMAT,
                      StageToString(report.stageCompleted), err.Format());
-        if (report.stageCompleted == CommissioningStage::kReadWiFiNetworks)
-        {
-            mWiFiNetworksToRemove  = WiFiNetworksInfo();
-            mWiFiNetworksRemoved   = 0;
-            mReadWiFiNetworksAgain = false;
-        }
-        else
-        {
-            mWiFiNetworksRemoved++;
-        }
-        return PerformStep(NextStageMakingRoomInWiFiNetworkList());
+        return PerformStep(CommissioningStage::kWiFiNetworkSetup);
     }
 
     CompletionStatus completionStatus;

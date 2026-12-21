@@ -36,6 +36,7 @@
 #include <lib/core/StringBuilderAdapters.h>
 #include <lib/core/TLV.h>
 #include <lib/support/ScopedMemoryBuffer.h>
+#include <lib/support/tests/ExtraPwTestMacros.h>
 
 #include <clusters/NetworkCommissioning/Attributes.h>
 #include <clusters/NetworkCommissioning/Enums.h>
@@ -252,7 +253,7 @@ TEST_F(AutoCommissionerFullWiFiNetworkListTest, FailingToReadTheListStillRetries
     EXPECT_EQ(NextStage(), kWiFiNetworkSetup);
 }
 
-TEST_F(AutoCommissionerFullWiFiNetworkListTest, FailingToRemoveANetworkMovesOn)
+TEST_F(AutoCommissionerFullWiFiNetworkListTest, FailingToRemoveANetworkStillRetries)
 {
     ConfigureWiFi(kRootEndpointId);
     FailWiFiNetworkSetup(NetworkCommissioningStatusEnum::kBoundsExceeded);
@@ -260,8 +261,21 @@ TEST_F(AutoCommissionerFullWiFiNetworkListTest, FailingToRemoveANetworkMovesOn)
     ASSERT_EQ(NextStage(), kRemoveOtherWiFiNetwork);
 
     FinishStage(kRemoveOtherWiFiNetwork, CHIP_ERROR_INTERNAL);
+    EXPECT_EQ(NextStage(), kWiFiNetworkSetup);
+}
+
+TEST_F(AutoCommissionerFullWiFiNetworkListTest, FailingToRemoveANetworkDoesNotReadTheListAgain)
+{
+    ConfigureWiFi(kRootEndpointId);
+    FailWiFiNetworkSetup(NetworkCommissioningStatusEnum::kBoundsExceeded);
+    FinishReadWiFiNetworks(NetworkList(
+        6, { ByteSpan(kOldSsid), ByteSpan(kOtherSsid), ByteSpan(kThirdSsid), ByteSpan(kFourthSsid), ByteSpan(kFifthSsid) }));
+    for (size_t i = 0; i < WiFiNetworksInfo::kMaxNetworks - 1; i++)
+    {
+        ASSERT_EQ(NextStage(), kRemoveOtherWiFiNetwork);
+        FinishStage(kRemoveOtherWiFiNetwork);
+    }
     ASSERT_EQ(NextStage(), kRemoveOtherWiFiNetwork);
-    EXPECT_TRUE(NetworkIDToRemove().data_equal(ByteSpan(kOtherSsid)));
 
     FinishStage(kRemoveOtherWiFiNetwork, CHIP_ERROR_INTERNAL);
     EXPECT_EQ(NextStage(), kWiFiNetworkSetup);
@@ -304,10 +318,11 @@ TEST_F(AutoCommissionerFullWiFiNetworkListTest, ReadingAgainStopsWhenTheListDoes
     for (size_t i = 0; i < WiFiNetworksInfo::kMaxNetworks; i++)
     {
         ASSERT_EQ(NextStage(), kRemoveOtherWiFiNetwork);
-        FinishStage(kRemoveOtherWiFiNetwork, CHIP_ERROR_INTERNAL);
+        FinishStage(kRemoveOtherWiFiNetwork);
     }
     ASSERT_EQ(NextStage(), kReadWiFiNetworks);
 
+    // The Node answered every removal with success but still lists the same networks.
     FinishReadWiFiNetworks(networks);
     EXPECT_EQ(NextStage(), kWiFiNetworkSetup);
 }
