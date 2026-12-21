@@ -54,7 +54,7 @@ const ElectricalEnergyMeasurement::Structs::MeasurementAccuracyRangeStruct::Type
 };
 
 const ElectricalEnergyMeasurement::Structs::MeasurementAccuracyStruct::Type kMeasurementAccuracy = {
-    .measurementType  = MeasurementTypeEnum::kElectricalEnergy,
+    .measurementType  = ElectricalEnergyMeasurement::MeasurementTypeEnum::kElectricalEnergy,
     .measured         = true,
     .minMeasuredValue = 0,
     .maxMeasuredValue = 1'000'000'000'000'000, // 1 million Mwh

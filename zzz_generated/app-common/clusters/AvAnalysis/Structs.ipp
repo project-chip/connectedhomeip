@@ -107,7 +107,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 
 } // namespace ContextTriggerStruct
 
-namespace TrackedContext {
+namespace TrackedContextStruct {
 CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 {
     DataModel::WrappedStructEncoder encoder{ aWriter, aTag };
@@ -159,7 +159,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
     }
 }
 
-} // namespace TrackedContext
+} // namespace TrackedContextStruct
 } // namespace Structs
 } // namespace AvAnalysis
 } // namespace Clusters

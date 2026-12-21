@@ -1332,7 +1332,7 @@ void AvAnalysisServerLogic::SetEventSource(Events::PerceivedContext::Type & aEve
     // With RemoteContextDetection every PerceivedContext names the session's source stream
     if (HasFeature(Feature::kRemoteContextDetection))
     {
-        aEvent.sourceNodeId         = MakeOptional(aSession.GetSourceNodeId());
+        aEvent.sourceNodeID         = MakeOptional(aSession.GetSourceNodeId());
         aEvent.sourceStartTimestamp = MakeOptional(aSession.GetSourceStartTimestampUs());
     }
 }
@@ -1418,7 +1418,7 @@ CHIP_ERROR AvAnalysisServerLogic::AnalysisSessionStart(uint16_t & aSessionId,
     startEvent.sessionID = aSessionId;
     if (HasFeature(Feature::kRemoteContextDetection))
     {
-        startEvent.sourceNodeId = MakeOptional(aSourceNodeId);
+        startEvent.sourceNodeID = MakeOptional(aSourceNodeId);
     }
 
     // The zones could be null, meaning that no zone information is available
@@ -1439,7 +1439,7 @@ CHIP_ERROR AvAnalysisServerLogic::AnalysisSessionStart(uint16_t & aSessionId,
 }
 
 CHIP_ERROR AvAnalysisServerLogic::InitialTriggeringContextDetected(
-    uint16_t aSessionId, const std::vector<AvAnalysis::Structs::TrackedContext::Type> & aTriggeringContext,
+    uint16_t aSessionId, const std::vector<AvAnalysis::Structs::TrackedContextStruct::Type> & aTriggeringContext,
     ServerClusterContext * aContext)
 {
     VerifyOrReturnError(aContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
@@ -1466,7 +1466,7 @@ CHIP_ERROR AvAnalysisServerLogic::InitialTriggeringContextDetected(
 
     perceivedEvent.sessionID             = aSessionId;
     perceivedEvent.newIdentifiedContexts = chip::MakeOptional(
-        DataModel::List<const Structs::TrackedContext::Type>(aTriggeringContext.data(), aTriggeringContext.size()));
+        DataModel::List<const Structs::TrackedContextStruct::Type>(aTriggeringContext.data(), aTriggeringContext.size()));
     SetEventSource(perceivedEvent, *session_it);
 
     VerifyOrReturnError(aContext->interactionContext.eventsGenerator.GenerateEvent(perceivedEvent, mEndpointId).has_value(),
@@ -1475,9 +1475,10 @@ CHIP_ERROR AvAnalysisServerLogic::InitialTriggeringContextDetected(
     return CHIP_NO_ERROR;
 }
 
-CHIP_ERROR AvAnalysisServerLogic::NewContextDetected(uint16_t aSessionId,
-                                                     const std::vector<AvAnalysis::Structs::TrackedContext::Type> & aNewContext,
-                                                     ServerClusterContext * aContext)
+CHIP_ERROR
+AvAnalysisServerLogic::NewContextDetected(uint16_t aSessionId,
+                                          const std::vector<AvAnalysis::Structs::TrackedContextStruct::Type> & aNewContext,
+                                          ServerClusterContext * aContext)
 {
     VerifyOrReturnError(aContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
 
@@ -1501,9 +1502,9 @@ CHIP_ERROR AvAnalysisServerLogic::NewContextDetected(uint16_t aSessionId,
 
     perceivedEvent.sessionID = aSessionId;
     perceivedEvent.newIdentifiedContexts =
-        chip::MakeOptional(DataModel::List<const Structs::TrackedContext::Type>(aNewContext.data(), aNewContext.size()));
-    perceivedEvent.currentIdentifiedContexts = chip::MakeOptional(
-        DataModel::List<const Structs::TrackedContext::Type>(it->GetTrackedContexts().data(), it->GetTrackedContexts().size()));
+        chip::MakeOptional(DataModel::List<const Structs::TrackedContextStruct::Type>(aNewContext.data(), aNewContext.size()));
+    perceivedEvent.currentIdentifiedContexts = chip::MakeOptional(DataModel::List<const Structs::TrackedContextStruct::Type>(
+        it->GetTrackedContexts().data(), it->GetTrackedContexts().size()));
     SetEventSource(perceivedEvent, *it);
 
     VerifyOrReturnError(aContext->interactionContext.eventsGenerator.GenerateEvent(perceivedEvent, mEndpointId).has_value(),
@@ -1517,7 +1518,7 @@ CHIP_ERROR AvAnalysisServerLogic::NewContextDetected(uint16_t aSessionId,
 
 CHIP_ERROR
 AvAnalysisServerLogic::ContextNoLongerDetected(uint16_t aSessionId,
-                                               const std::vector<AvAnalysis::Structs::TrackedContext::Type> & aOldContext,
+                                               const std::vector<AvAnalysis::Structs::TrackedContextStruct::Type> & aOldContext,
                                                ServerClusterContext * aContext)
 {
     VerifyOrReturnError(aContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
@@ -1535,7 +1536,7 @@ AvAnalysisServerLogic::ContextNoLongerDetected(uint16_t aSessionId,
     {
         // Make sure the context actually exists in the session
         auto context_it = std::find_if(it->GetTrackedContexts().begin(), it->GetTrackedContexts().end(),
-                                       [context](const Structs::TrackedContext::Type & mContext) {
+                                       [context](const Structs::TrackedContextStruct::Type & mContext) {
                                            return SameContext(context.identifiedContext, mContext.identifiedContext);
                                        });
 
@@ -1553,10 +1554,10 @@ AvAnalysisServerLogic::ContextNoLongerDetected(uint16_t aSessionId,
     Events::PerceivedContext::Type perceivedEvent;
 
     perceivedEvent.sessionID                 = aSessionId;
-    perceivedEvent.currentIdentifiedContexts = chip::MakeOptional(
-        DataModel::List<const Structs::TrackedContext::Type>(it->GetTrackedContexts().data(), it->GetTrackedContexts().size()));
+    perceivedEvent.currentIdentifiedContexts = chip::MakeOptional(DataModel::List<const Structs::TrackedContextStruct::Type>(
+        it->GetTrackedContexts().data(), it->GetTrackedContexts().size()));
     perceivedEvent.expiredContexts =
-        chip::MakeOptional(DataModel::List<const Structs::TrackedContext::Type>(aOldContext.data(), aOldContext.size()));
+        chip::MakeOptional(DataModel::List<const Structs::TrackedContextStruct::Type>(aOldContext.data(), aOldContext.size()));
     SetEventSource(perceivedEvent, *it);
 
     VerifyOrReturnError(aContext->interactionContext.eventsGenerator.GenerateEvent(perceivedEvent, mEndpointId).has_value(),
@@ -1585,7 +1586,7 @@ CHIP_ERROR AvAnalysisServerLogic::AnalysisSessionEnd(uint16_t aSessionId, Server
     // the session when it started
     if (HasFeature(Feature::kRemoteContextDetection))
     {
-        endSessionEvent.sourceNodeId = MakeOptional(it->GetSourceNodeId());
+        endSessionEvent.sourceNodeID = MakeOptional(it->GetSourceNodeId());
     }
 
     VerifyOrReturnError(aContext->interactionContext.eventsGenerator.GenerateEvent(endSessionEvent, mEndpointId).has_value(),
@@ -1598,7 +1599,7 @@ CHIP_ERROR AvAnalysisServerLogic::AnalysisSessionEnd(uint16_t aSessionId, Server
 }
 
 bool AvAnalysisServerLogic::IsContextPartOfActiveContextTriggers(
-    const std::vector<AvAnalysis::Structs::TrackedContext::Type> & aContext)
+    const std::vector<AvAnalysis::Structs::TrackedContextStruct::Type> & aContext)
 {
     // Are the contexts part of our active set
     for (const auto & contextTrigger : aContext)
