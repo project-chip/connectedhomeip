@@ -592,7 +592,7 @@ cluster AccessControl = 31 {
     fabric_idx fabricIndex = 254;
   }
 
-  provisional fabric_sensitive info event access(read: administer) AuxiliaryAccessUpdated = 3 {
+  fabric_sensitive info event access(read: administer) AuxiliaryAccessUpdated = 3 {
     nullable node_id adminNodeID = 0;
     fabric_idx fabricIndex = 254;
   }
@@ -604,7 +604,7 @@ cluster AccessControl = 31 {
   readonly fixed attribute int16u accessControlEntriesPerFabric = 4;
   readonly fixed attribute optional CommissioningAccessRestrictionEntryStruct commissioningARL[] = 5;
   readonly attribute optional AccessRestrictionEntryStruct arl[] = 6;
-  provisional readonly changes_omitted attribute access(read: administer) optional AccessControlEntryStruct auxiliaryACL[] = 7;
+  readonly changes_omitted attribute access(read: administer) optional AccessControlEntryStruct auxiliaryACL[] = 7;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -874,7 +874,7 @@ cluster OtaSoftwareUpdateRequestor = 42 {
   }
 
   /** This command MAY be invoked by Administrators to announce the presence of a particular OTA Provider. */
-  command access(invoke: administer) AnnounceOTAProvider(AnnounceOTAProviderRequest): DefaultSuccess = 0;
+  fabric command access(invoke: administer) AnnounceOTAProvider(AnnounceOTAProviderRequest): DefaultSuccess = 0;
 }
 
 /** Nodes should be expected to be deployed to any and all regions of the world. These global regions
@@ -911,7 +911,7 @@ cluster UnitLocalization = 45 {
   }
 
   attribute access(write: manage) optional TempUnitEnum temperatureUnit = 0;
-  provisional readonly fixed attribute optional TempUnitEnum supportedTemperatureUnits[] = 1;
+  readonly fixed attribute optional TempUnitEnum supportedTemperatureUnits[] = 1;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -1022,7 +1022,7 @@ cluster GeneralCommissioning = 48 {
 
 /** Functionality to configure, enable, disable network credentials and access on a Matter device. */
 cluster NetworkCommissioning = 49 {
-  revision 3;
+  revision 2;
 
   enum NetworkCommissioningStatusEnum : enum8 {
     kSuccess = 0;
@@ -1460,7 +1460,7 @@ cluster OperationalCredentials = 62 {
   readonly attribute int8u commissionedFabrics = 3;
   readonly changes_omitted attribute octet_string trustedRootCertificates[] = 4;
   readonly attribute int8u currentFabricIndex = 5;
-  provisional readonly changes_omitted attribute optional PQCDeviceAttestationProfileStruct PQCDeviceAttestationProfile = 6;
+  readonly changes_omitted attribute optional PQCDeviceAttestationProfileStruct PQCDeviceAttestationProfile = 6;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -1706,9 +1706,9 @@ cluster CommodityPrice = 149 {
     CommodityPriceStruct priceForecast[] = 0;
   }
 
-  /** Upon receipt, this SHALL generate a GetDetailedPrice Response command. */
+  /** Upon receipt, this SHALL generate a GetDetailedPriceResponse command. */
   command GetDetailedPriceRequest(GetDetailedPriceRequestRequest): GetDetailedPriceResponse = 0;
-  /** Upon receipt, this SHALL generate a GetDetailedForecast Response command. */
+  /** Upon receipt, this SHALL generate a GetDetailedForecastResponse command. */
   command GetDetailedForecastRequest(GetDetailedForecastRequestRequest): GetDetailedForecastResponse = 2;
 }
 
@@ -1751,7 +1751,7 @@ cluster ElectricalGridConditions = 160 {
 
 /** The CommodityTariffCluster provides the mechanism for communicating Commodity Tariff information within the premises. */
 cluster CommodityTariff = 1792 {
-  revision 2;
+  revision 1;
 
   enum AuxiliaryLoadSettingEnum : enum8 {
     kOff = 0;
@@ -1923,7 +1923,7 @@ cluster CommodityTariff = 1792 {
 }
 
 /** This Meter Identification Cluster provides attributes for determining advanced information about utility metering device. */
-provisional cluster MeterIdentification = 2822 {
+cluster MeterIdentification = 2822 {
   revision 1;
 
   enum MeterTypeEnum : enum8 {
@@ -1949,28 +1949,8 @@ provisional cluster MeterIdentification = 2822 {
 }
 
 /** The Commodity Metering Cluster provides the mechanism for communicating commodity consumption information within a premises. */
-provisional cluster CommodityMetering = 2823 {
+cluster CommodityMetering = 2823 {
   revision 1;
-
-  shared enum MeasurementTypeEnum : enum16 {
-    kUnspecified = 0;
-    kVoltage = 1;
-    kActiveCurrent = 2;
-    kReactiveCurrent = 3;
-    kApparentCurrent = 4;
-    kActivePower = 5;
-    kReactivePower = 6;
-    kApparentPower = 7;
-    kRMSVoltage = 8;
-    kRMSCurrent = 9;
-    kRMSPower = 10;
-    kFrequency = 11;
-    kPowerFactor = 12;
-    kNeutralCurrent = 13;
-    kElectricalEnergy = 14;
-    kReactiveEnergy = 15;
-    kApparentEnergy = 16;
-  }
 
   struct MeteredQuantityStruct {
     int32u tariffComponentIDs[] = 0;
@@ -2292,8 +2272,8 @@ endpoint 1 {
     callback attribute generatedCommandList;
     callback attribute acceptedCommandList;
     callback attribute attributeList;
-    ram      attribute featureMap default = 0;
-    ram      attribute clusterRevision default = 1;
+    callback attribute featureMap;
+    callback attribute clusterRevision;
   }
 }
 
