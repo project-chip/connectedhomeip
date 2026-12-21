@@ -102,9 +102,9 @@ std::optional<DataModel::ActionReturnStatus> ContentLaunchCluster::InvokeCommand
         ReturnErrorOnFailure(DataModel::Decode(input_arguments, data));
 
         CommandResponseHelper<Commands::LauncherResponse::Type> responder(handler, request.path);
-        // An absent UseCurrentContext is treated as false.
+        // UseCurrentContext defaults to true per spec when omitted.
         mDelegate.HandleLaunchContent(responder, data.search.parameterList, data.autoPlay, data.data.ValueOr(CharSpan()),
-                                      data.playbackPreferences, data.useCurrentContext.ValueOr(false));
+                                      data.playbackPreferences, data.useCurrentContext.ValueOr(true));
         return StatusForUnansweredCommand(responder, request.path);
     }
     case Commands::LaunchURL::Id: {
@@ -116,6 +116,9 @@ std::optional<DataModel::ActionReturnStatus> ContentLaunchCluster::InvokeCommand
         return StatusForUnansweredCommand(responder, request.path);
     }
     case Commands::ContentReplicationRequest::Id: {
+        Commands::ContentReplicationRequest::DecodableType data;
+        ReturnErrorOnFailure(DataModel::Decode(input_arguments, data));
+
         CommandResponseHelper<Commands::ContentReplicationResponse::Type> responder(handler, request.path);
         mDelegate.HandleContentReplicationRequest(responder);
         return StatusForUnansweredCommand(responder, request.path);

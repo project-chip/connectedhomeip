@@ -27,6 +27,7 @@
 #include <clusters/ContentLauncher/Enums.h>
 #include <clusters/ContentLauncher/Metadata.h>
 #include <clusters/ContentLauncher/Structs.h>
+#include <lib/core/TLV.h>
 #include <lib/support/Span.h>
 
 #include <memory>
@@ -227,7 +228,7 @@ public:
     size_t launchContentCount = 0;
     bool lastAutoplay         = false;
     std::string lastData;
-    bool lastUseCurrentContext = true;
+    bool lastUseCurrentContext = false;
     Optional<uint64_t> lastPlaybackPosition;
     std::vector<RecordedParameter> lastParameters;
 
@@ -594,9 +595,10 @@ TEST_F(TestContentLaunchCluster, LaunchContentForwardsArgumentsAndReturnsDelegat
     request.autoPlay             = true;
     request.data.SetValue("app-data"_span);
     request.playbackPreferences.SetValue(preferences);
-    request.useCurrentContext.SetValue(true);
+    request.useCurrentContext.SetValue(false);
 
-    mDelegate.launcherStatus = StatusEnum::kAuthFailed;
+    mDelegate.lastUseCurrentContext = true;
+    mDelegate.launcherStatus        = StatusEnum::kAuthFailed;
 
     auto result = LaunchContent(request);
     ASSERT_TRUE(result.IsSuccess());
@@ -608,7 +610,7 @@ TEST_F(TestContentLaunchCluster, LaunchContentForwardsArgumentsAndReturnsDelegat
     EXPECT_EQ(mDelegate.launchContentCount, 1u);
     EXPECT_TRUE(mDelegate.lastAutoplay);
     EXPECT_EQ(mDelegate.lastData, "app-data");
-    EXPECT_TRUE(mDelegate.lastUseCurrentContext);
+    EXPECT_FALSE(mDelegate.lastUseCurrentContext);
     ASSERT_TRUE(mDelegate.lastPlaybackPosition.HasValue());
     EXPECT_EQ(mDelegate.lastPlaybackPosition.Value(), 12345u);
     ASSERT_EQ(mDelegate.lastParameters.size(), 2u);
@@ -618,7 +620,7 @@ TEST_F(TestContentLaunchCluster, LaunchContentForwardsArgumentsAndReturnsDelegat
     EXPECT_EQ(mDelegate.lastParameters[1].value, "Drama");
 }
 
-// Absent optional fields reach the delegate as an empty Data string, no PlaybackPreferences and UseCurrentContext false.
+// Absent optional fields reach the delegate as an empty Data string, no PlaybackPreferences and UseCurrentContext true.
 TEST_F(TestContentLaunchCluster, LaunchContentWithoutOptionalFields)
 {
     Commands::LaunchContent::Type request;
@@ -630,7 +632,7 @@ TEST_F(TestContentLaunchCluster, LaunchContentWithoutOptionalFields)
     EXPECT_EQ(mDelegate.launchContentCount, 1u);
     EXPECT_FALSE(mDelegate.lastAutoplay);
     EXPECT_TRUE(mDelegate.lastData.empty());
-    EXPECT_FALSE(mDelegate.lastUseCurrentContext);
+    EXPECT_TRUE(mDelegate.lastUseCurrentContext);
     EXPECT_FALSE(mDelegate.lastPlaybackPosition.HasValue());
     EXPECT_TRUE(mDelegate.lastParameters.empty());
 }
@@ -798,6 +800,29 @@ TEST_F(TestContentLaunchCluster, ContentReplicationRequestWithoutDelegateAnswerR
     EXPECT_FALSE(mClusterTester.GetCommandHandler().HasResponse());
     EXPECT_FALSE(mClusterTester.GetCommandHandler().HasStatus());
     EXPECT_EQ(mDelegate.contentReplicationCount, 1u);
+}
+
+TEST_F(TestContentLaunchCluster, ContentReplicationRequestRejectsMalformedPayload)
+{
+    uint8_t buffer[16];
+    TLV::TLVWriter writer;
+    writer.Init(buffer);
+    ASSERT_SUCCESS(writer.Put(TLV::AnonymousTag(), static_cast<uint32_t>(42)));
+    ASSERT_SUCCESS(writer.Finalize());
+
+    TLV::TLVReader reader;
+    reader.Init(buffer, writer.GetLengthWritten());
+    ASSERT_SUCCESS(reader.Next());
+
+    const Access::SubjectDescriptor subjectDescriptor = mClusterTester.GetCommandHandler().GetSubjectDescriptor();
+    const DataModel::InvokeRequest invokeRequest({ kTestEndpointId, ContentLauncher::Id, Commands::ContentReplicationRequest::Id },
+                                                 subjectDescriptor);
+
+    auto result = mCluster.InvokeCommand(invokeRequest, reader, &mClusterTester.GetCommandHandler());
+    ASSERT_TRUE(result.has_value());
+    EXPECT_EQ(result->GetUnderlyingError(), CHIP_ERROR_WRONG_TLV_TYPE);
+    EXPECT_EQ(mDelegate.contentReplicationCount, 0u);
+    EXPECT_FALSE(mClusterTester.GetCommandHandler().HasResponse());
 }
 
 // Without an override there is no content to replicate, so the request is refused and,
