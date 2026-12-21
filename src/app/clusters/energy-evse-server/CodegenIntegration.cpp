@@ -30,12 +30,10 @@ namespace EnergyEvse {
 
 CHIP_ERROR CodegenEnergyEvseCluster::Startup(ServerClusterContext & context)
 {
-    mUserMaximumChargeCurrentMigrationPending      = false;
     SafeAttributePersistenceProvider * srcProvider = GetSafeAttributePersistenceProvider();
     if (srcProvider != nullptr)
     {
-        LogErrorOnFailure(MigrateEnergyEvseServerStorage(mPath.mEndpointId, *srcProvider, context.attributeStorage,
-                                                         &mUserMaximumChargeCurrentMigrationPending));
+        LogErrorOnFailure(MigrateEnergyEvseServerStorage(mPath.mEndpointId, *srcProvider, context.attributeStorage));
     }
 
     return EnergyEvseCluster::Startup(context);
@@ -82,11 +80,6 @@ bool Instance::SupportsOptAttr(OptionalAttributes aOptionalAttrs) const
 bool Instance::SupportsStartDiagnostics() const
 {
     return mCluster.Cluster().SupportsStartDiagnostics();
-}
-
-bool Instance::UserMaximumChargeCurrentMigrationPending() const
-{
-    return mCluster.Cluster().UserMaximumChargeCurrentMigrationPending();
 }
 
 StateEnum Instance::GetState() const

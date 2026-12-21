@@ -173,11 +173,7 @@ TEST_F(TestEvseClusterBackwardsCompatibility, TestMigrateEnergyEvseServerStorage
                                             DataModel::Nullable<uint32_t>(99u)),
               CHIP_NO_ERROR);
 
-    bool userMaximumChargeCurrentMigrationFailed = true;
-    EXPECT_EQ(MigrateEnergyEvseServerStorage(kTestEndpointId, safeProvider, context.AttributePersistenceProvider(),
-                                             &userMaximumChargeCurrentMigrationFailed),
-              CHIP_NO_ERROR);
-    EXPECT_FALSE(userMaximumChargeCurrentMigrationFailed);
+    EXPECT_EQ(MigrateEnergyEvseServerStorage(kTestEndpointId, safeProvider, context.AttributePersistenceProvider()), CHIP_NO_ERROR);
 
     AttributePersistence persistence(context.AttributePersistenceProvider());
 
@@ -239,11 +235,7 @@ TEST_F(TestEvseClusterBackwardsCompatibility, TestMigrateEnergyEvseServerStorage
                   ConcreteAttributePath(kTestEndpointId, EnergyEvse::Id, Attributes::UserMaximumChargeCurrent::Id), int64_t(8000)),
               CHIP_NO_ERROR);
 
-    bool userMaximumChargeCurrentMigrationFailed = true;
-    EXPECT_EQ(MigrateEnergyEvseServerStorage(kTestEndpointId, safeProvider, context.AttributePersistenceProvider(),
-                                             &userMaximumChargeCurrentMigrationFailed),
-              CHIP_NO_ERROR);
-    EXPECT_FALSE(userMaximumChargeCurrentMigrationFailed);
+    EXPECT_EQ(MigrateEnergyEvseServerStorage(kTestEndpointId, safeProvider, context.AttributePersistenceProvider()), CHIP_NO_ERROR);
 
     int64_t userMax = 0;
     EXPECT_TRUE(persistence.LoadNativeEndianValue(
@@ -257,11 +249,7 @@ TEST_F(TestEvseClusterBackwardsCompatibility, TestMigrateEnergyEvseServerStorage
     DefaultSafeAttributePersistenceProvider safeProvider;
     ASSERT_EQ(safeProvider.Init(&context.StorageDelegate()), CHIP_NO_ERROR);
 
-    bool userMaximumChargeCurrentMigrationFailed = true;
-    EXPECT_EQ(MigrateEnergyEvseServerStorage(kTestEndpointId, safeProvider, context.AttributePersistenceProvider(),
-                                             &userMaximumChargeCurrentMigrationFailed),
-              CHIP_NO_ERROR);
-    EXPECT_FALSE(userMaximumChargeCurrentMigrationFailed);
+    EXPECT_EQ(MigrateEnergyEvseServerStorage(kTestEndpointId, safeProvider, context.AttributePersistenceProvider()), CHIP_NO_ERROR);
 }
 
 TEST_F(TestEvseClusterBackwardsCompatibility, TestCodegenStartupContinuesWhenMigrationFails)

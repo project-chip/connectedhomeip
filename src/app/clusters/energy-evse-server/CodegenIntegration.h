@@ -32,11 +32,6 @@ class CodegenEnergyEvseCluster : public EnergyEvseCluster
 public:
     using EnergyEvseCluster::EnergyEvseCluster;
     CHIP_ERROR Startup(ServerClusterContext & context) override;
-
-private:
-    friend class Instance;
-    bool UserMaximumChargeCurrentMigrationPending() const { return mUserMaximumChargeCurrentMigrationPending; }
-    bool mUserMaximumChargeCurrentMigrationPending = false;
 };
 
 class Instance
@@ -124,9 +119,6 @@ public:
 
     EnergyEvseCluster & GetCluster() { return mCluster.Cluster(); }
     const EnergyEvseCluster & GetCluster() const { return mCluster.Cluster(); }
-
-protected:
-    bool UserMaximumChargeCurrentMigrationPending() const;
 
 private:
     RegisteredServerCluster<CodegenEnergyEvseCluster> mCluster;

@@ -149,25 +149,16 @@ CHIP_ERROR EnergyEvseManager::LoadPersistentValues()
     }
 
     // UserMaximumChargeCurrent, RandomizationDelayWindow, and ApproximateEVEfficiency are restored by
-    // EnergyEvseCluster::Startup(). Trigger the factory-reset CircuitCapacity default only when nothing is stored.
-    uint8_t userMaxBuf[sizeof(int64_t)];
-    MutableByteSpan userMaxSpan(userMaxBuf);
-    CHIP_ERROR err = aProvider->ReadValue(
-        ConcreteAttributePath(aEndpointId, EnergyEvse::Id, Attributes::UserMaximumChargeCurrent::Id), userMaxSpan);
-    if (err == CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
+    // EnergyEvseCluster::Startup(). A missing or invalid UserMaximumChargeCurrent defaults to CircuitCapacity.
+    int64_t storedUserMaximumChargeCurrent = 0;
+    const bool userMaximumChargeCurrentValid =
+        persistence.LoadNativeEndianValue(
+            ConcreteAttributePath(aEndpointId, EnergyEvse::Id, Attributes::UserMaximumChargeCurrent::Id),
+            storedUserMaximumChargeCurrent, int64_t(0)) &&
+        storedUserMaximumChargeCurrent >= 0;
+    if (!userMaximumChargeCurrentValid)
     {
-        if (UserMaximumChargeCurrentMigrationPending())
-        {
-            ChipLogError(AppServer, "EVSE: deferring UserMaximumChargeCurrent default after migration failure");
-        }
-        else
-        {
-            ReturnErrorOnFailure(mDelegate->InitializeUserMaximumChargeCurrent());
-        }
-    }
-    else if (err != CHIP_NO_ERROR)
-    {
-        ChipLogError(AppServer, "EVSE: Unable to restore persisted UserMaximumChargeCurrent value");
+        ReturnErrorOnFailure(mDelegate->InitializeUserMaximumChargeCurrent());
     }
 
     // The restored command limits are only applied once the effective limits are recomputed

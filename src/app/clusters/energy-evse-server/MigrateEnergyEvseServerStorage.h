@@ -29,8 +29,7 @@ namespace Clusters {
 namespace EnergyEvse {
 
 CHIP_ERROR MigrateEnergyEvseServerStorage(EndpointId endpointId, SafeAttributePersistenceProvider & safeProvider,
-                                          AttributePersistenceProvider & dstProvider,
-                                          bool * userMaximumChargeCurrentMigrationPending = nullptr);
+                                          AttributePersistenceProvider & dstProvider);
 
 } // namespace EnergyEvse
 } // namespace Clusters

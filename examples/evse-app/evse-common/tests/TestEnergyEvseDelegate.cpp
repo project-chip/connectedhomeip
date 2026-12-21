@@ -866,61 +866,7 @@ TEST_F(TestEnergyEvseManagerLoad, FactoryResetDefaultsUserMaximumChargeCurrentAn
     EXPECT_EQ(mManager.GetUserMaximumChargeCurrent(), kCircuitCapacity_mA);
 }
 
-TEST_F(TestEnergyEvseManagerLoad, FailedDestinationWriteKeepsUserMaximumForMigrationRetry)
-{
-    DefaultSafeAttributePersistenceProvider safeProvider;
-    ASSERT_SUCCESS(safeProvider.Init(&mStorage));
-    ASSERT_SUCCESS(safeProvider.WriteScalarValue(Path(Attributes::UserMaximumChargeCurrent::Id), int64_t(16000)));
-    ScopedSafeAttributePersistenceProvider safeProviderScope(safeProvider);
-    mStorage.AddPoisonKey(PoisonKey(Attributes::UserMaximumChargeCurrent::Id), -1, 0);
-
-    mManager.GetCluster().Shutdown(ClusterShutdownType::kClusterShutdown);
-    ASSERT_SUCCESS(mManager.GetCluster().Startup(mClusterContext.Get()));
-    ASSERT_EQ(mManagerDelegate.HwSetCircuitCapacity(kCircuitCapacity_mA), Status::Success);
-    ASSERT_EQ(mManager.LoadPersistentValues(), CHIP_NO_ERROR);
-    EXPECT_EQ(mManager.GetUserMaximumChargeCurrent(), 0);
-
-    int64_t stored = -1;
-    EXPECT_EQ(ReadPersisted(Attributes::UserMaximumChargeCurrent::Id, stored), CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND);
-    ASSERT_SUCCESS(safeProvider.ReadScalarValue(Path(Attributes::UserMaximumChargeCurrent::Id), stored));
-    EXPECT_EQ(stored, 16000);
-
-    mStorage.ClearPoisonKeys();
-    mManager.GetCluster().Shutdown(ClusterShutdownType::kClusterShutdown);
-    ASSERT_SUCCESS(mManager.GetCluster().Startup(mClusterContext.Get()));
-    EXPECT_EQ(mManager.GetUserMaximumChargeCurrent(), 16000);
-    ASSERT_EQ(mManager.LoadPersistentValues(), CHIP_NO_ERROR);
-    EXPECT_EQ(mManager.GetUserMaximumChargeCurrent(), 16000);
-}
-
-TEST_F(TestEnergyEvseManagerLoad, FailedDestinationReadKeepsUserMaximumForMigrationRetry)
-{
-    DefaultSafeAttributePersistenceProvider safeProvider;
-    ASSERT_SUCCESS(safeProvider.Init(&mStorage));
-    ASSERT_SUCCESS(safeProvider.WriteScalarValue(Path(Attributes::UserMaximumChargeCurrent::Id), int64_t(16000)));
-    ScopedSafeAttributePersistenceProvider safeProviderScope(safeProvider);
-    mStorage.AddPoisonKey(PoisonKey(Attributes::UserMaximumChargeCurrent::Id), -2, -1);
-
-    mManager.GetCluster().Shutdown(ClusterShutdownType::kClusterShutdown);
-    ASSERT_SUCCESS(mManager.GetCluster().Startup(mClusterContext.Get()));
-    ASSERT_EQ(mManagerDelegate.HwSetCircuitCapacity(kCircuitCapacity_mA), Status::Success);
-    ASSERT_EQ(mManager.LoadPersistentValues(), CHIP_NO_ERROR);
-    EXPECT_EQ(mManager.GetUserMaximumChargeCurrent(), 0);
-
-    int64_t stored = -1;
-    EXPECT_EQ(ReadPersisted(Attributes::UserMaximumChargeCurrent::Id, stored), CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND);
-    ASSERT_SUCCESS(safeProvider.ReadScalarValue(Path(Attributes::UserMaximumChargeCurrent::Id), stored));
-    EXPECT_EQ(stored, 16000);
-
-    mStorage.ClearPoisonKeys();
-    mManager.GetCluster().Shutdown(ClusterShutdownType::kClusterShutdown);
-    ASSERT_SUCCESS(mManager.GetCluster().Startup(mClusterContext.Get()));
-    EXPECT_EQ(mManager.GetUserMaximumChargeCurrent(), 16000);
-    ASSERT_EQ(mManager.LoadPersistentValues(), CHIP_NO_ERROR);
-    EXPECT_EQ(mManager.GetUserMaximumChargeCurrent(), 16000);
-}
-
-TEST_F(TestEnergyEvseManagerLoad, MigrationReadFailureDoesNotDefaultUserMaximumWithKnownCircuitCapacity)
+TEST_F(TestEnergyEvseManagerLoad, MalformedLegacyUserMaximumDefaultsToCircuitCapacity)
 {
     DefaultSafeAttributePersistenceProvider safeProvider;
     ASSERT_SUCCESS(safeProvider.Init(&mStorage));
@@ -933,17 +879,14 @@ TEST_F(TestEnergyEvseManagerLoad, MigrationReadFailureDoesNotDefaultUserMaximumW
     ASSERT_EQ(mManagerDelegate.HwSetCircuitCapacity(kCircuitCapacity_mA), Status::Success);
 
     ASSERT_EQ(mManager.LoadPersistentValues(), CHIP_NO_ERROR);
-    EXPECT_EQ(mManager.GetUserMaximumChargeCurrent(), 0);
+    EXPECT_EQ(mManager.GetUserMaximumChargeCurrent(), kCircuitCapacity_mA);
 
     int64_t stored = -1;
-    EXPECT_EQ(ReadPersisted(Attributes::UserMaximumChargeCurrent::Id, stored), CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND);
-    uint8_t legacyValue[sizeof(malformedValue)] = {};
-    MutableByteSpan legacyValueSpan(legacyValue);
-    ASSERT_SUCCESS(safeProvider.SafeReadValue(Path(Attributes::UserMaximumChargeCurrent::Id), legacyValueSpan));
-    EXPECT_EQ(legacyValueSpan.size(), sizeof(malformedValue));
+    ASSERT_EQ(ReadPersisted(Attributes::UserMaximumChargeCurrent::Id, stored), CHIP_NO_ERROR);
+    EXPECT_EQ(stored, kCircuitCapacity_mA);
 }
 
-TEST_F(TestEnergyEvseManagerLoad, MigrationReadFailureDoesNotDefaultUserMaximumWhenCircuitCapacityArrivesLater)
+TEST_F(TestEnergyEvseManagerLoad, MalformedLegacyUserMaximumDefaultsWhenCircuitCapacityArrivesLater)
 {
     DefaultSafeAttributePersistenceProvider safeProvider;
     ASSERT_SUCCESS(safeProvider.Init(&mStorage));
@@ -956,10 +899,29 @@ TEST_F(TestEnergyEvseManagerLoad, MigrationReadFailureDoesNotDefaultUserMaximumW
 
     ASSERT_EQ(mManager.LoadPersistentValues(), CHIP_NO_ERROR);
     ASSERT_EQ(mManagerDelegate.HwSetCircuitCapacity(kCircuitCapacity_mA), Status::Success);
-    EXPECT_EQ(mManager.GetUserMaximumChargeCurrent(), 0);
+    EXPECT_EQ(mManager.GetUserMaximumChargeCurrent(), kCircuitCapacity_mA);
 
     int64_t stored = -1;
-    EXPECT_EQ(ReadPersisted(Attributes::UserMaximumChargeCurrent::Id, stored), CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND);
+    ASSERT_EQ(ReadPersisted(Attributes::UserMaximumChargeCurrent::Id, stored), CHIP_NO_ERROR);
+    EXPECT_EQ(stored, kCircuitCapacity_mA);
+}
+
+TEST_F(TestEnergyEvseManagerLoad, WrongSizeStoredUserMaximumDefaultsToCircuitCapacity)
+{
+    const uint8_t wrongSizeValue[] = { 0x01, 0x02 };
+    ASSERT_SUCCESS(mClusterContext.AttributePersistenceProvider().WriteValue(Path(Attributes::UserMaximumChargeCurrent::Id),
+                                                                             ByteSpan(wrongSizeValue)));
+
+    mManager.GetCluster().Shutdown(ClusterShutdownType::kClusterShutdown);
+    ASSERT_SUCCESS(mManager.GetCluster().Startup(mClusterContext.Get()));
+    ASSERT_EQ(mManagerDelegate.HwSetCircuitCapacity(kCircuitCapacity_mA), Status::Success);
+
+    ASSERT_EQ(mManager.LoadPersistentValues(), CHIP_NO_ERROR);
+    EXPECT_EQ(mManager.GetUserMaximumChargeCurrent(), kCircuitCapacity_mA);
+
+    int64_t stored = -1;
+    ASSERT_EQ(ReadPersisted(Attributes::UserMaximumChargeCurrent::Id, stored), CHIP_NO_ERROR);
+    EXPECT_EQ(stored, kCircuitCapacity_mA);
 }
 
 TEST_F(TestEnergyEvseManagerLoad, ExpiredChargingDeadlineClearsRestoredChargingValuesOnly)
@@ -1041,7 +1003,7 @@ TEST_F(TestEnergyEvseManagerLoad, ZeroUserMaximumIsRestoredWithoutDefaulting)
     delegate.SetInstance(nullptr);
 }
 
-TEST_F(TestEnergyEvseManagerLoad, NegativeUserMaximumKeepsDefaultWithoutFailingLoad)
+TEST_F(TestEnergyEvseManagerLoad, NegativeUserMaximumDefaultsToCircuitCapacity)
 {
     WritePersisted(Attributes::UserMaximumChargeCurrent::Id, int64_t(-1));
 
@@ -1052,10 +1014,14 @@ TEST_F(TestEnergyEvseManagerLoad, NegativeUserMaximumKeepsDefaultWithoutFailingL
                               EnergyEvseCluster::OptionalCommandSet());
     delegate.SetInstance(&manager);
     ASSERT_SUCCESS(manager.GetCluster().Startup(mClusterContext.Get()));
-    EXPECT_EQ(manager.GetUserMaximumChargeCurrent(), 0);
 
     ASSERT_EQ(manager.LoadPersistentValues(), CHIP_NO_ERROR);
-    EXPECT_EQ(manager.GetUserMaximumChargeCurrent(), 0);
+    ASSERT_EQ(delegate.HwSetCircuitCapacity(kCircuitCapacity_mA), Status::Success);
+    EXPECT_EQ(manager.GetUserMaximumChargeCurrent(), kCircuitCapacity_mA);
+
+    int64_t stored = -1;
+    ASSERT_EQ(ReadPersisted(Attributes::UserMaximumChargeCurrent::Id, stored), CHIP_NO_ERROR);
+    EXPECT_EQ(stored, kCircuitCapacity_mA);
 
     delegate.CancelActiveTimers();
     manager.GetCluster().Shutdown(ClusterShutdownType::kClusterShutdown);
