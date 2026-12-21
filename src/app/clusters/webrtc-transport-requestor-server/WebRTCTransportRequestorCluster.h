@@ -172,14 +172,9 @@ public:
     void RemoveSession(uint16_t sessionId, NodeId peerNodeId, FabricIndex fabricIndex);
 
 private:
-<<<<<<< HEAD
-    Delegate & mDelegate;
-    std::vector<WebRTCSessionStruct> mCurrentSessions;
-=======
     WebRTCTransportRequestor::Delegate & mDelegate;
     FabricTable & mFabricTable;
-    std::vector<WebRTCSessionStorage> mCurrentSessions;
->>>>>>> ac3336d ([push-av-stream-transport] [webrtc] Tear down sessions when the creating fabric is removed. (#75317))
+    std::vector<WebRTCSessionStruct> mCurrentSessions;
 
     // Helper functions
     WebRTCSessionStruct * FindSession(uint16_t sessionId, NodeId peerNodeId, FabricIndex fabricIndex);
