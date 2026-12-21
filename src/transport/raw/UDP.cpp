@@ -74,14 +74,18 @@ exit:
 
 uint16_t UDP::GetBoundPort()
 {
-    VerifyOrDie(mUDPEndPoint);
+    if (!mUDPEndPoint)
+    {
+        return 0;
+    }
     return mUDPEndPoint->GetBoundPort();
 }
 
 void UDP::Close()
 {
     mUDPEndPoint.Release();
-    mState = State::kNotReady;
+    mUDPEndpointType = Inet::IPAddressType::kUnknown;
+    mState           = State::kNotReady;
 }
 
 CHIP_ERROR UDP::SendMessage(const Transport::PeerAddress & address, System::PacketBufferHandle && msgBuf)
@@ -134,6 +138,9 @@ void UDP::OnUdpError(Inet::UDPEndPoint * endPoint, CHIP_ERROR err, const Inet::I
 
 CHIP_ERROR UDP::MulticastGroupJoinLeave(const Transport::PeerAddress & address, bool join)
 {
+    VerifyOrReturnError(mState == State::kInitialized, CHIP_ERROR_INCORRECT_STATE);
+    VerifyOrReturnError(mUDPEndPoint, CHIP_ERROR_INCORRECT_STATE);
+
     char addressStr[Transport::PeerAddress::kMaxToStringSize];
     address.ToString(addressStr, Transport::PeerAddress::kMaxToStringSize);
 

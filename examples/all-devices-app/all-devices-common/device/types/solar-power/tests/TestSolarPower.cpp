@@ -59,7 +59,7 @@ using namespace chip::app;
 
 namespace {
 
-using NS = Clusters::Globals::SemanticTagNamespaceId;
+using NS = Clusters::Globals::SemanticTagNamespaceID;
 
 constexpr uint8_t kTagAcPhase1 = 0x02;
 constexpr uint8_t kTagAcPhase2 = 0x03;
@@ -397,8 +397,7 @@ TEST_F(SolarPowerTestFixture, BaselineRegistersRequiredTopologyAndDeviceTypes)
     ExpectSingleDeviceType(mProvider, inverterEndpoint, Device::Type::kTemperatureSensor);
 
     ExpectServerClusters(mProvider, parentEndpoint, { Clusters::Descriptor::Id, Clusters::Identify::Id });
-    ExpectServerClusters(mProvider, energyEndpoint,
-                         { Clusters::Descriptor::Id, Clusters::Identify::Id, Clusters::DeviceEnergyManagement::Id });
+    ExpectServerClusters(mProvider, energyEndpoint, { Clusters::Descriptor::Id, Clusters::DeviceEnergyManagement::Id });
     ExpectElectricalSensorClusters(mProvider, outputEndpoint);
     ExpectServerClusters(mProvider, gridSourceEndpoint, { Clusters::Descriptor::Id, Clusters::PowerSource::Id });
     ExpectServerClusters(mProvider, inverterEndpoint,

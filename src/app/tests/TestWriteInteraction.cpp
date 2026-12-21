@@ -319,6 +319,17 @@ public:
     FabricIndex mLastFabric                      = kUndefinedFabricIndex;
 };
 
+// Decodes the written value as a character string, as a cluster would.
+class CharStringWriteProvider : public TestImCustomDataModel
+{
+public:
+    DataModel::ActionReturnStatus WriteAttribute(const DataModel::WriteAttributeRequest &, AttributeValueDecoder & decoder) override
+    {
+        CharSpan value;
+        return decoder.Decode(value);
+    }
+};
+
 } // namespace
 
 void TestWriteInteraction::AddAttributeDataIB(WriteClient & aWriteClient, EncodingMethod encoding = EncodingMethod::Standard)
@@ -628,48 +639,71 @@ TEST_F_FROM_FIXTURE(TestWriteInteraction, TestWriteClient)
 
 TEST_F_FROM_FIXTURE(TestWriteInteraction, TestWriteClientGroup)
 {
+    using chip::Revision::kFirstRevisionWithOptionalRequestFlags;
+
     for (EncodingMethod encodingMethod : { EncodingMethod::Standard, EncodingMethod::PreencodedTLV })
     {
         for (bool passSessionAtConstruction : { false, true })
         {
-            TestWriteClientCallback callback;
-            SessionHandle groupSession = GetSessionBobToFriends();
-            app::WriteClient writeClient(&GetExchangeManager(), &callback,
-                                         passSessionAtConstruction ? OptionalSessionHandleRef(groupSession) : std::nullopt,
-                                         /* aTimedWriteTimeoutMs = */ NullOptional);
-
-            AddAttributeDataIB(writeClient, encodingMethod);
-            chip::Testing::MessageCapturer messageLog(*this);
-            ASSERT_SUCCESS(writeClient.SendWriteRequest(groupSession));
-
-            DrainAndServiceIO();
-
-            ASSERT_EQ(messageLog.MessageCount(), 1u);
-            ASSERT_TRUE(messageLog.IsMessageType(0, chip::Protocols::InteractionModel::MsgType::WriteRequest));
-            System::PacketBufferTLVReader reader;
-            reader.Init(messageLog.MessagePayload(0).Retain());
-            WriteRequestMessage::Parser parser;
-            ASSERT_SUCCESS(parser.Init(reader));
-            bool flag = true;
-            if (passSessionAtConstruction)
+            for (std::optional<uint16_t> fallbackRevision :
+                 { std::optional<uint16_t>(), std::optional<uint16_t>(kFirstRevisionWithOptionalRequestFlags - 1),
+                   std::optional<uint16_t>(kFirstRevisionWithOptionalRequestFlags) })
             {
-                EXPECT_EQ(parser.GetSuppressResponse(&flag), CHIP_END_OF_TLV);
-                EXPECT_EQ(parser.GetTimedRequest(&flag), CHIP_END_OF_TLV);
-            }
-            else
-            {
-                ASSERT_SUCCESS(parser.GetSuppressResponse(&flag));
-                EXPECT_FALSE(flag);
-                flag = true;
-                ASSERT_SUCCESS(parser.GetTimedRequest(&flag));
-                EXPECT_FALSE(flag);
-            }
+                TestWriteClientCallback callback;
+                SessionHandle groupSession = GetSessionBobToFriends();
+                app::WriteClient writeClient(&GetExchangeManager(), &callback,
+                                             passSessionAtConstruction ? OptionalSessionHandleRef(groupSession) : std::nullopt,
+                                             /* aTimedWriteTimeoutMs = */ NullOptional);
+                const bool expectOmitted =
+                    fallbackRevision.has_value() && *fallbackRevision >= kFirstRevisionWithOptionalRequestFlags;
+                if (fallbackRevision.has_value())
+                {
+                    ASSERT_SUCCESS(writeClient.SetFallbackPeerInteractionModelRevision(fallbackRevision));
+                }
 
-            EXPECT_EQ(writeClient.mState, WriteClient::State::AwaitingDestruction);
-            EXPECT_EQ(callback.mOnDoneCalled, 1);
-            EXPECT_EQ(callback.mOnSuccessCalled, 0);
-            EXPECT_EQ(callback.mOnErrorCalled, 0);
-            EXPECT_EQ(GetExchangeManager().GetNumActiveExchanges(), 0u);
+                AddAttributeDataIB(writeClient, encodingMethod);
+
+                // The fallback revision cannot change once encoding started; the rejected call must not change the
+                // encoding checked below.
+                ASSERT_EQ(writeClient.mState, WriteClient::State::AddAttribute);
+                const std::optional<uint16_t> otherRevision =
+                    expectOmitted ? std::optional<uint16_t>() : std::optional<uint16_t>(kFirstRevisionWithOptionalRequestFlags);
+                EXPECT_EQ(writeClient.SetFallbackPeerInteractionModelRevision(otherRevision), CHIP_ERROR_INCORRECT_STATE);
+
+                chip::Testing::MessageCapturer messageLog(*this);
+                ASSERT_SUCCESS(writeClient.SendWriteRequest(groupSession));
+
+                DrainAndServiceIO();
+
+                ASSERT_EQ(messageLog.MessageCount(), 1u);
+                ASSERT_TRUE(messageLog.IsMessageType(0, chip::Protocols::InteractionModel::MsgType::WriteRequest));
+                System::PacketBufferTLVReader reader;
+                reader.Init(messageLog.MessagePayload(0).Retain());
+                WriteRequestMessage::Parser parser;
+                ASSERT_SUCCESS(parser.Init(reader));
+                bool flag = true;
+                // Groupcast has no peer revision, so the fields are omitted only if the caller provided a fallback revision
+                // that allows it.
+                if (expectOmitted)
+                {
+                    EXPECT_EQ(parser.GetSuppressResponse(&flag), CHIP_END_OF_TLV);
+                    EXPECT_EQ(parser.GetTimedRequest(&flag), CHIP_END_OF_TLV);
+                }
+                else
+                {
+                    ASSERT_SUCCESS(parser.GetSuppressResponse(&flag));
+                    EXPECT_FALSE(flag);
+                    flag = true;
+                    ASSERT_SUCCESS(parser.GetTimedRequest(&flag));
+                    EXPECT_FALSE(flag);
+                }
+
+                EXPECT_EQ(writeClient.mState, WriteClient::State::AwaitingDestruction);
+                EXPECT_EQ(callback.mOnDoneCalled, 1);
+                EXPECT_EQ(callback.mOnSuccessCalled, 0);
+                EXPECT_EQ(callback.mOnErrorCalled, 0);
+                EXPECT_EQ(GetExchangeManager().GetNumActiveExchanges(), 0u);
+            }
         }
     }
 }
@@ -741,7 +775,8 @@ TEST_F_FROM_FIXTURE(TestWriteInteraction, TestWriteClientUnicastOmitsFalseReques
         bool timedRequest;
     };
 
-    auto encodeUnicastWrite = [this](std::optional<uint16_t> aPeerRevision, bool aIsTimedWrite, bool aSuppressResponse) {
+    auto encodeUnicastWrite = [this](std::optional<uint16_t> aPeerRevision, bool aIsTimedWrite, bool aSuppressResponse,
+                                     std::optional<uint16_t> aFallbackRevision = std::nullopt) {
         SessionParameters peerParameters;
         peerParameters.SetMRPConfig(GetDefaultMRPConfig());
         if (aPeerRevision.has_value())
@@ -754,6 +789,10 @@ TEST_F_FROM_FIXTURE(TestWriteInteraction, TestWriteClientUnicastOmitsFalseReques
         TestWriteClientCallback callback;
         app::WriteClient writeClient(&GetExchangeManager(), &callback, session,
                                      aIsTimedWrite ? MakeOptional(static_cast<uint16_t>(1000)) : NullOptional, aSuppressResponse);
+        if (aFallbackRevision.has_value())
+        {
+            EXPECT_SUCCESS(writeClient.SetFallbackPeerInteractionModelRevision(aFallbackRevision));
+        }
         EXPECT_SUCCESS(writeClient.EncodeAttribute(
             AttributePathParams(kTestEndpointId, Clusters::UnitTesting::Id, Clusters::UnitTesting::Attributes::Boolean::Id), true));
         EXPECT_SUCCESS(writeClient.FinalizeMessage(/* aHasMoreChunks = */ false));
@@ -800,6 +839,29 @@ TEST_F_FROM_FIXTURE(TestWriteInteraction, TestWriteClientUnicastOmitsFalseReques
         EXPECT_SUCCESS(flags.timedRequestError);
         EXPECT_FALSE(flags.timedRequest);
     }
+
+    // The assumed revision is used only when the session does not report a revision.
+    flags = encodeUnicastWrite(std::nullopt, /* aIsTimedWrite = */ false, /* aSuppressResponse = */ false,
+                               kFirstRevisionWithOptionalRequestFlags);
+    EXPECT_EQ(flags.suppressResponseError, CHIP_END_OF_TLV);
+    EXPECT_EQ(flags.timedRequestError, CHIP_END_OF_TLV);
+
+    flags = encodeUnicastWrite(std::nullopt, /* aIsTimedWrite = */ true, /* aSuppressResponse = */ false,
+                               kFirstRevisionWithOptionalRequestFlags);
+    EXPECT_EQ(flags.suppressResponseError, CHIP_END_OF_TLV);
+    EXPECT_SUCCESS(flags.timedRequestError);
+    EXPECT_TRUE(flags.timedRequest);
+
+    // A revision reported by the session always wins over the assumed revision.
+    flags = encodeUnicastWrite(kFirstRevisionWithOptionalRequestFlags - 1, /* aIsTimedWrite = */ false,
+                               /* aSuppressResponse = */ false, kFirstRevisionWithOptionalRequestFlags);
+    EXPECT_SUCCESS(flags.suppressResponseError);
+    EXPECT_SUCCESS(flags.timedRequestError);
+
+    flags = encodeUnicastWrite(kFirstRevisionWithOptionalRequestFlags, /* aIsTimedWrite = */ false,
+                               /* aSuppressResponse = */ false, kFirstRevisionWithOptionalRequestFlags - 1);
+    EXPECT_EQ(flags.suppressResponseError, CHIP_END_OF_TLV);
+    EXPECT_EQ(flags.timedRequestError, CHIP_END_OF_TLV);
 }
 
 TEST_F_FROM_FIXTURE(TestWriteInteraction, TestWriteClientConstructionSessionIsEnforced)
@@ -1447,6 +1509,7 @@ TEST_F_FROM_FIXTURE(TestWriteInteraction, TestWriteHandlerOptionalRequestFlags)
         TestWriteClientCallback callback;
         SessionHandle groupSession = GetSessionBobToFriends();
         app::WriteClient writeClient(&GetExchangeManager(), &callback, groupSession, /* aTimedWriteTimeoutMs = */ NullOptional);
+        EXPECT_SUCCESS(writeClient.SetFallbackPeerInteractionModelRevision(chip::Revision::kFirstRevisionWithOptionalRequestFlags));
         EXPECT_SUCCESS(writeClient.EncodeAttribute(
             AttributePathParams(Clusters::UnitTesting::Id, Clusters::UnitTesting::Attributes::Boolean::Id), true));
         EXPECT_SUCCESS(writeClient.FinalizeMessage(/* aHasMoreChunks = */ false));
@@ -1706,6 +1769,40 @@ TEST_F(TestWriteInteraction, TestWriteRoundtrip)
         EXPECT_EQ(rm->TestGetCountRetransTable(), 0);
 
         engine->Shutdown();
+    }
+}
+
+TEST_F(TestWriteInteraction, TestWriteRejectsInvalidCharString)
+{
+    // Anonymous TLV UTF-8 strings of length 1: control byte 0x0C, length, value.
+    const uint8_t kInvalidUtf8[] = { 0x0C, 0x01, 0xFF };
+    const uint8_t kNul[]         = { 0x0C, 0x01, 0x00 };
+
+    for (ByteSpan encoded : { ByteSpan(kInvalidUtf8), ByteSpan(kNul) })
+    {
+        TLV::TLVReader value;
+        value.Init(encoded);
+        ASSERT_SUCCESS(value.Next());
+
+        TestWriteClientCallback callback;
+        CharStringWriteProvider provider;
+        auto * engine = InteractionModelEngine::GetInstance();
+        ASSERT_SUCCESS(engine->Init(&GetExchangeManager(), &GetFabricTable(), app::reporting::GetDefaultReportScheduler()));
+        engine->SetDataModelProvider(&provider);
+        auto cleanup = MakeDefer([&] {
+            engine->SetDataModelProvider(&TestImCustomDataModel::Instance());
+            engine->Shutdown();
+        });
+
+        WriteClient writeClient(engine->GetExchangeManager(), &callback, std::nullopt, Optional<uint16_t>::Missing());
+        ASSERT_SUCCESS(writeClient.PutPreencodedAttribute(
+            ConcreteDataAttributePath(kTestEndpointId, Clusters::UnitTesting::Id, Clusters::UnitTesting::Attributes::Boolean::Id),
+            value));
+        ASSERT_SUCCESS(writeClient.SendWriteRequest(GetSessionBobToAlice()));
+        DrainAndServiceIO();
+
+        EXPECT_EQ(callback.mStatus.mStatus, Protocols::InteractionModel::Status::ConstraintError);
+        EXPECT_EQ(callback.mOnDoneCalled, 1);
     }
 }
 

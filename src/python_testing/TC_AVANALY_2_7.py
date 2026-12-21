@@ -39,7 +39,7 @@
 import logging
 
 from mobly import asserts
-from TC_AVANALYTestBase import AVANALYTestBase
+from support_modules.avanaly_testbase import AVANALYTestBase
 
 import matter.clusters as Clusters
 from matter.clusters.Types import NullValue
@@ -140,7 +140,7 @@ class TC_AVANALY_2_7(MatterTestCommissionedDevice, AVANALYTestBase):
                 ]
             }
             if self.has_feature_remcondetect:
-                pipe_payload_1["SourceNodeId"] = camera_node_id
+                pipe_payload_1["SourceNodeID"] = camera_node_id
             if self.matter_test_config.pipe_name:
                 self.write_to_app_pipe(pipe_payload_1)
             elif not self.is_ci:
@@ -158,10 +158,10 @@ class TC_AVANALY_2_7(MatterTestCommissionedDevice, AVANALYTestBase):
                 asserts.assert_greater_equal(active_session_id, 0, "sessionID must be a valid uint16")
                 asserts.assert_less_equal(active_session_id, 0xFFFF, "sessionID must be a valid uint16")
                 if self.has_feature_remcondetect:
-                    asserts.assert_is_not_none(event1.sourceNodeId,
-                                               "SourceNodeId must be present when REMCONDETECT is supported")
-                    asserts.assert_equal(event1.sourceNodeId, camera_node_id,
-                                         f"SourceNodeId ({event1.sourceNodeId}) must match source camera NodeID ({camera_node_id})")
+                    asserts.assert_is_not_none(event1.sourceNodeID,
+                                               "SourceNodeID must be present when REMCONDETECT is supported")
+                    asserts.assert_equal(event1.sourceNodeID, camera_node_id,
+                                         f"SourceNodeID ({event1.sourceNodeID}) must match source camera NodeID ({camera_node_id})")
                     asserts.assert_is_not_none(
                         event1.sourceStartTimestamp,
                         "SourceStartTimestamp must be present when REMCONDETECT is supported",
@@ -183,7 +183,7 @@ class TC_AVANALY_2_7(MatterTestCommissionedDevice, AVANALYTestBase):
                 ]
             }
             if self.has_feature_remcondetect:
-                pipe_payload_2["SourceNodeId"] = camera_node_id
+                pipe_payload_2["SourceNodeID"] = camera_node_id
             if self.matter_test_config.pipe_name:
                 self.write_to_app_pipe(pipe_payload_2)
             elif not self.is_ci:
@@ -199,10 +199,10 @@ class TC_AVANALY_2_7(MatterTestCommissionedDevice, AVANALYTestBase):
                 asserts.assert_equal(event2.sessionID, active_session_id,
                                      f"SessionID in event 2 ({event2.sessionID}) does not match active session ({active_session_id})")
                 if self.has_feature_remcondetect:
-                    asserts.assert_is_not_none(event2.sourceNodeId,
-                                               "SourceNodeId must be present when REMCONDETECT is supported")
-                    asserts.assert_equal(event2.sourceNodeId, camera_node_id,
-                                         f"SourceNodeId ({event2.sourceNodeId}) must match source camera NodeID ({camera_node_id})")
+                    asserts.assert_is_not_none(event2.sourceNodeID,
+                                               "SourceNodeID must be present when REMCONDETECT is supported")
+                    asserts.assert_equal(event2.sourceNodeID, camera_node_id,
+                                         f"SourceNodeID ({event2.sourceNodeID}) must match source camera NodeID ({camera_node_id})")
                     asserts.assert_is_not_none(
                         event2.sourceStartTimestamp,
                         "SourceStartTimestamp must be present when REMCONDETECT is supported",
@@ -229,7 +229,7 @@ class TC_AVANALY_2_7(MatterTestCommissionedDevice, AVANALYTestBase):
                 ]
             }
             if self.has_feature_remcondetect:
-                pipe_payload_3["SourceNodeId"] = camera_node_id
+                pipe_payload_3["SourceNodeID"] = camera_node_id
             if self.matter_test_config.pipe_name:
                 self.write_to_app_pipe(pipe_payload_3)
             elif not self.is_ci:
@@ -245,10 +245,10 @@ class TC_AVANALY_2_7(MatterTestCommissionedDevice, AVANALYTestBase):
                 asserts.assert_equal(event3.sessionID, active_session_id,
                                      f"SessionID in event 3 ({event3.sessionID}) does not match active session ({active_session_id})")
                 if self.has_feature_remcondetect:
-                    asserts.assert_is_not_none(event3.sourceNodeId,
-                                               "SourceNodeId must be present when REMCONDETECT is supported")
-                    asserts.assert_equal(event3.sourceNodeId, camera_node_id,
-                                         f"SourceNodeId ({event3.sourceNodeId}) must match source camera NodeID ({camera_node_id})")
+                    asserts.assert_is_not_none(event3.sourceNodeID,
+                                               "SourceNodeID must be present when REMCONDETECT is supported")
+                    asserts.assert_equal(event3.sourceNodeID, camera_node_id,
+                                         f"SourceNodeID ({event3.sourceNodeID}) must match source camera NodeID ({camera_node_id})")
                     asserts.assert_is_not_none(
                         event3.sourceStartTimestamp,
                         "SourceStartTimestamp must be present when REMCONDETECT is supported",
@@ -271,7 +271,7 @@ class TC_AVANALY_2_7(MatterTestCommissionedDevice, AVANALYTestBase):
             if self.matter_test_config.pipe_name:
                 cleanup_payload = {"Name": "AvAnalysisSessionEnd", "SessionId": active_session_id}
                 if self.has_feature_remcondetect:
-                    cleanup_payload["SourceNodeId"] = camera_node_id
+                    cleanup_payload["SourceNodeID"] = camera_node_id
                 self.write_to_app_pipe(cleanup_payload)
             await self.send_disable_context_triggers_cmd(endpoint, context_triggers=NullValue)
         finally:

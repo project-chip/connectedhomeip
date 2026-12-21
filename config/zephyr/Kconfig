@@ -77,9 +77,9 @@ config CHIP_LIB_SHELL
 config CHIP_DATA_MODEL_CODEDRIVEN
 	bool "Code-driven data model provider"
 	help
-	  Builds the code-driven data model provider into the Matter library. Select
-	  this when the application registers clusters and endpoints at run time
-	  instead of using the ZAP generated data model.
+	  Deprecated no-op: the code-driven data model provider is built into
+	  libCHIP.a by default. Kept for backwards compatibility with existing
+	  Kconfig files.
 
 config CHIP_ENABLE_GROUPCAST
 	bool "Enable groupcast support"

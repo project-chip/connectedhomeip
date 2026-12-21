@@ -127,7 +127,7 @@ NodeLookupAction NodeLookupHandle::NextAction(System::Clock::Timestamp now)
     return NodeLookupAction::KeepSearching();
 }
 
-bool NodeLookupResults::UpdateResults(const ResolveResult & result, const uint8_t newScore)
+bool NodeLookupResults::UpdateResults(const ResolveResult & result, const Dnssd::IPAddressSorter::Score newScore)
 {
     ScoredResult newResult{ result, newScore };
     if (!newResult.address.GetIPAddress().IsIPv6LinkLocal())

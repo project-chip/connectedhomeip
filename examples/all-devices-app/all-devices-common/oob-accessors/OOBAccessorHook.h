@@ -20,7 +20,7 @@
 #include <utility>
 
 #include <device/api/Interface.h>
-#include <device/types/ambient-context-sensor/OOBAccessors.h>
+#include <device/types/ambient-context-sensor/impl/OOBAccessors.h>
 #include <device/types/boolean-state-sensor/OOBAccessors.h>
 #include <device/types/closure-controller/OOBAccessors.h>
 #include <device/types/dimmable-light/OOBAccessors.h>
@@ -39,10 +39,12 @@
 #include <device/types/on-off-sensor/OOBAccessors.h>
 #include <device/types/power-source/OOBAccessors.h>
 #include <device/types/proximity-ranger/OOBAccessors.h>
-#include <device/types/robotic-vacuum-cleaner/OOBAccessors.h>
+#include <device/types/robotic-vacuum-cleaner/impl/OOBAccessors.h>
 #include <device/types/root-node/OOBAccessors.h>
 #include <device/types/soil-sensor/OOBAccessors.h>
+#include <device/types/thermostat-controller/OOBAccessors.h>
 #include <device/types/water-valve/OOBAccessors.h>
+#include <device/types/window-covering-controller/OOBAccessors.h>
 #include <oob-accessors/OOBAccessorRegistry.h>
 
 namespace chip::app {

@@ -85,8 +85,6 @@ CHIP_ERROR TCPBase::Init(TcpListenParameters & params)
 
     VerifyOrExit(mState == TCPState::kNotReady, err = CHIP_ERROR_INCORRECT_STATE);
 
-    mEndpointType = params.GetAddressType();
-
     // Primary socket endpoint created to help get EndPointManager handle for creating multiple
     // connection endpoints at runtime.
     err = params.GetEndPointManager()->NewEndPoint(mListenSocket);
@@ -107,7 +105,8 @@ CHIP_ERROR TCPBase::Init(TcpListenParameters & params)
         ChipLogProgress(Inet, "TCP server listening on port %d for incoming connections", params.GetListenPort());
     }
 
-    mState = TCPState::kInitialized;
+    mEndpointType = params.GetAddressType();
+    mState        = TCPState::kInitialized;
 
 exit:
     if (err != CHIP_NO_ERROR)
@@ -125,7 +124,8 @@ void TCPBase::Close()
 
     CloseActiveConnections();
 
-    mState = TCPState::kNotReady;
+    mEndpointType = Inet::IPAddressType::kUnknown;
+    mState        = TCPState::kNotReady;
 }
 
 ActiveTCPConnectionState * TCPBase::AllocateConnection(const Inet::TCPEndPointHandle & endpoint, const PeerAddress & address)
