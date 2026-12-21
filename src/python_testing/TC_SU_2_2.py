@@ -1784,12 +1784,13 @@ class TC_SU_2_2(MatterTestCommissionedDevice, SoftwareUpdateBaseTest):
                           "Endpoint": self.get_endpoint()}
         step_number_s10 = "[STEP_10]"
         # Pool the named pipe result in an acceptable time period.
-        poll_command_timeout_sec = 300
+        poll_command_timeout_sec = min(300, self.remaining_test_budget_sec(reserve_sec=STEP_RESERVE_SEC))
         poll_command_interval_sec = 5
         poll_command_deadline = time.time() + poll_command_timeout_sec
         attempt = 0
         received_software_version = None
         received_update_token = None
+        notify_received = False
         while True:
             attempt += 1
             self.write_to_app_pipe(notify_command, self.provider_app_pipe)
@@ -1804,7 +1805,8 @@ class TC_SU_2_2(MatterTestCommissionedDevice, SoftwareUpdateBaseTest):
                 logger.info("%s - TimeoutError not able to read from named pipe.", step_number_s10)
             else:
                 # Check if retrieved data is valid
-                if received_update_token is not None and len(received_update_token) > 0 and received_software_version is not None and received_software_version > 0:
+                if received_update_token:
+                    notify_received = True
                     logger.info("%s - Retrieved data from named pipe at Attempt #%d", step_number_s10, attempt)
                     break
             # Wait some time to then try again.
@@ -1814,6 +1816,10 @@ class TC_SU_2_2(MatterTestCommissionedDevice, SoftwareUpdateBaseTest):
                     '%s: Step #10.1 - Unable to read the named pipe after %d seconds on Attempt #%s', step_number_s10, poll_command_timeout_sec, attempt)
                 break
             await asyncio.sleep(min(poll_command_interval_sec, remaining))
+
+        asserts.assert_true(
+            notify_received,
+            f"{step_number_s10}: Provider did not receive NotifyUpdateApplied within {poll_command_timeout_sec:.0f}s ({attempt} attempts).")
 
         # Compare the UpdateToken and Software Version with previously stored values.
         asserts.assert_equal(
