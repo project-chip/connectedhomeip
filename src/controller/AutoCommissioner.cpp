@@ -1026,11 +1026,10 @@ CHIP_ERROR AutoCommissioner::CommissioningStepFinished(CHIP_ERROR err, Commissio
             }
         }
 
-        auto isNetworkFailureStage = [](CommissioningStage stage) {
-            // If we were somewhere between network setup and and trying to finish up commissioning,
-            // treat that as a network failure stage; trying the secondary network might work
-            // better.
-            if (stage >= kWiFiNetworkSetup && stage <= kICDSendStayActive)
+        // Network stages: kWiFiNetworkSetup through kThreadNetworkEnable, plus credential requests; a failure after
+        // them means the network worked.
+        auto isNetworkSetupStage = [](CommissioningStage stage) {
+            if (stage >= kWiFiNetworkSetup && stage <= kThreadNetworkEnable)
             {
                 return true;
             }
@@ -1053,13 +1052,37 @@ CHIP_ERROR AutoCommissioner::CommissioningStepFinished(CHIP_ERROR err, Commissio
             return false;
         };
 
+        auto isNetworkFailureStage = [&](CommissioningStage stage) {
+            // If we were somewhere between network setup and and trying to finish up commissioning,
+            // treat that as a network failure stage; trying the secondary network might work
+            // better.
+            return isNetworkSetupStage(stage) || (stage >= kWiFiNetworkSetup && stage <= kICDSendStayActive);
+        };
+
         if (err != CHIP_NO_ERROR && TryingPrimaryNetwork() && completionStatus.failedStage.HasValue() &&
             isNetworkFailureStage(completionStatus.failedStage.Value()))
         {
+            ChipLogError(Controller, "Primary network failed on step '%s': '%s'; trying the secondary network",
+                         StageToString(completionStatus.failedStage.Value()), err.AsString());
+            mPrimaryNetworkFailure = completionStatus;
+
             // Primary network failed, disable primary network interface and try secondary network interface.
             TrySecondaryNetwork();
             err                   = CHIP_NO_ERROR;
             report.stageCompleted = CommissioningStage::kPrimaryOperationalNetworkFailed;
+        }
+        else if (err != CHIP_NO_ERROR && err != CHIP_ERROR_CANCELLED && TryingSecondaryNetwork() &&
+                 mPrimaryNetworkFailure.has_value() && completionStatus.failedStage.HasValue() &&
+                 isNetworkSetupStage(completionStatus.failedStage.Value()))
+        {
+            // The secondary network is only a fallback, so its failure does not say why the commissionee could
+            // not use the network it prefers. A cancellation stays a cancellation so that cleanup handles it as one.
+            // AsString() shares one buffer, so each error gets its own log line.
+            ChipLogError(Controller, "Secondary network also failed on step '%s': '%s'",
+                         StageToString(completionStatus.failedStage.Value()), err.AsString());
+            ChipLogError(Controller, "Reporting the primary network failure on step '%s': '%s'",
+                         StageToString(mPrimaryNetworkFailure->failedStage.Value()), mPrimaryNetworkFailure->err.AsString());
+            completionStatus = *mPrimaryNetworkFailure;
         }
     }
     else

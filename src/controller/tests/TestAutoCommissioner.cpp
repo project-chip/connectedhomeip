@@ -27,6 +27,7 @@
 #include <lib/support/CHIPMemString.h>
 #include <lib/support/CodeUtils.h>
 #include <lib/support/Span.h>
+#include <lib/support/tests/ExtraPwTestMacros.h>
 #include <memory>
 #include <optional>
 
@@ -1090,5 +1091,191 @@ TEST_F(AutoCommissionerNetworkFailoverTest, CleanupClearsTheRecord)
 
     mAccess.CleanupCommissioning();
     EXPECT_FALSE(mAccess.WroteNetworkConfig());
+}
+
+// When both network technologies fail, the completion status reports why the primary network failed:
+// the secondary attempt is a fallback, and its failure alone does not say why commissioning did not
+// use the network the commissionee prefers.
+class AutoCommissionerFailoverCompletionStatusTest : public AutoCommissionerNetworkFailoverTest
+{
+protected:
+    using NetworkCommissioningStatusEnum = app::Clusters::NetworkCommissioning::NetworkCommissioningStatusEnum;
+
+    CommissioningStage StartNetworkSetup()
+    {
+        CHIP_ERROR err          = CHIP_NO_ERROR;
+        CommissioningStage next = mAccess.GetNextCommissioningStageNetworkSetup(kICDRegistration, err);
+        EXPECT_EQ(err, CHIP_NO_ERROR);
+        return next;
+    }
+
+    void FailStage(CommissioningStage stage, CHIP_ERROR err)
+    {
+        CommissioningDelegate::CommissioningReport report;
+        report.stageCompleted = stage;
+        EXPECT_EQ(mCommissioner.CommissioningStepFinished(err, report), CHIP_ERROR_INCORRECT_STATE);
+    }
+
+    void FailStage(CommissioningStage stage, NetworkCommissioningStatusEnum networkingStatus)
+    {
+        CommissioningDelegate::CommissioningReport report;
+        report.stageCompleted = stage;
+        report.Set<NetworkCommissioningStatusInfo>(networkingStatus);
+        EXPECT_EQ(mCommissioner.CommissioningStepFinished(CHIP_ERROR_INTERNAL, report), CHIP_ERROR_INCORRECT_STATE);
+    }
+
+    const CompletionStatus & Status() { return mAccess.AccessParams().GetCompletionStatus(); }
+};
+
+TEST_F(AutoCommissionerFailoverCompletionStatusTest, WiFiConnectFailsThenThreadSetupFailsReportsWiFiFailure)
+{
+    ConfigureDualInterface(kRootEndpointId, /* threadEndpoint = */ 1);
+    ASSERT_EQ(StartNetworkSetup(), kWiFiNetworkSetup);
+    CompleteStage(kWiFiNetworkSetup);
+    CompleteStage(kFailsafeBeforeWiFiEnable);
+    FailStage(kWiFiNetworkEnable, NetworkCommissioningStatusEnum::kUnknownError);
+    CompleteStage(kRemoveWiFiNetworkConfig);
+    FailStage(kThreadNetworkSetup, CHIP_IM_GLOBAL_STATUS(UnsupportedCommand));
+
+    EXPECT_EQ(Status().err, CHIP_ERROR_INTERNAL);
+    ASSERT_TRUE(Status().failedStage.HasValue());
+    EXPECT_EQ(Status().failedStage.Value(), kWiFiNetworkEnable);
+}
+
+TEST_F(AutoCommissionerFailoverCompletionStatusTest, WiFiConnectFailsThenThreadSetupFailsReportsWiFiNetworkingStatus)
+{
+    ConfigureDualInterface(kRootEndpointId, /* threadEndpoint = */ 1);
+    ASSERT_EQ(StartNetworkSetup(), kWiFiNetworkSetup);
+    CompleteStage(kWiFiNetworkSetup);
+    CompleteStage(kFailsafeBeforeWiFiEnable);
+    FailStage(kWiFiNetworkEnable, NetworkCommissioningStatusEnum::kUnknownError);
+    CompleteStage(kRemoveWiFiNetworkConfig);
+    FailStage(kThreadNetworkSetup, CHIP_IM_GLOBAL_STATUS(UnsupportedCommand));
+
+    ASSERT_TRUE(Status().networkCommissioningStatus.HasValue());
+    EXPECT_EQ(Status().networkCommissioningStatus.Value(), NetworkCommissioningStatusEnum::kUnknownError);
+}
+
+TEST_F(AutoCommissionerFailoverCompletionStatusTest, WiFiSetupFailsThenThreadConnectTimesOutReportsWiFiFailure)
+{
+    ConfigureDualInterface(kRootEndpointId, /* threadEndpoint = */ 1);
+    ASSERT_EQ(StartNetworkSetup(), kWiFiNetworkSetup);
+    FailStage(kWiFiNetworkSetup, NetworkCommissioningStatusEnum::kBoundsExceeded);
+    CompleteStage(kThreadNetworkSetup);
+    CompleteStage(kFailsafeBeforeThreadEnable);
+    FailStage(kThreadNetworkEnable, CHIP_ERROR_TIMEOUT);
+
+    EXPECT_EQ(Status().err, CHIP_ERROR_INTERNAL);
+    ASSERT_TRUE(Status().failedStage.HasValue());
+    EXPECT_EQ(Status().failedStage.Value(), kWiFiNetworkSetup);
+}
+
+TEST_F(AutoCommissionerFailoverCompletionStatusTest, ThreadConnectTimesOutThenWiFiConnectFailsReportsThreadFailure)
+{
+    ConfigureDualInterface(/* wifiEndpoint = */ 1, kRootEndpointId);
+    ASSERT_EQ(StartNetworkSetup(), kThreadNetworkSetup);
+    CompleteStage(kThreadNetworkSetup);
+    CompleteStage(kFailsafeBeforeThreadEnable);
+    FailStage(kThreadNetworkEnable, CHIP_ERROR_TIMEOUT);
+    CompleteStage(kRemoveThreadNetworkConfig);
+    CompleteStage(kWiFiNetworkSetup);
+    CompleteStage(kFailsafeBeforeWiFiEnable);
+    FailStage(kWiFiNetworkEnable, NetworkCommissioningStatusEnum::kAuthFailure);
+
+    EXPECT_EQ(Status().err, CHIP_ERROR_TIMEOUT);
+    ASSERT_TRUE(Status().failedStage.HasValue());
+    EXPECT_EQ(Status().failedStage.Value(), kThreadNetworkEnable);
+}
+
+TEST_F(AutoCommissionerFailoverCompletionStatusTest, PrimaryFailsThenSecondaryConnectsReportsSuccess)
+{
+    ConfigureDualInterface(kRootEndpointId, /* threadEndpoint = */ 1);
+    ASSERT_EQ(StartNetworkSetup(), kWiFiNetworkSetup);
+    CompleteStage(kWiFiNetworkSetup);
+    CompleteStage(kFailsafeBeforeWiFiEnable);
+    FailStage(kWiFiNetworkEnable, NetworkCommissioningStatusEnum::kUnknownError);
+    CompleteStage(kRemoveWiFiNetworkConfig);
+    CompleteStage(kThreadNetworkSetup);
+    CompleteStage(kFailsafeBeforeThreadEnable);
+    CompleteStage(kThreadNetworkEnable);
+    CompleteStage(kSendComplete);
+
+    EXPECT_EQ(Status().err, CHIP_NO_ERROR);
+    EXPECT_FALSE(Status().failedStage.HasValue());
+    EXPECT_FALSE(Status().networkCommissioningStatus.HasValue());
+}
+
+TEST_F(AutoCommissionerFailoverCompletionStatusTest, SecondaryConnectsThenCommissioningCompleteFailsReportsItsOwnFailure)
+{
+    ConfigureDualInterface(kRootEndpointId, /* threadEndpoint = */ 1);
+    ASSERT_EQ(StartNetworkSetup(), kWiFiNetworkSetup);
+    CompleteStage(kWiFiNetworkSetup);
+    CompleteStage(kFailsafeBeforeWiFiEnable);
+    FailStage(kWiFiNetworkEnable, NetworkCommissioningStatusEnum::kUnknownError);
+    CompleteStage(kRemoveWiFiNetworkConfig);
+    CompleteStage(kThreadNetworkSetup);
+    CompleteStage(kFailsafeBeforeThreadEnable);
+    CompleteStage(kThreadNetworkEnable);
+    FailStage(kSendComplete, CHIP_ERROR_TIMEOUT);
+
+    EXPECT_EQ(Status().err, CHIP_ERROR_TIMEOUT);
+    ASSERT_TRUE(Status().failedStage.HasValue());
+    EXPECT_EQ(Status().failedStage.Value(), kSendComplete);
+}
+
+TEST_F(AutoCommissionerFailoverCompletionStatusTest, CancelDuringSecondaryNetworkSetupReportsCancellation)
+{
+    ConfigureDualInterface(kRootEndpointId, /* threadEndpoint = */ 1);
+    ASSERT_EQ(StartNetworkSetup(), kWiFiNetworkSetup);
+    CompleteStage(kWiFiNetworkSetup);
+    CompleteStage(kFailsafeBeforeWiFiEnable);
+    FailStage(kWiFiNetworkEnable, NetworkCommissioningStatusEnum::kUnknownError);
+    CompleteStage(kRemoveWiFiNetworkConfig);
+    FailStage(kThreadNetworkSetup, CHIP_ERROR_CANCELLED);
+
+    EXPECT_EQ(Status().err, CHIP_ERROR_CANCELLED);
+    ASSERT_TRUE(Status().failedStage.HasValue());
+    EXPECT_EQ(Status().failedStage.Value(), kThreadNetworkSetup);
+}
+
+TEST_F(AutoCommissionerFailoverCompletionStatusTest, SingleWiFiNetworkFailureIsReported)
+{
+    const uint8_t ssid[]       = { 's', 's', 'i', 'd' };
+    const uint8_t passphrase[] = { 'p', 'a', 's', 's' };
+    CommissioningParameters params;
+    params.SetWiFiCredentials(WiFiCredentials(ByteSpan(ssid), ByteSpan(passphrase)));
+    ASSERT_EQ(mCommissioner.SetCommissioningParameters(params), CHIP_NO_ERROR);
+    mAccess.GetDeviceCommissioningInfo().network.wifi.endpoint = kRootEndpointId;
+    ASSERT_FALSE(mAccess.IsSecondaryNetworkSupported());
+
+    ASSERT_EQ(StartNetworkSetup(), kWiFiNetworkSetup);
+    CompleteStage(kWiFiNetworkSetup);
+    CompleteStage(kFailsafeBeforeWiFiEnable);
+    FailStage(kWiFiNetworkEnable, NetworkCommissioningStatusEnum::kUnknownError);
+
+    EXPECT_FALSE(mAccess.TryingSecondaryNetwork());
+    EXPECT_EQ(Status().err, CHIP_ERROR_INTERNAL);
+    ASSERT_TRUE(Status().failedStage.HasValue());
+    EXPECT_EQ(Status().failedStage.Value(), kWiFiNetworkEnable);
+    ASSERT_TRUE(Status().networkCommissioningStatus.HasValue());
+    EXPECT_EQ(Status().networkCommissioningStatus.Value(), NetworkCommissioningStatusEnum::kUnknownError);
+}
+
+TEST_F(AutoCommissionerFailoverCompletionStatusTest, SingleThreadNetworkFailureIsReported)
+{
+    const uint8_t dataset[] = { 0x00 };
+    CommissioningParameters params;
+    params.SetThreadOperationalDataset(ByteSpan(dataset));
+    ASSERT_EQ(mCommissioner.SetCommissioningParameters(params), CHIP_NO_ERROR);
+    mAccess.GetDeviceCommissioningInfo().network.thread.endpoint = kRootEndpointId;
+    ASSERT_FALSE(mAccess.IsSecondaryNetworkSupported());
+
+    ASSERT_EQ(StartNetworkSetup(), kThreadNetworkSetup);
+    FailStage(kThreadNetworkSetup, CHIP_IM_GLOBAL_STATUS(UnsupportedCommand));
+
+    EXPECT_FALSE(mAccess.TryingSecondaryNetwork());
+    EXPECT_EQ(Status().err, CHIP_IM_GLOBAL_STATUS(UnsupportedCommand));
+    ASSERT_TRUE(Status().failedStage.HasValue());
+    EXPECT_EQ(Status().failedStage.Value(), kThreadNetworkSetup);
 }
 } // namespace
