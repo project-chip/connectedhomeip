@@ -112,13 +112,9 @@ public:
 
     /**
      * Loads the persisted CurrentConnections and drops entries whose fabric no longer
-     * exists. Must be called after Startup().
+     * exists.
      */
-    CHIP_ERROR Init()
-    {
-        VerifyOrReturnError(mContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
-        return mLogic.Init(mFabricTable);
-    }
+    CHIP_ERROR Init() { return mLogic.Init(mFabricTable); }
 
     CHIP_ERROR Startup(ServerClusterContext & context) override
     {
