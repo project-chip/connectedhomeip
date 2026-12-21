@@ -967,7 +967,7 @@ CHIP_ERROR AutoCommissioner::CommissioningStepFinished(CHIP_ERROR err, Commissio
         return PerformStep(CommissioningStage::kReadWiFiNetworks);
     }
 
-    if (!mStopCommissioning && err != CHIP_NO_ERROR &&
+    if (!mStopCommissioning && err != CHIP_NO_ERROR && err != CHIP_ERROR_CANCELLED &&
         (report.stageCompleted == CommissioningStage::kReadWiFiNetworks ||
          report.stageCompleted == CommissioningStage::kRemoveOtherWiFiNetwork))
     {

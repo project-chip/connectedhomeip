@@ -93,6 +93,10 @@ protected:
         mDeviceAccess.CancelCommissioningInteractions();
         mAccess.SetCommissioneeDeviceProxy(nullptr);
         DrainAndServiceIO();
+        // Closes exchanges still open on the session, such as the fail-safe disarm sent on cancellation,
+        // while the exchange manager can still handle them.
+        GetSecureSessionManager().ExpireAllSecureSessions();
+        DrainAndServiceIO();
         GetLoopback().mNumMessagesToDrop = 0;
         AppContext::TearDown();
     }
@@ -256,6 +260,30 @@ TEST_F(AutoCommissionerFullWiFiNetworkListTest, FailingToRemoveANetworkMovesOn)
 
     FinishStage(kRemoveOtherWiFiNetwork, CHIP_ERROR_INTERNAL);
     EXPECT_EQ(NextStage(), kWiFiNetworkSetup);
+}
+
+// StopPairing() completes the stage in progress with CHIP_ERROR_CANCELLED.
+TEST_F(AutoCommissionerFullWiFiNetworkListTest, CancellingWhileReadingTheListEndsTheAttempt)
+{
+    ConfigureWiFi(kRootEndpointId);
+    FailWiFiNetworkSetup(NetworkCommissioningStatusEnum::kBoundsExceeded);
+    ASSERT_EQ(NextStage(), kReadWiFiNetworks);
+
+    FinishStage(kReadWiFiNetworks, CHIP_ERROR_CANCELLED);
+    EXPECT_EQ(NextStage(), kCleanup);
+    EXPECT_EQ(mAccess.AccessParams().GetCompletionStatus().err, CHIP_ERROR_CANCELLED);
+}
+
+TEST_F(AutoCommissionerFullWiFiNetworkListTest, CancellingWhileRemovingANetworkEndsTheAttempt)
+{
+    ConfigureWiFi(kRootEndpointId);
+    FailWiFiNetworkSetup(NetworkCommissioningStatusEnum::kBoundsExceeded);
+    FinishReadWiFiNetworks(NetworkList(2, { ByteSpan(kOldSsid), ByteSpan(kOtherSsid) }));
+    ASSERT_EQ(NextStage(), kRemoveOtherWiFiNetwork);
+
+    FinishStage(kRemoveOtherWiFiNetwork, CHIP_ERROR_CANCELLED);
+    EXPECT_EQ(NextStage(), kCleanup);
+    EXPECT_EQ(mAccess.AccessParams().GetCompletionStatus().err, CHIP_ERROR_CANCELLED);
 }
 
 TEST_F(AutoCommissionerFullWiFiNetworkListTest, BoundsExceededAgainEndsTheAttemptWithItsStatus)
