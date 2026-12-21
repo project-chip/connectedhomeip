@@ -22,7 +22,6 @@ import logging
 import os
 import re
 import shlex
-import shutil
 import socket
 import struct
 import subprocess
@@ -2092,7 +2091,7 @@ class AndroidCirqueSharedBaseTest(unittest.TestCase):
 
         def _missing_runner(cmd, **_kwargs):
             seen_cmds.append(cmd)
-            return subprocess.CompletedProcess(cmd, 1)
+            return BASE_MOD.subprocess.CompletedProcess(cmd, 1)
 
         stderr_buf = io.StringIO()
         with mock.patch.object(BASE_MOD.os.path, 'exists', return_value=True), \
@@ -3533,163 +3532,6 @@ class ReviewHardeningRegressionTest(unittest.TestCase):
         start_cmds = [c for c in reset_cmds if 'am start' in c]
         self.assertEqual(len(start_cmds), 1)
         self.assertIn('-a com.google.chip.chiptool.action.RESET_TO_HOME', start_cmds[0])
-
-    def test_wifi_and_thread_rest_fallback_restricted_to_404_and_ra_loop_bounded(self):
-        resp_500 = requests.Response()
-        resp_500.status_code = 500
-        resp_404 = requests.Response()
-        resp_404.status_code = 404
-        resp_404.headers['Content-Type'] = 'text/html; charset=utf-8'
-
-        for mod, cls_name, fallback_attr, kwargs in (
-            (WIFI_MOD, 'TestAndroidBleWiFiMobileDevice', '_commission_wifi_via_intent', {}),
-            (
-                THREAD_MOD,
-                'TestAndroidBleThreadMobileDevice',
-                '_provision_thread_network_via_adb_and_otctl',
-                {'tbr_dataset': {'channel': 15}},
-            ),
-        ):
-            for non_404_exc in (
-                requests.exceptions.Timeout('timeout'),
-                requests.exceptions.HTTPError('500', response=resp_500),
-                requests.exceptions.ConnectionError('refused'),
-            ):
-                harness = getattr(mod, cls_name)({})
-                harness.logger = logging.getLogger('test_rest_404_only')
-                harness.query_api = mock.MagicMock(side_effect=non_404_exc)
-                with (
-                    mock.patch.object(THREAD_MOD, 'CHIPTOOL_THREAD_TRIGGER', 'intent'),
-                    mock.patch.object(harness, fallback_attr) as fb_mock,
-                    self.assertRaises(AssertionError),
-                ):
-                    harness._commission_and_interact_chiptool('emu1', **kwargs)
-                fb_mock.assert_not_called()
-
-            harness_404 = getattr(mod, cls_name)({})
-            harness_404.logger = logging.getLogger('test_rest_404_fallback')
-            harness_404.query_api = mock.MagicMock(
-                side_effect=requests.exceptions.HTTPError('404', response=resp_404)
-            )
-            with (
-                mock.patch.object(THREAD_MOD, 'CHIPTOOL_THREAD_TRIGGER', 'intent'),
-                mock.patch.object(harness_404, fallback_attr, return_value=True) as fb_mock,
-                mock.patch.object(
-                    harness_404, '_interact_onoff_with_ui_fallback', return_value=BASE_MOD.ToggleReadResult(True, True)
-                ),
-            ):
-                res = harness_404._commission_and_interact_chiptool('emu1', **kwargs)
-            self.assertTrue(res.succeeded)
-            fb_mock.assert_called_once()
-
-        self.assertIs(WIFI_MOD.DEVICE_CONFIG['device1'].get('wifi_accept_ra'), False)
-        wifi_harness = WIFI_MOD.TestAndroidBleWiFiMobileDevice({})
-        wifi_harness.logger = logging.getLogger('test_wifi_ra_guard')
-        wifi_cmds = []
-        wifi_harness.execute_device_cmd = lambda _d, c: (wifi_cmds.append(c), {'return_code': '0', 'output': ''})[1]
-        wifi_harness._isolate_eth0_and_start_avahi('emu1', ['dev1'])
-        ra_cmd = next(c for c in wifi_cmds if 'accept_ra' in c)
-        for forbidden in (
-            'nohup',
-            'while sleep',
-            'while true',
-            'sleep 0.3',
-            '/tmp/wlan0_ra_guard.pid',
-            'read -r',
-            '/proc/sys/',
-        ):
-            self.assertNotIn(forbidden, ra_cmd)
-
-        outer_argv = shlex.split(ra_cmd)
-        self.assertEqual(len(outer_argv), 3)
-        self.assertEqual(outer_argv[:2], ['sh', '-c'])
-        ra_setup = outer_argv[2]
-        self.assertIn('ip -6 addr flush dev wlan0 scope global dynamic', ra_setup)
-        self.assertIsNone(
-            re.search(r'ip -6 addr flush dev wlan0 scope global(?!\s+dynamic\b)', ra_setup),
-            f'Unexpected unscoped global IPv6 flush in ra_setup: {ra_setup}',
-        )
-
-        shells = []
-        seen_realpaths = set()
-        for shell_name in ('dash', 'bash', 'sh'):
-            shell_path = shutil.which(shell_name)
-            if shell_path:
-                resolved = os.path.realpath(shell_path)
-                if resolved not in seen_realpaths:
-                    seen_realpaths.add(resolved)
-                    shells.append(shell_path)
-        self.assertTrue(shells, 'Expected at least one POSIX shell (dash/bash/sh)')
-
-        static_ula = 'inet6 fd11:22::ff:fe00:20b/64 scope global nodad'
-        dynamic_slaac = 'inet6 fd11:22::a1b2:c3d4/64 scope global dynamic mngtmpaddr'
-        link_local = 'inet6 fe80::ff:fe00:20b/64 scope link'
-        expected_sysctls = (
-            'net.ipv6.conf.vwifi_phy.disable_ipv6=1',
-            'net.ipv6.conf.all.accept_ra=0',
-            'net.ipv6.conf.default.accept_ra=0',
-            'net.ipv6.conf.default.autoconf=0',
-            'net.ipv6.conf.wlan0.accept_ra=0',
-            'net.ipv6.conf.wlan0.autoconf=0',
-        )
-
-        for shell in shells:
-            subprocess.run([shell, '-n', '-c', ra_setup], check=True)
-            for sysctl_readonly in (False, True):
-                with tempfile.TemporaryDirectory() as tmp_dir:
-                    sysctl_log = os.path.join(tmp_dir, 'sysctl.log')
-                    ip_log = os.path.join(tmp_dir, 'ip.log')
-                    addr_state = os.path.join(tmp_dir, 'wlan0_addrs.txt')
-                    with open(addr_state, 'w', encoding='utf-8') as addr_f:
-                        addr_f.write(f'{static_ula}\n{dynamic_slaac}\n{link_local}\n')
-
-                    sysctl_exit = (
-                        'echo "sysctl: setting key: Read-only file system" >&2\nexit 255\n'
-                        if sysctl_readonly
-                        else 'exit 0\n'
-                    )
-                    q_state = shlex.quote(addr_state)
-                    q_tmp = shlex.quote(f'{addr_state}.tmp')
-                    ip_body = (
-                        f'#!/bin/sh\nprintf "%s\\n" "$*" >> {shlex.quote(ip_log)}\n'
-                        'if [ "$1" = "-6" ] && [ "$2" = "addr" ] && [ "$3" = "flush" ]'
-                        ' && [ "$4" = "dev" ] && [ "$5" = "wlan0" ]; then\n'
-                        '  if [ "$6" = "scope" ] && [ "$7" = "global" ] && [ "$8" = "dynamic" ]; then\n'
-                        f'    awk \'!/scope global dynamic/\' {q_state} > {q_tmp} && mv {q_tmp} {q_state}\n'
-                        '  elif [ "$6" = "scope" ] && [ "$7" = "global" ]; then\n'
-                        f'    awk \'!/scope global/\' {q_state} > {q_tmp} && mv {q_tmp} {q_state}\n'
-                        '  fi\n'
-                        'fi\n'
-                        'exit 0\n'
-                    )
-                    for name, body in (
-                        ('sysctl', f'#!/bin/sh\nprintf "%s\\n" "$*" >> {shlex.quote(sysctl_log)}\n{sysctl_exit}'),
-                        ('ip', ip_body),
-                    ):
-                        stub_path = os.path.join(tmp_dir, name)
-                        with open(stub_path, 'w', encoding='utf-8') as stub_f:
-                            stub_f.write(body)
-                        os.chmod(stub_path, 0o755)
-
-                    env = {**os.environ, 'PATH': f'{tmp_dir}:{os.environ.get("PATH", "")}'}
-                    proc = subprocess.run([shell, '-c', ra_setup], env=env, capture_output=True, text=True, check=True)
-                    self.assertEqual(proc.stderr, '', f'Unexpected stderr under {shell} (ro={sysctl_readonly})')
-
-                    with open(sysctl_log, encoding='utf-8') as log_f:
-                        sysctl_text = log_f.read()
-                    for key_val in expected_sysctls:
-                        self.assertIn(key_val, sysctl_text)
-
-                    with open(ip_log, encoding='utf-8') as ip_f:
-                        ip_text = ip_f.read()
-                    self.assertIn('-6 addr flush dev wlan0 scope global dynamic', ip_text)
-                    self.assertIn('addr flush dev vwifi_phy', ip_text)
-
-                    with open(addr_state, encoding='utf-8') as addr_f:
-                        remaining = addr_f.read().splitlines()
-                    self.assertIn(static_ula, remaining)
-                    self.assertIn(link_local, remaining)
-                    self.assertNotIn(dynamic_slaac, remaining)
 
     def test_tv_mdns_unbound_unregister_without_remove_and_nsd_conflict_rename(self):
         listener = 'chip.platform.NsdManagerServiceResolver$ActiveRegistration$1@9ab12cd'

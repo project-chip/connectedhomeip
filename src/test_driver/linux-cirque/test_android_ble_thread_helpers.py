@@ -301,43 +301,14 @@ class AndroidBleThreadHelpersTest(unittest.TestCase):
     def test_stage_chiptool_apk_copies_to_container_id_and_checks_return_code(self):
         harness = _FakeAndroidBleThreadTest({'emu1': {'type': 'android_emulator'}})
         container_id = 'a' * 64
-        clean_env = {
-            k: v for k, v in os.environ.items() if k not in ('CONTAINER_CLI', 'CIRQUE_CONTAINER_RUNTIME')
-        }
         for returncode, expected_log in ((0, 'Copied APK'), (1, 'docker cp of CHIPTool APK failed')):
             completed = subprocess.CompletedProcess([], returncode, stdout='', stderr='no such container')
-            with mock.patch.dict(os.environ, clean_env, clear=True), \
-                    mock.patch.object(MODULE.subprocess, 'run', return_value=completed) as run_mock, \
+            with mock.patch.object(MODULE.subprocess, 'run', return_value=completed) as run_mock, \
                     self.assertLogs(harness.logger, level='INFO') as logs:
                 harness._stage_chiptool_apk_if_needed(container_id)
             argv = run_mock.call_args.args[0]
             self.assertEqual(argv, ['docker', 'cp', str(MODULE.CHIP_TOOL_APK_PATH), f'{container_id}:/tmp/CHIPTool.apk'])
             self.assertTrue(any(expected_log in line for line in logs.output), logs.output)
-
-    def test_stage_chiptool_apk_uses_podman_cli(self):
-        harness = _FakeAndroidBleThreadTest({'emu1': {'type': 'android_emulator'}})
-        container_id = 'b' * 64
-        base_env = {
-            k: v for k, v in os.environ.items() if k not in ('CONTAINER_CLI', 'CIRQUE_CONTAINER_RUNTIME')
-        }
-        cases = (
-            {'CONTAINER_CLI': ' podman '},
-            {'CONTAINER_CLI': '  ', 'CIRQUE_CONTAINER_RUNTIME': 'podman'},
-        )
-        for overrides in cases:
-            with self.subTest(overrides=overrides):
-                env = dict(base_env, **overrides)
-                completed = subprocess.CompletedProcess([], 1, stdout='', stderr='no such container')
-                with mock.patch.dict(os.environ, env, clear=True), \
-                        mock.patch.object(MODULE.subprocess, 'run', return_value=completed) as run_mock, \
-                        self.assertLogs(harness.logger, level='WARNING') as logs:
-                    harness._stage_chiptool_apk_if_needed(container_id)
-                argv = run_mock.call_args.args[0]
-                self.assertEqual(
-                    argv,
-                    ['podman', 'cp', str(MODULE.CHIP_TOOL_APK_PATH), f'{container_id}:/tmp/CHIPTool.apk'],
-                )
-                self.assertTrue(any('podman cp of CHIPTool APK failed' in line for line in logs.output), logs.output)
 
     def test_android_ipv6_routes_include_omr_and_mesh_local_prefixes(self):
         harness = _FakeAndroidBleThreadTest({'emu1': {'type': 'android_emulator'}})

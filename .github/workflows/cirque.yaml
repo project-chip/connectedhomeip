@@ -246,23 +246,31 @@ jobs:
 
             - name: Install Podman and host dependencies
               run: |
-                  sudo apt-get update
-                  sudo apt-get install -y \
-                    podman \
-                    crun \
-                    uidmap \
-                    socat \
-                    psmisc \
-                    python3-pip \
-                    python3-setuptools \
-                    python3-venv \
-                    python3-dbus \
-                    python3-gi \
-                    dbus \
-                    iproute2 \
-                    iputils-ping \
-                    cmake \
-                    ninja-build
+                  missing=()
+                  for spec in podman:podman crun:crun newuidmap:uidmap killall:psmisc cmake:cmake ninja:ninja-build; do
+                    if ! command -v "${spec%%:*}" >/dev/null 2>&1; then
+                      missing+=("${spec#*:}")
+                    fi
+                  done
+                  for pkg in python3-venv python3-dbus python3-gi; do
+                    if ! dpkg -s "$pkg" >/dev/null 2>&1; then
+                      missing+=("$pkg")
+                    fi
+                  done
+                  if ((${#missing[@]} > 0)); then
+                    for attempt in 1 2 3; do
+                      if sudo apt-get -o Acquire::Retries=3 update \
+                        && sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 \
+                          install -y --no-install-recommends --no-upgrade "${missing[@]}"; then
+                        break
+                      fi
+                      if [ "$attempt" -eq 3 ]; then
+                        echo "Failed to install host dependencies after 3 attempts: ${missing[*]}" >&2
+                        exit 1
+                      fi
+                      sleep $((attempt * 10))
+                    done
+                  fi
 
             - name: Start rootless Podman Docker-compatible socket
               run: |
@@ -278,79 +286,25 @@ jobs:
                   done
                   # Ensure >=131072 non-overlapping subordinate UIDs/GIDs so images with high UIDs
                   # (e.g. UID 71663 in chip-cirque-device-base) unpack without lchown errors.
-                  # Replace entries atomically rather than calling `usermod --del-subuids`, which
+                  # Rewrite entries directly rather than calling `usermod --del-subuids`, which
                   # fails when the current runner user already has active processes.
                   uid_user="$(id -un)"
                   uid_num="$(id -u)"
-                  sudo python3 - "${uid_user}" "${uid_num}" <<'PY'
-                  import os
-                  import sys
-                  import tempfile
-
-                  uid_user, uid_num = sys.argv[1], sys.argv[2]
-                  min_span = 131072
-
-                  def _has_overlap(intervals):
-                      ordered = sorted(intervals)
-                      for i in range(1, len(ordered)):
-                          if ordered[i][0] < ordered[i - 1][1]:
-                              return True
-                      return False
-
-                  for path in ("/etc/subuid", "/etc/subgid"):
-                      lines = []
-                      if os.path.exists(path):
-                          with open(path, "r", encoding="utf-8") as fh:
-                              lines = fh.read().splitlines()
-
-                      kept = []
-                      user_intervals = []
-                      other_intervals = []
-                      for line in lines:
-                          stripped = line.strip()
-                          if not stripped or stripped.startswith("#"):
-                              kept.append(line)
-                              continue
-                          parts = stripped.split(":")
-                          if len(parts) < 3:
-                              kept.append(line)
-                              continue
-                          owner, start_s, count_s = parts[0], parts[1], parts[2]
-                          try:
-                              start_i, count_i = int(start_s), int(count_s)
-                              if count_i <= 0:
-                                  raise ValueError("non-positive count")
-                              interval = (start_i, start_i + count_i)
-                          except ValueError:
-                              if owner not in (uid_user, uid_num):
-                                  kept.append(line)
-                              continue
-                          if owner in (uid_user, uid_num):
-                              user_intervals.append(interval)
-                          else:
-                              kept.append(line)
-                              other_intervals.append(interval)
-
-                      user_span = sum(end - start for start, end in user_intervals)
-                      if (
-                          user_span >= min_span
-                          and not _has_overlap(user_intervals + other_intervals)
-                      ):
-                          continue
-
-                      next_start = max([100000] + [end for _, end in other_intervals])
-                      kept.append(f"{uid_user}:{next_start}:{min_span}")
-                      content = "\n".join(kept) + "\n"
-                      fd, tmp_path = tempfile.mkstemp(prefix=f".{os.path.basename(path)}.", dir="/etc")
-                      try:
-                          with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                              fh.write(content)
-                          os.chmod(tmp_path, 0o644)
-                          os.replace(tmp_path, path)
-                      finally:
-                          if os.path.exists(tmp_path):
-                              os.unlink(tmp_path)
-                  PY
+                  trap 'rm -f "${tmp:-}"' EXIT
+                  for f in /etc/subuid /etc/subgid; do
+                    tmp="$(mktemp)"
+                    src="${f}"; [ -f "${src}" ] || src=/dev/null
+                    awk -F: -v u="${uid_user}" -v n="${uid_num}" '
+                      BEGIN { max = 100000 }
+                      /^[[:space:]]*#/ { print; next }
+                      $1 == u || $1 == n { next }
+                      $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ && $2 + $3 > max { max = $2 + $3 }
+                      { print }
+                      END { printf "%s:%.0f:131072\n", u, max }
+                    ' "${src}" > "${tmp}"
+                    sudo install -m 0644 "${tmp}" "${f}"
+                    rm -f "${tmp}"
+                  done
                   mkdir -p "${HOME}/.config/containers"
                   cat <<'EOF' > "${HOME}/.config/containers/storage.conf"
                   [storage]
@@ -471,44 +425,25 @@ jobs:
                   fi
                   if [[ "$need_build" -ne 0 ]]; then
                     BUILD_IMAGE="ghcr.io/project-chip/chip-build-cirque:222"
-                    if command -v podman >/dev/null 2>&1 && podman info >/dev/null 2>&1; then
-                      podman_userns=()
-                      if [[ "$(id -u)" -ne 0 ]]; then
-                        podman_userns=(--userns=keep-id)
-                      fi
-                      podman image inspect "$BUILD_IMAGE" >/dev/null 2>&1 || podman pull "$BUILD_IMAGE"
-                      podman run --rm "${podman_userns[@]}" \
-                        -e GITHUB_ACTION_RUN=1 \
-                        -e HOME=/tmp \
-                        -w "$PWD" \
-                        -v "$PWD:$PWD" \
-                        "$BUILD_IMAGE" \
-                        sh -c " \
-                          set -e \
-                          && git config --global --add safe.directory '*' \
-                          && rm -rf .environment \
-                          && bash scripts/bootstrap.sh \
-                          && scripts/build/gn_gen_cirque.sh \
-                          && rm -rf .environment \
-                        "
-                    elif command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
-                      DOCKER_RUN_VERSION="${BUILD_IMAGE##*:}" \
-                        integrations/docker/images/stage-2/chip-build-cirque/run.sh \
-                        --env GITHUB_ACTION_RUN=1 \
-                        -- sh -c " \
-                          set -e \
-                          && git config --global --add safe.directory '*' \
-                          && rm -rf .environment \
-                          && bash scripts/bootstrap.sh \
-                          && scripts/build/gn_gen_cirque.sh \
-                          && rm -rf .environment \
-                          && chown -R $(id -u):$(id -g) out \
-                          && { [ ! -d .ccache ] || chown -R $(id -u):$(id -g) .ccache; } \
-                        "
-                    else
-                      echo "ERROR: Neither podman nor docker is available to build Linux Cirque binaries under ACT." >&2
-                      exit 1
+                    podman_userns=()
+                    if [[ "$(id -u)" -ne 0 ]]; then
+                      podman_userns=(--userns=keep-id)
                     fi
+                    podman image inspect "$BUILD_IMAGE" >/dev/null 2>&1 || podman pull "$BUILD_IMAGE"
+                    podman run --rm "${podman_userns[@]}" \
+                      -e GITHUB_ACTION_RUN=1 \
+                      -e HOME=/tmp \
+                      -w "$PWD" \
+                      -v "$PWD:$PWD" \
+                      "$BUILD_IMAGE" \
+                      sh -c " \
+                        set -e \
+                        && git config --global --add safe.directory '*' \
+                        && rm -rf .environment \
+                        && bash scripts/bootstrap.sh \
+                        && scripts/build/gn_gen_cirque.sh \
+                        && rm -rf .environment \
+                      "
                   fi
                   for bin in "${EXPECTED_BINS[@]}"; do
                     test -x "$bin"

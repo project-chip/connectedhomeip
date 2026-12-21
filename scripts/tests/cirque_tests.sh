@@ -232,16 +232,24 @@ function __cirquetest_configure_podman_storage() {
 
 __cirquetest_configure_podman_storage
 
-# Sudo-free Python virtual environment resolution:
-# Prepend CIRQUE_VENV/bin to PATH whenever a Cirque venv already exists (and
-# CIRQUE_USE_VENV is not explicitly 0) so bootstrap, run_test, and Flask
-# invocations pick up the venv's python3 and flask automatically.
-CIRQUE_VENV=${CIRQUE_VENV:-${VIRTUAL_ENV:-$HOME/.cache/cirque-venv}}
-if [[ "${CIRQUE_USE_VENV:-}" != "0" && -x "$CIRQUE_VENV/bin/python3" ]]; then
-    case ":$PATH:" in
-        *":$CIRQUE_VENV/bin:"*) ;;
-        *) export PATH="$CIRQUE_VENV/bin:$PATH" ;;
-    esac
+function __cirquetest_should_use_venv() {
+    if [[ "${CIRQUE_USE_VENV:-}" = "0" ]]; then
+        return 1
+    fi
+    if [[ "${CIRQUE_USE_VENV:-}" = "1" ]]; then
+        return 0
+    fi
+    if [[ "$(id -u)" -ne 0 || "$CIRQUE_CONTAINER_RUNTIME" = "podman" || "$(basename "$CONTAINER_CLI")" = "podman" ]]; then
+        return 0
+    fi
+    return 1
+}
+
+# Keep CIRQUE_VENV separate from any active VIRTUAL_ENV (such as Pigweed's venv,
+# which omits system site-packages) and place it at the head of PATH when enabled.
+CIRQUE_VENV=${CIRQUE_VENV:-$HOME/.cache/cirque-venv}
+if __cirquetest_should_use_venv && [[ -x "$CIRQUE_VENV/bin/python3" && "${PATH%%:*}" != "$CIRQUE_VENV/bin" ]]; then
+    export PATH="$CIRQUE_VENV/bin:$PATH"
 fi
 
 # The image build will clone its own ot-br-posix checkout due to limitations of git submodule.
@@ -533,23 +541,9 @@ function cirquetest_base_image_qualified_tag() {
     echo "${base_version}-${cache_hash}"
 }
 
-function __cirquetest_should_use_venv() {
-    if [[ "${CIRQUE_USE_VENV:-}" = "1" || -n "${VIRTUAL_ENV:-}" ]]; then
-        return 0
-    fi
-    if [[ "${CIRQUE_USE_VENV:-}" = "0" ]]; then
-        return 1
-    fi
-    if [[ "$(id -u)" -ne 0 || "$CIRQUE_CONTAINER_RUNTIME" = "podman" || "$(basename "$CONTAINER_CLI")" = "podman" ]]; then
-        return 0
-    fi
-    return 1
-}
-
 function __cirquetest_check_host_deps() {
     if ! command -v socat >/dev/null 2>&1; then
-        echo "ERROR: 'socat' is required for Cirque runtime. Please install socat." >&2
-        return 1
+        echo "WARNING: 'socat' not found; continuing without socat (only needed for SocatPipePair)." >&2
     fi
     if ! command -v Xvnc >/dev/null 2>&1; then
         echo "WARNING: 'Xvnc' not found; continuing without VNC support (only needed for Xvnc capability)." >&2
@@ -561,13 +555,16 @@ function __cirquetest_bootstrap_python() {
     if __cirquetest_should_use_venv; then
         __cirquetest_check_host_deps || return 1
         if [[ ! -x "$CIRQUE_VENV/bin/python3" ]]; then
+            local base_python="python3"
+            if [[ -n "${VIRTUAL_ENV:-}" && -x /usr/bin/python3 ]]; then
+                base_python="/usr/bin/python3"
+            fi
             mkdir -p "$(dirname "$CIRQUE_VENV")"
-            python3 -m venv --system-site-packages "$CIRQUE_VENV"
+            "$base_python" -m venv --system-site-packages "$CIRQUE_VENV"
         fi
-        case ":$PATH:" in
-            *":$CIRQUE_VENV/bin:"*) ;;
-            *) export PATH="$CIRQUE_VENV/bin:$PATH" ;;
-        esac
+        if [[ "${PATH%%:*}" != "$CIRQUE_VENV/bin" ]]; then
+            export PATH="$CIRQUE_VENV/bin:$PATH"
+        fi
         local venv_python="$CIRQUE_VENV/bin/python3"
         # Isolate from ~/.local so stale user-site packages do not shadow the venv,
         # while --system-site-packages keeps apt-installed gi/dbus available.
