@@ -95,13 +95,13 @@ STEP_RESERVE_SEC = 60
 # is armed). This time is consumed from the 120s guard rather than added to it, since the spec
 # measures the minimum from the last QueryImage. See _wait_until_idle_settled.
 STEP2_SETTLE_SEC = 20
-# Upper bound for observing Step 10's kQuerying→kIdle cycle via subscription reports. The
+# Upper bound for observing Step 13's kQuerying→kIdle cycle via subscription reports. The
 # cycle completes within ~1s of the announce on any DUT (a same-version query is answered
 # and rejected immediately), so this is a generous safety bound, not an expected duration.
 # It also bounds the failure case: if the transient kQuerying report is ever coalesced away
 # by the subscription, Phase A fails fast at this timeout instead of waiting on the full
 # test budget.
-STEP6_CYCLE_TIMEOUT_SEC = 120
+STEP13_CYCLE_TIMEOUT_SEC = 120
 # Upper bound for the DUT to reach kIdle before a step announces. Only consumed when the DUT
 # is not idle already, which is the exceptional case: the preceding step normally leaves it
 # quiescent on its periodic query timer.
@@ -141,13 +141,12 @@ class TC_SU_2_2(MatterTestCommissionedDevice, SoftwareUpdateBaseTest):
         return ["MCORE.OTA.Requestor"]
 
     def steps_TC_SU_2_2(self) -> list[TestStep]:
-        # Steps are executed in order: 0 through 10.
-        #
+        # Steps are executed in order: 0 through 13.
         # Steps 1, 2, 5, 6 and 8 do not trigger an OTA image transfer — the provider is stopped
         # immediately after each verification. Step 3 triggers a download after the 180s delay,
         # and Step 4 kills the provider mid-download so the transfer is aborted (no apply).
         # Step 9 is the single step where the full OTA update is allowed to complete (DUT
-        # upgrades to V2). Step 10 runs last so the same V2 image is served as a "same version"
+        # upgrades to V2). Step 13 runs last so the same V2 image is served as a "same version"
         # update — the DUT has just applied V2 and will reject it. This means only one firmware
         # image (V2) is needed for the entire test.
         return [
@@ -1767,15 +1766,14 @@ class TC_SU_2_2(MatterTestCommissionedDevice, SoftwareUpdateBaseTest):
             '(remaining test budget exhausted).')
 
         # Allow the DUT to finish post-OTA housekeeping (attribute writes, data-version
-        # bumps on the OTA Requestor cluster) before Step 10 establishes a subscription.
+        # bumps on the OTA Requestor cluster) before Step 13 establishes a subscription.
         # Without this sleep, the subscription is invalidated immediately by a data-version
         # mismatch (Error 50) triggered by the DUT's own post-apply cluster updates.
         logger.info('%s: Step #9.6 - Waiting 15s for DUT to stabilize after OTA reboot.', step_number_s9)
         await asyncio.sleep(15)
 
-        # Confirm the DUT is really running the new image. Otherwise the only evidence that the
-        # apply succeeded is Step 10's indirect one — a DUT still on the old version would treat
-        # the same image as an upgrade and download it again — which surfaces as a spurious
+        # Confirm the DUT is really running the new image.  
+        # A DUT still on the old version would treat the same image as an upgrade and download it again — which surfaces as a spurious
         # transfer there rather than as the version mismatch it actually is.
         await self.verify_version_applied_basic_information(
             controller=controller, node_id=requestor_node_id, target_version=ota_image_version)
@@ -1824,8 +1822,8 @@ class TC_SU_2_2(MatterTestCommissionedDevice, SoftwareUpdateBaseTest):
         asserts.assert_equal(
             received_software_version, ota_image_version,
             f"{step_number_s10}: NotifyUpdateApplied SoftwareVersion does not match the downloaded software version.")
-        logger.info("%s NofityUpdateApplied data from named_pipe: UpdateToken %s, SoftwareVersion: %s ",
-                    step_number_s10, expected_update_token, ota_image_version)
+        logger.info("%s NotifyUpdateApplied data from named_pipe: UpdateToken %s, SoftwareVersion: %s ",
+                    step_number_s10, received_update_token, received_software_version)
 
         # Terminate the provider at this point as is no longer needed.
         self.terminate_provider()
@@ -1998,7 +1996,7 @@ class TC_SU_2_2(MatterTestCommissionedDevice, SoftwareUpdateBaseTest):
         subscription_s13.await_first_value_asserting_no_forbidden(
             target_value=kQuerying_s13,
             forbidden_values=s13_forbidden,
-            timeout_sec=STEP6_CYCLE_TIMEOUT_SEC,
+            timeout_sec=STEP13_CYCLE_TIMEOUT_SEC,
             expected_attribute=UpdateState_s13,
         )
         logger.info('%s: kQuerying observed (expected).', step_number_s13)
@@ -2008,7 +2006,7 @@ class TC_SU_2_2(MatterTestCommissionedDevice, SoftwareUpdateBaseTest):
         subscription_s13.await_first_value_asserting_no_forbidden(
             target_value=kIdle_s13,
             forbidden_values=s13_forbidden,
-            timeout_sec=STEP6_CYCLE_TIMEOUT_SEC,
+            timeout_sec=STEP13_CYCLE_TIMEOUT_SEC,
             expected_attribute=UpdateState_s13,
         )
         logger.info('%s: kIdle after query observed — cycle completed without download.', step_number_s13)
