@@ -927,6 +927,8 @@ void AutoCommissioner::CleanupCommissioning()
     mMadeRoomInWiFiNetworkList = false;
     mWiFiNetworksToRemove      = WiFiNetworksInfo();
     mWiFiNetworksRemoved       = 0;
+    mReadWiFiNetworksAgain     = false;
+    mLastWiFiNetworkCount      = SIZE_MAX;
     mParams.ClearWiFiNetworkIDToRemove();
 }
 
@@ -975,8 +977,9 @@ CHIP_ERROR AutoCommissioner::CommissioningStepFinished(CHIP_ERROR err, Commissio
                      StageToString(report.stageCompleted), err.Format());
         if (report.stageCompleted == CommissioningStage::kReadWiFiNetworks)
         {
-            mWiFiNetworksToRemove = WiFiNetworksInfo();
-            mWiFiNetworksRemoved  = 0;
+            mWiFiNetworksToRemove  = WiFiNetworksInfo();
+            mWiFiNetworksRemoved   = 0;
+            mReadWiFiNetworksAgain = false;
         }
         else
         {
@@ -1291,13 +1294,21 @@ CHIP_ERROR AutoCommissioner::CommissioningStepFinished(CHIP_ERROR err, Commissio
             mWroteNetworkConfig = false;
             break;
         case CommissioningStage::kReadWiFiNetworks: {
-            mWiFiNetworksToRemove = WiFiNetworksInfo();
-            mWiFiNetworksRemoved  = 0;
+            mWiFiNetworksToRemove  = WiFiNetworksInfo();
+            mWiFiNetworksRemoved   = 0;
+            mReadWiFiNetworksAgain = false;
             if (!report.Is<WiFiNetworksInfo>() || !mParams.GetWiFiCredentials().HasValue())
             {
                 break;
             }
             const auto & networks = report.Get<WiFiNetworksInfo>();
+            if (networks.networkCount >= mLastWiFiNetworkCount)
+            {
+                ChipLogError(Controller, "Wi-Fi network list still has %u networks, not removing any more",
+                             static_cast<unsigned>(networks.networkCount));
+                break;
+            }
+            mLastWiFiNetworkCount = networks.networkCount;
             const ByteSpan ssid   = mParams.GetWiFiCredentials().Value().ssid;
             for (size_t i = 0; i < networks.storedCount; i++)
             {
@@ -1307,10 +1318,11 @@ CHIP_ERROR AutoCommissioner::CommissioningStepFinished(CHIP_ERROR err, Commissio
                                                                            networks.networks[i].connected);
                 }
             }
-            if (networks.networkCount > networks.storedCount)
+            mReadWiFiNetworksAgain = networks.networkCount > networks.storedCount;
+            if (mReadWiFiNetworksAgain)
             {
-                ChipLogError(Controller, "Wi-Fi network list has %u networks, only the first %u can be removed",
-                             static_cast<unsigned>(networks.networkCount), static_cast<unsigned>(networks.storedCount));
+                ChipLogProgress(Controller, "Wi-Fi network list has %u networks, reading it again after the first %u",
+                                static_cast<unsigned>(networks.networkCount), static_cast<unsigned>(networks.storedCount));
             }
             ChipLogProgress(Controller, "Removing %u other Wi-Fi network(s)",
                             static_cast<unsigned>(mWiFiNetworksToRemove.storedCount));

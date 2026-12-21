@@ -58,6 +58,9 @@ constexpr NodeId kCommissioneeNodeId = 0x12344321;
 const uint8_t kHomeSsid[]   = { 'h', 'o', 'm', 'e' };
 const uint8_t kOldSsid[]    = { 'o', 'l', 'd' };
 const uint8_t kOtherSsid[]  = { 'o', 't', 'h', 'e', 'r' };
+const uint8_t kThirdSsid[]  = { 't', 'h', 'i', 'r', 'd' };
+const uint8_t kFourthSsid[] = { 'f', 'o', 'u', 'r', 't', 'h' };
+const uint8_t kFifthSsid[]  = { 'f', 'i', 'f', 't', 'h' };
 const uint8_t kPassphrase[] = { 'p', 'a', 's', 's', 'w', 'o', 'r', 'd' };
 
 class StageRecordingPairingDelegate : public DevicePairingDelegate
@@ -163,7 +166,9 @@ protected:
         networks.maxNetworks = maxNetworks;
         for (auto networkID : networkIDs)
         {
-            VerifyOrDie(networks.AddNetwork(networkID, /* connected = */ false) == CHIP_NO_ERROR);
+            // As ParseWiFiNetworks does, count the networks past kMaxNetworks without keeping them.
+            CHIP_ERROR err = networks.AddNetwork(networkID, /* connected = */ false);
+            VerifyOrDie(err == CHIP_NO_ERROR || err == CHIP_ERROR_NO_MEMORY);
         }
         return networks;
     }
@@ -259,6 +264,51 @@ TEST_F(AutoCommissionerFullWiFiNetworkListTest, FailingToRemoveANetworkMovesOn)
     EXPECT_TRUE(NetworkIDToRemove().data_equal(ByteSpan(kOtherSsid)));
 
     FinishStage(kRemoveOtherWiFiNetwork, CHIP_ERROR_INTERNAL);
+    EXPECT_EQ(NextStage(), kWiFiNetworkSetup);
+}
+
+TEST_F(AutoCommissionerFullWiFiNetworkListTest, NetworksPastTheFirstReadAreRemovedToo)
+{
+    ConfigureWiFi(kRootEndpointId);
+    FailWiFiNetworkSetup(NetworkCommissioningStatusEnum::kBoundsExceeded);
+    ASSERT_EQ(NextStage(), kReadWiFiNetworks);
+
+    const ByteSpan others[] = { ByteSpan(kOldSsid), ByteSpan(kOtherSsid), ByteSpan(kThirdSsid), ByteSpan(kFourthSsid),
+                                ByteSpan(kFifthSsid) };
+    FinishReadWiFiNetworks(NetworkList(6, { others[0], others[1], others[2], others[3], others[4] }));
+    for (size_t i = 0; i < WiFiNetworksInfo::kMaxNetworks; i++)
+    {
+        ASSERT_EQ(NextStage(), kRemoveOtherWiFiNetwork);
+        EXPECT_TRUE(NetworkIDToRemove().data_equal(others[i]));
+        FinishStage(kRemoveOtherWiFiNetwork);
+    }
+    ASSERT_EQ(NextStage(), kReadWiFiNetworks);
+
+    FinishReadWiFiNetworks(NetworkList(6, { others[4] }));
+    ASSERT_EQ(NextStage(), kRemoveOtherWiFiNetwork);
+    EXPECT_TRUE(NetworkIDToRemove().data_equal(others[4]));
+
+    FinishStage(kRemoveOtherWiFiNetwork);
+    EXPECT_EQ(NextStage(), kWiFiNetworkSetup);
+}
+
+TEST_F(AutoCommissionerFullWiFiNetworkListTest, ReadingAgainStopsWhenTheListDoesNotGetShorter)
+{
+    ConfigureWiFi(kRootEndpointId);
+    FailWiFiNetworkSetup(NetworkCommissioningStatusEnum::kBoundsExceeded);
+    ASSERT_EQ(NextStage(), kReadWiFiNetworks);
+
+    const auto networks = NetworkList(
+        6, { ByteSpan(kOldSsid), ByteSpan(kOtherSsid), ByteSpan(kThirdSsid), ByteSpan(kFourthSsid), ByteSpan(kFifthSsid) });
+    FinishReadWiFiNetworks(networks);
+    for (size_t i = 0; i < WiFiNetworksInfo::kMaxNetworks; i++)
+    {
+        ASSERT_EQ(NextStage(), kRemoveOtherWiFiNetwork);
+        FinishStage(kRemoveOtherWiFiNetwork, CHIP_ERROR_INTERNAL);
+    }
+    ASSERT_EQ(NextStage(), kReadWiFiNetworks);
+
+    FinishReadWiFiNetworks(networks);
     EXPECT_EQ(NextStage(), kWiFiNetworkSetup);
 }
 
