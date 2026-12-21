@@ -1379,6 +1379,55 @@ TEST_F(TestEnergyEvseCluster, TestPersistentAttributesIgnoreOutOfRangeValues)
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
 
+TEST_F(TestEnergyEvseCluster, TestPersistentAttributesSkipDisabledOptionalAttributes)
+{
+    TestServerClusterContext context;
+    AttributePersistence persistence(context.AttributePersistenceProvider());
+    ASSERT_EQ(persistence.StoreNativeEndianValue(
+                  ConcreteAttributePath(kTestEndpointId, EnergyEvse::Id, UserMaximumChargeCurrent::Id), int64_t(24000)),
+              CHIP_NO_ERROR);
+    ASSERT_EQ(persistence.StoreNativeEndianValue(
+                  ConcreteAttributePath(kTestEndpointId, EnergyEvse::Id, RandomizationDelayWindow::Id), static_cast<uint32_t>(120)),
+              CHIP_NO_ERROR);
+    ASSERT_EQ(
+        persistence.StoreNativeEndianValue(ConcreteAttributePath(kTestEndpointId, EnergyEvse::Id, ApproximateEVEfficiency::Id),
+                                           DataModel::Nullable<uint16_t>(185)),
+        CHIP_NO_ERROR);
+    ASSERT_EQ(persistence.StoreNativeEndianValue(ConcreteAttributePath(kTestEndpointId, EnergyEvse::Id, SessionID::Id),
+                                                 DataModel::Nullable<uint32_t>(42u)),
+              CHIP_NO_ERROR);
+
+    {
+        MockEvseDelegate mockDelegate;
+        EnergyEvseCluster cluster(
+            EnergyEvseCluster::Config(kTestEndpointId, mockDelegate, BitMask<Feature>(Feature::kChargingPreferences), {}, {}));
+        mockDelegate.SetCluster(cluster);
+        ASSERT_EQ(cluster.Startup(context.Get()), CHIP_NO_ERROR);
+
+        EXPECT_EQ(cluster.GetUserMaximumChargeCurrent(), 0);
+        EXPECT_EQ(cluster.GetRandomizationDelayWindow(), 600u);
+        EXPECT_TRUE(cluster.GetApproximateEVEfficiency().IsNull());
+        ASSERT_FALSE(cluster.GetSessionID().IsNull());
+        EXPECT_EQ(cluster.GetSessionID().Value(), 42u);
+
+        cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+    }
+
+    {
+        // ApproximateEVEfficiency also requires the ChargingPreferences feature
+        MockEvseDelegate mockDelegate;
+        EnergyEvseCluster cluster(
+            EnergyEvseCluster::Config(kTestEndpointId, mockDelegate, {},
+                                      BitMask<OptionalAttributes>(OptionalAttributes::kSupportsApproximateEvEfficiency), {}));
+        mockDelegate.SetCluster(cluster);
+        ASSERT_EQ(cluster.Startup(context.Get()), CHIP_NO_ERROR);
+
+        EXPECT_TRUE(cluster.GetApproximateEVEfficiency().IsNull());
+
+        cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+    }
+}
+
 TEST_F(TestEnergyEvseCluster, TestPersistentAttributesPropagateStorageFailure)
 {
     TestServerClusterContext context;

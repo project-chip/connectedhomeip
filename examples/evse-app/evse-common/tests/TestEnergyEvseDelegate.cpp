@@ -953,6 +953,26 @@ TEST_F(TestEnergyEvseManagerLoad, UserMaximumMissedAtStartupIsAppliedOnLoad)
     EXPECT_EQ(mManager.GetUserMaximumChargeCurrent(), 16000);
 }
 
+TEST_F(TestEnergyEvseManagerLoad, UserMaximumNotDefaultedWhenAttributeDisabled)
+{
+    EvseTargetsDelegate targets;
+    EnergyEvseDelegate delegate(targets, mTimerDelegate);
+    EnergyEvseManager manager(kEndpointId, delegate, BitMask<Feature, uint32_t>(Feature::kChargingPreferences, Feature::kV2x),
+                              BitMask<OptionalAttributes, uint32_t>(), EnergyEvseCluster::OptionalCommandSet());
+    delegate.SetInstance(&manager);
+    ASSERT_SUCCESS(manager.GetCluster().Startup(mClusterContext.Get()));
+
+    ASSERT_EQ(delegate.HwSetCircuitCapacity(kCircuitCapacity_mA), Status::Success);
+    ASSERT_EQ(manager.LoadPersistentValues(), CHIP_NO_ERROR);
+
+    int64_t stored = -1;
+    EXPECT_EQ(ReadPersisted(Attributes::UserMaximumChargeCurrent::Id, stored), CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND);
+
+    delegate.CancelActiveTimers();
+    manager.GetCluster().Shutdown(ClusterShutdownType::kClusterShutdown);
+    delegate.SetInstance(nullptr);
+}
+
 TEST_F(TestEnergyEvseManagerLoad, ExpiredChargingDeadlineClearsRestoredChargingValuesOnly)
 {
     // Deadline 1 is long past (and 0 is an explicit disable); discharging stays enabled indefinitely

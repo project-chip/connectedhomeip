@@ -51,37 +51,49 @@ void EnergyEvseCluster::LoadPersistentAttributes()
 {
     AttributePersistence persistence(mContext->attributeStorage);
 
-    int64_t userMaximumChargeCurrent = mUserMaximumChargeCurrent;
-    if (persistence.LoadNativeEndianValue(ConcreteAttributePath(mPath.mEndpointId, EnergyEvse::Id, UserMaximumChargeCurrent::Id),
-                                          userMaximumChargeCurrent, mUserMaximumChargeCurrent))
+    if (mOptionalAttrs.Has(OptionalAttributes::kSupportsUserMaximumChargingCurrent))
     {
-        if (userMaximumChargeCurrent >= 0)
+        int64_t userMaximumChargeCurrent = mUserMaximumChargeCurrent;
+        if (persistence.LoadNativeEndianValue(
+                ConcreteAttributePath(mPath.mEndpointId, EnergyEvse::Id, UserMaximumChargeCurrent::Id), userMaximumChargeCurrent,
+                mUserMaximumChargeCurrent))
         {
-            mUserMaximumChargeCurrent = userMaximumChargeCurrent;
-        }
-        else
-        {
-            ChipLogError(Zcl, "EVSE: ignoring out-of-range persisted UserMaximumChargeCurrent");
+            if (userMaximumChargeCurrent >= 0)
+            {
+                mUserMaximumChargeCurrent = userMaximumChargeCurrent;
+            }
+            else
+            {
+                ChipLogError(Zcl, "EVSE: ignoring out-of-range persisted UserMaximumChargeCurrent");
+            }
         }
     }
 
-    uint32_t randomizationDelayWindow = mRandomizationDelayWindow;
-    if (persistence.LoadNativeEndianValue(ConcreteAttributePath(mPath.mEndpointId, EnergyEvse::Id, RandomizationDelayWindow::Id),
-                                          randomizationDelayWindow, mRandomizationDelayWindow))
+    if (mOptionalAttrs.Has(OptionalAttributes::kSupportsRandomizationWindow))
     {
-        if (randomizationDelayWindow <= kMaxRandomizationDelayWindowSec)
+        uint32_t randomizationDelayWindow = mRandomizationDelayWindow;
+        if (persistence.LoadNativeEndianValue(
+                ConcreteAttributePath(mPath.mEndpointId, EnergyEvse::Id, RandomizationDelayWindow::Id), randomizationDelayWindow,
+                mRandomizationDelayWindow))
         {
-            mRandomizationDelayWindow = randomizationDelayWindow;
-        }
-        else
-        {
-            ChipLogError(Zcl, "EVSE: ignoring out-of-range persisted RandomizationDelayWindow");
+            if (randomizationDelayWindow <= kMaxRandomizationDelayWindowSec)
+            {
+                mRandomizationDelayWindow = randomizationDelayWindow;
+            }
+            else
+            {
+                ChipLogError(Zcl, "EVSE: ignoring out-of-range persisted RandomizationDelayWindow");
+            }
         }
     }
 
-    const DataModel::Nullable<uint16_t> defaultApproximateEVEfficiency = mApproximateEVEfficiency;
-    persistence.LoadNativeEndianValue(ConcreteAttributePath(mPath.mEndpointId, EnergyEvse::Id, ApproximateEVEfficiency::Id),
-                                      mApproximateEVEfficiency, defaultApproximateEVEfficiency);
+    if (mFeatureFlags.Has(Feature::kChargingPreferences) &&
+        mOptionalAttrs.Has(OptionalAttributes::kSupportsApproximateEvEfficiency))
+    {
+        const DataModel::Nullable<uint16_t> defaultApproximateEVEfficiency = mApproximateEVEfficiency;
+        persistence.LoadNativeEndianValue(ConcreteAttributePath(mPath.mEndpointId, EnergyEvse::Id, ApproximateEVEfficiency::Id),
+                                          mApproximateEVEfficiency, defaultApproximateEVEfficiency);
+    }
 
     const DataModel::Nullable<uint32_t> defaultSessionID = mSessionID;
     persistence.LoadNativeEndianValue(ConcreteAttributePath(mPath.mEndpointId, EnergyEvse::Id, SessionID::Id), mSessionID,
