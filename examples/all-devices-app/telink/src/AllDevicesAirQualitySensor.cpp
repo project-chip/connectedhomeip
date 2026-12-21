@@ -166,7 +166,7 @@ void RegisterAirQualitySensors(NoHooksDeviceFactory & deviceFactory, TimerDelega
     deviceFactory.RegisterCreator("air-quality-sensor", [&timerDelegate, &identifyDelegate]() {
         static const Globals::Structs::SemanticTagStruct::Type kAirQualityTag = {
             .mfgCode     = DataModel::NullNullable,
-            .namespaceID = to_underlying(Globals::SemanticTagNamespaceId::kPosition),
+            .namespaceID = to_underlying(Globals::SemanticTagNamespaceID::kPosition),
             .tag         = static_cast<uint8_t>(Globals::PositionTag::kTop),
         };
         return NoHooksDeviceFactory::MakeDevice<TelinkAirQualitySensorCo2>(timerDelegate, identifyDelegate, kAirQualityTag);
@@ -174,7 +174,7 @@ void RegisterAirQualitySensors(NoHooksDeviceFactory & deviceFactory, TimerDelega
     deviceFactory.RegisterCreator("air-quality-sensor-full", [&timerDelegate, &identifyDelegate]() {
         static const Globals::Structs::SemanticTagStruct::Type kAirQualityFullTag = {
             .mfgCode     = DataModel::NullNullable,
-            .namespaceID = to_underlying(Globals::SemanticTagNamespaceId::kPosition),
+            .namespaceID = to_underlying(Globals::SemanticTagNamespaceID::kPosition),
             .tag         = static_cast<uint8_t>(Globals::PositionTag::kBottom),
         };
         return NoHooksDeviceFactory::MakeDevice<TelinkAirQualitySensorFull>(timerDelegate, identifyDelegate, kAirQualityFullTag);
