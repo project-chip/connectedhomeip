@@ -64,8 +64,10 @@
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
 
-#ifdef CONFIG_ESP_HOSTED_ENABLE_BT_NIMBLE
+#if defined(CONFIG_ESP_HOSTED_HOST_FEAT_BT)
+// ESP-Hosted: the Bluetooth controller runs on the co-processor
 #include <esp_hosted.h>
+#include <esp_hosted_bt_host_stack.h>
 #endif
 
 // Not declared in any header file, hence requires a forward declaration.
@@ -957,22 +959,18 @@ CHIP_ERROR BLEManagerImpl::InitESPBleLayer(void)
     ReturnErrorOnFailure(MapBLEError(esp_nimble_hci_and_controller_init()));
 #endif
 
-#ifdef CONFIG_ESP_HOSTED_ENABLE_BT_NIMBLE
+#if defined(CONFIG_ESP_HOSTED_HOST_FEAT_BT)
     esp_hosted_connect_to_slave();
 
-    // init bt controller
-    err = MapBLEError(esp_hosted_bt_controller_init());
+    // Bring up the co-processor's Bluetooth controller and bind NimBLE to ESP-Hosted's HCI transport
+    esp_hosted_bt_host_stack_cfg_t hostedBtConfig = {};
+    hostedBtConfig.stack                          = ESP_HOSTED_BT_HOST_STACK_NIMBLE;
+    hostedBtConfig.bring_up_controller            = true;
+    hostedBtConfig.controller_ready_timeout_ms    = EH_BT_CTRL_DEFAULT_READY_TIMEOUT_MS;
+    err                                           = MapBLEError(esp_hosted_bt_host_stack_setup(&hostedBtConfig));
     if (err != CHIP_NO_ERROR)
     {
-        ChipLogError(Ble, "esp_hosted_bt_controller_init() failed: %" CHIP_ERROR_FORMAT, err.Format());
-        return err;
-    }
-
-    // enable bt controller
-    err = MapBLEError(esp_hosted_bt_controller_enable());
-    if (err != CHIP_NO_ERROR)
-    {
-        ChipLogError(Ble, "esp_hosted_bt_controller_enable() failed: %" CHIP_ERROR_FORMAT, err.Format());
+        ChipLogError(Ble, "esp_hosted_bt_host_stack_setup() failed: %" CHIP_ERROR_FORMAT, err.Format());
         return err;
     }
 #endif
@@ -1081,6 +1079,11 @@ CHIP_ERROR BLEManagerImpl::DeinitBLE()
 
 #if ESP_IDF_VERSION < ESP_IDF_VERSION_VAL(5, 0, 0)
     err = esp_nimble_hci_and_controller_deinit();
+#endif
+
+#if defined(CONFIG_ESP_HOSTED_HOST_FEAT_BT)
+    // NimBLE has stopped: unbind it from the HCI transport and shut down the co-processor's controller
+    err = esp_hosted_bt_host_stack_teardown();
 #endif
 
     return MapBLEError(err);
