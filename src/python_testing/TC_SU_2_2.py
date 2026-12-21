@@ -1772,7 +1772,7 @@ class TC_SU_2_2(MatterTestCommissionedDevice, SoftwareUpdateBaseTest):
         logger.info('%s: Step #9.6 - Waiting 15s for DUT to stabilize after OTA reboot.', step_number_s9)
         await asyncio.sleep(15)
 
-        # Confirm the DUT is really running the new image.  
+        # Confirm the DUT is really running the new image.
         # A DUT still on the old version would treat the same image as an upgrade and download it again — which surfaces as a spurious
         # transfer there rather than as the version mismatch it actually is.
         await self.verify_version_applied_basic_information(
