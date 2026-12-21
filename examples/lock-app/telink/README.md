@@ -274,7 +274,7 @@ matching HAL revision.
 - Two Matter fabrics with four access-control entries per fabric.
 - A Door Lock endpoint with User, Aliro Provisioning, and Aliro BLE/UWB features.
 - Six users, two PIN credentials, three Aliro issuer keys, and six combined
-  evictable or non-evictable Aliro endpoint keys.
+  Aliro endpoint keys of both eviction types.
 - `CLRC663` low-power card detection using a GPIO interrupt, followed by an Aliro
   standard NFC transaction.
 - Authorization of the authenticated Aliro endpoint key against an occupied
@@ -545,7 +545,7 @@ The previously tested concurrent platform revisions are Zephyr
   a certification or production configuration.
 
 The TL3238X application uses the default board RAM layout. The Aliro NFC
-thread currently uses a provisional 4 KiB stack; runtime stack and heap
+thread currently uses a provisional 4096-byte stack; runtime stack and heap
 high-water measurements are still required.
 
 The default SDK URL uses a rolling `latest` archive. For a reproducible build,

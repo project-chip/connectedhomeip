@@ -41,6 +41,7 @@ AFL
 AIDL
 algs
 aliased
+Aliro
 alloc
 allocator
 allocators
@@ -1835,6 +1836,3 @@ JFC
 NOCs
 NodeList
 unfinalized
-Aliro
-KiB
-evictable
