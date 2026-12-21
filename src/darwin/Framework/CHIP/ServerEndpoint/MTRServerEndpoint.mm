@@ -282,9 +282,9 @@ MTR_DIRECT_MEMBERS
     // The Matter-side state is built from the clusters and their attribute
     // lists, so neither may change after this point: addServerCluster and
     // addBuiltInServerCluster fail once _registeredEndpoint exists, and
-    // addAttribute fails once a cluster's attributes are fixed.
+    // addAttribute fails once a cluster's attributes are frozen.
     for (MTRServerCluster * cluster in _serverClusters) {
-        if (![cluster fixAttributesForAssociation]) {
+        if (![cluster freezeAttributesForAssociation]) {
             return NO;
         }
     }

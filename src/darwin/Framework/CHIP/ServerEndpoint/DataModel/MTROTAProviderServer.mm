@@ -26,22 +26,19 @@ using namespace chip::app::Clusters;
 
 namespace {
 
-// Code assumes there is only a single OTA provider and it lives on EP0
-constexpr EndpointId kOtaProviderEndpointId = 0;
-
 /**
- * A OTAProviderServer with a fixed endpoint id, so that it
- * can be used as a Global<> (i.e. supports a constructor without arguments)
+ * An OtaProviderServer on the root endpoint, where Matter.framework's only OTA
+ * provider lives. It takes no constructor arguments, so it can be a Global<>.
  */
-class FixedOtaProviderServer : public OtaProviderServer {
+class RootEndpointOtaProviderServer : public OtaProviderServer {
 public:
-    FixedOtaProviderServer()
-        : OtaProviderServer(kOtaProviderEndpointId)
+    RootEndpointOtaProviderServer()
+        : OtaProviderServer(kRootEndpointId)
     {
     }
 };
 
-Global<FixedOtaProviderServer> gOtaProviderServer;
+Global<RootEndpointOtaProviderServer> gOtaProviderServer;
 
 } // anonymous namespace
 
@@ -54,7 +51,7 @@ namespace chip::app::Clusters::OTAProvider {
 
 void SetDelegate(EndpointId endpointId, OTAProviderDelegate * delegate)
 {
-    if (endpointId != kOtaProviderEndpointId) {
+    if (endpointId != kRootEndpointId) {
         ChipLogError(AppServer, "Cannot set OTA provider for endpoint %d: not a valid OTA provider endpoint.", endpointId);
         return;
     }

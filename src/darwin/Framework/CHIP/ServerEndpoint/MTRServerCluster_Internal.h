@@ -28,16 +28,16 @@ NS_ASSUME_NONNULL_BEGIN
 @interface MTRServerCluster ()
 
 /**
- * Fix the cluster's attribute list: from now until invalidate, addAttribute:
+ * Freeze the cluster's attribute list: from now until invalidate, addAttribute:
  * fails.  Called while associating the cluster's endpoint, before the
  * endpoint's Matter-side state is built from the attribute list.  Returns NO
- * if the attribute list is already fixed.
+ * if the attribute list is already frozen.
  */
-- (BOOL)fixAttributesForAssociation;
+- (BOOL)freezeAttributesForAssociation;
 
 /**
  * Mark this cluster as associated with a particular controller.  Fails unless
- * fixAttributesForAssociation has succeeded.  The controller can be nil to
+ * freezeAttributesForAssociation has succeeded.  The controller can be nil to
  * indicate that the endpoint is not associated with a specific controller but
  * rather with the controller factory.  This method does NOT perform any
  * cleanup on failure; it's the caller's responsibility to call invalidate if

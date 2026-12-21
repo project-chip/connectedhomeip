@@ -51,9 +51,9 @@ MTR_DIRECT_MEMBERS
 
     NSSet<MTRAccessGrant *> * _matterAccessGrants;
 
-    // YES from fixAttributesForAssociation until invalidate.  While YES,
+    // YES from freezeAttributesForAssociation until invalidate.  While YES,
     // _attributes does not change.
-    BOOL _attributesFixed;
+    BOOL _attributesFrozen;
 
     chip::EndpointId _parentEndpoint;
 
@@ -110,7 +110,7 @@ MTR_DIRECT_MEMBERS
     _attributes = [[NSMutableArray alloc] init];
     _matterAccessGrants = [NSSet set];
     _clusterInterface = nullptr;
-    _attributesFixed = NO;
+    _attributesFrozen = NO;
     _parentEndpoint = kInvalidEndpointId;
 
     for (MTRAccessGrant * grant in accessGrants) {
@@ -178,7 +178,7 @@ MTR_DIRECT_MEMBERS
 {
     std::lock_guard lock(self->_lock);
 
-    if (_attributesFixed) {
+    if (_attributesFrozen) {
         MTR_LOG_ERROR("Cannot add attribute on cluster %llx which is already in use", _clusterID.unsignedLongLongValue);
         return NO;
     }
@@ -211,16 +211,16 @@ MTR_DIRECT_MEMBERS
     return YES;
 }
 
-- (BOOL)fixAttributesForAssociation
+- (BOOL)freezeAttributesForAssociation
 {
     std::lock_guard lock(self->_lock);
 
-    if (_attributesFixed) {
-        MTR_LOG_ERROR("Cannot fix the attributes of %@; they are already fixed", [self _descriptionWhileLocked]);
+    if (_attributesFrozen) {
+        MTR_LOG_ERROR("Cannot freeze the attributes of %@; they are already frozen", [self _descriptionWhileLocked]);
         return NO;
     }
 
-    _attributesFixed = YES;
+    _attributesFrozen = YES;
     return YES;
 }
 
@@ -228,8 +228,8 @@ MTR_DIRECT_MEMBERS
 {
     std::lock_guard lock(self->_lock);
 
-    if (!_attributesFixed) {
-        MTR_LOG_ERROR("Cannot associate %@ before its attributes are fixed", [self _descriptionWhileLocked]);
+    if (!_attributesFrozen) {
+        MTR_LOG_ERROR("Cannot associate %@ before its attributes are frozen", [self _descriptionWhileLocked]);
         return NO;
     }
 
@@ -274,7 +274,7 @@ MTR_DIRECT_MEMBERS
     _matterAccessGrants = [NSSet set];
     _clusterInterface = nullptr;
     _deviceController = nil;
-    _attributesFixed = NO;
+    _attributesFrozen = NO;
 }
 
 - (NSArray<MTRAccessGrant *> *)accessGrants

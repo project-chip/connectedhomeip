@@ -47,8 +47,8 @@ class MTRRegisteredServerEndpoint : public chip::app::EndpointInterface {
 public:
     /**
      * Reads cluster IDs, cluster revisions, attribute IDs and read privileges
-     * from the clusters, whose attribute lists must already be fixed (see
-     * fixAttributesForAssociation).  Attribute value changes reach the clusters
+     * from the clusters, whose attribute lists must already be frozen (see
+     * freezeAttributesForAssociation).  Attribute value changes reach the clusters
      * through InterfaceForCluster.
      *
      * builtInClusters are SDK cluster implementations hosted on this endpoint,
