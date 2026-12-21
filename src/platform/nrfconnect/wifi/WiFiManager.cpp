@@ -234,12 +234,7 @@ CHIP_ERROR WiFiManager::Init()
 CHIP_ERROR WiFiManager::Scan(const ByteSpan & ssid, ScanResultCallback resultCallback, ScanDoneCallback doneCallback,
                              bool internalScan)
 {
-    mInternalScan       = internalScan;
-    mScanResultCallback = resultCallback;
-    mScanDoneCallback   = doneCallback;
-    mCachedWiFiState    = mWiFiState;
-    mWiFiState          = WIFI_STATE_SCANNING;
-    mSsidFound          = false;
+    VerifyOrReturnError(!mScanInProgress, CHIP_ERROR_BUSY);
 
     wifi_scan_params * scanParams{ nullptr };
     size_t scanParamsSize{ 0 };
@@ -256,8 +251,19 @@ CHIP_ERROR WiFiManager::Scan(const ByteSpan & ssid, ScanResultCallback resultCal
         scanParams                   = &mScanParams;
         scanParamsSize               = sizeof(*scanParams);
     }
+
+    mInternalScan       = internalScan;
+    mScanResultCallback = resultCallback;
+    mScanDoneCallback   = doneCallback;
+    mCachedWiFiState    = mWiFiState;
+    mWiFiState          = WIFI_STATE_SCANNING;
+    mSsidFound          = false;
+    mScanInProgress     = true;
+
     if (0 != net_mgmt(NET_REQUEST_WIFI_SCAN, mNetIf, scanParams, scanParamsSize))
     {
+        mWiFiState      = mCachedWiFiState;
+        mScanInProgress = false;
         ChipLogError(DeviceLayer, "Scan request failed");
         return CHIP_ERROR_INTERNAL;
     }
@@ -271,6 +277,7 @@ CHIP_ERROR WiFiManager::ClearStationProvisioningData()
 {
     mWiFiParams.mRssi = std::numeric_limits<int8_t>::min();
     memset(&mWiFiParams.mParams, 0, sizeof(mWiFiParams.mParams));
+    mSsidFound = false;
     return CHIP_NO_ERROR;
 }
 
@@ -278,9 +285,12 @@ CHIP_ERROR WiFiManager::Connect(const ByteSpan & ssid, const ByteSpan & credenti
 {
     ChipLogDetail(DeviceLayer, "Connecting to WiFi network: %*s", ssid.size(), ssid.data());
 
+    AbortConnectionRecovery();
+
     mHandling = handling;
 
-    mWiFiState = WIFI_STATE_ASSOCIATING;
+    const wifi_iface_state previousState = mWiFiState;
+    mWiFiState                           = WIFI_STATE_ASSOCIATING;
 
     // Store SSID and credentials and perform the scan to detect the security mode supported by the AP.
     // Zephyr WiFi connect request will be issued in the callback when we have the SSID match.
@@ -290,7 +300,14 @@ CHIP_ERROR WiFiManager::Connect(const ByteSpan & ssid, const ByteSpan & credenti
     mWantedNetwork.ssidLen = ssid.size();
     mWantedNetwork.passLen = credentials.size();
 
-    return Scan(ssid, nullptr, nullptr, true /* internal scan */);
+    TEMPORARY_RETURN_IGNORED ClearStationProvisioningData();
+
+    CHIP_ERROR err = Scan(ssid, nullptr, nullptr, true /* internal scan */);
+    if (err != CHIP_NO_ERROR)
+    {
+        mWiFiState = (previousState == WIFI_STATE_ASSOCIATING) ? WIFI_STATE_DISCONNECTED : previousState;
+    }
+    return err;
 }
 
 CHIP_ERROR WiFiManager::Disconnect()
@@ -419,6 +436,8 @@ void WiFiManager::ScanDoneHandler(Platform::UniquePtr<uint8_t> data, size_t leng
         const wifi_status * status    = reinterpret_cast<const wifi_status *>(rawData);
         ScanDoneStatus scanDoneStatus = status->status;
 
+        Instance().mScanInProgress = false;
+
         if (scanDoneStatus)
         {
             ChipLogError(DeviceLayer, "Wi-Fi scan finalization failure (%d)", scanDoneStatus);
@@ -472,6 +491,10 @@ void WiFiManager::ScanDoneHandler(Platform::UniquePtr<uint8_t> data, size_t leng
     {
         // the ownership has been transferred to the worker thread - release the buffer
         data.release();
+    }
+    else
+    {
+        Instance().mScanInProgress = false;
     }
 }
 
@@ -677,8 +700,13 @@ void WiFiManager::PostConnectivityStatusChange(ConnectivityChange changeType)
 
 void WiFiManager::Recover(System::Layer *, void *)
 {
-    // Prevent scheduling recovery if we are already connected to the network.
-    if (Instance().mWiFiState == WIFI_STATE_COMPLETED)
+    // Prevent scheduling recovery if we are already connected to the wanted network.
+    WiFiInfo wifiInfo;
+    const bool isConnected  = Instance().mWiFiState == WIFI_STATE_COMPLETED;
+    const bool isAssociated = CHIP_NO_ERROR == Instance().GetWiFiInfo(wifiInfo);
+    const bool isWantedNetwork =
+        isAssociated && Instance().mWantedNetwork.GetSsidSpan().data_equal(ByteSpan(wifiInfo.mSsid, wifiInfo.mSsidLen));
+    if (isConnected && isWantedNetwork)
     {
         Instance().AbortConnectionRecovery();
         return;
@@ -695,6 +723,7 @@ void WiFiManager::Recover(System::Layer *, void *)
     if (scanErr != CHIP_NO_ERROR)
     {
         ChipLogError(DeviceLayer, "Connection recovery scan failed: %" CHIP_ERROR_FORMAT, scanErr.Format());
+        Instance().ScheduleConnectionRecovery();
     }
 }
 
@@ -708,6 +737,11 @@ void WiFiManager::AbortConnectionRecovery()
 {
     DeviceLayer::SystemLayer().CancelTimer(Recover, nullptr);
     Instance().ResetRecoveryTime();
+}
+
+void WiFiManager::ScheduleConnectionRecovery()
+{
+    DeviceLayer::SystemLayer().StartTimer(CalculateNextRecoveryTime(), Recover, nullptr);
 }
 
 System::Clock::Milliseconds32 WiFiManager::CalculateNextRecoveryTime()

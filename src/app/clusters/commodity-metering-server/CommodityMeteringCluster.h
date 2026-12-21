@@ -1,6 +1,6 @@
 /**
  *
- *    Copyright (c) 2024 Project CHIP Authors
+ *    Copyright (c) 2026 Project CHIP Authors
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
  *    you may not use this file except in compliance with the License.
@@ -17,72 +17,62 @@
 
 #pragma once
 
-#include <cstdint>
-#include <stddef.h>
-
-#include <lib/core/Optional.h>
-
-#include <app-common/zap-generated/cluster-enums.h>
-#include <app-common/zap-generated/cluster-objects.h>
-#include <app/AttributeAccessInterface.h>
-#include <app/util/basic-types.h>
+#include <app/data-model-provider/MetadataTypes.h>
+#include <app/data-model/Nullable.h>
+#include <app/server-cluster/DefaultServerCluster.h>
+#include <clusters/CommodityMetering/Attributes.h>
+#include <clusters/CommodityMetering/Metadata.h>
+#include <clusters/CommodityMetering/Structs.h>
 #include <lib/core/CHIPError.h>
 
-namespace chip {
-namespace app {
-namespace Clusters {
-namespace CommodityMetering {
+namespace chip::app::Clusters {
 
-class Instance : public AttributeAccessInterface
+class CommodityMeteringCluster : public DefaultServerCluster
 {
 public:
-    Instance(const EndpointId & aEndpointId) : AttributeAccessInterface(MakeOptional(aEndpointId), Id), mEndpointId(aEndpointId) {}
-    ~Instance() override;
+    explicit CommodityMeteringCluster(EndpointId endpointId);
+    ~CommodityMeteringCluster() override;
 
-    CHIP_ERROR Init();
-    void Shutdown();
+    // mMeteredQuantity owns heap-allocated buffers; copying would shallow-copy those pointers and double-free.
+    CommodityMeteringCluster(const CommodityMeteringCluster &)             = delete;
+    CommodityMeteringCluster & operator=(const CommodityMeteringCluster &) = delete;
 
-    // Attribute Accessors
+    // --- ServerClusterInterface overrides ---
+    DataModel::ActionReturnStatus ReadAttribute(const DataModel::ReadAttributeRequest & request,
+                                                AttributeValueEncoder & encoder) override;
+    CHIP_ERROR Attributes(const ConcreteClusterPath & path, ReadOnlyBufferBuilder<DataModel::AttributeEntry> & builder) override;
 
     /**
      * Gets the current metered quantity data.
      *
      * @warning Returned references are only valid until:
      *          - Next call to SetMeteredQuantity()
-     *          - Call to Shutdown()
-     *          - Instance destruction
+     *          - Cluster destruction
      *
      * @warning Not thread-safe - caller must ensure external synchronization
      *
      * @return Reference to internal state. Do not store long-term.
      */
-    const DataModel::Nullable<DataModel::List<Structs::MeteredQuantityStruct::Type>> & GetMeteredQuantity() const
+    const DataModel::Nullable<DataModel::List<CommodityMetering::Structs::MeteredQuantityStruct::Type>> & GetMeteredQuantity() const
     {
         return mMeteredQuantity;
     }
     const DataModel::Nullable<uint32_t> & GetMeteredQuantityTimestamp() const { return mMeteredQuantityTimestamp; }
     const DataModel::Nullable<Globals::TariffUnitEnum> & GetTariffUnit() const { return mTariffUnit; }
     const DataModel::Nullable<uint16_t> & GetMaximumMeteredQuantities() const { return mMaximumMeteredQuantities; }
+
     // Internal Application API to set attribute values
-    CHIP_ERROR SetMeteredQuantity(const DataModel::Nullable<DataModel::List<Structs::MeteredQuantityStruct::Type>> & value);
-    CHIP_ERROR SetMeteredQuantityTimestamp(DataModel::Nullable<uint32_t>);
-    CHIP_ERROR SetTariffUnit(DataModel::Nullable<Globals::TariffUnitEnum>);
-    CHIP_ERROR SetMaximumMeteredQuantities(DataModel::Nullable<uint16_t>);
+    CHIP_ERROR
+    SetMeteredQuantity(const DataModel::Nullable<DataModel::List<CommodityMetering::Structs::MeteredQuantityStruct::Type>> & value);
+    CHIP_ERROR SetMeteredQuantityTimestamp(DataModel::Nullable<uint32_t> value);
+    CHIP_ERROR SetTariffUnit(DataModel::Nullable<Globals::TariffUnitEnum> value);
+    CHIP_ERROR SetMaximumMeteredQuantities(DataModel::Nullable<uint16_t> value);
 
 private:
-    // Attribute storage
-    DataModel::Nullable<DataModel::List<Structs::MeteredQuantityStruct::Type>> mMeteredQuantity;
+    DataModel::Nullable<DataModel::List<CommodityMetering::Structs::MeteredQuantityStruct::Type>> mMeteredQuantity;
     DataModel::Nullable<uint32_t> mMeteredQuantityTimestamp;
     DataModel::Nullable<Globals::TariffUnitEnum> mTariffUnit;
     DataModel::Nullable<uint16_t> mMaximumMeteredQuantities;
-
-    EndpointId mEndpointId = 0;
-
-    // AttributeAccessInterface
-    CHIP_ERROR Read(const ConcreteReadAttributePath & aPath, AttributeValueEncoder & aEncoder) override;
 };
 
-} // namespace CommodityMetering
-} // namespace Clusters
-} // namespace app
-} // namespace chip
+} // namespace chip::app::Clusters
