@@ -149,10 +149,10 @@ ViewportLimits GetViewportLimits(const VideoResolutionStruct & streamRes, const 
 
     ViewportLimits limits;
     limits.minWidth  = std::max<int>(static_cast<int>(minResolution.width),
-                                     (static_cast<int>(minResolution.height) * streamWidth + streamHeight - 1) / streamHeight);
+                                    (static_cast<int>(minResolution.height) * streamWidth + streamHeight - 1) / streamHeight);
     limits.minHeight = (limits.minWidth * streamHeight + streamWidth - 1) / streamWidth;
     limits.maxWidth  = std::min<int>(static_cast<int>(sensorParms.sensorWidth),
-                                     static_cast<int>(sensorParms.sensorHeight) * streamWidth / streamHeight);
+                                    static_cast<int>(sensorParms.sensorHeight) * streamWidth / streamHeight);
     limits.maxHeight = (limits.maxWidth * streamHeight + streamWidth - 1) / streamWidth;
 
     // A minimum that does not fit inside the sensor at the stream aspect ratio is limited to the
@@ -201,7 +201,7 @@ Status CameraAVSettingsUserLevelManager::DPTZSetViewport(uint16_t aVideoStreamID
             // 1080p beyond 2DP.
             float requestedAR = floorf((static_cast<float>(requestedWidth) / requestedHeight) * 100) / 100;
             float streamAR    = floorf((static_cast<float>(stream.videoStreamParams.maxResolution.width) /
-                                        stream.videoStreamParams.maxResolution.height) *
+                                     stream.videoStreamParams.maxResolution.height) *
                                        100) /
                 100;
 
