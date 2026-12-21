@@ -157,9 +157,9 @@ void CameraAppCommandHandler::OnAmbientContextTriggeredHandler(uint8_t namespace
     mCameraDevice->HandleSimulatedAmbientContextTriggeredEvent(namespaceId, tagId, zoneIds, identifiedContextId);
 }
 
-static AvAnalysis::Structs::TrackedContext::Type ParseTrackedContext(const Json::Value & ctxVal)
+static AvAnalysis::Structs::TrackedContextStruct::Type ParseTrackedContext(const Json::Value & ctxVal)
 {
-    AvAnalysis::Structs::TrackedContext::Type tc;
+    AvAnalysis::Structs::TrackedContextStruct::Type tc;
     if (ctxVal.isMember("NamespaceId") || ctxVal.isMember("namespaceID"))
     {
         const auto & ns = ctxVal.isMember("NamespaceId") ? ctxVal["NamespaceId"] : ctxVal["namespaceID"];
@@ -303,9 +303,9 @@ void CameraAppCommandHandler::OnAvAnalysisSessionStartHandler()
     }
 
     Optional<NodeId> sourceNodeId;
-    if (mJsonValue.isMember("SourceNodeId") && !mJsonValue["SourceNodeId"].isNull())
+    if (mJsonValue.isMember("SourceNodeID") && !mJsonValue["SourceNodeID"].isNull())
     {
-        sourceNodeId.SetValue(static_cast<NodeId>(mJsonValue["SourceNodeId"].asUInt64()));
+        sourceNodeId.SetValue(static_cast<NodeId>(mJsonValue["SourceNodeID"].asUInt64()));
     }
 
     TEMPORARY_RETURN_IGNORED mCameraDevice->GetAVAnalysisManager().TriggerSessionStart(zoneIds, zoneIdsNull, sourceNodeId);
@@ -315,8 +315,8 @@ void CameraAppCommandHandler::OnAvAnalysisPerceivedContextHandler()
 {
     VerifyOrReturn(mCameraDevice != nullptr);
 
-    std::vector<AvAnalysis::Structs::TrackedContext::Type> newContexts;
-    std::vector<AvAnalysis::Structs::TrackedContext::Type> expiredContexts;
+    std::vector<AvAnalysis::Structs::TrackedContextStruct::Type> newContexts;
+    std::vector<AvAnalysis::Structs::TrackedContextStruct::Type> expiredContexts;
 
     if (mJsonValue.isMember("NewContexts") && mJsonValue["NewContexts"].isArray())
     {
@@ -357,9 +357,9 @@ void CameraAppCommandHandler::OnAvAnalysisPerceivedContextHandler()
     }
 
     Optional<NodeId> sourceNodeId;
-    if (mJsonValue.isMember("SourceNodeId") && !mJsonValue["SourceNodeId"].isNull())
+    if (mJsonValue.isMember("SourceNodeID") && !mJsonValue["SourceNodeID"].isNull())
     {
-        sourceNodeId.SetValue(static_cast<NodeId>(mJsonValue["SourceNodeId"].asUInt64()));
+        sourceNodeId.SetValue(static_cast<NodeId>(mJsonValue["SourceNodeID"].asUInt64()));
     }
 
     TEMPORARY_RETURN_IGNORED mCameraDevice->GetAVAnalysisManager().TriggerPerceivedContext(newContexts, expiredContexts, sessionId,
