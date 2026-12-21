@@ -46,17 +46,22 @@ _ALL_DEVICES_APP_DEVICES = [
     # keep-sorted: start
     'aggregator',
     'air-purifier',
+    'air-quality-sensor',
     'ambient-context-sensor',
+    'basic-video-player',
     'battery-storage',
     'bridged-node',
     'chime',
+    'closure',
     'closure-controller',
+    'color-dimmer-switch',
     'color-temperature-light',
     'contact-sensor',
     'cooktop',
     'device-energy-management',
     'dimmable-light',
     'dimmable-plug-in-unit',
+    'dimmer-switch',
     'dishwasher',
     'doorbell',
     'electrical-energy-tariff',
@@ -91,11 +96,13 @@ _ALL_DEVICES_APP_DEVICES = [
     'refrigerator',
     'robotic-vacuum-cleaner',
     'room-air-conditioner',
+    'smoke-co-alarm',
     'soil-sensor',
     'solar-power',
     'speaker',
     'temperature-sensor',
     'thermostat',
+    'thermostat-controller',
     'thread-border-router',
     'water-freeze-detector',
     'water-heater',
@@ -213,7 +220,6 @@ def BuildHostTarget():
         TargetPart('microwave-oven', app=HostApp.MICROWAVE_OVEN),
         TargetPart('refrigerator', app=HostApp.REFRIGERATOR),
         TargetPart('lit-icd', app=HostApp.LIT_ICD),
-        TargetPart('air-quality-sensor', app=HostApp.AIR_QUALITY_SENSOR),
         TargetPart('network-manager', app=HostApp.NETWORK_MANAGER),
         TargetPart('energy-gateway', app=HostApp.ENERGY_GATEWAY),
         TargetPart('water-heater', app=HostApp.WATER_HEATER),
@@ -404,7 +410,6 @@ def BuildEfr32Target():
 
     # apps
     app_parts = [
-        TargetPart('air-quality-sensor-app', app=Efr32App.AIR_QUALITY_SENSOR),
         TargetPart('all-devices', app=Efr32App.ALL_DEVICES).ExceptIfRe('-(wifi|brd4338a|brd2605a|brd4343a|brd4343c|brd4342a|brd2708a|brd2911a)'),
         TargetPart('closure', app=Efr32App.CLOSURE),
         TargetPart('evse', app=Efr32App.EVSE),
@@ -643,6 +648,7 @@ def BuildNxpTarget():
         TargetPart('contact-sensor', app=NxpApp.CONTACT).OnlyIfRe('mcxw72'),
         TargetPart('lock-app', app=NxpApp.LOCK_APP).OnlyIfRe('mcxw72'),
         TargetPart('all-clusters', app=NxpApp.ALLCLUSTERS).OnlyIfRe('rt1060|rt1170|rw61x'),
+        TargetPart('all-devices', app=NxpApp.ALLDEVICES).OnlyIfRe('rw61x').ExceptIfRe('zephyr'),
         TargetPart('laundry-washer', app=NxpApp.LAUNDRYWASHER).OnlyIfRe('rt1060|rt1170|rw61x'),
         TargetPart('thermostat', app=NxpApp.THERMOSTAT).OnlyIfRe('rt1060|rt1170|rw61x'),
         TargetPart('unit-test', app=NxpApp.UNIT_TEST)
@@ -898,7 +904,6 @@ def BuildTelinkTarget():
     ])
 
     app_parts = [
-        TargetPart('air-quality-sensor', app=TelinkApp.AIR_QUALITY_SENSOR),
         TargetPart('all-clusters', app=TelinkApp.ALL_CLUSTERS),
         TargetPart('all-clusters-minimal', app=TelinkApp.ALL_CLUSTERS_MINIMAL),
         TargetPart('all-devices', app=TelinkApp.ALL_DEVICES),

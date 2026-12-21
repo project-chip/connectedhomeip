@@ -33,6 +33,7 @@
 #include <gst/gst.h>
 #include <map>
 #include <mutex>
+#include <optional>
 
 #define STREAM_GST_DEST_IP "127.0.0.1"
 #define VIDEO_STREAM_GST_DEST_PORT 5000
@@ -353,12 +354,24 @@ public:
 
     CameraError ClearPrivacyZones() override;
 
-    bool ApplyPrivacyMaskToI420Buffer(GstPad * pad, GstBuffer * buffer, uint64_t * outGeneration = nullptr);
+    // Applies the privacy zones to a raw I420 frame captured at captureSteadyTimeNs.
+    // - Captured before the last privacy mode turned off: skips the mask, clears outGeneration, returns true. Caller drops it.
+    // - Otherwise: masks the zones, sets outGeneration to the zone generation used, returns true.
+    // - Masking failed: returns false. Caller drops the frame.
+    bool ApplyPrivacyMaskToI420Buffer(GstPad * pad, GstBuffer * buffer, int64_t captureSteadyTimeNs,
+                                      std::optional<uint64_t> & outGeneration);
 
     uint64_t GetPrivacyZoneGeneration() const;
 
+    // Passes an encoded frame to the media controller. Drops it if:
+    // - it was masked with an older privacy zone generation than the current one, or
+    // - it was captured before the last privacy mode turned off.
+    // captureSteadyTimeNs is 0 when the capture time is unknown.
     void DistributeVideoIfCurrentGeneration(const uint8_t * data, size_t size, uint16_t videoStreamID, int64_t timestamp,
-                                            uint64_t bufferGen);
+                                            uint64_t bufferGen, int64_t captureSteadyTimeNs);
+
+    void DistributeAudioIfCapturedAfterPrivacy(const uint8_t * data, size_t size, uint16_t audioStreamID, int64_t timestamp,
+                                               int64_t captureSteadyTimeNs);
 
     bool GetCameraSupportsPerZoneDetect() override { return true; }
     bool IsValidAnalysisZone(uint16_t zoneId) override;
@@ -490,9 +503,21 @@ private:
     std::map<uint16_t, int64_t> mVideoStreamPtsOffsetMs;
     std::map<uint16_t, int64_t> mAudioStreamPtsOffsetMs;
 
+    // Called when a privacy mode turns off, before any transport resumes. Afterwards:
+    // - media captured before this call, including media still in a queue or an encoder, is dropped before it reaches the
+    //   media controller;
+    // - pre-roll media already buffered is not delivered to a transport registered after this call.
+    void DropMediaCapturedDuringPrivacy();
+
+    // True if media captured at captureSteadyTimeNs (steady clock, ns) was captured before the last privacy mode turned off.
+    // After a privacy mode has turned off, an unknown capture time (0) counts as before. Caller holds mPrivacyZonesMutex.
+    bool CapturedBeforePrivacyEndedLocked(int64_t captureSteadyTimeNs) const;
+
     mutable std::mutex mPrivacyZonesMutex;
     std::map<uint16_t, chip::app::Clusters::ZoneManagement::TwoDCartesianZoneStorage> mPrivacyZones;
     uint64_t mPrivacyZoneGeneration = 0;
+    // Steady-clock time, in nanoseconds, at which a privacy mode last turned off; 0 if none has. Guarded by mPrivacyZonesMutex.
+    int64_t mPrivacyEndedSteadyTimeNs = 0;
 };
 
 } // namespace Camera
