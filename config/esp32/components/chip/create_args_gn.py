@@ -22,10 +22,15 @@
 import argparse
 import json
 import os
+import re
 import shlex
 
 # Parse the build's compile_commands.json to generate
 # final args file for CHIP build.
+
+# ESP-Hosted and esp_wifi_remote headers test Kconfig symbols that may be undefined, which fails
+# -Wundef: like ESP-IDF's, they are system headers to the CHIP build (registry or local component).
+HOSTED_INCLUDE = re.compile(r"^-I.*/(espressif__)?(esp_hosted|esp_wifi_remote)/")
 
 argparser = argparse.ArgumentParser()
 
@@ -90,7 +95,10 @@ with open(compile_commands_path) as compile_commands_json:
         def normalize_idf_include(flag):
             if flag == f"-I{args.idf_path}/components/esp_libc/platform_include":
                 return flag
-            return flag.replace(f"-I{args.idf_path}", f"-isystem{args.idf_path}")
+            flag = flag.replace(f"-I{args.idf_path}", f"-isystem{args.idf_path}")
+            if HOSTED_INCLUDE.match(flag):
+                return "-isystem" + flag[2:]
+            return flag
 
         # Escape any embedded double quotes for GN string syntax, then wrap in quotes
         def quote_for_gn(flag):
