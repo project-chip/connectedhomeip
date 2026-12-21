@@ -8086,7 +8086,6 @@ static NSString * const kResolvedAddressOtherThanPeerIPv4 = @"192.0.2.1:5540";
         return;
     }
     NSArray<NSString *> * addressesWithoutPeer = @[ kResolvedAddressOtherThanPeerIPv6, kResolvedAddressOtherThanPeerIPv4 ];
-    NSArray<NSString *> * otherAddressesWithoutPeer = @[ kResolvedAddressOtherThanPeerIPv6 ];
     XCTAssertFalse([addressesWithoutPeer containsObject:peerAddress]);
 
     __block NSUInteger subscriptionResetCount = 0;
@@ -8126,10 +8125,10 @@ static NSString * const kResolvedAddressOtherThanPeerIPv4 = @"192.0.2.1:5540";
         XCTAssertEqual(subscriptionResetCount, 1, @"subscription reset again for resolved addresses %@ after resubscribing to %@", addresses, newPeerAddress);
     }
 
-    // After the node was seen at its peer address, a different list without it resets again.
+    // After the node was seen at its peer address, the list that already reset once resets again.
     XCTestExpectation * secondResetExpectation = [self expectationWithDescription:@"Second subscription reset"];
     subscriptionResetExpectation = secondResetExpectation;
-    XCTAssertTrue([self _injectResolvedAddresses:otherAddressesWithoutPeer intoDevice:device]);
+    XCTAssertTrue([self _injectResolvedAddresses:addressesWithoutPeer intoDevice:device]);
     [self waitForExpectations:@[ secondResetExpectation ] timeout:60];
     XCTAssertEqual(subscriptionResetCount, 2);
 }
@@ -8210,6 +8209,25 @@ static NSString * const kResolvedAddressOtherThanPeerIPv4 = @"192.0.2.1:5540";
                        description:@"resolved addresses watch started again after the dns-sd connection was lost"]);
     MTRInternalDeviceState state = [device _getInternalState];
     XCTAssertTrue(state == MTRInternalDeviceStateInitialSubscriptionEstablished || state == MTRInternalDeviceStateLaterSubscriptionEstablished, @"internal state %lu", (unsigned long) state);
+#else
+    XCTSkip(@"Requires DEBUG test hooks");
+#endif
+}
+
+- (void)test048w_MTRDeviceRetriesAResolvedAddressesWatchThatFailsToStart
+{
+#ifdef DEBUG
+    dispatch_queue_t queue = dispatch_queue_create("resolved-addresses-queue", DISPATCH_QUEUE_SERIAL);
+    __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
+    // The first two starts fail, as they can while the dns-sd daemon is unavailable.
+    delegate.failResolvedAddressesWatchStarts = 2;
+    MTRDevice * device = [self _subscribedDeviceWithNodeID:@(kDeviceId1) controller:sController delegate:delegate queue:queue];
+    XCTAssertNotNil(device);
+
+    // Retries after 1 s and then 2 s; the third start goes through.
+    XCTAssertTrue([self _waitUntil:^{ return (BOOL) (delegate.failResolvedAddressesWatchStarts == 0 && [MTRDeviceConnectivityMonitor unitTestActiveMonitorCount] > 0); }
+                           timeout:10
+                       description:@"resolved addresses watch started after two failed starts"]);
 #else
     XCTSkip(@"Requires DEBUG test hooks");
 #endif

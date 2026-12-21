@@ -52,9 +52,19 @@
     // address mapped to the interfaces it was reported on, since the resolve covers every interface.
     std::map<std::string, std::pair<std::string, uint16_t>> _hostAndPortByServiceName;
     std::map<std::string, std::map<std::string, std::set<uint32_t>>> _addressesByHostName;
+    // Hosts whose address resolve has not finished its first batch, each with the token of its wait. A report
+    // waits for them, so a host still resolving cannot look like a host without the session peer.
+    std::map<std::string, uint64_t> _hostsAwaitingFirstAddresses;
+    uint64_t _nextAddressWaitToken;
+    // A batch ended with kDNSServiceFlagsMoreComing; its report is queued for after the batch.
+    BOOL _addressReportPending;
 }
 
 namespace {
+// How long a report waits for a host's first batch of addresses: an mDNS lookup of a host with no addresses
+// may never answer.
+constexpr int64_t kFirstAddressesWaitSeconds = 5;
+
 constexpr const char * kResolveDomains[] = {
     "default.service.arpa.", // SRP
     "local.",
@@ -383,14 +393,45 @@ static void ResolveCallback(
         }
     }
 
+    [self _endAddressBatchOfHost:hostName moreComing:moreComing];
+}
+
+// A batch of address callbacks on the shared connection can end with a callback for another monitor, so a
+// batch that ends with kDNSServiceFlagsMoreComing here is reported once the shared queue has run the batch.
+- (void)_endAddressBatchOfHost:(const char *)hostName moreComing:(BOOL)moreComing
+{
+    os_unfair_lock_assert_owner(&sConnectivityMonitorLock);
+
     if (!moreComing) {
+        _hostsAwaitingFirstAddresses.erase(hostName);
         [self _reportAddresses];
+        return;
     }
+    std::string host = hostName;
+    VerifyOrReturn(!_addressReportPending);
+    _addressReportPending = YES;
+    __weak MTRDeviceConnectivityMonitor * weakSelf = self;
+    dispatch_async(sSharedResolverQueue, ^{
+        // Declared before the lock so the monitor is released after it is unlocked.
+        MTRDeviceConnectivityMonitor * strongSelf;
+        std::lock_guard lock(sConnectivityMonitorLock);
+        strongSelf = weakSelf;
+        VerifyOrReturn(strongSelf != nil && strongSelf->_addressReportPending && strongSelf->_resolvers.size() != 0);
+        strongSelf->_hostsAwaitingFirstAddresses.erase(host);
+        [strongSelf _reportAddresses];
+    });
 }
 
 - (void)_reportAddresses
 {
     os_unfair_lock_assert_owner(&sConnectivityMonitorLock);
+
+    _addressReportPending = NO;
+    for (auto & [serviceName, hostAndPort] : _hostAndPortByServiceName) {
+        if (_hostsAwaitingFirstAddresses.count(hostAndPort.first) != 0) {
+            return;
+        }
+    }
 
     NSMutableSet<NSString *> * addresses = [NSMutableSet set];
     for (auto & [serviceName, hostAndPort] : _hostAndPortByServiceName) {
@@ -472,10 +513,11 @@ static void AddressCallback(
 {
     uintptr_t monitorID = reinterpret_cast<uintptr_t>(context);
 
-    // Declared before the lock so the discarded monitors are released after it is unlocked.
+    // Declared before the lock so the monitor and the discarded monitors are released after it is unlocked.
+    MTRDeviceConnectivityMonitor * monitor;
     NSArray<MTRDeviceConnectivityMonitor *> * monitorsToRelease;
     std::lock_guard lock(sConnectivityMonitorLock);
-    MTRDeviceConnectivityMonitor * monitor = [sMonitorMap objectForKey:@(monitorID)];
+    monitor = [sMonitorMap objectForKey:@(monitorID)];
     if (!monitor) {
         return;
     }
@@ -488,11 +530,23 @@ static void AddressCallback(
         return;
     }
 
-    if (errorCode != kDNSServiceErr_NoError || hostName == NULL || address == NULL) {
+    if (hostName == NULL) {
+        return;
+    }
+    if (errorCode != kDNSServiceErr_NoError || address == NULL) {
+        // A negative answer (no records of one address family) or an error still ends the host's batch.
+        [monitor handleAddressLookupEndOfHost:hostName moreComing:((flags & kDNSServiceFlagsMoreComing) != 0)];
         return;
     }
 
     [monitor handleAddress:address ofHost:hostName interfaceIndex:interfaceIndex added:((flags & kDNSServiceFlagsAdd) != 0) moreComing:((flags & kDNSServiceFlagsMoreComing) != 0)];
+}
+
+- (void)handleAddressLookupEndOfHost:(const char *)hostName moreComing:(BOOL)moreComing
+{
+    os_unfair_lock_assert_owner(&sConnectivityMonitorLock);
+    VerifyOrReturn(_resolvers.size() != 0 && _addressesByHostName.find(hostName) != _addressesByHostName.end());
+    [self _endAddressBatchOfHost:hostName moreComing:moreComing];
 }
 
 - (void)_watchAddressesOfService:(const char *)fullName hostName:(const char *)hostName port:(uint16_t)port
@@ -517,6 +571,23 @@ static void AddressCallback(
         // _stopMonitoring deallocates it with the service resolvers.
         _resolvers.emplace_back(addressResolver);
         _addressesByHostName[hostName];
+
+        std::string host = hostName;
+        uint64_t token = ++_nextAddressWaitToken;
+        _hostsAwaitingFirstAddresses[host] = token;
+        __weak MTRDeviceConnectivityMonitor * weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kFirstAddressesWaitSeconds * NSEC_PER_SEC), sSharedResolverQueue, ^{
+            // Declared before the lock so the monitor is released after it is unlocked.
+            MTRDeviceConnectivityMonitor * strongSelf;
+            std::lock_guard lock(sConnectivityMonitorLock);
+            strongSelf = weakSelf;
+            VerifyOrReturn(strongSelf != nil && strongSelf->_resolvers.size() != 0);
+            auto waiting = strongSelf->_hostsAwaitingFirstAddresses.find(host);
+            VerifyOrReturn(waiting != strongSelf->_hostsAwaitingFirstAddresses.end() && waiting->second == token);
+            MTR_LOG("%@ no addresses resolved for %s within %llds, reporting without it", strongSelf, host.c_str(), static_cast<long long>(kFirstAddressesWaitSeconds));
+            strongSelf->_hostsAwaitingFirstAddresses.erase(waiting);
+            [strongSelf _reportAddresses];
+        });
     }
     [self _reportAddresses];
 }
@@ -628,6 +699,8 @@ static void AddressCallback(
     _handlerQueue = nil;
     _hostAndPortByServiceName.clear();
     _addressesByHostName.clear();
+    _hostsAwaitingFirstAddresses.clear();
+    _addressReportPending = NO;
 
     if ([self _isOnCurrentSharedConnection]) {
         sConnectivityMonitorCount--;
@@ -695,14 +768,20 @@ static void AddressCallback(
     return hostNames;
 }
 
-- (void)unitTestHandleIPv6Address:(NSString *)address ofHost:(NSString *)hostName interfaceIndex:(uint32_t)interfaceIndex added:(BOOL)added
+- (void)unitTestWatchService:(NSString *)serviceName hostName:(NSString *)hostName port:(uint16_t)port
+{
+    std::lock_guard lock(sConnectivityMonitorLock);
+    [self _watchAddressesOfService:serviceName.UTF8String hostName:hostName.UTF8String port:port];
+}
+
+- (void)unitTestHandleIPv6Address:(NSString *)address ofHost:(NSString *)hostName interfaceIndex:(uint32_t)interfaceIndex added:(BOOL)added moreComing:(BOOL)moreComing
 {
     struct sockaddr_in6 sockAddress = {};
     sockAddress.sin6_len = sizeof(sockAddress);
     sockAddress.sin6_family = AF_INET6;
     VerifyOrDie(inet_pton(AF_INET6, address.UTF8String, &sockAddress.sin6_addr) == 1);
     std::lock_guard lock(sConnectivityMonitorLock);
-    [self handleAddress:reinterpret_cast<const struct sockaddr *>(&sockAddress) ofHost:hostName.UTF8String interfaceIndex:interfaceIndex added:added moreComing:NO];
+    [self handleAddress:reinterpret_cast<const struct sockaddr *>(&sockAddress) ofHost:hostName.UTF8String interfaceIndex:interfaceIndex added:added moreComing:moreComing];
 }
 
 + (void)unitTestCloseIdleSharedConnection

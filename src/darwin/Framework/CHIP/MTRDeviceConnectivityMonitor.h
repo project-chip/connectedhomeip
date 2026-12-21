@@ -56,7 +56,9 @@ MTR_TESTABLE
 - (BOOL)startWatchingAddressesWithHandler:(MTRDeviceConnectivityMonitorAddressesHandler)handler stoppedHandler:(dispatch_block_t)stoppedHandler queue:(dispatch_queue_t)queue;
 
 /**
- * Stops the monitoring. After this method returns no more calls to the handler will be made.
+ * Stops the monitoring. After this method returns no more calls to the handler are queued; a call that was
+ * already queued on the handler queue can still run, so a caller that replaces a monitor should ignore calls
+ * from one it no longer holds.
  */
 - (void)stopMonitoring;
 @end

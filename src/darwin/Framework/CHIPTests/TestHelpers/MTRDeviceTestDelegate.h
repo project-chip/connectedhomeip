@@ -56,6 +56,8 @@ typedef void (^MTRDeviceTestDelegateHandler)(NSError * error);
 @property (atomic, copy, nullable) dispatch_block_t onSubscriptionReattemptDispatched;
 // Keeps the device from watching its resolved addresses, so only addresses a test injects reach it.
 @property (atomic) BOOL suppressResolvedAddressesWatch;
+// Makes this many starts of the device's resolved-addresses watch fail before one is let through.
+@property (atomic) NSUInteger failResolvedAddressesWatchStarts;
 @end
 
 @interface MTRDeviceTestDelegateWithSubscriptionSetupOverride : MTRDeviceTestDelegate

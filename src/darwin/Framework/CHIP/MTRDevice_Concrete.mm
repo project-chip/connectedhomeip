@@ -499,6 +499,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 - (void)unitTestClusterDataPersisted:(MTRDevice *)device;
 - (BOOL)unitTestSuppressTimeBasedReachabilityChanges:(MTRDevice *)device;
 - (BOOL)unitTestSuppressResolvedAddressesWatch:(MTRDevice *)device;
+- (BOOL)unitTestFailResolvedAddressesWatchStart:(MTRDevice *)device;
 - (void)unitTestSubscriptionCallbackDeleteForDevice:(MTRDevice *)device;
 - (void)unitTestSubscriptionResetForDevice:(MTRDevice *)device;
 - (void)unitTestSubscriptionSetupStartedForDevice:(MTRDevice *)device;
@@ -544,6 +545,10 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     MTRDeviceConnectivityMonitor * _connectivityMonitor;
     // Watches the node's resolved addresses while a subscription is established.
     MTRDeviceConnectivityMonitor * _Nullable _resolvedAddressesMonitor;
+    // Bumped when the watch stops, so a retry of a failed start scheduled before then is dropped.
+    NSUInteger _resolvedAddressesWatchGeneration;
+    // Starts that failed in a row since the last one that succeeded, or since the watch stopped.
+    NSUInteger _resolvedAddressesWatchStartFailures;
     // The resolved address sets that reset the subscription because they did not include the session peer.
     // Cleared when a list that includes the session peer is seen.
     NSMutableSet<NSSet<NSString *> *> * _Nullable _resolvedAddressSetsResetWithoutPeer;
@@ -3247,6 +3252,16 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
         }
     }];
     VerifyOrReturn(!suppressWatch);
+    __block BOOL failStart = NO;
+    [self _callFirstDelegateSynchronouslyWithBlock:^(id testDelegate) {
+        if ([testDelegate respondsToSelector:@selector(unitTestFailResolvedAddressesWatchStart:)]) {
+            failStart = [testDelegate unitTestFailResolvedAddressesWatchStart:self];
+        }
+    }];
+    if (failStart) {
+        [self _retryWatchingResolvedAddressesAfterFailedStart];
+        return;
+    }
 #endif
 
     NSNumber * compressedFabricID = [_deviceController compressedFabricID];
@@ -3292,9 +3307,43 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
                                                    errorHandler:nil];
         }
         queue:self.queue];
-    if (started) {
-        _resolvedAddressesMonitor = monitor;
+    if (!started) {
+        [self _retryWatchingResolvedAddressesAfterFailedStart];
+        return;
     }
+    _resolvedAddressesMonitor = monitor;
+    _resolvedAddressesWatchStartFailures = 0;
+}
+
+// A start can fail while the dns-sd daemon is unavailable, for example right after a lost connection stopped
+// the previous watch; retry it a few times with backoff while the subscription lasts.
+- (void)_retryWatchingResolvedAddressesAfterFailedStart
+{
+    os_unfair_lock_assert_owner(&_lock);
+
+    static constexpr NSUInteger kMaxStartRetries = 5;
+    if (_resolvedAddressesWatchStartFailures >= kMaxStartRetries) {
+        MTR_LOG_ERROR("%@ could not start watching resolved addresses after %lu retries; not watching until the next subscription", self, static_cast<unsigned long>(kMaxStartRetries));
+        return;
+    }
+    int64_t delaySeconds = int64_t(1) << _resolvedAddressesWatchStartFailures;
+    _resolvedAddressesWatchStartFailures++;
+    NSUInteger generation = _resolvedAddressesWatchGeneration;
+    MTR_LOG("%@ could not start watching resolved addresses, retrying in %llds", self, static_cast<long long>(delaySeconds));
+    mtr_weakify(self);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delaySeconds * NSEC_PER_SEC), self.queue, ^{
+        mtr_strongify(self);
+        VerifyOrReturn(self);
+        [self->_deviceController asyncDispatchToMatterQueue:^{
+            mtr_strongify(self);
+            VerifyOrReturn(self);
+            std::lock_guard lock(self->_lock);
+            VerifyOrReturn(generation == self->_resolvedAddressesWatchGeneration && self->_resolvedAddressesMonitor == nil);
+            VerifyOrReturn(HaveSubscriptionEstablishedRightNow(self->_internalDeviceState));
+            [self _startWatchingResolvedAddresses];
+        }
+                                               errorHandler:nil];
+    });
 }
 
 - (void)_stopWatchingResolvedAddresses
@@ -3303,6 +3352,8 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 
     [_resolvedAddressesMonitor stopMonitoring];
     _resolvedAddressesMonitor = nil;
+    _resolvedAddressesWatchGeneration++;
+    _resolvedAddressesWatchStartFailures = 0;
 }
 
 // Resets the subscription and the session only on positive evidence that the session's peer address is stale:

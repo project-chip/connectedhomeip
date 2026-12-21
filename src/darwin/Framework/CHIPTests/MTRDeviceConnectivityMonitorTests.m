@@ -42,7 +42,8 @@
 + (void)unitTestDisconnectSharedConnectionFromDaemon;
 + (void)unitTestCloseIdleSharedConnection;
 - (NSArray<NSString *> *)unitTestWatchedHostNames;
-- (void)unitTestHandleIPv6Address:(NSString *)address ofHost:(NSString *)hostName interfaceIndex:(uint32_t)interfaceIndex added:(BOOL)added;
+- (void)unitTestWatchService:(NSString *)serviceName hostName:(NSString *)hostName port:(uint16_t)port;
+- (void)unitTestHandleIPv6Address:(NSString *)address ofHost:(NSString *)hostName interfaceIndex:(uint32_t)interfaceIndex added:(BOOL)added moreComing:(BOOL)moreComing;
 #endif
 @end
 
@@ -1625,9 +1626,9 @@ static const NSTimeInterval kLongMonitorWaitSeconds = 60;
     // The resolve covers every interface, so one address can be reported on two of them.
     NSString * address = @"2001:db8::1";
     NSString * reportedAddress = [NSString stringWithFormat:@"[%@]:%u", address, port];
-    [monitor unitTestHandleIPv6Address:address ofHost:hostName interfaceIndex:1 added:YES];
-    [monitor unitTestHandleIPv6Address:address ofHost:hostName interfaceIndex:2 added:YES];
-    [monitor unitTestHandleIPv6Address:address ofHost:hostName interfaceIndex:1 added:NO];
+    [monitor unitTestHandleIPv6Address:address ofHost:hostName interfaceIndex:1 added:YES moreComing:NO];
+    [monitor unitTestHandleIPv6Address:address ofHost:hostName interfaceIndex:2 added:YES moreComing:NO];
+    [monitor unitTestHandleIPv6Address:address ofHost:hostName interfaceIndex:1 added:NO moreComing:NO];
     // Reports reach the main queue in order, so once this block runs the last one follows the removal.
     __block BOOL drained = NO;
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -1636,13 +1637,103 @@ static const NSTimeInterval kLongMonitorWaitSeconds = 60;
     XCTAssertTrue([self waitUntil:^{ return drained; } timeout:kPromptSeconds description:@"reports after removing the address on one interface"]);
     XCTAssertTrue([reports.lastObject containsObject:reportedAddress], @"%@ still reported on interface 2, but the last report was %@", reportedAddress, reports.lastObject);
 
-    [monitor unitTestHandleIPv6Address:address ofHost:hostName interfaceIndex:2 added:NO];
+    [monitor unitTestHandleIPv6Address:address ofHost:hostName interfaceIndex:2 added:NO moreComing:NO];
     drained = NO;
     dispatch_async(dispatch_get_main_queue(), ^{
         drained = YES;
     });
     XCTAssertTrue([self waitUntil:^{ return drained; } timeout:kPromptSeconds description:@"reports after removing the address on the other interface"]);
     XCTAssertFalse([reports.lastObject containsObject:reportedAddress], @"%@ removed on every interface, but the last report was %@", reportedAddress, reports.lastObject);
+
+    [monitor stopMonitoring];
+    DNSServiceRefDeallocate(advertiser);
+#else
+    XCTSkip(@"Requires DEBUG test hooks");
+#endif
+}
+
+#ifdef DEBUG
+- (MTRDeviceConnectivityMonitor *)addressWatchForAdvertisedInstance:(NSString *)instanceName port:(uint16_t)port reports:(NSMutableArray<NSArray<NSString *> *> *)reports hostName:(NSString * __autoreleasing *)hostName
+{
+    MTRDeviceConnectivityMonitor * monitor = [[MTRDeviceConnectivityMonitor alloc] initWithInstanceName:instanceName];
+    XCTAssertTrue([monitor startWatchingAddressesWithHandler:^(NSArray<NSString *> * addresses) {
+        [reports addObject:addresses];
+    }
+        stoppedHandler:^{
+        }
+        queue:dispatch_get_main_queue()]);
+    XCTAssertTrue([self waitUntil:^{ return (BOOL) (monitor.unitTestWatchedHostNames.count > 0 && reports.count > 0); } timeout:kPromptSeconds description:@"first addresses reported for the advertised host"]);
+    *hostName = monitor.unitTestWatchedHostNames.firstObject;
+    return monitor;
+}
+
+// Runs the main queue past the reports already queued on it.
+- (void)drainMainQueue:(NSString *)description
+{
+    __block BOOL drained = NO;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        drained = YES;
+    });
+    XCTAssertTrue([self waitUntil:^{ return drained; } timeout:kPromptSeconds description:description]);
+}
+#endif
+
+- (void)test054_AddressWatchReportsABatchThatEndsOnAnotherMonitor
+{
+#ifdef DEBUG
+    NSString * instanceName = [NSString stringWithFormat:@"address-watch-batch-%@", NSUUID.UUID.UUIDString];
+    uint16_t port = 15042;
+    DNSServiceRef advertiser = [self advertiseInstance:instanceName port:port];
+    NSMutableArray<NSArray<NSString *> *> * reports = [NSMutableArray array];
+    NSString * hostName = nil;
+    MTRDeviceConnectivityMonitor * monitor = [self addressWatchForAdvertisedInstance:instanceName port:port reports:reports hostName:&hostName];
+    NSString * address = @"2001:db8::2";
+    NSString * reportedAddress = [NSString stringWithFormat:@"[%@]:%u", address, port];
+    [monitor unitTestHandleIPv6Address:address ofHost:hostName interfaceIndex:1 added:YES moreComing:NO];
+    [self drainMainQueue:@"report after adding the address"];
+    XCTAssertTrue([reports.lastObject containsObject:reportedAddress]);
+
+    // On the shared connection the callback that ends this batch can belong to another monitor, so this
+    // monitor gets no callback without kDNSServiceFlagsMoreComing after the removal.
+    [monitor unitTestHandleIPv6Address:address ofHost:hostName interfaceIndex:1 added:NO moreComing:YES];
+    XCTAssertTrue([self waitUntil:^{ return (BOOL) ![reports.lastObject containsObject:reportedAddress]; } timeout:kPromptSeconds description:@"removal reported after the batch"],
+        @"the last report still has %@: %@", reportedAddress, reports.lastObject);
+
+    [monitor stopMonitoring];
+    DNSServiceRefDeallocate(advertiser);
+#else
+    XCTSkip(@"Requires DEBUG test hooks");
+#endif
+}
+
+- (void)test055_AddressWatchWaitsForEveryHostsFirstAddresses
+{
+#ifdef DEBUG
+    NSString * instanceName = [NSString stringWithFormat:@"address-watch-hosts-%@", NSUUID.UUID.UUIDString];
+    uint16_t port = 15043;
+    DNSServiceRef advertiser = [self advertiseInstance:instanceName port:port];
+    NSMutableArray<NSArray<NSString *> *> * reports = [NSMutableArray array];
+    NSString * hostName = nil;
+    MTRDeviceConnectivityMonitor * monitor = [self addressWatchForAdvertisedInstance:instanceName port:port reports:reports hostName:&hostName];
+
+    // The instance also resolves in a second domain to another host, whose addresses are still being looked up.
+    NSString * otherHostName = [NSString stringWithFormat:@"address-watch-other-%@.local.", NSUUID.UUID.UUIDString];
+    [monitor unitTestWatchService:[NSString stringWithFormat:@"%@._matter._tcp.default.service.arpa.", instanceName] hostName:otherHostName port:port];
+    [self drainMainQueue:@"reports after the second host's lookup started"];
+    NSUInteger reportCount = reports.count;
+
+    NSString * address = @"2001:db8::3";
+    [monitor unitTestHandleIPv6Address:address ofHost:hostName interfaceIndex:1 added:YES moreComing:NO];
+    [self drainMainQueue:@"reports after the first host's new address"];
+    XCTAssertEqual(reports.count, reportCount, @"reported %@ while the other host had no addresses yet", reports.lastObject);
+
+    NSString * otherAddress = @"2001:db8::4";
+    [monitor unitTestHandleIPv6Address:otherAddress ofHost:otherHostName interfaceIndex:1 added:YES moreComing:NO];
+    [self drainMainQueue:@"reports after the other host's first addresses"];
+    NSString * reportedAddress = [NSString stringWithFormat:@"[%@]:%u", address, port];
+    NSString * otherReportedAddress = [NSString stringWithFormat:@"[%@]:%u", otherAddress, port];
+    XCTAssertTrue([reports.lastObject containsObject:reportedAddress], @"%@", reports.lastObject);
+    XCTAssertTrue([reports.lastObject containsObject:otherReportedAddress], @"%@", reports.lastObject);
 
     [monitor stopMonitoring];
     DNSServiceRefDeallocate(advertiser);

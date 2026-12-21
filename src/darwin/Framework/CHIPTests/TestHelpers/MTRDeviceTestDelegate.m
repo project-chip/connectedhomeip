@@ -112,6 +112,17 @@
     return self.suppressResolvedAddressesWatch;
 }
 
+- (BOOL)unitTestFailResolvedAddressesWatchStart:(MTRDevice *)device
+{
+    @synchronized(self) {
+        if (self.failResolvedAddressesWatchStarts == 0) {
+            return NO;
+        }
+        self.failResolvedAddressesWatchStarts--;
+        return YES;
+    }
+}
+
 - (void)unitTestSubscriptionPoolDequeue:(MTRDevice *)device
 {
     if (self.onSubscriptionPoolDequeue != nil) {
