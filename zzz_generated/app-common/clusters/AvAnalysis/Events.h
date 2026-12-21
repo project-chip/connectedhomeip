@@ -49,7 +49,7 @@ static constexpr PriorityLevel kPriorityLevel = PriorityLevel::Info;
 enum class Fields : uint8_t
 {
     kSessionID      = 0,
-    kSourceNodeId   = 1,
+    kSourceNodeID   = 1,
     kTriggeredZones = 2,
 };
 
@@ -62,7 +62,7 @@ public:
     static constexpr bool kIsFabricScoped = false;
 
     uint16_t sessionID = static_cast<uint16_t>(0);
-    Optional<chip::NodeId> sourceNodeId;
+    Optional<chip::NodeId> sourceNodeID;
     DataModel::Nullable<DataModel::List<const uint16_t>> triggeredZones;
 
     CHIP_ERROR Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const;
@@ -76,7 +76,7 @@ public:
     static constexpr ClusterId GetClusterId() { return Clusters::AvAnalysis::Id; }
 
     uint16_t sessionID = static_cast<uint16_t>(0);
-    Optional<chip::NodeId> sourceNodeId;
+    Optional<chip::NodeId> sourceNodeID;
     DataModel::Nullable<DataModel::DecodableList<uint16_t>> triggeredZones;
 
     CHIP_ERROR Decode(TLV::TLVReader & reader);
@@ -88,7 +88,7 @@ static constexpr PriorityLevel kPriorityLevel = PriorityLevel::Info;
 enum class Fields : uint8_t
 {
     kSessionID    = 0,
-    kSourceNodeId = 1,
+    kSourceNodeID = 1,
 };
 
 struct Type
@@ -100,7 +100,7 @@ public:
     static constexpr bool kIsFabricScoped = false;
 
     uint16_t sessionID = static_cast<uint16_t>(0);
-    Optional<chip::NodeId> sourceNodeId;
+    Optional<chip::NodeId> sourceNodeID;
 
     CHIP_ERROR Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const;
 };
@@ -113,7 +113,7 @@ public:
     static constexpr ClusterId GetClusterId() { return Clusters::AvAnalysis::Id; }
 
     uint16_t sessionID = static_cast<uint16_t>(0);
-    Optional<chip::NodeId> sourceNodeId;
+    Optional<chip::NodeId> sourceNodeID;
 
     CHIP_ERROR Decode(TLV::TLVReader & reader);
 };
@@ -124,7 +124,7 @@ static constexpr PriorityLevel kPriorityLevel = PriorityLevel::Info;
 enum class Fields : uint8_t
 {
     kSessionID                 = 0,
-    kSourceNodeId              = 1,
+    kSourceNodeID              = 1,
     kSourceStartTimestamp      = 2,
     kNewIdentifiedContexts     = 3,
     kCurrentIdentifiedContexts = 4,
@@ -140,11 +140,11 @@ public:
     static constexpr bool kIsFabricScoped = false;
 
     uint16_t sessionID = static_cast<uint16_t>(0);
-    Optional<chip::NodeId> sourceNodeId;
+    Optional<chip::NodeId> sourceNodeID;
     Optional<uint64_t> sourceStartTimestamp;
-    Optional<DataModel::List<const Structs::TrackedContext::Type>> newIdentifiedContexts;
-    Optional<DataModel::List<const Structs::TrackedContext::Type>> currentIdentifiedContexts;
-    Optional<DataModel::List<const Structs::TrackedContext::Type>> expiredContexts;
+    Optional<DataModel::List<const Structs::TrackedContextStruct::Type>> newIdentifiedContexts;
+    Optional<DataModel::List<const Structs::TrackedContextStruct::Type>> currentIdentifiedContexts;
+    Optional<DataModel::List<const Structs::TrackedContextStruct::Type>> expiredContexts;
 
     CHIP_ERROR Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const;
 };
@@ -157,11 +157,11 @@ public:
     static constexpr ClusterId GetClusterId() { return Clusters::AvAnalysis::Id; }
 
     uint16_t sessionID = static_cast<uint16_t>(0);
-    Optional<chip::NodeId> sourceNodeId;
+    Optional<chip::NodeId> sourceNodeID;
     Optional<uint64_t> sourceStartTimestamp;
-    Optional<DataModel::DecodableList<Structs::TrackedContext::DecodableType>> newIdentifiedContexts;
-    Optional<DataModel::DecodableList<Structs::TrackedContext::DecodableType>> currentIdentifiedContexts;
-    Optional<DataModel::DecodableList<Structs::TrackedContext::DecodableType>> expiredContexts;
+    Optional<DataModel::DecodableList<Structs::TrackedContextStruct::DecodableType>> newIdentifiedContexts;
+    Optional<DataModel::DecodableList<Structs::TrackedContextStruct::DecodableType>> currentIdentifiedContexts;
+    Optional<DataModel::DecodableList<Structs::TrackedContextStruct::DecodableType>> expiredContexts;
 
     CHIP_ERROR Decode(TLV::TLVReader & reader);
 };

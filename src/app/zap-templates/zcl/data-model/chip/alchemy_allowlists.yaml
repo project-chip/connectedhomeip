@@ -20,7 +20,6 @@ MANUAL_ALLOWLIST:
     - fault-injection-cluster.xml
     - global-attributes.xml
     - global-bitmaps.xml
-    - measurement-and-sensing.xml
 
     - proxy-configuration-cluster.xml
     - proxy-discovery-cluster.xml
