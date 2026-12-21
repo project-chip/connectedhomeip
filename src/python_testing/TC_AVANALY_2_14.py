@@ -56,7 +56,7 @@ log = logging.getLogger(__name__)
 class TC_AVANALY_2_14(MatterTestCommissionedDevice, AVANALYTestBase):
 
     def desc_TC_AVANALY_2_14(self) -> str:
-        return "[TC-AVANALY-2.14] Validate RemoteZones integration and SourceNodeId consistency with Server as DUT"
+        return "[TC-AVANALY-2.14] Validate RemoteZones integration and SourceNodeID consistency with Server as DUT"
 
     def steps_TC_AVANALY_2_14(self) -> list[TestStep]:
         return [
@@ -72,7 +72,7 @@ class TC_AVANALY_2_14(MatterTestCommissionedDevice, AVANALYTestBase):
             TestStep(4, "Simulate detection of an ambient context in remote_zone_id."),
             TestStep(
                 5,
-                "TH receives AnalysisSessionStart event. Verify SourceNodeId matches remote camera NodeId.",
+                "TH receives AnalysisSessionStart event. Verify SourceNodeID matches remote camera NodeId.",
             ),
             TestStep(
                 6,
@@ -80,11 +80,11 @@ class TC_AVANALY_2_14(MatterTestCommissionedDevice, AVANALYTestBase):
             ),
             TestStep(
                 7,
-                "TH receives PerceivedContext event. Verify SourceNodeId matches remote camera NodeId.",
+                "TH receives PerceivedContext event. Verify SourceNodeID matches remote camera NodeId.",
             ),
             TestStep(
                 8,
-                "TH receives AnalysisSessionEnd event. Verify SourceNodeId matches remote camera NodeId.",
+                "TH receives AnalysisSessionEnd event. Verify SourceNodeID matches remote camera NodeId.",
             ),
         ]
 
@@ -293,7 +293,7 @@ class TC_AVANALY_2_14(MatterTestCommissionedDevice, AVANALYTestBase):
                     {
                         "Name": "AvAnalysisSessionStart",
                         "ZoneIds": [remote_zone_id],
-                        "SourceNodeId": remote_node_id,
+                        "SourceNodeID": remote_node_id,
                     }
                 )
             elif not self.is_ci:
@@ -311,13 +311,13 @@ class TC_AVANALY_2_14(MatterTestCommissionedDevice, AVANALYTestBase):
                     start_event, "Expected AnalysisSessionStart event"
                 )
                 asserts.assert_is_not_none(
-                    start_event.sourceNodeId,
-                    "SourceNodeId must not be None in AnalysisSessionStart",
+                    start_event.sourceNodeID,
+                    "SourceNodeID must not be None in AnalysisSessionStart",
                 )
                 asserts.assert_equal(
-                    start_event.sourceNodeId,
+                    start_event.sourceNodeID,
                     remote_node_id,
-                    "SourceNodeId mismatch in AnalysisSessionStart",
+                    "SourceNodeID mismatch in AnalysisSessionStart",
                 )
 
                 self.step(6)
@@ -348,7 +348,7 @@ class TC_AVANALY_2_14(MatterTestCommissionedDevice, AVANALYTestBase):
                                     "IdentifiedContextId": 1,
                                 }
                             ],
-                            "SourceNodeId": remote_node_id,
+                            "SourceNodeID": remote_node_id,
                         }
                     )
             if self.matter_test_config.pipe_name or not self.is_ci:
@@ -360,13 +360,13 @@ class TC_AVANALY_2_14(MatterTestCommissionedDevice, AVANALYTestBase):
                     perceived_event, "Expected PerceivedContext event"
                 )
                 asserts.assert_is_not_none(
-                    perceived_event.sourceNodeId,
-                    "SourceNodeId must not be None in PerceivedContext",
+                    perceived_event.sourceNodeID,
+                    "SourceNodeID must not be None in PerceivedContext",
                 )
                 asserts.assert_equal(
-                    perceived_event.sourceNodeId,
+                    perceived_event.sourceNodeID,
                     remote_node_id,
-                    "SourceNodeId mismatch in PerceivedContext",
+                    "SourceNodeID mismatch in PerceivedContext",
                 )
             else:
                 log.info("CI mode: skipping blocking event wait in Step 7")
@@ -376,7 +376,7 @@ class TC_AVANALY_2_14(MatterTestCommissionedDevice, AVANALYTestBase):
                 self.write_to_app_pipe(
                     {
                         "Name": "AvAnalysisSessionEnd",
-                        "SourceNodeId": remote_node_id,
+                        "SourceNodeID": remote_node_id,
                     }
                 )
             if self.matter_test_config.pipe_name or not self.is_ci:
@@ -386,13 +386,13 @@ class TC_AVANALY_2_14(MatterTestCommissionedDevice, AVANALYTestBase):
                 log.info("AnalysisSessionEnd event: %s", end_event)
                 asserts.assert_is_not_none(end_event, "Expected AnalysisSessionEnd event")
                 asserts.assert_is_not_none(
-                    end_event.sourceNodeId,
-                    "SourceNodeId must not be None in AnalysisSessionEnd",
+                    end_event.sourceNodeID,
+                    "SourceNodeID must not be None in AnalysisSessionEnd",
                 )
                 asserts.assert_equal(
-                    end_event.sourceNodeId,
+                    end_event.sourceNodeID,
                     remote_node_id,
-                    "SourceNodeId mismatch in AnalysisSessionEnd",
+                    "SourceNodeID mismatch in AnalysisSessionEnd",
                 )
             else:
                 log.info("CI mode: skipping blocking event wait in Step 8")
