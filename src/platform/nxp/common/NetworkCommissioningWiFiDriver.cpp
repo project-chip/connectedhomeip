@@ -135,6 +135,11 @@ CHIP_ERROR NXPWiFiDriver::RevertConfiguration()
 {
     struct wlan_network searchedNetwork = { 0 };
 
+    // On fail-safe expiry the cluster releases the ConnectNetwork command after this returns, so a
+    // ConnectNetwork still waiting for a join outcome is dropped here rather than answered later.
+    DeviceLayer::SystemLayer().CancelTimer(OnInFlightJoinTimeout, nullptr);
+    mInFlightJoin.CancelPendingConnect();
+
     /* If network was added we have to remove it (only if device is not connected to a wifi network) from wifi driver to be able
     to connect to another network next commissioning.
     Do not remove the network if the device is already connected to a WiFi network,
@@ -316,7 +321,6 @@ void NXPWiFiDriver::ConnectNetwork(ByteSpan networkId, ConnectCallback * callbac
 
 exit:
     ChipLogError(NetworkProvisioning, "Failed to start connecting to WiFi network: %" CHIP_ERROR_FORMAT, err.Format());
-    mInFlightJoin.CancelPendingConnect();
     if (callback != nullptr)
     {
         callback->OnResult(networkingStatus, CharSpan(), 0);
