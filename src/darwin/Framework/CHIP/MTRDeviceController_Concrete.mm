@@ -396,10 +396,13 @@ typedef void (^CommissionDeviceBlock)(MTRCommissioningParameters *);
     NSNumber * nodeID = [MTRDeviceControllerParameters nodeIDFromNOC:operationalCertificate];
     NSNumber * fabricID = [MTRDeviceControllerParameters fabricIDFromNOC:operationalCertificate];
     NSData * publicKey = [MTRDeviceControllerParameters publicKeyFromCertificate:rootCertificate];
+    // MTREqualObjects treats two nils as equal, so an identity that failed to parse must not match.
+    if (!nodeID || !fabricID || !publicKey) {
+        return NO;
+    }
 
     std::lock_guard lock(_assertionLock);
 
-    // If any of the local above are nil, the match fails since MTREqualObjects handles them correctly
     if (!(_keepRunningAssertionCounter > 0 && _shutdownPending && MTREqualObjects(nodeID, self.nodeID) && MTREqualObjects(fabricID, self.fabricID) && MTREqualObjects(publicKey, self.rootPublicKey))) {
         return NO;
     }
