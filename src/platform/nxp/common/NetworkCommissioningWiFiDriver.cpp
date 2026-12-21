@@ -114,6 +114,10 @@ CHIP_ERROR NXPWiFiDriver::ConnectWiFiStagedNetwork()
 
 void NXPWiFiDriver::Shutdown()
 {
+    // The cluster that owns a waiting ConnectNetwork callback is going away, so neither the timer nor a
+    // join outcome may answer it.
+    DeviceLayer::SystemLayer().CancelTimer(OnInFlightJoinTimeout, nullptr);
+    mInFlightJoin.CancelPendingConnect();
     mpStatusChangeCallback = nullptr;
 }
 
