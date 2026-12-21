@@ -320,8 +320,21 @@ CHIP_ERROR AppTask::Init(void)
 
     chip::app::DataModel::Nullable<chip::app::Clusters::DoorLock::DlLockState> state;
     chip::EndpointId endpointId{ kExampleEndpointId };
+
+#if CONFIG_ALIRO_BLE_UWB_FLOW_SUPP
+    constexpr uint32_t featureMap = 0x6100;
+#else
+    constexpr uint32_t featureMap = 0x2100;
+#endif
+
     chip::DeviceLayer::PlatformMgr().LockChipStack();
     chip::app::Clusters::DoorLock::Attributes::LockState::Get(endpointId, state);
+
+    auto status = Attributes::FeatureMap::Set(endpointId, featureMap);
+    if (status != Protocols::InteractionModel::Status::Success)
+    {
+        LOG_ERR("Failed to update FeatureMap: 0x%02x", to_underlying(status));
+    }
 
     chip::DeviceLayer::PlatformMgr().UnlockChipStack();
 
@@ -461,20 +474,31 @@ void AppTask::AliroLockActionEventHandler(AppEvent * event)
 
 void AppTask::LockActionEventHandler(AppEvent * aEvent)
 {
-    switch (LockMgr().getLockState())
+    (void) aEvent;
+
+    CHIP_ERROR err = PlatformMgr().ScheduleWork(
+        [](intptr_t) {
+            switch (LockMgr().getLockState())
+            {
+            case LockManager::kState_NotFulyLocked:
+            case LockManager::kState_LockCompleted:
+                LockMgr().LockAction(AppEvent::kEventType_DeviceAction, LockManager::UNLOCK_ACTION,
+                                     LockManager::OperationSource::kButton, kExampleEndpointId);
+                break;
+            case LockManager::kState_UnlockCompleted:
+                LockMgr().LockAction(AppEvent::kEventType_DeviceAction, LockManager::LOCK_ACTION,
+                                     LockManager::OperationSource::kButton, kExampleEndpointId);
+                break;
+            default:
+                LOG_INF("Lock is in intermediate state, ignoring button");
+                break;
+            }
+        },
+        0);
+
+    if (err != CHIP_NO_ERROR)
     {
-    case LockManager::kState_NotFulyLocked:
-    case LockManager::kState_LockCompleted:
-        LockMgr().LockAction(AppEvent::kEventType_DeviceAction, LockManager::UNLOCK_ACTION, LockManager::OperationSource::kButton,
-                             kExampleEndpointId);
-        break;
-    case LockManager::kState_UnlockCompleted:
-        LockMgr().LockAction(AppEvent::kEventType_DeviceAction, LockManager::LOCK_ACTION, LockManager::OperationSource::kButton,
-                             kExampleEndpointId);
-        break;
-    default:
-        LOG_INF("Lock is in intermediate state, ignoring button");
-        break;
+        LOG_ERR("Failed to schedule button lock action: %" CHIP_ERROR_FORMAT, err.Format());
     }
 }
 

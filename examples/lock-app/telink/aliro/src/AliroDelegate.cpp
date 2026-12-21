@@ -89,14 +89,6 @@ CHIP_ERROR AliroDelegate::GetAliroReaderGroupIdentifier(MutableByteSpan & groupI
 
 CHIP_ERROR AliroDelegate::GetAliroReaderGroupSubIdentifier(MutableByteSpan & groupSubIdentifier)
 {
-    ChipLogProgress(Zcl, "[Aliro] Read ReaderGroupSubIdentifier (configured=%u)", mAliroStateInitialized);
-
-    if (!mAliroStateInitialized)
-    {
-        groupSubIdentifier.reduce_size(0);
-        return CHIP_NO_ERROR;
-    }
-
     return CopySpanToMutableSpan(ByteSpan(kGroupSubIdentifier), groupSubIdentifier);
 }
 

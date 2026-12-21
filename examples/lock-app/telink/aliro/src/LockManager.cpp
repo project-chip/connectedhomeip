@@ -307,10 +307,13 @@ bool LockManager::SetUser(EndpointId endpointId, uint16_t userIndex, FabricIndex
 
     slot = UserSlot{};
     memcpy(slot.name, record.name, userName.size() + 1);
+
     for (size_t i = 0; i < totalCredentials; ++i)
     {
-        slot.credentials[i] = credentials[i];
+        slot.credentials[i].credentialType  = static_cast<CredentialTypeEnum>(record.credentials[i].type);
+        slot.credentials[i].credentialIndex = record.credentials[i].index;
     }
+
     slot.credentialCount = totalCredentials;
     slot.uniqueId        = uniqueId;
     slot.status          = userStatus;
@@ -404,7 +407,7 @@ bool LockManager::ValidateAliroEndpointKey(const ByteSpan & key) const
 
     for (const auto & user : mUsers)
     {
-        if (user.status == UserStatusEnum::kAvailable)
+        if (user.status != UserStatusEnum::kOccupiedEnabled)
         {
             continue;
         }
@@ -425,7 +428,7 @@ bool LockManager::HasAliroAuthorizedEndpoint() const
 {
     for (const auto & user : mUsers)
     {
-        if (user.status == UserStatusEnum::kAvailable)
+        if (user.status != UserStatusEnum::kOccupiedEnabled)
         {
             continue;
         }
