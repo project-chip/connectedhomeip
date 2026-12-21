@@ -66,11 +66,11 @@ private:
     uint8_t mAliroReaderVerificationKey[chip::app::Clusters::DoorLock::kAliroReaderVerificationKeySize];
     uint8_t mAliroReaderGroupIdentifier[chip::app::Clusters::DoorLock::kAliroReaderGroupIdentifierSize];
     uint8_t mAliroGroupResolvingKey[chip::app::Clusters::DoorLock::kAliroGroupResolvingKeySize];
-    bool mAliroStateInitialized = false;
+    bool mAliroStateInitialized     = false;
     bool mAliroHasGroupResolvingKey = false;
-    bool mAliroStorageRestored = false;
-    bool mAliroNfcStarted = false;
-    bool mAliroBleStarted = false;
+    bool mAliroStorageRestored      = false;
+    bool mAliroNfcStarted           = false;
+    bool mAliroBleStarted           = false;
 
     // Aliro credential cache, backed by persistent storage
     static constexpr size_t kAliroCredentialMaxSize = 65;

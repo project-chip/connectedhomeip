@@ -55,17 +55,14 @@ void ClearAliroStateAfterLastFabric(intptr_t)
     CHIP_ERROR err = AliroDelegate::GetInstance().ClearAliroReaderConfig();
     if (err != CHIP_NO_ERROR)
     {
-        LOG_ERR("[Aliro] Failed to clear reader config: %" CHIP_ERROR_FORMAT,
-                err.Format());
+        LOG_ERR("[Aliro] Failed to clear reader config: %" CHIP_ERROR_FORMAT, err.Format());
         success = false;
     }
 
     for (uint16_t index = 1; index <= APP_MAX_USERS; ++index)
     {
-        if (!LockMgr().SetUser(kExampleEndpointId, index, 0, 0, CharSpan{}, 0,
-                               UserStatusEnum::kAvailable,
-                               UserTypeEnum::kUnrestrictedUser,
-                               CredentialRuleEnum::kSingle, nullptr, 0))
+        if (!LockMgr().SetUser(kExampleEndpointId, index, 0, 0, CharSpan{}, 0, UserStatusEnum::kAvailable,
+                               UserTypeEnum::kUnrestrictedUser, CredentialRuleEnum::kSingle, nullptr, 0))
         {
             LOG_ERR("[Aliro] Failed to clear user %u", index);
             success = false;
@@ -87,12 +84,10 @@ void ClearAliroStateAfterLastFabric(intptr_t)
     {
         for (uint16_t index = 1; index <= credential.count; ++index)
         {
-            if (!LockMgr().SetCredential(kExampleEndpointId, index, 0, 0,
-                                         DlCredentialStatus::kAvailable,
-                                         credential.type, ByteSpan{}))
+            if (!LockMgr().SetCredential(kExampleEndpointId, index, 0, 0, DlCredentialStatus::kAvailable, credential.type,
+                                         ByteSpan{}))
             {
-                LOG_ERR("[Aliro] Failed to clear credential type=%u index=%u",
-                        static_cast<unsigned>(credential.type), index);
+                LOG_ERR("[Aliro] Failed to clear credential type=%u index=%u", static_cast<unsigned>(credential.type), index);
                 success = false;
             }
         }
@@ -117,19 +112,16 @@ void OnAliroFabricRemoved(EndpointId endpointId, FabricIndex fabricIndex)
 
     const auto fabricCount = Server::GetInstance().GetFabricTable().FabricCount();
 
-    LOG_INF("[Aliro] Fabric removed=%u, remaining=%u",
-            static_cast<unsigned>(fabricIndex),
-            static_cast<unsigned>(fabricCount));
+    LOG_INF("[Aliro] Fabric removed=%u, remaining=%u", static_cast<unsigned>(fabricIndex), static_cast<unsigned>(fabricCount));
 
     if (fabricCount == 0)
     {
-        LogErrorOnFailure(
-            PlatformMgr().ScheduleWork(ClearAliroStateAfterLastFabric, 0));
+        LogErrorOnFailure(PlatformMgr().ScheduleWork(ClearAliroStateAfterLastFabric, 0));
     }
 }
 
 constexpr atomic_val_t kNoPendingAliroAction = -1;
-atomic_t sPendingAliroState                 = kNoPendingAliroAction;
+atomic_t sPendingAliroState                  = kNoPendingAliroAction;
 
 void ApplyAliroLockState(intptr_t argument)
 {
@@ -160,8 +152,7 @@ void ApplyAliroLockState(intptr_t argument)
     LOG_INF("Applying authenticated Aliro action on Matter thread: %s",
             state == TELINK_ALIRO_LOCK_STATE_SECURED ? "SECURED" : "UNSECURED");
 
-    if (!LockMgr().LockAction(AppEvent::kEventType_DeviceAction, action, LockManager::OperationSource::kAliro,
-                              kExampleEndpointId))
+    if (!LockMgr().LockAction(AppEvent::kEventType_DeviceAction, action, LockManager::OperationSource::kAliro, kExampleEndpointId))
     {
         LOG_ERR("Aliro lock action failed");
     }
@@ -347,9 +338,9 @@ CHIP_ERROR AppTask::Init(void)
     ReturnErrorOnFailure(DoorLockServer::Instance().SetDelegate(kExampleEndpointId, &AliroDelegate::GetInstance()));
 
     telink_aliro_callbacks aliroCallbacks = {};
-    aliroCallbacks.get_lock_state             = GetAliroLockState;
-    aliroCallbacks.request_lock_state         = RequestAliroLockState;
-    aliroCallbacks.authorize_endpoint         = AuthorizeAliroEndpoint;
+    aliroCallbacks.get_lock_state         = GetAliroLockState;
+    aliroCallbacks.request_lock_state     = RequestAliroLockState;
+    aliroCallbacks.authorize_endpoint     = AuthorizeAliroEndpoint;
 
     if (telink_aliro_init(&aliroCallbacks) != 0)
     {
@@ -422,8 +413,8 @@ int AppTask::RequestAliroLockState(enum telink_aliro_lock_state state, void * co
         return -ENOTSUP;
     }
 
-    const atomic_val_t busy = state == TELINK_ALIRO_LOCK_STATE_SECURED ? TELINK_ALIRO_LOCK_STATE_BUSY_SECURED
-                                                                    : TELINK_ALIRO_LOCK_STATE_BUSY_UNSECURED;
+    const atomic_val_t busy =
+        state == TELINK_ALIRO_LOCK_STATE_SECURED ? TELINK_ALIRO_LOCK_STATE_BUSY_SECURED : TELINK_ALIRO_LOCK_STATE_BUSY_UNSECURED;
     if (!atomic_cas(&sPendingAliroState, kNoPendingAliroAction, busy))
     {
         return -EBUSY;

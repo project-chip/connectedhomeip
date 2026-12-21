@@ -37,12 +37,8 @@ namespace {
 
 // Fixed Group Sub-Identifier for this test reader.
 // Must be unique for each physical reader.
-constexpr uint8_t kGroupSubIdentifier[kAliroReaderGroupSubIdentifierSize] = {
-    0x36, 0x50, 0xA7, 0xC2,
-    0x19, 0x8E, 0x4B, 0xD3,
-    0x92, 0xF1, 0x65, 0xB8,
-    0x0C, 0xE4, 0x73, 0x2A
-};
+constexpr uint8_t kGroupSubIdentifier[kAliroReaderGroupSubIdentifierSize] = { 0x36, 0x50, 0xA7, 0xC2, 0x19, 0x8E, 0x4B, 0xD3,
+                                                                              0x92, 0xF1, 0x65, 0xB8, 0x0C, 0xE4, 0x73, 0x2A };
 
 void CredentialStorageKey(char * key, size_t size, CredentialTypeEnum type, uint16_t index)
 {
@@ -137,8 +133,8 @@ CHIP_ERROR AliroDelegate::GetAliroExpeditedTransactionSupportedProtocolVersionAt
 
 CHIP_ERROR AliroDelegate::GetAliroGroupResolvingKey(MutableByteSpan & groupResolvingKey)
 {
-    ChipLogProgress(Zcl, "[Aliro] Read GroupResolvingKey (reader_configured=%u, key_present=%u)",
-                    mAliroStateInitialized, mAliroHasGroupResolvingKey);
+    ChipLogProgress(Zcl, "[Aliro] Read GroupResolvingKey (reader_configured=%u, key_present=%u)", mAliroStateInitialized,
+                    mAliroHasGroupResolvingKey);
 
     if (!mAliroStateInitialized || !mAliroHasGroupResolvingKey)
     {
@@ -187,8 +183,8 @@ CHIP_ERROR AliroDelegate::RestoreAliroState()
     VerifyOrReturnError(!mAliroStorageRestored, CHIP_ERROR_INCORRECT_STATE);
 
     AliroStorage::ReaderConfig config = {};
-    CHIP_ERROR err = AliroStorage::Load(AliroStorage::kReaderConfigKey, &config, sizeof(config));
-    const bool hasReaderConfig = (err == CHIP_NO_ERROR);
+    CHIP_ERROR err                    = AliroStorage::Load(AliroStorage::kReaderConfigKey, &config, sizeof(config));
+    const bool hasReaderConfig        = (err == CHIP_NO_ERROR);
 
     if (err != CHIP_NO_ERROR && err != CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
     {
@@ -199,24 +195,22 @@ CHIP_ERROR AliroDelegate::RestoreAliroState()
     if (hasReaderConfig)
     {
         VerifyOrReturnError(config.version == AliroStorage::kRecordVersion && config.hasGroupResolvingKey <= 1,
-        CHIP_ERROR_INVALID_ARGUMENT);
+                            CHIP_ERROR_INVALID_ARGUMENT);
 
         int ret;
 #if CONFIG_ALIRO_TRANSPORT_BLE
         ret = telink_aliro_ble_set_group_resolving_key(config.hasGroupResolvingKey ? config.groupResolvingKey : nullptr,
-            config.hasGroupResolvingKey ? sizeof(config.groupResolvingKey) : 0);
+                                                       config.hasGroupResolvingKey ? sizeof(config.groupResolvingKey) : 0);
 
-        VerifyOrReturnError(ret == 0, CHIP_ERROR_INTERNAL,
-            ChipLogError(Zcl, "Failed to restore Aliro BLE resolving key: %d", ret));
+        VerifyOrReturnError(ret == 0, CHIP_ERROR_INTERNAL, ChipLogError(Zcl, "Failed to restore Aliro BLE resolving key: %d", ret));
 #endif
 
-        ret = telink_aliro_set_reader_config(config.signingKey, sizeof(config.signingKey),
-            config.verificationKey, sizeof(config.verificationKey),
-            config.groupIdentifier, sizeof(config.groupIdentifier),
-            kGroupSubIdentifier, sizeof(kGroupSubIdentifier));
+        ret = telink_aliro_set_reader_config(config.signingKey, sizeof(config.signingKey), config.verificationKey,
+                                             sizeof(config.verificationKey), config.groupIdentifier, sizeof(config.groupIdentifier),
+                                             kGroupSubIdentifier, sizeof(kGroupSubIdentifier));
 
         VerifyOrReturnError(ret == 0, CHIP_ERROR_INTERNAL,
-            ChipLogError(Zcl, "Failed to restore Aliro reader configuration: %d", ret));
+                            ChipLogError(Zcl, "Failed to restore Aliro reader configuration: %d", ret));
     }
 
     const CredentialTypeEnum credentialTypes[] = {
@@ -233,16 +227,17 @@ CHIP_ERROR AliroDelegate::RestoreAliroState()
             CredentialStorageKey(key, sizeof(key), type, index);
 
             AliroStorage::Credential record = {};
-            err = AliroStorage::Load(key, &record, sizeof(record));
+            err                             = AliroStorage::Load(key, &record, sizeof(record));
             if (err == CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
             {
                 continue;
             }
             ReturnErrorOnFailure(err);
 
-            VerifyOrReturnError(record.version == AliroStorage::kRecordVersion && record.index == index &&
-                record.type == to_underlying(type) && record.status != to_underlying(DlCredentialStatus::kAvailable) &&
-                record.dataSize <= kAliroCredentialMaxSize, CHIP_ERROR_INVALID_ARGUMENT);
+            VerifyOrReturnError(
+                record.version == AliroStorage::kRecordVersion && record.index == index && record.type == to_underlying(type) &&
+                    record.status != to_underlying(DlCredentialStatus::kAvailable) && record.dataSize <= kAliroCredentialMaxSize,
+                CHIP_ERROR_INVALID_ARGUMENT);
 
             CredentialSlot * slot = FindSlot(index, type);
             if (slot == nullptr && IsEndpointCredentialType(type))
@@ -268,7 +263,7 @@ CHIP_ERROR AliroDelegate::RestoreAliroState()
         memcpy(mAliroReaderGroupIdentifier, config.groupIdentifier, sizeof(mAliroReaderGroupIdentifier));
         memcpy(mAliroGroupResolvingKey, config.groupResolvingKey, sizeof(mAliroGroupResolvingKey));
         mAliroHasGroupResolvingKey = config.hasGroupResolvingKey != 0;
-        mAliroStateInitialized = true;
+        mAliroStateInitialized     = true;
     }
 
     mAliroStorageRestored = true;
@@ -282,7 +277,7 @@ CHIP_ERROR AliroDelegate::StartAliroTransports()
         return CHIP_NO_ERROR;
     }
 
-    CHIP_ERROR startErr = CHIP_NO_ERROR;
+    CHIP_ERROR startErr   = CHIP_NO_ERROR;
     bool transportStarted = false;
 
 #if CONFIG_ALIRO_TRANSPORT_NFC || CONFIG_ALIRO_TRANSPORT_BLE
@@ -371,7 +366,7 @@ CHIP_ERROR AliroDelegate::SetAliroReaderConfig(const ByteSpan & signingKey, cons
     }
 
     AliroStorage::ReaderConfig config = {};
-    config.version = AliroStorage::kRecordVersion;
+    config.version                    = AliroStorage::kRecordVersion;
     memcpy(config.signingKey, signingKey.data(), signingKey.size());
     memcpy(config.verificationKey, verificationKey.data(), verificationKey.size());
     memcpy(config.groupIdentifier, groupIdentifier.data(), groupIdentifier.size());
@@ -384,15 +379,14 @@ CHIP_ERROR AliroDelegate::SetAliroReaderConfig(const ByteSpan & signingKey, cons
     int err;
 #if CONFIG_ALIRO_TRANSPORT_BLE
     err = telink_aliro_ble_set_group_resolving_key(config.hasGroupResolvingKey ? config.groupResolvingKey : nullptr,
-        config.hasGroupResolvingKey ? sizeof(config.groupResolvingKey) : 0);
+                                                   config.hasGroupResolvingKey ? sizeof(config.groupResolvingKey) : 0);
 
     VerifyOrReturnError(err == 0, CHIP_ERROR_INTERNAL, ChipLogError(Zcl, "Unable to apply Aliro BLE group resolving key: %d", err));
 #endif
 
-    err = telink_aliro_set_reader_config(config.signingKey, sizeof(config.signingKey),
-        config.verificationKey, sizeof(config.verificationKey),
-        config.groupIdentifier, sizeof(config.groupIdentifier),
-        kGroupSubIdentifier, sizeof(kGroupSubIdentifier));
+    err = telink_aliro_set_reader_config(config.signingKey, sizeof(config.signingKey), config.verificationKey,
+                                         sizeof(config.verificationKey), config.groupIdentifier, sizeof(config.groupIdentifier),
+                                         kGroupSubIdentifier, sizeof(kGroupSubIdentifier));
     if (err != 0)
     {
 #if CONFIG_ALIRO_TRANSPORT_BLE
@@ -416,7 +410,7 @@ CHIP_ERROR AliroDelegate::SetAliroReaderConfig(const ByteSpan & signingKey, cons
     memcpy(mAliroReaderGroupIdentifier, config.groupIdentifier, sizeof(mAliroReaderGroupIdentifier));
     memcpy(mAliroGroupResolvingKey, config.groupResolvingKey, sizeof(mAliroGroupResolvingKey));
     mAliroHasGroupResolvingKey = (config.hasGroupResolvingKey != 0);
-    mAliroStateInitialized = true;
+    mAliroStateInitialized     = true;
 
     CHIP_ERROR startErr = StartAliroTransports();
     if (startErr != CHIP_NO_ERROR)
@@ -433,20 +427,17 @@ CHIP_ERROR AliroDelegate::ClearAliroReaderConfig()
     if (mAliroBleStarted)
     {
         int err = telink_aliro_ble_stop();
-        VerifyOrReturnError(err == 0, CHIP_ERROR_INTERNAL,
-            ChipLogError(Zcl, "Unable to stop Aliro BLE advertising: %d", err));
+        VerifyOrReturnError(err == 0, CHIP_ERROR_INTERNAL, ChipLogError(Zcl, "Unable to stop Aliro BLE advertising: %d", err));
         mAliroBleStarted = false;
     }
 #endif
 
     int err = telink_aliro_clear_reader_config();
-    VerifyOrReturnError(err == 0, CHIP_ERROR_INTERNAL,
-        ChipLogError(Zcl, "Unable to clear Aliro reader configuration: %d", err));
+    VerifyOrReturnError(err == 0, CHIP_ERROR_INTERNAL, ChipLogError(Zcl, "Unable to clear Aliro reader configuration: %d", err));
 
 #if CONFIG_ALIRO_TRANSPORT_BLE
     err = telink_aliro_ble_set_group_resolving_key(nullptr, 0);
-    VerifyOrReturnError(err == 0, CHIP_ERROR_INTERNAL,
-        ChipLogError(Zcl, "Unable to clear Aliro BLE group resolving key: %d", err));
+    VerifyOrReturnError(err == 0, CHIP_ERROR_INTERNAL, ChipLogError(Zcl, "Unable to clear Aliro BLE group resolving key: %d", err));
 #endif
 
     ReturnErrorOnFailure(AliroStorage::Remove(AliroStorage::kReaderConfigKey));
@@ -454,9 +445,9 @@ CHIP_ERROR AliroDelegate::ClearAliroReaderConfig()
     memset(mAliroReaderVerificationKey, 0, sizeof(mAliroReaderVerificationKey));
     memset(mAliroReaderGroupIdentifier, 0, sizeof(mAliroReaderGroupIdentifier));
     memset(mAliroGroupResolvingKey, 0, sizeof(mAliroGroupResolvingKey));
-    mAliroStateInitialized = false;
+    mAliroStateInitialized     = false;
     mAliroHasGroupResolvingKey = false;
-    mAliroNfcStarted = false;
+    mAliroNfcStarted           = false;
 
     ChipLogProgress(Zcl, "[Aliro] Reader configuration cleared");
 
@@ -482,8 +473,7 @@ CHIP_ERROR AliroDelegate::ClearAliroReaderConfig()
 
 /* static */ bool AliroDelegate::IsEndpointCredentialType(CredentialTypeEnum type)
 {
-    return type == CredentialTypeEnum::kAliroEvictableEndpointKey ||
-        type == CredentialTypeEnum::kAliroNonEvictableEndpointKey;
+    return type == CredentialTypeEnum::kAliroEvictableEndpointKey || type == CredentialTypeEnum::kAliroNonEvictableEndpointKey;
 }
 
 AliroDelegate::CredentialSlot * AliroDelegate::FindSlot(uint16_t index, CredentialTypeEnum type)
@@ -546,7 +536,7 @@ bool AliroDelegate::GetCredential(uint16_t index, CredentialTypeEnum type, Ember
     out.credentialData     = slot != nullptr ? chip::ByteSpan{ slot->data, slot->dataSize } : chip::ByteSpan{};
 
     ChipLogProgress(Zcl, "AliroDelegate::GetCredential [type=%u,index=%u,status=%d]", to_underlying(type), index,
-        static_cast<int>(out.status));
+                    static_cast<int>(out.status));
 
     return true;
 }
@@ -564,7 +554,7 @@ bool AliroDelegate::SetCredential(uint16_t index, chip::FabricIndex creator, chi
     {
         CHIP_ERROR err = AliroStorage::Remove(key);
         VerifyOrReturnValue(err == CHIP_NO_ERROR, false,
-            ChipLogError(Zcl, "Failed to delete Aliro credential: %" CHIP_ERROR_FORMAT, err.Format()));
+                            ChipLogError(Zcl, "Failed to delete Aliro credential: %" CHIP_ERROR_FORMAT, err.Format()));
 
         if (slot != nullptr)
         {
@@ -595,7 +585,7 @@ bool AliroDelegate::SetCredential(uint16_t index, chip::FabricIndex creator, chi
 
     CHIP_ERROR err = AliroStorage::Save(key, &record, sizeof(record));
     VerifyOrReturnValue(err == CHIP_NO_ERROR, false,
-        ChipLogError(Zcl, "Failed to save Aliro credential: %" CHIP_ERROR_FORMAT, err.Format()));
+                        ChipLogError(Zcl, "Failed to save Aliro credential: %" CHIP_ERROR_FORMAT, err.Format()));
 
     memset(slot->data, 0, sizeof(slot->data));
     memcpy(slot->data, record.data, record.dataSize);
@@ -607,7 +597,7 @@ bool AliroDelegate::SetCredential(uint16_t index, chip::FabricIndex creator, chi
     slot->lastModifiedBy = modifier;
 
     ChipLogProgress(Zcl, "AliroDelegate::SetCredential [type=%u,index=%u,dataSize=%u]", to_underlying(type), index,
-        static_cast<unsigned int>(data.size()));
+                    static_cast<unsigned int>(data.size()));
 
     CHIP_ERROR startErr = StartAliroTransports();
     if (startErr != CHIP_NO_ERROR)

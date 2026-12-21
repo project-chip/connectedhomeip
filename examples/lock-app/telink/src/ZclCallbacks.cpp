@@ -174,8 +174,8 @@ DlStatus emberAfPluginDoorLockSetSchedule(chip::EndpointId endpointId, uint8_t h
 void emberAfPluginDoorLockOnAutoRelock(chip::EndpointId endpointId)
 {
 #ifdef CONFIG_TELINK_ENABLE_ALIRO
-    if (!LockMgr().LockAction(AppEvent::kEventType_DeviceAction, LockManager::LOCK_ACTION,
-                              LockManager::OperationSource::kAuto, endpointId))
+    if (!LockMgr().LockAction(AppEvent::kEventType_DeviceAction, LockManager::LOCK_ACTION, LockManager::OperationSource::kAuto,
+                              endpointId))
     {
         ChipLogError(Zcl, "Auto relock action failed for endpoint %u", endpointId);
     }

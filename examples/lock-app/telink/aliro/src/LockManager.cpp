@@ -81,20 +81,19 @@ CHIP_ERROR LockManager::RestoreUsers()
         UserStorageKey(key, sizeof(key), index);
 
         PersistedUser record = {};
-        CHIP_ERROR err = AliroStorage::Load(key, &record, sizeof(record));
+        CHIP_ERROR err       = AliroStorage::Load(key, &record, sizeof(record));
         if (err == CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
         {
             continue;
         }
         ReturnErrorOnFailure(err);
 
-        VerifyOrReturnError(record.version == AliroStorage::kRecordVersion &&
-            record.status != to_underlying(UserStatusEnum::kAvailable) &&
-            record.credentialCount <= APP_MAX_CREDENTIALS_PER_USER &&
-            memchr(record.name, '\0', sizeof(record.name)) != nullptr,
+        VerifyOrReturnError(
+            record.version == AliroStorage::kRecordVersion && record.status != to_underlying(UserStatusEnum::kAvailable) &&
+                record.credentialCount <= APP_MAX_CREDENTIALS_PER_USER && memchr(record.name, '\0', sizeof(record.name)) != nullptr,
             CHIP_ERROR_INVALID_ARGUMENT);
 
-        UserSlot & slot = mUsers[index - 1];
+        UserSlot & slot       = mUsers[index - 1];
         const size_t nameSize = strlen(record.name);
         VerifyOrReturnError(nameSize < sizeof(slot.name), CHIP_ERROR_INVALID_ARGUMENT);
         memcpy(slot.name, record.name, nameSize + 1);
@@ -197,12 +196,12 @@ void LockManager::ActuatorTimerEventHandler(System::Layer * layer, void * contex
 
     if (lock->mState == kState_LockInitiated)
     {
-        target = DlLockState::kLocked;
+        target         = DlLockState::kLocked;
         completedState = kState_LockCompleted;
     }
     else if (lock->mState == kState_UnlockInitiated)
     {
-        target = DlLockState::kUnlocked;
+        target         = DlLockState::kUnlocked;
         completedState = kState_UnlockCompleted;
     }
     else
@@ -212,9 +211,8 @@ void LockManager::ActuatorTimerEventHandler(System::Layer * layer, void * contex
 
     const auto active = lock->mActiveAction;
 
-    if (!DoorLockServer::Instance().SetLockState(active.endpointId, target, active.source,
-                                                 DataModel::NullNullable, DataModel::NullNullable,
-                                                 active.fabricIdx, active.nodeId))
+    if (!DoorLockServer::Instance().SetLockState(active.endpointId, target, active.source, DataModel::NullNullable,
+                                                 DataModel::NullNullable, active.fabricIdx, active.nodeId))
     {
         ChipLogError(AppServer, "Failed to publish completed lock state");
         lock->mState = kState_NotFulyLocked;
@@ -263,7 +261,8 @@ bool LockManager::SetUser(EndpointId endpointId, uint16_t userIndex, FabricIndex
 {
     (void) endpointId;
     if (userIndex == 0 || userIndex > APP_MAX_USERS || userName.size() > DOOR_LOCK_MAX_USER_NAME_SIZE ||
-        userName.size() >= DOOR_LOCK_USER_NAME_BUFFER_SIZE || totalCredentials > APP_MAX_CREDENTIALS_PER_USER || (totalCredentials != 0 && credentials == nullptr))
+        userName.size() >= DOOR_LOCK_USER_NAME_BUFFER_SIZE || totalCredentials > APP_MAX_CREDENTIALS_PER_USER ||
+        (totalCredentials != 0 && credentials == nullptr))
     {
         return false;
     }
@@ -276,20 +275,20 @@ bool LockManager::SetUser(EndpointId endpointId, uint16_t userIndex, FabricIndex
     {
         CHIP_ERROR err = AliroStorage::Remove(key);
         VerifyOrReturnValue(err == CHIP_NO_ERROR, false,
-            ChipLogError(Zcl, "Failed to delete Door Lock user: %" CHIP_ERROR_FORMAT, err.Format()));
+                            ChipLogError(Zcl, "Failed to delete Door Lock user: %" CHIP_ERROR_FORMAT, err.Format()));
         slot = UserSlot{};
         return true;
     }
 
-    PersistedUser record = {};
-    record.version        = AliroStorage::kRecordVersion;
-    record.uniqueId       = uniqueId;
+    PersistedUser record   = {};
+    record.version         = AliroStorage::kRecordVersion;
+    record.uniqueId        = uniqueId;
     record.credentialCount = static_cast<uint16_t>(totalCredentials);
-    record.status         = to_underlying(userStatus);
-    record.type           = to_underlying(userType);
-    record.credentialRule = to_underlying(credentialRule);
-    record.createdBy      = creator;
-    record.lastModifiedBy = modifier;
+    record.status          = to_underlying(userStatus);
+    record.type            = to_underlying(userType);
+    record.credentialRule  = to_underlying(credentialRule);
+    record.createdBy       = creator;
+    record.lastModifiedBy  = modifier;
     if (!userName.empty())
     {
         memcpy(record.name, userName.data(), userName.size());
@@ -304,7 +303,7 @@ bool LockManager::SetUser(EndpointId endpointId, uint16_t userIndex, FabricIndex
 
     CHIP_ERROR err = AliroStorage::Save(key, &record, sizeof(record));
     VerifyOrReturnValue(err == CHIP_NO_ERROR, false,
-        ChipLogError(Zcl, "Failed to save Door Lock user: %" CHIP_ERROR_FORMAT, err.Format()));
+                        ChipLogError(Zcl, "Failed to save Door Lock user: %" CHIP_ERROR_FORMAT, err.Format()));
 
     slot = UserSlot{};
     memcpy(slot.name, record.name, userName.size() + 1);
@@ -319,7 +318,7 @@ bool LockManager::SetUser(EndpointId endpointId, uint16_t userIndex, FabricIndex
     slot.credentialRule  = credentialRule;
     slot.createdBy       = creator;
     slot.lastModifiedBy  = modifier;
-    CHIP_ERROR startErr = AliroDelegate::GetInstance().StartAliroTransports();
+    CHIP_ERROR startErr  = AliroDelegate::GetInstance().StartAliroTransports();
     if (startErr != CHIP_NO_ERROR)
     {
         ChipLogError(Zcl, "Door Lock user saved, Aliro transport start failed: %" CHIP_ERROR_FORMAT, startErr.Format());
@@ -412,8 +411,7 @@ bool LockManager::ValidateAliroEndpointKey(const ByteSpan & key) const
 
         for (size_t i = 0; i < user.credentialCount; ++i)
         {
-            if (user.credentials[i].credentialType == credentialType &&
-                user.credentials[i].credentialIndex == credentialIndex)
+            if (user.credentials[i].credentialType == credentialType && user.credentials[i].credentialIndex == credentialIndex)
             {
                 return true;
             }
@@ -434,7 +432,8 @@ bool LockManager::HasAliroAuthorizedEndpoint() const
 
         for (size_t i = 0; i < user.credentialCount; ++i)
         {
-            if (AliroDelegate::GetInstance().HasEndpointKey(user.credentials[i].credentialType, user.credentials[i].credentialIndex))
+            if (AliroDelegate::GetInstance().HasEndpointKey(user.credentials[i].credentialType,
+                                                            user.credentials[i].credentialIndex))
             {
                 return true;
             }

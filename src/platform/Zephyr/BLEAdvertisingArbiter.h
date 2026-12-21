@@ -59,7 +59,7 @@ struct Request : public sys_snode_t
     Span<const bt_data> scanResponseData; ///< Scan response data fields
     OnAdvertisingStarted onStarted;       ///< (Optional) Callback invoked when the request becomes top-priority.
     OnAdvertisingStopped onStopped;       ///< (Optional) Callback invoked when the request stops being top-priority.
-    uint8_t identity = BT_ID_DEFAULT;      ///< Used only when useIdentity is true; otherwise use the identity passed to Init().
+    uint8_t identity = BT_ID_DEFAULT;     ///< Used only when useIdentity is true; otherwise use the identity passed to Init().
     bool useIdentity = false;
 };
 

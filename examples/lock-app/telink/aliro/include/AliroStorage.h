@@ -26,7 +26,7 @@
 namespace AliroStorage {
 
 constexpr uint32_t kRecordVersion = 1;
-constexpr size_t kSigningKeySize = 32;
+constexpr size_t kSigningKeySize  = 32;
 constexpr char kReaderConfigKey[] = "aliro/reader";
 
 struct ReaderConfig
