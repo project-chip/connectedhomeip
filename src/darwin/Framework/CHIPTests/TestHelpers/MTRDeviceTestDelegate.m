@@ -116,6 +116,7 @@
 {
     @synchronized(self) {
         if (self.failResolvedAddressesWatchStarts == 0) {
+            self.allowedResolvedAddressesWatchStarts++;
             return NO;
         }
         self.failResolvedAddressesWatchStarts--;

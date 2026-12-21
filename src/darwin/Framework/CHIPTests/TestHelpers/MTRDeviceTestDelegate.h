@@ -58,6 +58,8 @@ typedef void (^MTRDeviceTestDelegateHandler)(NSError * error);
 @property (atomic) BOOL suppressResolvedAddressesWatch;
 // Makes this many starts of the device's resolved-addresses watch fail before one is let through.
 @property (atomic) NSUInteger failResolvedAddressesWatchStarts;
+// How many starts of the device's resolved-addresses watch were let through.
+@property (atomic) NSUInteger allowedResolvedAddressesWatchStarts;
 @end
 
 @interface MTRDeviceTestDelegateWithSubscriptionSetupOverride : MTRDeviceTestDelegate

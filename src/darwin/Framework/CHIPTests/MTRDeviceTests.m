@@ -8225,7 +8225,8 @@ static NSString * const kResolvedAddressOtherThanPeerIPv4 = @"192.0.2.1:5540";
     XCTAssertNotNil(device);
 
     // Retries after 1 s and then 2 s; the third start goes through.
-    XCTAssertTrue([self _waitUntil:^{ return (BOOL) (delegate.failResolvedAddressesWatchStarts == 0 && [MTRDeviceConnectivityMonitor unitTestActiveMonitorCount] > 0); }
+    // Wait on this device's own watch: other monitors in the process count too.
+    XCTAssertTrue([self _waitUntil:^{ return (BOOL) (delegate.failResolvedAddressesWatchStarts == 0 && delegate.allowedResolvedAddressesWatchStarts > 0 && [MTRDeviceConnectivityMonitor unitTestActiveMonitorCount] > 0); }
                            timeout:10
                        description:@"resolved addresses watch started after two failed starts"]);
 #else

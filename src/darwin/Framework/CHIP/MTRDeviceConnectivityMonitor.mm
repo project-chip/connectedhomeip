@@ -58,6 +58,9 @@
     uint64_t _nextAddressWaitToken;
     // A batch ended with kDNSServiceFlagsMoreComing; its report is queued for after the batch.
     BOOL _addressReportPending;
+    // Hosts whose callbacks in the current batch ended with kDNSServiceFlagsMoreComing; their first batch is
+    // over once the shared connection's batch ends.
+    std::set<std::string> _hostsEndingAddressBatch;
 }
 
 namespace {
@@ -402,12 +405,12 @@ static void ResolveCallback(
 {
     os_unfair_lock_assert_owner(&sConnectivityMonitorLock);
 
+    _hostsEndingAddressBatch.insert(hostName);
     if (!moreComing) {
-        _hostsAwaitingFirstAddresses.erase(hostName);
-        [self _reportAddresses];
+        // The shared connection has no more callbacks queued, for this host or any other.
+        [self _finishAddressBatch];
         return;
     }
-    std::string host = hostName;
     VerifyOrReturn(!_addressReportPending);
     _addressReportPending = YES;
     __weak MTRDeviceConnectivityMonitor * weakSelf = self;
@@ -417,9 +420,20 @@ static void ResolveCallback(
         std::lock_guard lock(sConnectivityMonitorLock);
         strongSelf = weakSelf;
         VerifyOrReturn(strongSelf != nil && strongSelf->_addressReportPending && strongSelf->_resolvers.size() != 0);
-        strongSelf->_hostsAwaitingFirstAddresses.erase(host);
-        [strongSelf _reportAddresses];
+        [strongSelf _finishAddressBatch];
     });
+}
+
+// Every host with callbacks in the batch that just ended has finished its first batch of addresses.
+- (void)_finishAddressBatch
+{
+    os_unfair_lock_assert_owner(&sConnectivityMonitorLock);
+
+    for (auto & host : _hostsEndingAddressBatch) {
+        _hostsAwaitingFirstAddresses.erase(host);
+    }
+    _hostsEndingAddressBatch.clear();
+    [self _reportAddresses];
 }
 
 - (void)_reportAddresses
@@ -700,6 +714,7 @@ static void AddressCallback(
     _hostAndPortByServiceName.clear();
     _addressesByHostName.clear();
     _hostsAwaitingFirstAddresses.clear();
+    _hostsEndingAddressBatch.clear();
     _addressReportPending = NO;
 
     if ([self _isOnCurrentSharedConnection]) {

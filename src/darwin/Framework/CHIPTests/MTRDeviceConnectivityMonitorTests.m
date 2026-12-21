@@ -1742,4 +1742,42 @@ static const NSTimeInterval kLongMonitorWaitSeconds = 60;
 #endif
 }
 
+- (void)test056_AddressWatchFinishesEveryHostInABatch
+{
+#ifdef DEBUG
+    NSString * instanceName = [NSString stringWithFormat:@"address-watch-batch-hosts-%@", NSUUID.UUID.UUIDString];
+    uint16_t port = 15044;
+    DNSServiceRef advertiser = [self advertiseInstance:instanceName port:port];
+    NSMutableArray<NSArray<NSString *> *> * reports = [NSMutableArray array];
+    NSString * hostName = nil;
+    MTRDeviceConnectivityMonitor * monitor = [self addressWatchForAdvertisedInstance:instanceName port:port reports:reports hostName:&hostName];
+
+    // Two more hosts start their lookups, then answer in one batch: first with kDNSServiceFlagsMoreComing on
+    // both, then with it on the first and clear on the second. Either way both have answered once the batch ends.
+    NSUInteger round = 0;
+    for (NSArray<NSNumber *> * moreComing in @[ @[ @YES, @YES ], @[ @YES, @NO ] ]) {
+        round++;
+        NSString * firstHost = [NSString stringWithFormat:@"address-watch-first-%lu-%@.local.", (unsigned long) round, NSUUID.UUID.UUIDString];
+        NSString * secondHost = [NSString stringWithFormat:@"address-watch-second-%lu-%@.local.", (unsigned long) round, NSUUID.UUID.UUIDString];
+        [monitor unitTestWatchService:[NSString stringWithFormat:@"%@-%lu-a._matter._tcp.default.service.arpa.", instanceName, (unsigned long) round] hostName:firstHost port:port];
+        [monitor unitTestWatchService:[NSString stringWithFormat:@"%@-%lu-b._matter._tcp.default.service.arpa.", instanceName, (unsigned long) round] hostName:secondHost port:port];
+        NSString * firstAddress = [NSString stringWithFormat:@"2001:db8::1%lu", (unsigned long) round];
+        NSString * secondAddress = [NSString stringWithFormat:@"2001:db8::2%lu", (unsigned long) round];
+        NSString * firstReported = [NSString stringWithFormat:@"[%@]:%u", firstAddress, port];
+        NSString * secondReported = [NSString stringWithFormat:@"[%@]:%u", secondAddress, port];
+        [monitor unitTestHandleIPv6Address:firstAddress ofHost:firstHost interfaceIndex:1 added:YES moreComing:moreComing[0].boolValue];
+        [monitor unitTestHandleIPv6Address:secondAddress ofHost:secondHost interfaceIndex:1 added:YES moreComing:moreComing[1].boolValue];
+        // Well inside the 5 s wait for a host that never answers.
+        NSString * description = [NSString stringWithFormat:@"both hosts reported, moreComing %@", moreComing];
+        BOOL bothReported = [self waitUntil:^{ return (BOOL) ([reports.lastObject containsObject:firstReported] && [reports.lastObject containsObject:secondReported]); } timeout:2 description:description];
+        XCTAssertTrue(bothReported, @"moreComing %@: the last report was %@", moreComing, reports.lastObject);
+    }
+
+    [monitor stopMonitoring];
+    DNSServiceRefDeallocate(advertiser);
+#else
+    XCTSkip(@"Requires DEBUG test hooks");
+#endif
+}
+
 @end
