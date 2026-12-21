@@ -90,7 +90,6 @@
         "level-control-cluster.xml",
         "localization-configuration-cluster.xml",
         "low-power-cluster.xml",
-        "measurement-and-sensing.xml",
         "media-input-cluster.xml",
         "media-playback-cluster.xml",
         "messages-cluster.xml",
@@ -941,6 +940,15 @@
                 "keepDefault": true
             }
         ],
+        "Target Navigator": [
+            "TargetList",
+            {
+                "name": "CurrentTarget",
+                "keepDefault": true
+            },
+            "ClusterRevision",
+            "FeatureMap"
+        ],
         "Media Playback": [
             "ClusterRevision",
             {
@@ -965,7 +973,35 @@
             "ContentInfo"
         ],
         "Application Launcher": ["CurrentApp"],
-        "Application Basic": ["Application"],
+        "Application Basic": [
+            {
+                "name": "VendorName",
+                "keepDefault": true
+            },
+            {
+                "name": "VendorID",
+                "keepDefault": true
+            },
+            {
+                "name": "ApplicationName",
+                "keepDefault": true
+            },
+            {
+                "name": "ProductID",
+                "keepDefault": true
+            },
+            "Application",
+            {
+                "name": "Status",
+                "keepDefault": true
+            },
+            {
+                "name": "ApplicationVersion",
+                "keepDefault": true
+            },
+            "ClusterRevision",
+            "FeatureMap"
+        ],
         "Time Synchronization": [
             "TrustedTimeSource",
             "DefaultNTP",

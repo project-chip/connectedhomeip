@@ -112,6 +112,7 @@ enum class Fields : uint8_t
     kArtist      = 6,
     kAlbum       = 7,
     kTrack       = 8,
+    kImageURL    = 9,
 };
 
 struct Type
@@ -126,6 +127,7 @@ public:
     Optional<DataModel::Nullable<chip::CharSpan>> artist;
     Optional<DataModel::Nullable<chip::CharSpan>> album;
     Optional<DataModel::Nullable<chip::CharSpan>> track;
+    Optional<chip::CharSpan> imageURL;
 
     CHIP_ERROR Decode(TLV::TLVReader & reader);
 

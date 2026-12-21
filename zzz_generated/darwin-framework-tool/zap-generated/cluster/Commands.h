@@ -89848,7 +89848,6 @@ public:
 | Cluster ElectricalProtectionAlarm                                   | 0x00A3 |
 |------------------------------------------------------------------------------|
 | Commands:                                                           |        |
-| * ModifyEnabledAlarms                                               |   0x01 |
 |------------------------------------------------------------------------------|
 | Attributes:                                                         |        |
 | * Mask                                                              | 0x0000 |
@@ -89870,60 +89869,6 @@ public:
 | Events:                                                             |        |
 | * Notify                                                            | 0x0000 |
 \*----------------------------------------------------------------------------*/
-
-#if MTR_ENABLE_PROVISIONAL
-/*
- * Command ModifyEnabledAlarms
- */
-class ElectricalProtectionAlarmModifyEnabledAlarms : public ClusterCommand {
-public:
-    ElectricalProtectionAlarmModifyEnabledAlarms()
-        : ClusterCommand("modify-enabled-alarms")
-    {
-#if MTR_ENABLE_PROVISIONAL
-        AddArgument("Mask", 0, UINT32_MAX, &mRequest.mask);
-#endif // MTR_ENABLE_PROVISIONAL
-        ClusterCommand::AddArguments();
-    }
-
-    CHIP_ERROR SendCommand(MTRBaseDevice * device, chip::EndpointId endpointId) override
-    {
-        constexpr chip::ClusterId clusterId = chip::app::Clusters::ElectricalProtectionAlarm::Id;
-        constexpr chip::CommandId commandId = chip::app::Clusters::ElectricalProtectionAlarm::Commands::ModifyEnabledAlarms::Id;
-
-        ChipLogProgress(chipTool, "Sending cluster (0x%08" PRIX32 ") command (0x%08" PRIX32 ") on endpoint %u", clusterId, commandId, endpointId);
-
-        dispatch_queue_t callbackQueue = dispatch_queue_create("com.chip.command", DISPATCH_QUEUE_SERIAL_WITH_AUTORELEASE_POOL);
-        __auto_type * cluster = [[MTRBaseClusterElectricalProtectionAlarm alloc] initWithDevice:device endpointID:@(endpointId) queue:callbackQueue];
-        __auto_type * params = [[MTRElectricalProtectionAlarmClusterModifyEnabledAlarmsParams alloc] init];
-        params.timedInvokeTimeoutMs = mTimedInteractionTimeoutMs.HasValue() ? [NSNumber numberWithUnsignedShort:mTimedInteractionTimeoutMs.Value()] : nil;
-#if MTR_ENABLE_PROVISIONAL
-        params.mask = [NSNumber numberWithUnsignedInt:mRequest.mask.Raw()];
-#endif // MTR_ENABLE_PROVISIONAL
-        uint16_t repeatCount = mRepeatCount.ValueOr(1);
-        uint16_t __block responsesNeeded = repeatCount;
-        while (repeatCount--) {
-            [cluster modifyEnabledAlarmsWithParams:params completion:
-                    ^(NSError * _Nullable error) {
-                        responsesNeeded--;
-                        if (error != nil) {
-                            mError = error;
-                            LogNSError("Error", error);
-                            TEMPORARY_RETURN_IGNORED RemoteDataModelLogger::LogCommandErrorAsJSON(@(endpointId), @(clusterId), @(commandId), error);
-                        }
-                        if (responsesNeeded == 0) {
-                            SetCommandExitStatus(mError);
-                        }
-                    }];
-        }
-        return CHIP_NO_ERROR;
-    }
-
-private:
-    chip::app::Clusters::ElectricalProtectionAlarm::Commands::ModifyEnabledAlarms::Type mRequest;
-};
-
-#endif // MTR_ENABLE_PROVISIONAL
 
 #if MTR_ENABLE_PROVISIONAL
 
@@ -127330,7 +127275,11 @@ public:
         params.effectID = [NSNumber numberWithUnsignedShort:mRequest.effectID];
 #endif // MTR_ENABLE_PROVISIONAL
 #if MTR_ENABLE_PROVISIONAL
-        params.speed = [NSNumber numberWithUnsignedShort:mRequest.speed];
+        if (mRequest.speed.IsNull()) {
+            params.speed = nil;
+        } else {
+            params.speed = [NSNumber numberWithUnsignedShort:mRequest.speed.Value()];
+        }
 #endif // MTR_ENABLE_PROVISIONAL
 #if MTR_ENABLE_PROVISIONAL
         if (mRequest.colorMode.IsNull()) {
@@ -165707,7 +165656,7 @@ public:
         AddArgument("QueueType", 0, UINT8_MAX, &mRequest.queueType);
 #endif // MTR_ENABLE_PROVISIONAL
 #if MTR_ENABLE_PROVISIONAL
-        AddArgument("NextUrl", &mRequest.nextUrl);
+        AddArgument("NextURL", &mRequest.nextURL);
 #endif // MTR_ENABLE_PROVISIONAL
         ClusterCommand::AddArguments();
     }
@@ -165973,14 +165922,14 @@ public:
         }
 #endif // MTR_ENABLE_PROVISIONAL
 #if MTR_ENABLE_PROVISIONAL
-        if (mRequest.nextUrl.HasValue()) {
-            if (mRequest.nextUrl.Value().IsNull()) {
-                params.nextUrl = nil;
+        if (mRequest.nextURL.HasValue()) {
+            if (mRequest.nextURL.Value().IsNull()) {
+                params.nextURL = nil;
             } else {
-                params.nextUrl = [[NSString alloc] initWithBytes:mRequest.nextUrl.Value().Value().data() length:mRequest.nextUrl.Value().Value().size() encoding:NSUTF8StringEncoding];
+                params.nextURL = [[NSString alloc] initWithBytes:mRequest.nextURL.Value().Value().data() length:mRequest.nextURL.Value().Value().size() encoding:NSUTF8StringEncoding];
             }
         } else {
-            params.nextUrl = nil;
+            params.nextURL = nil;
         }
 #endif // MTR_ENABLE_PROVISIONAL
         uint16_t repeatCount = mRepeatCount.ValueOr(1);
@@ -221811,9 +221760,6 @@ void registerClusterElectricalProtectionAlarm(Commands & commands)
 
     commands_list clusterCommands = {
         make_unique<ClusterCommand>(Id), //
-#if MTR_ENABLE_PROVISIONAL
-        make_unique<ElectricalProtectionAlarmModifyEnabledAlarms>(), //
-#endif // MTR_ENABLE_PROVISIONAL
         make_unique<ReadAttribute>(Id), //
         make_unique<WriteAttribute>(Id), //
         make_unique<SubscribeAttribute>(Id), //

@@ -24,24 +24,24 @@ import matter.tlv.Tag
 import matter.tlv.TlvReader
 import matter.tlv.TlvWriter
 
-class ContentLauncherClusterLaunchUrlInfo(
+class ContentLauncherClusterLaunchURLInfoStruct(
   val url: String,
   val data: Optional<String>?,
   val contentType: Optional<String>?,
   val contentHeaders: Optional<List<String>>?,
   val offsetMillisecs: Optional<UInt>?,
   val queueType: Optional<UByte>?,
-  val nextUrl: Optional<String>?,
+  val nextURL: Optional<String>?,
 ) {
   override fun toString(): String = buildString {
-    append("ContentLauncherClusterLaunchUrlInfo {\n")
+    append("ContentLauncherClusterLaunchURLInfoStruct {\n")
     append("\turl : $url\n")
     append("\tdata : $data\n")
     append("\tcontentType : $contentType\n")
     append("\tcontentHeaders : $contentHeaders\n")
     append("\toffsetMillisecs : $offsetMillisecs\n")
     append("\tqueueType : $queueType\n")
-    append("\tnextUrl : $nextUrl\n")
+    append("\tnextURL : $nextURL\n")
     append("}\n")
   }
 
@@ -93,10 +93,10 @@ class ContentLauncherClusterLaunchUrlInfo(
       } else {
         putNull(ContextSpecificTag(TAG_QUEUE_TYPE))
       }
-      if (nextUrl != null) {
-        if (nextUrl.isPresent) {
-          val optnextUrl = nextUrl.get()
-          put(ContextSpecificTag(TAG_NEXT_URL), optnextUrl)
+      if (nextURL != null) {
+        if (nextURL.isPresent) {
+          val optnextURL = nextURL.get()
+          put(ContextSpecificTag(TAG_NEXT_URL), optnextURL)
         }
       } else {
         putNull(ContextSpecificTag(TAG_NEXT_URL))
@@ -114,7 +114,7 @@ class ContentLauncherClusterLaunchUrlInfo(
     private const val TAG_QUEUE_TYPE = 5
     private const val TAG_NEXT_URL = 6
 
-    fun fromTlv(tlvTag: Tag, tlvReader: TlvReader): ContentLauncherClusterLaunchUrlInfo {
+    fun fromTlv(tlvTag: Tag, tlvReader: TlvReader): ContentLauncherClusterLaunchURLInfoStruct {
       tlvReader.enterStructure(tlvTag)
       val url = tlvReader.getString(ContextSpecificTag(TAG_URL))
       val data =
@@ -180,7 +180,7 @@ class ContentLauncherClusterLaunchUrlInfo(
           tlvReader.getNull(ContextSpecificTag(TAG_QUEUE_TYPE))
           null
         }
-      val nextUrl =
+      val nextURL =
         if (!tlvReader.isNull()) {
           if (tlvReader.isNextTag(ContextSpecificTag(TAG_NEXT_URL))) {
             Optional.of(tlvReader.getString(ContextSpecificTag(TAG_NEXT_URL)))
@@ -194,14 +194,14 @@ class ContentLauncherClusterLaunchUrlInfo(
 
       tlvReader.exitContainer()
 
-      return ContentLauncherClusterLaunchUrlInfo(
+      return ContentLauncherClusterLaunchURLInfoStruct(
         url,
         data,
         contentType,
         contentHeaders,
         offsetMillisecs,
         queueType,
-        nextUrl,
+        nextURL,
       )
     }
   }
