@@ -21,8 +21,13 @@
 #include <app-common/zap-generated/attributes/Accessors.h>
 #include <app-common/zap-generated/ids/Attributes.h>
 #include <app-common/zap-generated/ids/Clusters.h>
+#include <app/data-model/Decode.h>
+#include <app/data-model/Encode.h>
+#include <lib/core/TLV.h>
+#include <lib/support/DefaultStorageKeyAllocator.h>
 #include <lib/support/logging/CHIPLogging.h>
 #include <platform/CHIPDeviceLayer.h>
+#include <platform/KeyValueStoreManager.h>
 #include <zone-manager.h>
 
 using namespace chip;
@@ -31,7 +36,98 @@ using namespace chip::app::DataModel;
 using namespace chip::app::Clusters;
 using namespace chip::app::Clusters::ZoneManagement;
 using namespace chip::app::Clusters::ZoneManagement::Attributes;
+using chip::DeviceLayer::PersistedStorage::KeyValueStoreMgr;
 using chip::Protocols::InteractionModel::Status;
+
+namespace {
+
+constexpr size_t kMaxZonesSerializedSize    = 4096;
+constexpr size_t kMaxTriggersSerializedSize = 1024;
+
+StorageKeyName ZonesStorageKey(EndpointId endpointId)
+{
+    return StorageKeyName::Formatted("cam/zm/%x/zones", endpointId);
+}
+
+StorageKeyName TriggersStorageKey(EndpointId endpointId)
+{
+    return StorageKeyName::Formatted("cam/zm/%x/trigs", endpointId);
+}
+
+} // namespace
+
+EndpointId ZoneManager::GetEndpointId() const
+{
+    auto * server = GetZoneMgmtServer();
+    if (server != nullptr && !server->GetPaths().empty())
+    {
+        return server->GetPaths()[0].mEndpointId;
+    }
+    return kInvalidEndpointId;
+}
+
+CHIP_ERROR ZoneManager::SaveZones() const
+{
+    const EndpointId endpointId = GetEndpointId();
+    VerifyOrReturnError(endpointId != kInvalidEndpointId, CHIP_ERROR_INCORRECT_STATE);
+
+    const StorageKeyName key = ZonesStorageKey(endpointId);
+    if (mTwoDCartZones.empty())
+    {
+        CHIP_ERROR err = KeyValueStoreMgr().Delete(key.KeyName());
+        return (err == CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND) ? CHIP_NO_ERROR : err;
+    }
+
+    uint8_t buffer[kMaxZonesSerializedSize];
+    TLV::TLVWriter writer;
+    writer.Init(buffer);
+
+    TLV::TLVType arrayType;
+    ReturnErrorOnFailure(writer.StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Array, arrayType));
+
+    for (const auto & storedZone : mTwoDCartZones)
+    {
+        ZoneInformationStorage zoneInfo;
+        zoneInfo.Set(storedZone.zoneId, ZoneTypeEnum::kTwoDCARTZone, ZoneSourceEnum::kUser, MakeOptional(storedZone.zone),
+                     storedZone.nodeId, storedZone.endpointId);
+        ReturnErrorOnFailure(DataModel::Encode(writer, TLV::AnonymousTag(), zoneInfo));
+    }
+
+    ReturnErrorOnFailure(writer.EndContainer(arrayType));
+    ReturnErrorOnFailure(writer.Finalize());
+
+    return KeyValueStoreMgr().Put(key.KeyName(), buffer, writer.GetLengthWritten());
+}
+
+CHIP_ERROR ZoneManager::SaveTriggers() const
+{
+    const EndpointId endpointId = GetEndpointId();
+    VerifyOrReturnError(endpointId != kInvalidEndpointId, CHIP_ERROR_INCORRECT_STATE);
+
+    const StorageKeyName key = TriggersStorageKey(endpointId);
+    if (mTriggers.empty())
+    {
+        CHIP_ERROR err = KeyValueStoreMgr().Delete(key.KeyName());
+        return (err == CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND) ? CHIP_NO_ERROR : err;
+    }
+
+    uint8_t buffer[kMaxTriggersSerializedSize];
+    TLV::TLVWriter writer;
+    writer.Init(buffer);
+
+    TLV::TLVType arrayType;
+    ReturnErrorOnFailure(writer.StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Array, arrayType));
+
+    for (const auto & trigger : mTriggers)
+    {
+        ReturnErrorOnFailure(DataModel::Encode(writer, TLV::AnonymousTag(), trigger));
+    }
+
+    ReturnErrorOnFailure(writer.EndContainer(arrayType));
+    ReturnErrorOnFailure(writer.Finalize());
+
+    return KeyValueStoreMgr().Put(key.KeyName(), buffer, writer.GetLengthWritten());
+}
 
 void ZoneManager::SetCameraDevice(CameraDeviceInterface * aCameraDevice)
 {
@@ -67,6 +163,18 @@ Protocols::InteractionModel::Status ZoneManager::CreateTwoDCartesianZone(const T
     twoDCartZone.endpointId = endpointId;
 
     mTwoDCartZones.push_back(twoDCartZone);
+
+    CHIP_ERROR err = SaveZones();
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(Camera, "Failed to persist created zone %u: %" CHIP_ERROR_FORMAT, outZoneID, err.Format());
+        mTwoDCartZones.pop_back();
+        if (zone.use == ZoneUseEnum::kPrivacy && mCameraDevice != nullptr)
+        {
+            TEMPORARY_RETURN_IGNORED mCameraDevice->GetCameraHALInterface().RemovePrivacyZone(outZoneID);
+        }
+        return Status::Failure;
+    }
 
     return Status::Success;
 }
@@ -104,12 +212,32 @@ Protocols::InteractionModel::Status ZoneManager::UpdateTwoDCartesianZone(uint16_
             }
         }
 
+        const TwoDCartZone previousZone = *it;
         TwoDCartZone twoDCartZone;
         twoDCartZone.zoneId     = zoneID;
         twoDCartZone.zone       = zone;
         twoDCartZone.nodeId     = nodeId;
         twoDCartZone.endpointId = endpointId;
         *it                     = twoDCartZone; // Replace the found item with the newItem
+
+        CHIP_ERROR err = SaveZones();
+        if (err != CHIP_NO_ERROR)
+        {
+            ChipLogError(Camera, "Failed to persist updated zone %u: %" CHIP_ERROR_FORMAT, zoneID, err.Format());
+            *it = previousZone;
+            if (mCameraDevice != nullptr)
+            {
+                if (previousZone.zone.use == ZoneUseEnum::kPrivacy)
+                {
+                    TEMPORARY_RETURN_IGNORED mCameraDevice->GetCameraHALInterface().SetPrivacyZone(zoneID, previousZone.zone);
+                }
+                else if (zone.use == ZoneUseEnum::kPrivacy)
+                {
+                    TEMPORARY_RETURN_IGNORED mCameraDevice->GetCameraHALInterface().RemovePrivacyZone(zoneID);
+                }
+            }
+            return Status::Failure;
+        }
 
         return Status::Success; // Indicate success
     }
@@ -134,39 +262,103 @@ Protocols::InteractionModel::Status ZoneManager::RemoveZone(uint16_t zoneID)
         }
     }
 
+    const TwoDCartZone removedZone = *it;
+    const size_t removedIndex      = static_cast<size_t>(std::distance(mTwoDCartZones.begin(), it));
     mTwoDCartZones.erase(it);
+
+    CHIP_ERROR err = SaveZones();
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(Camera, "Failed to persist removal of zone %u: %" CHIP_ERROR_FORMAT, zoneID, err.Format());
+        mTwoDCartZones.insert(mTwoDCartZones.begin() + static_cast<std::ptrdiff_t>(removedIndex), removedZone);
+        if (removedZone.zone.use == ZoneUseEnum::kPrivacy && mCameraDevice != nullptr)
+        {
+            TEMPORARY_RETURN_IGNORED mCameraDevice->GetCameraHALInterface().SetPrivacyZone(zoneID, removedZone.zone);
+        }
+        return Status::Failure;
+    }
 
     return Status::Success;
 }
 
 Protocols::InteractionModel::Status ZoneManager::CreateTrigger(const ZoneTriggerControlStruct & zoneTrigger)
 {
-    if (mCameraDevice->GetCameraHALInterface().CreateZoneTrigger(zoneTrigger) == CameraError::SUCCESS)
+    if (mCameraDevice == nullptr || mCameraDevice->GetCameraHALInterface().CreateZoneTrigger(zoneTrigger) != CameraError::SUCCESS)
     {
-        return Status::Success;
+        return Status::Failure;
     }
 
-    return Status::Failure;
+    mTriggers.push_back(zoneTrigger);
+    CHIP_ERROR err = SaveTriggers();
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(Camera, "Failed to persist created trigger for zone %u: %" CHIP_ERROR_FORMAT, zoneTrigger.zoneID,
+                     err.Format());
+        mTriggers.pop_back();
+        TEMPORARY_RETURN_IGNORED mCameraDevice->GetCameraHALInterface().RemoveZoneTrigger(zoneTrigger.zoneID);
+        return Status::Failure;
+    }
+
+    return Status::Success;
 }
 
 Protocols::InteractionModel::Status ZoneManager::UpdateTrigger(const ZoneTriggerControlStruct & zoneTrigger)
 {
-    if (mCameraDevice->GetCameraHALInterface().UpdateZoneTrigger(zoneTrigger) == CameraError::SUCCESS)
+    auto it = std::find_if(mTriggers.begin(), mTriggers.end(),
+                           [&](const ZoneTriggerControlStruct & t) { return t.zoneID == zoneTrigger.zoneID; });
+    if (it == mTriggers.end())
     {
-        return Status::Success;
+        return Status::NotFound;
     }
 
-    return Status::Failure;
+    if (mCameraDevice == nullptr || mCameraDevice->GetCameraHALInterface().UpdateZoneTrigger(zoneTrigger) != CameraError::SUCCESS)
+    {
+        return Status::Failure;
+    }
+
+    const ZoneTriggerControlStruct previousTrigger = *it;
+    *it                                            = zoneTrigger;
+    CHIP_ERROR err                                 = SaveTriggers();
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(Camera, "Failed to persist updated trigger for zone %u: %" CHIP_ERROR_FORMAT, zoneTrigger.zoneID,
+                     err.Format());
+        *it = previousTrigger;
+        TEMPORARY_RETURN_IGNORED mCameraDevice->GetCameraHALInterface().UpdateZoneTrigger(previousTrigger);
+        return Status::Failure;
+    }
+
+    return Status::Success;
 }
 
 Protocols::InteractionModel::Status ZoneManager::RemoveTrigger(uint16_t zoneID)
 {
-    if (mCameraDevice->GetCameraHALInterface().RemoveZoneTrigger(zoneID) == CameraError::SUCCESS)
+    auto it = std::find_if(mTriggers.begin(), mTriggers.end(),
+                           [zoneID](const ZoneTriggerControlStruct & t) { return t.zoneID == zoneID; });
+    if (it == mTriggers.end())
     {
-        return Status::Success;
+        return Status::NotFound;
     }
 
-    return Status::Failure;
+    if (mCameraDevice == nullptr || mCameraDevice->GetCameraHALInterface().RemoveZoneTrigger(zoneID) != CameraError::SUCCESS)
+    {
+        return Status::Failure;
+    }
+
+    const ZoneTriggerControlStruct removedTrigger = *it;
+    const size_t removedIndex                     = static_cast<size_t>(std::distance(mTriggers.begin(), it));
+    mTriggers.erase(it);
+
+    CHIP_ERROR err = SaveTriggers();
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(Camera, "Failed to persist removal of trigger for zone %u: %" CHIP_ERROR_FORMAT, zoneID, err.Format());
+        mTriggers.insert(mTriggers.begin() + static_cast<std::ptrdiff_t>(removedIndex), removedTrigger);
+        TEMPORARY_RETURN_IGNORED mCameraDevice->GetCameraHALInterface().CreateZoneTrigger(removedTrigger);
+        return Status::Failure;
+    }
+
+    return Status::Success;
 }
 
 bool ZoneManager::IsValidAnalysisZone(uint16_t zoneId)
@@ -185,8 +377,8 @@ bool ZoneManager::IsValidAnalysisZone(uint16_t zoneId)
 
 CHIP_ERROR ZoneManager::LoadZones(std::vector<ZoneInformationStorage> & aZones)
 {
-    // TODO: Persist user-defined zones in KVS so zones survive device reboots.
     aZones.clear();
+    mTwoDCartZones.clear();
     if (mCameraDevice != nullptr)
     {
         if (mCameraDevice->GetCameraHALInterface().ClearPrivacyZones() != CameraError::SUCCESS)
@@ -194,8 +386,51 @@ CHIP_ERROR ZoneManager::LoadZones(std::vector<ZoneInformationStorage> & aZones)
             return CHIP_ERROR_INTERNAL;
         }
     }
-    for (const auto & storedZone : mTwoDCartZones)
+
+    const EndpointId endpointId = GetEndpointId();
+    VerifyOrReturnError(endpointId != kInvalidEndpointId, CHIP_ERROR_INCORRECT_STATE);
+
+    uint8_t buffer[kMaxZonesSerializedSize];
+    size_t readBytes = 0;
+    CHIP_ERROR err   = KeyValueStoreMgr().Get(ZonesStorageKey(endpointId).KeyName(), buffer, sizeof(buffer), &readBytes);
+    if (err == CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
     {
+        return CHIP_NO_ERROR;
+    }
+    ReturnErrorOnFailure(err);
+
+    TLV::TLVReader reader;
+    reader.Init(buffer, readBytes);
+    ReturnErrorOnFailure(reader.Next(TLV::kTLVType_Array, TLV::AnonymousTag()));
+
+    TLV::TLVType arrayType;
+    ReturnErrorOnFailure(reader.EnterContainer(arrayType));
+
+    while ((err = reader.Next()) == CHIP_NO_ERROR)
+    {
+        Structs::ZoneInformationStruct::DecodableType decodedZone;
+        ReturnErrorOnFailure(DataModel::Decode(reader, decodedZone));
+
+        if (decodedZone.zoneType != ZoneTypeEnum::kTwoDCARTZone || !decodedZone.twoDCartesianZone.HasValue())
+        {
+            continue;
+        }
+
+        const auto & decodedTwoD = decodedZone.twoDCartesianZone.Value();
+        std::vector<TwoDCartesianVertexStruct> vertices;
+        auto vertexIter = decodedTwoD.vertices.begin();
+        while (vertexIter.Next())
+        {
+            vertices.push_back(vertexIter.GetValue());
+        }
+        ReturnErrorOnFailure(vertexIter.GetStatus());
+
+        TwoDCartZone storedZone;
+        storedZone.zoneId = decodedZone.zoneID;
+        storedZone.zone.Set(decodedTwoD.name, decodedTwoD.use, vertices, decodedTwoD.color);
+        storedZone.nodeId     = decodedZone.nodeID;
+        storedZone.endpointId = decodedZone.endpointID;
+
         if (storedZone.zone.use == ZoneUseEnum::kPrivacy)
         {
             if (mCameraDevice == nullptr ||
@@ -205,25 +440,78 @@ CHIP_ERROR ZoneManager::LoadZones(std::vector<ZoneInformationStorage> & aZones)
             }
         }
 
+        mTwoDCartZones.push_back(storedZone);
+
         ZoneInformationStorage zoneInfo;
         zoneInfo.Set(storedZone.zoneId, ZoneTypeEnum::kTwoDCARTZone, ZoneSourceEnum::kUser, MakeOptional(storedZone.zone),
                      storedZone.nodeId, storedZone.endpointId);
         aZones.push_back(zoneInfo);
     }
 
+    VerifyOrReturnError(err == CHIP_ERROR_END_OF_TLV, err);
+    ReturnErrorOnFailure(reader.ExitContainer(arrayType));
+    ReturnErrorOnFailure(reader.VerifyEndOfContainer());
+
+    ChipLogProgress(Camera, "Loaded %u persisted zones", static_cast<unsigned int>(mTwoDCartZones.size()));
     return CHIP_NO_ERROR;
 }
 
 CHIP_ERROR ZoneManager::LoadTriggers(std::vector<ZoneTriggerControlStruct> & aTriggers)
 {
     aTriggers.clear();
+    mTriggers.clear();
 
+    const EndpointId endpointId = GetEndpointId();
+    VerifyOrReturnError(endpointId != kInvalidEndpointId, CHIP_ERROR_INCORRECT_STATE);
+
+    uint8_t buffer[kMaxTriggersSerializedSize];
+    size_t readBytes = 0;
+    CHIP_ERROR err   = KeyValueStoreMgr().Get(TriggersStorageKey(endpointId).KeyName(), buffer, sizeof(buffer), &readBytes);
+    if (err == CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
+    {
+        return CHIP_NO_ERROR;
+    }
+    ReturnErrorOnFailure(err);
+
+    TLV::TLVReader reader;
+    reader.Init(buffer, readBytes);
+    ReturnErrorOnFailure(reader.Next(TLV::kTLVType_Array, TLV::AnonymousTag()));
+
+    TLV::TLVType arrayType;
+    ReturnErrorOnFailure(reader.EnterContainer(arrayType));
+
+    while ((err = reader.Next()) == CHIP_NO_ERROR)
+    {
+        Structs::ZoneTriggerControlStruct::DecodableType decodedTrigger;
+        ReturnErrorOnFailure(DataModel::Decode(reader, decodedTrigger));
+
+        if (mCameraDevice != nullptr &&
+            mCameraDevice->GetCameraHALInterface().CreateZoneTrigger(decodedTrigger) != CameraError::SUCCESS)
+        {
+            return CHIP_ERROR_INTERNAL;
+        }
+
+        mTriggers.push_back(decodedTrigger);
+        aTriggers.push_back(decodedTrigger);
+    }
+
+    VerifyOrReturnError(err == CHIP_ERROR_END_OF_TLV, err);
+    ReturnErrorOnFailure(reader.ExitContainer(arrayType));
+    ReturnErrorOnFailure(reader.VerifyEndOfContainer());
+
+    ChipLogProgress(Camera, "Loaded %u persisted zone triggers", static_cast<unsigned int>(mTriggers.size()));
     return CHIP_NO_ERROR;
 }
 
 CHIP_ERROR ZoneManager::PersistentAttributesLoadedCallback()
 {
     ChipLogProgress(Camera, "Persistent attributes loaded");
+
+    if (mCameraDevice != nullptr && GetZoneMgmtServer() != nullptr)
+    {
+        TEMPORARY_RETURN_IGNORED mCameraDevice->GetCameraHALInterface().SetDetectionSensitivity(
+            GetZoneMgmtServer()->GetSensitivity());
+    }
 
     return CHIP_NO_ERROR;
 }
