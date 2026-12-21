@@ -24,6 +24,11 @@ silabs_sdk_target = get_label_info(":sdk", "label_no_toolchain")
 app_data_model = "${chip_root}/examples/lighting-app/lighting-common"
 chip_enable_pw_rpc = true
 chip_enable_thread = true
+chip_build_libshell = false
+chip_enable_transport_pw_trace = false
 
 # Light app on EFR enables tracing server
 pw_trace_BACKEND = "$dir_pw_trace_tokenized"
+pw_sync_INTERRUPT_SPIN_LOCK_BACKEND = "$dir_pw_sync_freertos:interrupt_spin_lock"
+pw_interrupt_CONTEXT_BACKEND = "$dir_pw_interrupt_freertos:context"
+pw_external_freertos = "//:sdk"
