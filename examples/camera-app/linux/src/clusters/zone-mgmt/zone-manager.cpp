@@ -163,6 +163,13 @@ Protocols::InteractionModel::Status ZoneManager::RemoveTrigger(uint16_t zoneID)
 {
     if (mCameraDevice->GetCameraHALInterface().RemoveZoneTrigger(zoneID) == CameraError::SUCCESS)
     {
+        auto it = std::remove_if(mTriggerContexts.begin(), mTriggerContexts.end(),
+                                 [zoneID](const ZoneTriggerContext & trigCtxt) { return trigCtxt.triggerCtrl.zoneID == zoneID; });
+        mTriggerContexts.erase(it, mTriggerContexts.end());
+        if (mTriggerContexts.empty())
+        {
+            DeviceLayer::SystemLayer().CancelTimer(OnZoneTriggerTimeout, this);
+        }
         return Status::Success;
     }
 
@@ -248,21 +255,21 @@ void ZoneManager::OnZoneTriggerTimeout(chip::System::Layer * systemLayer, void *
     ZoneManager * zoneManager = reinterpret_cast<ZoneManager *>(appState);
     VerifyOrReturn(zoneManager != nullptr, ChipLogError(Camera, "OnZoneTriggerTimeout: context is null"));
 
+    const System::Clock::Timestamp now = System::SystemClock().GetMonotonicTimestamp();
+
     for (auto trigCtxtIter = zoneManager->mTriggerContexts.begin(); trigCtxtIter != zoneManager->mTriggerContexts.end();)
     {
         if (trigCtxtIter->triggerState == TriggerState::InBlindDuration)
         {
-            trigCtxtIter->remainingBlindDuration--;
-
-            if (trigCtxtIter->remainingBlindDuration > 0)
-            {
-                trigCtxtIter++;
-            }
-            else
+            if (now >= trigCtxtIter->blindDurationEndTime)
             {
                 // Remove the trigger context after the expiry of the
                 // blindDuration
                 trigCtxtIter = zoneManager->mTriggerContexts.erase(trigCtxtIter);
+            }
+            else
+            {
+                trigCtxtIter++;
             }
 
             continue;
@@ -271,25 +278,33 @@ void ZoneManager::OnZoneTriggerTimeout(chip::System::Layer * systemLayer, void *
         // Advance time since initial trigger by the timer timeout period
         trigCtxtIter->timeSinceInitialTrigger += kTimerPeriod;
 
+        Optional<ZoneEventStoppedReasonEnum> stopReason;
         if (trigCtxtIter->timeSinceInitialTrigger > trigCtxtIter->triggerDetectedDuration)
         {
-            // Emit ZoneStopped with reason ActionStopped
-            ChipLogProgress(Camera, "Generating ZoneStopped event for ZoneId = %u with reason:kActionStopped",
-                            trigCtxtIter->triggerCtrl.zoneID);
-            zoneManager->GetZoneMgmtServer()->GenerateZoneStoppedEvent(trigCtxtIter->triggerCtrl.zoneID,
-                                                                       ZoneEventStoppedReasonEnum::kActionStopped);
-            // Set the triggerState to BlindDuration
-            trigCtxtIter->triggerState = TriggerState::InBlindDuration;
+            stopReason.SetValue(ZoneEventStoppedReasonEnum::kActionStopped);
         }
         else if (trigCtxtIter->timeSinceInitialTrigger > trigCtxtIter->triggerCtrl.maxDuration)
         {
-            // Emit ZoneStopped with reason Timeout
-            ChipLogProgress(Camera, "Generating ZoneStopped event for ZoneId = %u with reason:kTimeout",
-                            trigCtxtIter->triggerCtrl.zoneID);
-            zoneManager->GetZoneMgmtServer()->GenerateZoneStoppedEvent(trigCtxtIter->triggerCtrl.zoneID,
-                                                                       ZoneEventStoppedReasonEnum::kTimeout);
-            // Set the triggerState to BlindDuration
-            trigCtxtIter->triggerState = TriggerState::InBlindDuration;
+            stopReason.SetValue(ZoneEventStoppedReasonEnum::kTimeout);
+        }
+
+        if (stopReason.HasValue())
+        {
+            ChipLogProgress(Camera, "Generating ZoneStopped event for ZoneId = %u with reason:%s", trigCtxtIter->triggerCtrl.zoneID,
+                            stopReason.Value() == ZoneEventStoppedReasonEnum::kActionStopped ? "kActionStopped" : "kTimeout");
+            zoneManager->GetZoneMgmtServer()->GenerateZoneStoppedEvent(trigCtxtIter->triggerCtrl.zoneID, stopReason.Value());
+
+            if (trigCtxtIter->triggerCtrl.blindDuration == 0)
+            {
+                trigCtxtIter = zoneManager->mTriggerContexts.erase(trigCtxtIter);
+            }
+            else
+            {
+                // Set the triggerState to BlindDuration
+                trigCtxtIter->triggerState         = TriggerState::InBlindDuration;
+                trigCtxtIter->blindDurationEndTime = now + System::Clock::Seconds32(trigCtxtIter->triggerCtrl.blindDuration);
+                trigCtxtIter++;
+            }
         }
         else
         {
@@ -315,6 +330,14 @@ void ZoneManager::OnZoneTriggeredEvent(uint16_t zoneId,
     auto foundTrigCtxt = std::find_if(mTriggerContexts.begin(), mTriggerContexts.end(),
                                       [&](const ZoneTriggerContext & trigCtxt) { return trigCtxt.triggerCtrl.zoneID == zoneId; });
 
+    // If a previous trigger's BlindDuration has already elapsed, retire the expired context immediately.
+    if (foundTrigCtxt != mTriggerContexts.end() && foundTrigCtxt->triggerState == TriggerState::InBlindDuration &&
+        System::SystemClock().GetMonotonicTimestamp() >= foundTrigCtxt->blindDurationEndTime)
+    {
+        mTriggerContexts.erase(foundTrigCtxt);
+        foundTrigCtxt = mTriggerContexts.end();
+    }
+
     // If an item with the zoneID was not found, then this is the first trigger
     if (foundTrigCtxt == mTriggerContexts.end())
     {
@@ -328,13 +351,15 @@ void ZoneManager::OnZoneTriggeredEvent(uint16_t zoneId,
         trigCtxt.triggerDetectedDuration     = trigger.Value().initialDuration;
         trigCtxt.prevTriggerDetectedDuration = trigCtxt.triggerDetectedDuration;
         trigCtxt.triggerCtrl                 = trigger.Value();
-        trigCtxt.remainingBlindDuration      = trigger.Value().blindDuration;
         trigCtxt.triggerCount                = 1;
         mTriggerContexts.push_back(trigCtxt);
 
-        // Schedule the periodic timer
-        TEMPORARY_RETURN_IGNORED DeviceLayer::SystemLayer().StartTimer(System::Clock::Seconds32(kTimerPeriod), OnZoneTriggerTimeout,
-                                                                       this);
+        if (mTriggerContexts.size() == 1)
+        {
+            // Schedule the periodic timer
+            TEMPORARY_RETURN_IGNORED DeviceLayer::SystemLayer().StartTimer(System::Clock::Seconds32(kTimerPeriod),
+                                                                           OnZoneTriggerTimeout, this);
+        }
     }
     else
     {
