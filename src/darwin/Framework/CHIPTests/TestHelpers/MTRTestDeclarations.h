@@ -18,6 +18,7 @@
 #import <Foundation/Foundation.h>
 #import <Matter/Matter.h>
 
+#import "MTRCommissioningActivity.h"
 #import "MTRDefines_Internal.h"
 #import "MTRDeviceClusterData.h"
 #import "MTRDevice_Internal.h"
