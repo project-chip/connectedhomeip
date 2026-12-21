@@ -20,6 +20,7 @@
 #include "tls-certificate-management-instance.h"
 #include "tls-client-management-instance.h"
 #include <app/clusters/push-av-stream-transport-server/CodegenIntegration.h>
+#include <app/server/Server.h>
 
 using namespace chip;
 using namespace chip::app;
