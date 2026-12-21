@@ -17,7 +17,7 @@ namespace app {
 namespace Clusters {
 namespace PushAvStreamTransport {
 
-inline constexpr uint32_t kRevision = 3;
+inline constexpr uint32_t kRevision = 2;
 
 namespace Attributes {
 
@@ -35,10 +35,6 @@ inline constexpr DataModel::AttributeEntry
                                                               DataModel::AttributeQualityFlags::kFabricSensitive),
                    Access::Privilege::kView, std::nullopt);
 } // namespace CurrentConnections
-namespace MaxZones {
-inline constexpr DataModel::AttributeEntry kMetadataEntry(MaxZones::Id, BitFlags<DataModel::AttributeQualityFlags>(),
-                                                          Access::Privilege::kView, std::nullopt);
-} // namespace MaxZones
 constexpr std::array<DataModel::AttributeEntry, 2> kMandatoryMetadata = {
     SupportedFormats::kMetadataEntry,
     CurrentConnections::kMetadataEntry,
@@ -82,12 +78,6 @@ inline constexpr DataModel::AcceptedCommandEntry
     kMetadataEntry(FindTransport::Id, BitFlags<DataModel::CommandQualityFlags>(DataModel::CommandQualityFlags::kFabricScoped),
                    Access::Privilege::kOperate);
 } // namespace FindTransport
-namespace UpdateMotionZoneOptions {
-inline constexpr DataModel::AcceptedCommandEntry
-    kMetadataEntry(UpdateMotionZoneOptions::Id,
-                   BitFlags<DataModel::CommandQualityFlags>(DataModel::CommandQualityFlags::kFabricScoped),
-                   Access::Privilege::kOperate);
-} // namespace UpdateMotionZoneOptions
 
 } // namespace Commands
 

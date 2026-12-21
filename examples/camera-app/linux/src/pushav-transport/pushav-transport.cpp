@@ -519,8 +519,7 @@ void PushAVTransport::TriggerTransport(TriggerActivationReasonEnum activationRea
     mActivationReason                 = chip::MakeOptional(activationReason);
 
     // Check if trigger should be processed based on transport type
-    if ((mTransportTriggerType == TransportTriggerTypeEnum::kCommand) ||
-        (mTransportTriggerType == TransportTriggerTypeEnum::kAmbientContext))
+    if (mTransportTriggerType == TransportTriggerTypeEnum::kCommand)
     {
         shouldProcessTrigger = true;
     }

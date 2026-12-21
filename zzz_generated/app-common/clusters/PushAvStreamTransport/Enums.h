@@ -100,15 +100,14 @@ enum class TransportStatusEnum : uint8_t
 // Enum for TransportTriggerTypeEnum
 enum class TransportTriggerTypeEnum : uint8_t
 {
-    kCommand        = 0x00,
-    kMotion         = 0x01,
-    kContinuous     = 0x02,
-    kAmbientContext = 0x03,
+    kCommand    = 0x00,
+    kMotion     = 0x01,
+    kContinuous = 0x02,
     // All received enum values that are not listed above will be mapped
     // to kUnknownEnumValue. This is a helper enum value that should only
     // be used by code to process how it handles receiving and unknown
     // enum value. This specific should never be transmitted.
-    kUnknownEnumValue = 4,
+    kUnknownEnumValue = 3,
 };
 
 // Enum for TriggerActivationReasonEnum
@@ -118,12 +117,11 @@ enum class TriggerActivationReasonEnum : uint8_t
     kAutomation      = 0x01,
     kEmergency       = 0x02,
     kDoorbellPressed = 0x03,
-    kAmbientContext  = 0x04,
     // All received enum values that are not listed above will be mapped
     // to kUnknownEnumValue. This is a helper enum value that should only
     // be used by code to process how it handles receiving and unknown
     // enum value. This specific should never be transmitted.
-    kUnknownEnumValue = 5,
+    kUnknownEnumValue = 4,
 };
 
 // Bitmap for Feature

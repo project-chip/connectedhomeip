@@ -441,9 +441,6 @@ static BOOL AttributeIsSpecifiedInBasicInformationCluster(AttributeId aAttribute
     case Attributes::MaxPathsPerInvoke::Id: {
         return YES;
     }
-    case Attributes::DeviceLocation::Id: {
-        return YES;
-    }
     case Attributes::ConfigurationVersion::Id: {
         return YES;
     }
@@ -7019,9 +7016,6 @@ static BOOL AttributeIsSpecifiedInPushAVStreamTransportCluster(AttributeId aAttr
         return YES;
     }
     case Attributes::CurrentConnections::Id: {
-        return YES;
-    }
-    case Attributes::MaxZones::Id: {
         return YES;
     }
     case Attributes::GeneratedCommandList::Id: {

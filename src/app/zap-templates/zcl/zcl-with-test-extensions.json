@@ -287,7 +287,6 @@
             "ProductAppearance",
             "SpecificationVersion",
             "MaxPathsPerInvoke",
-            "DeviceLocation",
             "ConfigurationVersion"
         ],
         "Boolean State": [
@@ -2026,7 +2025,6 @@
             "ClusterRevision"
         ],
         "Push AV Stream Transport": [
-            "MaxZones",
             {
                 "name": "FeatureMap",
                 "keepDefault": true

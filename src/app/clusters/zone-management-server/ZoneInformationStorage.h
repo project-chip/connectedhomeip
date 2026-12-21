@@ -33,32 +33,27 @@ struct ZoneInformationStorage : ZoneInformationStruct
     ZoneInformationStorage(){};
 
     ZoneInformationStorage(const uint16_t & aZoneID, ZoneTypeEnum aZoneType, ZoneSourceEnum aZoneSource,
-                           const Optional<TwoDCartesianZoneStorage> & aTwoDCartZoneStorage,
-                           const Optional<NodeId> & aNodeID = NullOptional, const Optional<EndpointId> & aEndpointID = NullOptional)
+                           const Optional<TwoDCartesianZoneStorage> & aTwoDCartZoneStorage)
     {
-        Set(aZoneID, aZoneType, aZoneSource, aTwoDCartZoneStorage, aNodeID, aEndpointID);
+        Set(aZoneID, aZoneType, aZoneSource, aTwoDCartZoneStorage);
     }
 
     ZoneInformationStorage(const ZoneInformationStorage & aZoneInfoStorage) { *this = aZoneInfoStorage; }
 
     ZoneInformationStorage & operator=(const ZoneInformationStorage & aZoneInfoStorage)
     {
-        Set(aZoneInfoStorage.zoneID, aZoneInfoStorage.zoneType, aZoneInfoStorage.zoneSource, aZoneInfoStorage.twoDCartZoneStorage,
-            aZoneInfoStorage.nodeID, aZoneInfoStorage.endpointID);
+        Set(aZoneInfoStorage.zoneID, aZoneInfoStorage.zoneType, aZoneInfoStorage.zoneSource, aZoneInfoStorage.twoDCartZoneStorage);
         return *this;
     }
 
     void Set(const uint16_t & aZoneID, ZoneTypeEnum aZoneType, ZoneSourceEnum aZoneSource,
-             const Optional<TwoDCartesianZoneStorage> & aTwoDCartZoneStorage, const Optional<NodeId> & aNodeID = NullOptional,
-             const Optional<EndpointId> & aEndpointID = NullOptional)
+             const Optional<TwoDCartesianZoneStorage> & aTwoDCartZoneStorage)
     {
         zoneID              = aZoneID;
         zoneType            = aZoneType;
         zoneSource          = aZoneSource;
         twoDCartZoneStorage = aTwoDCartZoneStorage;
         twoDCartesianZone   = twoDCartZoneStorage;
-        nodeID              = aNodeID;
-        endpointID          = aEndpointID;
     }
 
     Optional<TwoDCartesianZoneStorage> twoDCartZoneStorage;

@@ -149,8 +149,7 @@ CHIP_ERROR ZoneManager::LoadZones(std::vector<ZoneInformationStorage> & aZones)
     for (const auto & storedZone : mTwoDCartZones)
     {
         ZoneInformationStorage zoneInfo;
-        zoneInfo.Set(storedZone.zoneId, ZoneTypeEnum::kTwoDCARTZone, ZoneSourceEnum::kUser, MakeOptional(storedZone.zone),
-                     storedZone.nodeId, storedZone.endpointId);
+        zoneInfo.Set(storedZone.zoneId, ZoneTypeEnum::kTwoDCARTZone, ZoneSourceEnum::kUser, MakeOptional(storedZone.zone));
         aZones.push_back(zoneInfo);
     }
 

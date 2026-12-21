@@ -1071,13 +1071,6 @@ class ChipClusters:
                 "type": "int",
                 "reportable": True,
             },
-            0x00000017: {
-                "attributeName": "DeviceLocation",
-                "attributeId": 0x00000017,
-                "type": "",
-                "reportable": True,
-                "writable": True,
-            },
             0x00000018: {
                 "attributeName": "ConfigurationVersion",
                 "attributeId": 0x00000018,
@@ -14600,8 +14593,6 @@ class ChipClusters:
                 "commandName": "CreateTwoDCartesianZone",
                 "args": {
                     "zone": "TwoDCartesianZoneStruct",
-                    "nodeID": "int",
-                    "endpointID": "int",
                 },
             },
             0x00000002: {
@@ -14610,8 +14601,6 @@ class ChipClusters:
                 "args": {
                     "zoneID": "int",
                     "zone": "TwoDCartesianZoneStruct",
-                    "nodeID": "int",
-                    "endpointID": "int",
                 },
             },
             0x00000003: {
@@ -15504,15 +15493,6 @@ class ChipClusters:
                     "connectionID": "int",
                 },
             },
-            0x00000008: {
-                "commandId": 0x00000008,
-                "commandName": "UpdateMotionZoneOptions",
-                "args": {
-                    "connectionID": "int",
-                    "motionZones": "TransportZoneOptionsStruct",
-                    "motionSensitivity": "int",
-                },
-            },
         },
         "attributes": {
             0x00000000: {
@@ -15525,12 +15505,6 @@ class ChipClusters:
                 "attributeName": "CurrentConnections",
                 "attributeId": 0x00000001,
                 "type": "",
-                "reportable": True,
-            },
-            0x00000002: {
-                "attributeName": "MaxZones",
-                "attributeId": 0x00000002,
-                "type": "int",
                 "reportable": True,
             },
             0x0000FFF8: {

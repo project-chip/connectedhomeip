@@ -30,5 +30,9 @@ chip_with_nlfaultinjection = true
 matter_enable_tracing_support = true
 matter_enable_camera_server = true
 
+# Required for the Groupcast cluster server: without this,
+# MatterGroupcastClusterInitCallback skips cluster registration.
+chip_config_enable_groupcast = true
+
 # Disable IPv4 to force IPv6 usage for TCP connections
 chip_inet_config_enable_ipv4 = false

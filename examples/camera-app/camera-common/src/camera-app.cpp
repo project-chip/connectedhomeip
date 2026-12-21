@@ -27,7 +27,6 @@ using namespace chip;
 using namespace chip::app;
 using namespace chip::app::Clusters;
 using namespace chip::app::Clusters::AvAnalysis;
-using namespace chip::app::Clusters::Chime;
 using namespace chip::app::Clusters::AmbientContextSensing;
 using namespace chip::app::Clusters::PushAvStreamTransport;
 using namespace chip::app::Clusters::WebRTCTransportProvider;
@@ -44,9 +43,6 @@ CameraApp::CameraApp(chip::EndpointId aClustersEndpoint, CameraDeviceInterface *
 {
     mEndpoint     = aClustersEndpoint;
     mCameraDevice = aCameraDevice;
-
-    // Instantiate Chime Server
-    mChimeServerPtr = std::make_unique<ChimeServer>(mEndpoint, mCameraDevice->GetChimeDelegate());
 
     // Fetch all initialization parameters for CameraAVSettingsUserLevelMgmt Server
     BitFlags<CameraAvSettingsUserLevelManagement::Feature, uint32_t> avsumFeatures(
@@ -80,10 +76,6 @@ CameraApp::CameraApp(chip::EndpointId aClustersEndpoint, CameraDeviceInterface *
     BitFlags<ZoneManagement::Feature, uint32_t> zoneMgmtFeatures(
         ZoneManagement::Feature::kTwoDimensionalCartesianZone, ZoneManagement::Feature::kPerZoneSensitivity,
         ZoneManagement::Feature::kUserDefined, ZoneManagement::Feature::kFocusZones);
-    if (LinuxDeviceOptions::GetInstance().cameraRemoteAnalysis)
-    {
-        zoneMgmtFeatures.Set(ZoneManagement::Feature::kRemoteZones);
-    }
 
     uint8_t appMaxZones                           = mCameraDevice->GetCameraHALInterface().GetMaxZones();
     uint8_t appMaxUserDefinedZones                = mCameraDevice->GetCameraHALInterface().GetMaxUserDefinedZones();
@@ -98,6 +90,10 @@ CameraApp::CameraApp(chip::EndpointId aClustersEndpoint, CameraDeviceInterface *
                                                           appMaxUserDefinedZones, appMaxZones, sensitivityMax, appTwoDCartesianMax);
 
     TEMPORARY_RETURN_IGNORED mZoneMgmtServerPtr->SetSensitivity(mCameraDevice->GetCameraHALInterface().GetDetectionSensitivity());
+
+#if ENABLE_CAMERA_AV_ANALYSIS
+    std::vector<Descriptor::Structs::SemanticTagStruct::Type> appSupportedAmbientContexts =
+        mCameraDevice->GetCameraHALInterface().GetSupportedAmbientContexts();
 
     // Fetch all initialization paramaters for the AV Analysis Server
     BitFlags<AvAnalysis::Feature, uint32_t> avAnalysisFeatures;
@@ -114,9 +110,6 @@ CameraApp::CameraApp(chip::EndpointId aClustersEndpoint, CameraDeviceInterface *
         avAnalysisFeatures.Set(AvAnalysis::Feature::kPerZoneContextDetection);
         maxAnalysisStreams = 0;
     }
-
-    std::vector<Descriptor::Structs::SemanticTagStruct::Type> appSupportedAmbientContexts =
-        mCameraDevice->GetCameraHALInterface().GetSupportedAmbientContexts();
 
     // Instantiate the AV Analysis Server
     mAVAnalysisServer.Create(mEndpoint, avAnalysisFeatures, appSupportedAmbientContexts, DataModel::MakeNullable(appMaxZones),
@@ -172,6 +165,7 @@ CameraApp::CameraApp(chip::EndpointId aClustersEndpoint, CameraDeviceInterface *
         ChipLogError(Camera, "Failed to register AmbientContextSensing on endpoint %u: %" CHIP_ERROR_FORMAT, mEndpoint,
                      err.Format());
     }
+#endif // ENABLE_CAMERA_AV_ANALYSIS
 }
 
 CHIP_ERROR CameraApp::InitializeCameraAVStreamMgmt()
@@ -411,8 +405,6 @@ void CameraApp::InitCameraDeviceClusters()
     // Set the WebRTCTransportProvider server in the manager
     mCameraDevice->SetWebRTCTransportProvider(&mWebRTCTransportProviderServer.Cluster());
 
-    TEMPORARY_RETURN_IGNORED mChimeServerPtr->Init();
-
     TEMPORARY_RETURN_IGNORED mAVSettingsUserLevelMgmtServer.Cluster().Init();
 
     TEMPORARY_RETURN_IGNORED mZoneMgmtServerPtr->Init();
@@ -444,6 +436,7 @@ void CameraApp::ShutdownCameraDeviceClusters()
     }
     mAVSettingsUserLevelMgmtServer.Destroy();
 
+#if ENABLE_CAMERA_AV_ANALYSIS
     err = CodegenDataModelProvider::Instance().Registry().Unregister(&mAVAnalysisServer.Cluster());
     if (err != CHIP_NO_ERROR)
     {
@@ -457,6 +450,7 @@ void CameraApp::ShutdownCameraDeviceClusters()
         ChipLogError(Camera, "AmbientContextSensing Server unregister error: %" CHIP_ERROR_FORMAT, err.Format());
     }
     mAmbientContextSensingServer.Destroy();
+#endif // ENABLE_CAMERA_AV_ANALYSIS
 }
 
 static constexpr EndpointId kCameraEndpointId = 1;

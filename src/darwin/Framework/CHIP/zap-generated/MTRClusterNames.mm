@@ -1048,10 +1048,6 @@ NSString * MTRAttributeNameForID(MTRClusterIDType clusterID, MTRAttributeIDType 
             result = @"MaxPathsPerInvoke";
             break;
 
-        case MTRAttributeIDTypeClusterBasicInformationAttributeDeviceLocationID:
-            result = @"DeviceLocation";
-            break;
-
         case MTRAttributeIDTypeClusterBasicInformationAttributeConfigurationVersionID:
             result = @"ConfigurationVersion";
             break;
@@ -9648,10 +9644,6 @@ NSString * MTRAttributeNameForID(MTRClusterIDType clusterID, MTRAttributeIDType 
             result = @"CurrentConnections";
             break;
 
-        case MTRAttributeIDTypeClusterPushAVStreamTransportAttributeMaxZonesID:
-            result = @"MaxZones";
-            break;
-
         case MTRAttributeIDTypeClusterPushAVStreamTransportAttributeGeneratedCommandListID:
             result = @"GeneratedCommandList";
             break;
@@ -13531,10 +13523,6 @@ NSString * MTRRequestCommandNameForID(MTRClusterIDType clusterID, MTRCommandIDTy
 
         case MTRCommandIDTypeClusterPushAVStreamTransportCommandFindTransportID:
             result = @"FindTransport";
-            break;
-
-        case MTRCommandIDTypeClusterPushAVStreamTransportCommandUpdateMotionZoneOptionsID:
-            result = @"UpdateMotionZoneOptions";
             break;
 
         default:
