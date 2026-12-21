@@ -19,6 +19,7 @@
 #import "MTRUnfairLock.h"
 
 #import <Network/Network.h>
+#import <arpa/inet.h>
 #import <dns_sd.h>
 #import <net/if.h>
 #import <os/lock.h>
@@ -43,12 +44,14 @@
 
     MTRDeviceConnectivityMonitorHandler _monitorHandler;
     MTRDeviceConnectivityMonitorAddressesHandler _addressesHandler;
+    dispatch_block_t _addressesStoppedHandler;
     dispatch_queue_t _handlerQueue;
 
     // Used only while watching addresses. Each resolved service (one per domain) maps to the host and port
-    // its SRV record names. A host is in _addressesByHostName once its address resolve has started.
+    // its SRV record names. A host is in _addressesByHostName once its address resolve has started, with each
+    // address mapped to the interfaces it was reported on, since the resolve covers every interface.
     std::map<std::string, std::pair<std::string, uint16_t>> _hostAndPortByServiceName;
-    std::map<std::string, std::set<std::string>> _addressesByHostName;
+    std::map<std::string, std::map<std::string, std::set<uint32_t>>> _addressesByHostName;
 }
 
 namespace {
@@ -208,6 +211,10 @@ static uintptr_t sNextMonitorID = 1;
         }
         monitor->_resolvers.clear();
         [monitor _callHandler];
+        dispatch_block_t stoppedHandler = monitor->_addressesStoppedHandler;
+        if (stoppedHandler) {
+            dispatch_async(monitor->_handlerQueue, stoppedHandler);
+        }
         [monitor _stopMonitoring];
     }
     return monitors;
@@ -365,9 +372,15 @@ static void ResolveCallback(
     }
 
     if (added) {
-        hostAddresses->second.insert(entry);
+        hostAddresses->second[entry].insert(interfaceIndex);
     } else {
-        hostAddresses->second.erase(entry);
+        auto interfaces = hostAddresses->second.find(entry);
+        if (interfaces != hostAddresses->second.end()) {
+            interfaces->second.erase(interfaceIndex);
+            if (interfaces->second.empty()) {
+                hostAddresses->second.erase(interfaces);
+            }
+        }
     }
 
     if (!moreComing) {
@@ -385,7 +398,7 @@ static void ResolveCallback(
         if (hostAddresses == _addressesByHostName.end()) {
             continue;
         }
-        for (auto & address : hostAddresses->second) {
+        for (auto & [address, interfaces] : hostAddresses->second) {
             if (address.find(':') != std::string::npos) {
                 [addresses addObject:[NSString stringWithFormat:@"[%s]:%u", address.c_str(), hostAndPort.second]];
             } else {
@@ -510,15 +523,15 @@ static void AddressCallback(
 
 - (BOOL)startMonitoringWithHandler:(MTRDeviceConnectivityMonitorHandler)handler queue:(dispatch_queue_t)queue
 {
-    return [self _startWithHandler:handler addressesHandler:nil queue:queue];
+    return [self _startWithHandler:handler addressesHandler:nil addressesStoppedHandler:nil queue:queue];
 }
 
-- (BOOL)startWatchingAddressesWithHandler:(MTRDeviceConnectivityMonitorAddressesHandler)handler queue:(dispatch_queue_t)queue
+- (BOOL)startWatchingAddressesWithHandler:(MTRDeviceConnectivityMonitorAddressesHandler)handler stoppedHandler:(dispatch_block_t)stoppedHandler queue:(dispatch_queue_t)queue
 {
-    return [self _startWithHandler:nil addressesHandler:handler queue:queue];
+    return [self _startWithHandler:nil addressesHandler:handler addressesStoppedHandler:stoppedHandler queue:queue];
 }
 
-- (BOOL)_startWithHandler:(MTRDeviceConnectivityMonitorHandler _Nullable)handler addressesHandler:(MTRDeviceConnectivityMonitorAddressesHandler _Nullable)addressesHandler queue:(dispatch_queue_t)queue
+- (BOOL)_startWithHandler:(MTRDeviceConnectivityMonitorHandler _Nullable)handler addressesHandler:(MTRDeviceConnectivityMonitorAddressesHandler _Nullable)addressesHandler addressesStoppedHandler:(dispatch_block_t _Nullable)addressesStoppedHandler queue:(dispatch_queue_t)queue
 {
     // Initialize sSharedResolverQueue on first use
     static dispatch_once_t onceToken;
@@ -537,6 +550,7 @@ static void AddressCallback(
 
         _monitorHandler = handler;
         _addressesHandler = addressesHandler;
+        _addressesStoppedHandler = addressesStoppedHandler;
         _handlerQueue = queue;
 
         MTR_LOG("%@ start connectivity monitoring for %@ (current monitoring objects: %lu)", self, _instanceName, static_cast<unsigned long>(sConnectivityMonitorCount));
@@ -563,6 +577,7 @@ static void AddressCallback(
         MTR_LOG_ERROR("%@ failed to create any resolvers for %@", self, _instanceName);
         _monitorHandler = nil;
         _addressesHandler = nil;
+        _addressesStoppedHandler = nil;
         _handlerQueue = nil;
         result = NO;
     });
@@ -609,6 +624,7 @@ static void AddressCallback(
 
     _monitorHandler = nil;
     _addressesHandler = nil;
+    _addressesStoppedHandler = nil;
     _handlerQueue = nil;
     _hostAndPortByServiceName.clear();
     _addressesByHostName.clear();
@@ -667,6 +683,26 @@ static void AddressCallback(
     if (sSharedResolverConnection) {
         shutdown(DNSServiceRefSockFD(sSharedResolverConnection), SHUT_RDWR);
     }
+}
+
+- (NSArray<NSString *> *)unitTestWatchedHostNames
+{
+    std::lock_guard lock(sConnectivityMonitorLock);
+    NSMutableArray<NSString *> * hostNames = [NSMutableArray array];
+    for (auto & [hostName, addresses] : _addressesByHostName) {
+        [hostNames addObject:[NSString stringWithUTF8String:hostName.c_str()]];
+    }
+    return hostNames;
+}
+
+- (void)unitTestHandleIPv6Address:(NSString *)address ofHost:(NSString *)hostName interfaceIndex:(uint32_t)interfaceIndex added:(BOOL)added
+{
+    struct sockaddr_in6 sockAddress = { };
+    sockAddress.sin6_len = sizeof(sockAddress);
+    sockAddress.sin6_family = AF_INET6;
+    VerifyOrDie(inet_pton(AF_INET6, address.UTF8String, &sockAddress.sin6_addr) == 1);
+    std::lock_guard lock(sConnectivityMonitorLock);
+    [self handleAddress:reinterpret_cast<const struct sockaddr *>(&sockAddress) ofHost:hostName.UTF8String interfaceIndex:interfaceIndex added:added moreComing:NO];
 }
 
 + (void)unitTestCloseIdleSharedConnection

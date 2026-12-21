@@ -46,11 +46,14 @@ MTR_TESTABLE
  * link-local addresses) or "address:port" for IPv4. The list can be empty while records expire or the
  * service moves to another host. Resolve errors are not reported.
  *
+ * If the connection to the dns-sd daemon is lost, the watch stops and stoppedHandler is called once, so the
+ * caller can start a new one.
+ *
  * A monitor either monitors connectivity or watches addresses; stopMonitoring stops either.
  *
  * @return YES if watching started or is already running, NO if it failed to start.
  */
-- (BOOL)startWatchingAddressesWithHandler:(MTRDeviceConnectivityMonitorAddressesHandler)handler queue:(dispatch_queue_t)queue;
+- (BOOL)startWatchingAddressesWithHandler:(MTRDeviceConnectivityMonitorAddressesHandler)handler stoppedHandler:(dispatch_block_t)stoppedHandler queue:(dispatch_queue_t)queue;
 
 /**
  * Stops the monitoring. After this method returns no more calls to the handler will be made.

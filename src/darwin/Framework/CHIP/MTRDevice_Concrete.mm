@@ -544,9 +544,9 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     MTRDeviceConnectivityMonitor * _connectivityMonitor;
     // Watches the node's resolved addresses while a subscription is established.
     MTRDeviceConnectivityMonitor * _Nullable _resolvedAddressesMonitor;
-    // The resolved addresses that last reset the subscription because they did not include the session peer.
-    // Cleared when a subscription is established.
-    NSSet<NSString *> * _Nullable _resolvedAddressesAtLastPeerReset;
+    // The resolved address sets that reset the subscription because they did not include the session peer.
+    // Cleared when a list that includes the session peer is seen.
+    NSMutableSet<NSSet<NSString *> *> * _Nullable _resolvedAddressSetsResetWithoutPeer;
     // Peer address of the CASE session the subscription last used.
     std::optional<Transport::PeerAddress> _lastSubscriptionPeerAddress;
 
@@ -3273,7 +3273,25 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
             [self _handleResolvedAddresses:addresses];
         }
                                                errorHandler:nil];
-    } queue:self.queue];
+    }
+        stoppedHandler:^{
+            mtr_strongify(self);
+            VerifyOrReturn(self, MTR_LOG_DEBUG("resolved addresses stopped handler called back with nil MTRDevice"));
+            [self->_deviceController asyncDispatchToMatterQueue:^{
+                mtr_strongify(self);
+                VerifyOrReturn(self, MTR_LOG_DEBUG("resolved addresses stopped asyncDispatchToMatterQueue called back with nil MTRDevice"));
+                // The dns-sd daemon connection was lost; replace the stopped watch while the subscription lasts.
+                std::lock_guard lock(self->_lock);
+                MTRDeviceConnectivityMonitor * stoppedMonitor = weakMonitor;
+                VerifyOrReturn(stoppedMonitor != nil && stoppedMonitor == self->_resolvedAddressesMonitor);
+                self->_resolvedAddressesMonitor = nil;
+                VerifyOrReturn(HaveSubscriptionEstablishedRightNow(self->_internalDeviceState));
+                MTR_LOG("%@ resolved addresses watch stopped with the dns-sd connection, starting it again", self);
+                [self _startWatchingResolvedAddresses];
+            }
+                                                   errorHandler:nil];
+        }
+        queue:self.queue];
     if (started) {
         _resolvedAddressesMonitor = monitor;
     }
@@ -3306,18 +3324,21 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
             return;
         }
         if (ResolvedAddressMatchesPeer(resolvedAddress, *_lastSubscriptionPeerAddress)) {
-            _resolvedAddressesAtLastPeerReset = nil;
+            _resolvedAddressSetsResetWithoutPeer = nil;
             return;
         }
     }
 
     NSSet<NSString *> * addressSet = [NSSet setWithArray:addresses];
-    VerifyOrReturn(![addressSet isEqualToSet:_resolvedAddressesAtLastPeerReset]);
+    VerifyOrReturn(![_resolvedAddressSetsResetWithoutPeer containsObject:addressSet]);
 
     char peerAddressString[Transport::PeerAddress::kMaxToStringSize];
     _lastSubscriptionPeerAddress->ToString(peerAddressString);
     MTR_LOG("%@ resolved addresses %@ do not include subscription peer %s - resetting subscription and session", self, addresses, peerAddressString);
-    _resolvedAddressesAtLastPeerReset = addressSet;
+    if (_resolvedAddressSetsResetWithoutPeer == nil) {
+        _resolvedAddressSetsResetWithoutPeer = [NSMutableSet set];
+    }
+    [_resolvedAddressSetsResetWithoutPeer addObject:addressSet];
     [self _resetSubscriptionAndSessionForStalePeerAddress];
 }
 

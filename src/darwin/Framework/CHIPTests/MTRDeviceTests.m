@@ -26,6 +26,7 @@
 
 #import "MTRCommandPayloadExtensions_Internal.h"
 #import "MTRDeviceClusterData.h"
+#import "MTRDeviceConnectivityMonitor.h"
 #import "MTRDeviceControllerLocalTestStorage.h"
 #import "MTRDeviceDataValidation.h"
 #import "MTRDeviceStorageBehaviorConfiguration.h"
@@ -97,6 +98,14 @@ static MTRBaseDevice * GetConnectedDevice(void)
 @interface MTRDeviceController (DeviceTests)
 - (void)asyncDispatchToMatterQueue:(dispatch_block_t)block errorHandler:(nullable MTRDeviceErrorHandler)errorHandler;
 @end
+
+#ifdef DEBUG
+@interface MTRDeviceConnectivityMonitor (DeviceTests)
++ (NSUInteger)unitTestActiveMonitorCount;
++ (NSUInteger)unitTestSharedConnectionGeneration;
++ (void)unitTestDisconnectSharedConnectionFromDaemon;
+@end
+#endif
 
 @interface MTRDeviceTests : MTRTestCase
 
@@ -8081,7 +8090,9 @@ static NSString * const kResolvedAddressOtherThanPeerIPv4 = @"192.0.2.1:5540";
     XCTAssertFalse([addressesWithoutPeer containsObject:peerAddress]);
 
     __block NSUInteger subscriptionResetCount = 0;
-    __block XCTestExpectation * subscriptionResetExpectation = [self expectationWithDescription:@"First subscription reset"];
+    // The reset callback clears subscriptionResetExpectation, so each wait uses its own reference.
+    XCTestExpectation * firstResetExpectation = [self expectationWithDescription:@"First subscription reset"];
+    __block XCTestExpectation * subscriptionResetExpectation = firstResetExpectation;
     delegate.onSubscriptionReset = ^{
         subscriptionResetCount++;
         // Each expectation is fulfilled once; a reset with none pending is still counted.
@@ -8091,7 +8102,7 @@ static NSString * const kResolvedAddressOtherThanPeerIPv4 = @"192.0.2.1:5540";
     };
     XCTestExpectation * resubscribedExpectation = [self _expectationForSubscriptionEstablishedOfDevice:device delegate:delegate queue:queue description:@"Device subscribed again after the first reset" onEstablished:nil];
     XCTAssertTrue([self _injectResolvedAddresses:addressesWithoutPeer intoDevice:device]);
-    [self waitForExpectations:@[ subscriptionResetExpectation, resubscribedExpectation ] timeout:60 enforceOrder:YES];
+    [self waitForExpectations:@[ firstResetExpectation, resubscribedExpectation ] timeout:60 enforceOrder:YES];
     [self _waitForSubscriptionWorkOfDevice:device controller:sController];
 
     NSString * newPeerAddress = [self _subscriptionPeerAddressOfDevice:device];
@@ -8116,10 +8127,106 @@ static NSString * const kResolvedAddressOtherThanPeerIPv4 = @"192.0.2.1:5540";
     }
 
     // After the node was seen at its peer address, a different list without it resets again.
-    subscriptionResetExpectation = [self expectationWithDescription:@"Second subscription reset"];
+    XCTestExpectation * secondResetExpectation = [self expectationWithDescription:@"Second subscription reset"];
+    subscriptionResetExpectation = secondResetExpectation;
     XCTAssertTrue([self _injectResolvedAddresses:otherAddressesWithoutPeer intoDevice:device]);
-    [self waitForExpectations:@[ subscriptionResetExpectation ] timeout:60];
+    [self waitForExpectations:@[ secondResetExpectation ] timeout:60];
     XCTAssertEqual(subscriptionResetCount, 2);
+}
+
+- (void)test048u_MTRDeviceKeepsEveryResetAddressSetUntilTheSessionPeerIsSeen
+{
+    dispatch_queue_t queue = dispatch_queue_create("resolved-addresses-queue", DISPATCH_QUEUE_SERIAL);
+    __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
+    // Only injected addresses reach the device: a real report would include the peer and clear the guard.
+    delegate.suppressResolvedAddressesWatch = YES;
+    MTRDevice * device = [self _subscribedDeviceWithNodeID:@(kDeviceId1) controller:sController delegate:delegate queue:queue];
+
+    NSString * peerAddress = [self _subscriptionPeerAddressOfDevice:device];
+    XCTAssertNotNil(peerAddress);
+    if (peerAddress == nil) {
+        return;
+    }
+    NSArray<NSString *> * firstAddresses = @[ kResolvedAddressOtherThanPeerIPv6 ];
+    NSArray<NSString *> * secondAddresses = @[ kResolvedAddressOtherThanPeerIPv6, kResolvedAddressOtherThanPeerIPv4 ];
+    XCTAssertFalse([secondAddresses containsObject:peerAddress]);
+
+    __block NSUInteger subscriptionResetCount = 0;
+    __block XCTestExpectation * subscriptionResetExpectation = nil;
+    delegate.onSubscriptionReset = ^{
+        subscriptionResetCount++;
+        XCTestExpectation * pendingExpectation = subscriptionResetExpectation;
+        subscriptionResetExpectation = nil;
+        [pendingExpectation fulfill];
+    };
+
+    // Two different lists without the peer each reset once, with a resubscription after each.
+    NSUInteger resetNumber = 0;
+    for (NSArray<NSString *> * addresses in @[ firstAddresses, secondAddresses ]) {
+        resetNumber++;
+        XCTestExpectation * resetExpectation = [self expectationWithDescription:[NSString stringWithFormat:@"Subscription reset %lu", (unsigned long) resetNumber]];
+        subscriptionResetExpectation = resetExpectation;
+        XCTestExpectation * resubscribedExpectation = [self _expectationForSubscriptionEstablishedOfDevice:device delegate:delegate queue:queue description:[NSString stringWithFormat:@"Device subscribed again after reset %lu", (unsigned long) resetNumber] onEstablished:nil];
+        XCTAssertTrue([self _injectResolvedAddresses:addresses intoDevice:device]);
+        [self waitForExpectations:@[ resetExpectation, resubscribedExpectation ] timeout:60 enforceOrder:YES];
+        [self _waitForSubscriptionWorkOfDevice:device controller:sController];
+        XCTAssertEqual(subscriptionResetCount, resetNumber);
+    }
+
+    NSString * newPeerAddress = [self _subscriptionPeerAddressOfDevice:device];
+    XCTAssertNotNil(newPeerAddress);
+    XCTAssertFalse([firstAddresses containsObject:newPeerAddress]);
+
+    // No list since the first reset included the peer, so the first list does not reset again.
+    XCTAssertTrue([self _injectResolvedAddresses:firstAddresses intoDevice:device]);
+    // A reset would take two Matter queue hops: the injected report, then the reset itself.
+    [sController syncRunOnWorkQueue:^{
+        ;
+    } error:nil];
+    [sController syncRunOnWorkQueue:^{
+        ;
+    } error:nil];
+    XCTAssertEqual(subscriptionResetCount, 2, @"subscription reset again for resolved addresses %@, which already reset it", firstAddresses);
+}
+
+- (void)test048v_MTRDeviceWatchesResolvedAddressesAgainAfterDnssdDaemonDisconnect
+{
+#ifdef DEBUG
+    dispatch_queue_t queue = dispatch_queue_create("resolved-addresses-queue", DISPATCH_QUEUE_SERIAL);
+    __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
+    MTRDevice * device = [self _subscribedDeviceWithNodeID:@(kDeviceId1) controller:sController delegate:delegate queue:queue];
+    XCTAssertNotNil(device);
+
+    // The established subscription's address watch is on the shared dns-sd connection.
+    XCTAssertTrue([self _waitUntil:^{ return (BOOL) ([MTRDeviceConnectivityMonitor unitTestActiveMonitorCount] > 0); } timeout:10 description:@"resolved addresses watch started"]);
+    NSUInteger generation = [MTRDeviceConnectivityMonitor unitTestSharedConnectionGeneration];
+    XCTAssertGreaterThan(generation, 0);
+
+    [MTRDeviceConnectivityMonitor unitTestDisconnectSharedConnectionFromDaemon];
+
+    // The lost connection stops the watch; the device starts another on a new connection.
+    XCTAssertTrue([self _waitUntil:^{ return (BOOL) ([MTRDeviceConnectivityMonitor unitTestSharedConnectionGeneration] > generation && [MTRDeviceConnectivityMonitor unitTestActiveMonitorCount] > 0); }
+                           timeout:10
+                       description:@"resolved addresses watch started again after the dns-sd connection was lost"]);
+    MTRInternalDeviceState state = [device _getInternalState];
+    XCTAssertTrue(state == MTRInternalDeviceStateInitialSubscriptionEstablished || state == MTRInternalDeviceStateLaterSubscriptionEstablished, @"internal state %lu", (unsigned long) state);
+#else
+    XCTSkip(@"Requires DEBUG test hooks");
+#endif
+}
+
+- (BOOL)_waitUntil:(BOOL (^)(void))condition timeout:(NSTimeInterval)timeout description:(NSString *)description
+{
+    NSPredicate * predicate = [NSPredicate predicateWithBlock:^BOOL(id _Nullable object, NSDictionary * _Nullable bindings) {
+        return condition();
+    }];
+    XCTNSPredicateExpectation * expectation = [[XCTNSPredicateExpectation alloc] initWithPredicate:predicate object:nil];
+    expectation.expectationDescription = description;
+    if ([XCTWaiter waitForExpectations:@[ expectation ] timeout:timeout] != XCTWaiterResultCompleted) {
+        XCTFail(@"Timed out after %.0fs: %@", timeout, description);
+        return NO;
+    }
+    return YES;
 }
 
 - (void)test049_CorrectTimeOnDevice
