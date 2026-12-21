@@ -590,7 +590,7 @@ cluster AccessControl = 31 {
     fabric_idx fabricIndex = 254;
   }
 
-  provisional fabric_sensitive info event access(read: administer) AuxiliaryAccessUpdated = 3 {
+  fabric_sensitive info event access(read: administer) AuxiliaryAccessUpdated = 3 {
     nullable node_id adminNodeID = 0;
     fabric_idx fabricIndex = 254;
   }
@@ -602,7 +602,7 @@ cluster AccessControl = 31 {
   readonly fixed attribute int16u accessControlEntriesPerFabric = 4;
   readonly fixed attribute optional CommissioningAccessRestrictionEntryStruct commissioningARL[] = 5;
   readonly attribute optional AccessRestrictionEntryStruct arl[] = 6;
-  provisional readonly changes_omitted attribute access(read: administer) optional AccessControlEntryStruct auxiliaryACL[] = 7;
+  readonly changes_omitted attribute access(read: administer) optional AccessControlEntryStruct auxiliaryACL[] = 7;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -872,7 +872,7 @@ cluster OtaSoftwareUpdateRequestor = 42 {
   }
 
   /** This command MAY be invoked by Administrators to announce the presence of a particular OTA Provider. */
-  command access(invoke: administer) AnnounceOTAProvider(AnnounceOTAProviderRequest): DefaultSuccess = 0;
+  fabric command access(invoke: administer) AnnounceOTAProvider(AnnounceOTAProviderRequest): DefaultSuccess = 0;
 }
 
 /** Nodes should be expected to be deployed to any and all regions of the world. These global regions
@@ -909,7 +909,7 @@ cluster UnitLocalization = 45 {
   }
 
   attribute access(write: manage) optional TempUnitEnum temperatureUnit = 0;
-  provisional readonly fixed attribute optional TempUnitEnum supportedTemperatureUnits[] = 1;
+  readonly fixed attribute optional TempUnitEnum supportedTemperatureUnits[] = 1;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -1020,7 +1020,7 @@ cluster GeneralCommissioning = 48 {
 
 /** Functionality to configure, enable, disable network credentials and access on a Matter device. */
 cluster NetworkCommissioning = 49 {
-  revision 3;
+  revision 2;
 
   enum NetworkCommissioningStatusEnum : enum8 {
     kSuccess = 0;
@@ -1616,7 +1616,7 @@ cluster OperationalCredentials = 62 {
   readonly attribute int8u commissionedFabrics = 3;
   readonly changes_omitted attribute octet_string trustedRootCertificates[] = 4;
   readonly attribute int8u currentFabricIndex = 5;
-  provisional readonly changes_omitted attribute optional PQCDeviceAttestationProfileStruct PQCDeviceAttestationProfile = 6;
+  readonly changes_omitted attribute optional PQCDeviceAttestationProfileStruct PQCDeviceAttestationProfile = 6;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -1807,7 +1807,7 @@ cluster GroupKeyManagement = 63 {
 cluster UserLabel = 65 {
   revision 1;
 
-  shared struct LabelStruct {
+  struct LabelStruct {
     char_string<16> label = 0;
     char_string<16> value = 1;
   }
@@ -1889,7 +1889,7 @@ cluster OperationalState = 96 {
 cluster ElectricalPowerMeasurement = 144 {
   revision 3;
 
-  shared enum MeasurementTypeEnum : enum16 {
+  enum MeasurementTypeEnum : enum16 {
     kUnspecified = 0;
     kVoltage = 1;
     kActiveCurrent = 2;
@@ -1923,7 +1923,7 @@ cluster ElectricalPowerMeasurement = 144 {
     kPowerQuality = 0x10;
   }
 
-  shared struct MeasurementAccuracyRangeStruct {
+  struct MeasurementAccuracyRangeStruct {
     int64s rangeMin = 0;
     int64s rangeMax = 1;
     optional percent100ths percentMax = 2;
@@ -1934,7 +1934,7 @@ cluster ElectricalPowerMeasurement = 144 {
     optional int64u fixedTypical = 7;
   }
 
-  shared struct MeasurementAccuracyStruct {
+  struct MeasurementAccuracyStruct {
     MeasurementTypeEnum measurementType = 0;
     boolean measured = 1;
     int64s minMeasuredValue = 2;
@@ -1995,7 +1995,7 @@ cluster ElectricalPowerMeasurement = 144 {
 cluster ElectricalEnergyMeasurement = 145 {
   revision 2;
 
-  shared enum MeasurementTypeEnum : enum16 {
+  enum MeasurementTypeEnum : enum16 {
     kUnspecified = 0;
     kVoltage = 1;
     kActiveCurrent = 2;
@@ -2024,7 +2024,7 @@ cluster ElectricalEnergyMeasurement = 145 {
     kReactiveEnergy = 0x20;
   }
 
-  shared struct MeasurementAccuracyRangeStruct {
+  struct MeasurementAccuracyRangeStruct {
     int64s rangeMin = 0;
     int64s rangeMax = 1;
     optional percent100ths percentMax = 2;
@@ -2035,7 +2035,7 @@ cluster ElectricalEnergyMeasurement = 145 {
     optional int64u fixedTypical = 7;
   }
 
-  shared struct MeasurementAccuracyStruct {
+  struct MeasurementAccuracyStruct {
     MeasurementTypeEnum measurementType = 0;
     boolean measured = 1;
     int64s minMeasuredValue = 2;
@@ -2237,28 +2237,28 @@ cluster DeviceEnergyManagement = 152 {
     elapsed_s duration = 2;
   }
 
-  provisional info event PowerAdjustStart = 0 {
+  info event PowerAdjustStart = 0 {
   }
 
-  provisional info event PowerAdjustEnd = 1 {
+  info event PowerAdjustEnd = 1 {
     CauseEnum cause = 0;
     elapsed_s duration = 1;
     energy_mwh energyUse = 2;
   }
 
-  provisional info event Paused = 2 {
+  info event Paused = 2 {
   }
 
-  provisional info event Resumed = 3 {
+  info event Resumed = 3 {
     CauseEnum cause = 0;
   }
 
-  provisional info event PowerRangeAdjustStart = 4 {
+  info event PowerRangeAdjustStart = 4 {
     PowerRangeAdjustStruct adjustment = 0;
     elapsed_s duration = 1;
   }
 
-  provisional info event PowerRangeAdjustEnd = 5 {
+  info event PowerRangeAdjustEnd = 5 {
     CauseEnum cause = 0;
     elapsed_s duration = 1;
     energy_mwh energyUse = 2;
@@ -2272,7 +2272,7 @@ cluster DeviceEnergyManagement = 152 {
   readonly attribute optional nullable PowerAdjustCapabilityStruct powerAdjustmentCapability = 5;
   readonly attribute optional nullable ForecastStruct forecast = 6;
   readonly attribute optional OptOutStateEnum optOutState = 7;
-  provisional readonly attribute optional nullable PowerRangeAdjustStruct powerRangeAdjustment = 8;
+  readonly attribute optional nullable PowerRangeAdjustStruct powerRangeAdjustment = 8;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -2315,7 +2315,7 @@ cluster DeviceEnergyManagement = 152 {
 
   /** Allows a client to request an adjustment in the power consumption of an ESA for a specified duration. */
   command PowerAdjustRequest(PowerAdjustRequestRequest): DefaultSuccess = 0;
-  /** Allows a client to cancel an ongoing PowerAdjustmentRequest operation. */
+  /** Allows a client to cancel an ongoing PowerAdjustRequest operation. */
   command CancelPowerAdjustRequest(): DefaultSuccess = 1;
   /** Allows a client to adjust the start time of a Forecast sequence that has not yet started operation (i.e. where the current Forecast StartTime is in the future). */
   command StartTimeAdjustRequest(StartTimeAdjustRequestRequest): DefaultSuccess = 2;
@@ -2356,7 +2356,7 @@ cluster PowerTopology = 156 {
 
   readonly fixed attribute optional endpoint_no availableEndpoints[] = 0;
   readonly attribute optional endpoint_no activeEndpoints[] = 1;
-  provisional attribute optional CircuitNodeStruct electricalCircuitNodes[] = 2;
+  attribute optional CircuitNodeStruct electricalCircuitNodes[] = 2;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;

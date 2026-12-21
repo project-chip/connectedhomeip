@@ -11795,8 +11795,7 @@
                   - contentHeaders
                   - offsetMillisecs
                   - queueType
-                  # nextUrl additionally does not match the spec name (nextURL), so will presumably get renamed in the XML
-                  - nextUrl
+                  - nextURL
               LaunchContent:
                   # New in 1.7, needs checking
                   - contentAppVendorID
@@ -11820,10 +11819,10 @@
               # In progress for PowerRangeAdjustment feature
               - PowerRangeAdjustStruct
           ContentLauncher:
-              # New in 1.7, and the names do not match the spec names!
-              - ContentAppInfo
-              - LaunchUrlInfo
-              - ReplicationInfo
+              # New in 1.7, needs checking
+              - ContentAppInfoStruct
+              - LaunchURLInfoStruct
+              - ReplicationInfoStruct
               # New in 1.7, needs checking
               - ContentPresetStruct
           GeneralDiagnostics:

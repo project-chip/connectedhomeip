@@ -14,21 +14,21 @@
  *    See the License for the specific language governing permissions and
  *    limitations under the License.
  */
-package matter.controller.cluster.structs
+package chip.devicecontroller.cluster.structs
 
-import matter.controller.cluster.*
+import chip.devicecontroller.cluster.*
 import matter.tlv.ContextSpecificTag
 import matter.tlv.Tag
 import matter.tlv.TlvReader
 import matter.tlv.TlvWriter
 
-class ContentLauncherClusterContentAppInfo(
-  val contentAppVendorID: UShort,
-  val contentAppProductID: UShort,
+class ContentLauncherClusterContentAppInfoStruct(
+  val contentAppVendorID: UInt,
+  val contentAppProductID: UInt,
   val data: String,
 ) {
   override fun toString(): String = buildString {
-    append("ContentLauncherClusterContentAppInfo {\n")
+    append("ContentLauncherClusterContentAppInfoStruct {\n")
     append("\tcontentAppVendorID : $contentAppVendorID\n")
     append("\tcontentAppProductID : $contentAppProductID\n")
     append("\tdata : $data\n")
@@ -50,15 +50,19 @@ class ContentLauncherClusterContentAppInfo(
     private const val TAG_CONTENT_APP_PRODUCT_ID = 1
     private const val TAG_DATA = 2
 
-    fun fromTlv(tlvTag: Tag, tlvReader: TlvReader): ContentLauncherClusterContentAppInfo {
+    fun fromTlv(tlvTag: Tag, tlvReader: TlvReader): ContentLauncherClusterContentAppInfoStruct {
       tlvReader.enterStructure(tlvTag)
-      val contentAppVendorID = tlvReader.getUShort(ContextSpecificTag(TAG_CONTENT_APP_VENDOR_ID))
-      val contentAppProductID = tlvReader.getUShort(ContextSpecificTag(TAG_CONTENT_APP_PRODUCT_ID))
+      val contentAppVendorID = tlvReader.getUInt(ContextSpecificTag(TAG_CONTENT_APP_VENDOR_ID))
+      val contentAppProductID = tlvReader.getUInt(ContextSpecificTag(TAG_CONTENT_APP_PRODUCT_ID))
       val data = tlvReader.getString(ContextSpecificTag(TAG_DATA))
 
       tlvReader.exitContainer()
 
-      return ContentLauncherClusterContentAppInfo(contentAppVendorID, contentAppProductID, data)
+      return ContentLauncherClusterContentAppInfoStruct(
+        contentAppVendorID,
+        contentAppProductID,
+        data,
+      )
     }
   }
 }
