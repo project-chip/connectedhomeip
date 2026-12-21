@@ -1129,3 +1129,42 @@ int NFCCommissioningManagerImpl::nfc_ndef_uri_msg_encode(uint8_t uri_id_code, co
 } // namespace Internal
 } // namespace DeviceLayer
 } // namespace chip
+
+// Non concurrent connection workaround
+#if !CHIP_DEVICE_CONFIG_SUPPORTS_CONCURRENT_CONNECTION
+// see src/ble/BleLayer.cpp: void BleLayer::IndicateBleClosing()
+
+extern "C" void __real__ZN4chip3Ble8BleLayer18IndicateBleClosingEv(void * self);
+
+extern "C" void __wrap__ZN4chip3Ble8BleLayer18IndicateBleClosingEv(void * self)
+{
+    __real__ZN4chip3Ble8BleLayer18IndicateBleClosingEv(self);
+    if (chip::Server::GetInstance().GetFabricTable().FabricCount() != 0)
+    {
+        ChipLogProgress(DeviceLayer, "NFC PASE session finished!");
+
+        bt_disable();
+#if defined(CONFIG_PM) && !defined(CONFIG_CHIP_ENABLE_PM_DURING_BLE)
+        pm_policy_state_lock_put(PM_STATE_SUSPEND_TO_IDLE, PM_ALL_SUBSTATES);
+#endif
+#if CHIP_DEVICE_CONFIG_ENABLE_THREAD
+        ChipLogProgress(DeviceLayer, "Switch to Thread");
+        CHIP_ERROR error = chip::DeviceLayer::ThreadStackMgrImpl().SetThreadEnabled(true);
+        if (error != CHIP_NO_ERROR)
+        {
+            ChipLogError(DeviceLayer, "Failed to enable Thread: %" CHIP_ERROR_FORMAT, error.Format());
+            return;
+        }
+
+        chip::DeviceLayer::ChipDeviceEvent opEvent;
+        opEvent.Type = chip::DeviceLayer::DeviceEventType::kOperationalNetworkStarted;
+        error        = chip::DeviceLayer::PlatformMgr().PostEvent(&opEvent);
+        if (error != CHIP_NO_ERROR)
+        {
+            ChipLogError(DeviceLayer, "PostEvent err: %" CHIP_ERROR_FORMAT, error.Format());
+        }
+#endif /* CHIP_DEVICE_CONFIG_ENABLE_THREAD */
+    }
+}
+
+#endif /* !CHIP_DEVICE_CONFIG_SUPPORTS_CONCURRENT_CONNECTION */
