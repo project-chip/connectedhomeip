@@ -149,10 +149,10 @@ ViewportLimits GetViewportLimits(const VideoResolutionStruct & streamRes, const 
 
     ViewportLimits limits;
     limits.minWidth  = std::max<int>(static_cast<int>(minResolution.width),
-                                    (static_cast<int>(minResolution.height) * streamWidth + streamHeight - 1) / streamHeight);
+                                     (static_cast<int>(minResolution.height) * streamWidth + streamHeight - 1) / streamHeight);
     limits.minHeight = (limits.minWidth * streamHeight + streamWidth - 1) / streamWidth;
     limits.maxWidth  = std::min<int>(static_cast<int>(sensorParms.sensorWidth),
-                                    static_cast<int>(sensorParms.sensorHeight) * streamWidth / streamHeight);
+                                     static_cast<int>(sensorParms.sensorHeight) * streamWidth / streamHeight);
     limits.maxHeight = (limits.maxWidth * streamHeight + streamWidth - 1) / streamWidth;
 
     // A minimum that does not fit inside the sensor at the stream aspect ratio is limited to the
@@ -174,13 +174,21 @@ Status CameraAVSettingsUserLevelManager::DPTZSetViewport(uint16_t aVideoStreamID
     {
         if (stream.videoStreamParams.videoStreamID == aVideoStreamID && stream.isAllocated)
         {
+            // Validate coordinate ordering and sensor bounds before subtracting coordinates.
+            VideoSensorParamsStruct sensorParms = mCameraDeviceHAL->GetCameraHALInterface().GetVideoSensorParams();
+            if (aViewport.x1 >= aViewport.x2 || aViewport.y1 >= aViewport.y2 || aViewport.x2 > sensorParms.sensorWidth ||
+                aViewport.y2 > sensorParms.sensorHeight)
+            {
+                ChipLogError(Camera, "CameraApp: DPTZSetViewport with invalid or out-of-bounds viewport coordinates");
+                return Status::ConstraintError;
+            }
+
             // Validate the received viewport dimensions against the minimum and maximum sizes
             // for the stream's aspect ratio.
             //
             uint16_t requestedWidth             = aViewport.x2 - aViewport.x1;
             uint16_t requestedHeight            = aViewport.y2 - aViewport.y1;
             VideoResolutionStruct minResolution = mCameraDeviceHAL->GetCameraHALInterface().GetMinViewport();
-            VideoSensorParamsStruct sensorParms = mCameraDeviceHAL->GetCameraHALInterface().GetVideoSensorParams();
             const ViewportLimits limits = GetViewportLimits(stream.videoStreamParams.maxResolution, minResolution, sensorParms);
             if ((requestedWidth < limits.minWidth) || (requestedHeight < limits.minHeight) || (requestedWidth > limits.maxWidth) ||
                 (requestedHeight > limits.maxHeight))
@@ -193,7 +201,7 @@ Status CameraAVSettingsUserLevelManager::DPTZSetViewport(uint16_t aVideoStreamID
             // 1080p beyond 2DP.
             float requestedAR = floorf((static_cast<float>(requestedWidth) / requestedHeight) * 100) / 100;
             float streamAR    = floorf((static_cast<float>(stream.videoStreamParams.maxResolution.width) /
-                                     stream.videoStreamParams.maxResolution.height) *
+                                        stream.videoStreamParams.maxResolution.height) *
                                        100) /
                 100;
 
