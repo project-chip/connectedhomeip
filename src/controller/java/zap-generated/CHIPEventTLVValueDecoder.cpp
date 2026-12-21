@@ -11611,22 +11611,22 @@ jobject DecodeEventValue(const app::ConcreteEventPath & aPath, TLV::TLVReader & 
             TEMPORARY_RETURN_IGNORED chip::JniReferences::GetInstance().CreateBoxedObject<jint>(
                 value_sessionIDClassName.c_str(), value_sessionIDCtorSignature.c_str(), jnivalue_sessionID, value_sessionID);
 
-            jobject value_sourceNodeId;
-            if (!cppValue.sourceNodeId.HasValue())
+            jobject value_sourceNodeID;
+            if (!cppValue.sourceNodeID.HasValue())
             {
-                TEMPORARY_RETURN_IGNORED chip::JniReferences::GetInstance().CreateOptional(nullptr, value_sourceNodeId);
+                TEMPORARY_RETURN_IGNORED chip::JniReferences::GetInstance().CreateOptional(nullptr, value_sourceNodeID);
             }
             else
             {
-                jobject value_sourceNodeIdInsideOptional;
-                std::string value_sourceNodeIdInsideOptionalClassName     = "java/lang/Long";
-                std::string value_sourceNodeIdInsideOptionalCtorSignature = "(J)V";
-                jlong jnivalue_sourceNodeIdInsideOptional                 = static_cast<jlong>(cppValue.sourceNodeId.Value());
+                jobject value_sourceNodeIDInsideOptional;
+                std::string value_sourceNodeIDInsideOptionalClassName     = "java/lang/Long";
+                std::string value_sourceNodeIDInsideOptionalCtorSignature = "(J)V";
+                jlong jnivalue_sourceNodeIDInsideOptional                 = static_cast<jlong>(cppValue.sourceNodeID.Value());
                 TEMPORARY_RETURN_IGNORED chip::JniReferences::GetInstance().CreateBoxedObject<jlong>(
-                    value_sourceNodeIdInsideOptionalClassName.c_str(), value_sourceNodeIdInsideOptionalCtorSignature.c_str(),
-                    jnivalue_sourceNodeIdInsideOptional, value_sourceNodeIdInsideOptional);
-                TEMPORARY_RETURN_IGNORED chip::JniReferences::GetInstance().CreateOptional(value_sourceNodeIdInsideOptional,
-                                                                                           value_sourceNodeId);
+                    value_sourceNodeIDInsideOptionalClassName.c_str(), value_sourceNodeIDInsideOptionalCtorSignature.c_str(),
+                    jnivalue_sourceNodeIDInsideOptional, value_sourceNodeIDInsideOptional);
+                TEMPORARY_RETURN_IGNORED chip::JniReferences::GetInstance().CreateOptional(value_sourceNodeIDInsideOptional,
+                                                                                           value_sourceNodeID);
             }
 
             jobject value_triggeredZones;
@@ -11673,7 +11673,7 @@ jobject DecodeEventValue(const app::ConcreteEventPath & aPath, TLV::TLVReader & 
             }
 
             jobject value = env->NewObject(analysisSessionStartStructClass, analysisSessionStartStructCtor, value_sessionID,
-                                           value_sourceNodeId, value_triggeredZones);
+                                           value_sourceNodeID, value_triggeredZones);
 
             return value;
         }
@@ -11691,22 +11691,22 @@ jobject DecodeEventValue(const app::ConcreteEventPath & aPath, TLV::TLVReader & 
             TEMPORARY_RETURN_IGNORED chip::JniReferences::GetInstance().CreateBoxedObject<jint>(
                 value_sessionIDClassName.c_str(), value_sessionIDCtorSignature.c_str(), jnivalue_sessionID, value_sessionID);
 
-            jobject value_sourceNodeId;
-            if (!cppValue.sourceNodeId.HasValue())
+            jobject value_sourceNodeID;
+            if (!cppValue.sourceNodeID.HasValue())
             {
-                TEMPORARY_RETURN_IGNORED chip::JniReferences::GetInstance().CreateOptional(nullptr, value_sourceNodeId);
+                TEMPORARY_RETURN_IGNORED chip::JniReferences::GetInstance().CreateOptional(nullptr, value_sourceNodeID);
             }
             else
             {
-                jobject value_sourceNodeIdInsideOptional;
-                std::string value_sourceNodeIdInsideOptionalClassName     = "java/lang/Long";
-                std::string value_sourceNodeIdInsideOptionalCtorSignature = "(J)V";
-                jlong jnivalue_sourceNodeIdInsideOptional                 = static_cast<jlong>(cppValue.sourceNodeId.Value());
+                jobject value_sourceNodeIDInsideOptional;
+                std::string value_sourceNodeIDInsideOptionalClassName     = "java/lang/Long";
+                std::string value_sourceNodeIDInsideOptionalCtorSignature = "(J)V";
+                jlong jnivalue_sourceNodeIDInsideOptional                 = static_cast<jlong>(cppValue.sourceNodeID.Value());
                 TEMPORARY_RETURN_IGNORED chip::JniReferences::GetInstance().CreateBoxedObject<jlong>(
-                    value_sourceNodeIdInsideOptionalClassName.c_str(), value_sourceNodeIdInsideOptionalCtorSignature.c_str(),
-                    jnivalue_sourceNodeIdInsideOptional, value_sourceNodeIdInsideOptional);
-                TEMPORARY_RETURN_IGNORED chip::JniReferences::GetInstance().CreateOptional(value_sourceNodeIdInsideOptional,
-                                                                                           value_sourceNodeId);
+                    value_sourceNodeIDInsideOptionalClassName.c_str(), value_sourceNodeIDInsideOptionalCtorSignature.c_str(),
+                    jnivalue_sourceNodeIDInsideOptional, value_sourceNodeIDInsideOptional);
+                TEMPORARY_RETURN_IGNORED chip::JniReferences::GetInstance().CreateOptional(value_sourceNodeIDInsideOptional,
+                                                                                           value_sourceNodeID);
             }
 
             jclass analysisSessionEndStructClass;
@@ -11730,7 +11730,7 @@ jobject DecodeEventValue(const app::ConcreteEventPath & aPath, TLV::TLVReader & 
             }
 
             jobject value =
-                env->NewObject(analysisSessionEndStructClass, analysisSessionEndStructCtor, value_sessionID, value_sourceNodeId);
+                env->NewObject(analysisSessionEndStructClass, analysisSessionEndStructCtor, value_sessionID, value_sourceNodeID);
 
             return value;
         }
@@ -11748,22 +11748,22 @@ jobject DecodeEventValue(const app::ConcreteEventPath & aPath, TLV::TLVReader & 
             TEMPORARY_RETURN_IGNORED chip::JniReferences::GetInstance().CreateBoxedObject<jint>(
                 value_sessionIDClassName.c_str(), value_sessionIDCtorSignature.c_str(), jnivalue_sessionID, value_sessionID);
 
-            jobject value_sourceNodeId;
-            if (!cppValue.sourceNodeId.HasValue())
+            jobject value_sourceNodeID;
+            if (!cppValue.sourceNodeID.HasValue())
             {
-                TEMPORARY_RETURN_IGNORED chip::JniReferences::GetInstance().CreateOptional(nullptr, value_sourceNodeId);
+                TEMPORARY_RETURN_IGNORED chip::JniReferences::GetInstance().CreateOptional(nullptr, value_sourceNodeID);
             }
             else
             {
-                jobject value_sourceNodeIdInsideOptional;
-                std::string value_sourceNodeIdInsideOptionalClassName     = "java/lang/Long";
-                std::string value_sourceNodeIdInsideOptionalCtorSignature = "(J)V";
-                jlong jnivalue_sourceNodeIdInsideOptional                 = static_cast<jlong>(cppValue.sourceNodeId.Value());
+                jobject value_sourceNodeIDInsideOptional;
+                std::string value_sourceNodeIDInsideOptionalClassName     = "java/lang/Long";
+                std::string value_sourceNodeIDInsideOptionalCtorSignature = "(J)V";
+                jlong jnivalue_sourceNodeIDInsideOptional                 = static_cast<jlong>(cppValue.sourceNodeID.Value());
                 TEMPORARY_RETURN_IGNORED chip::JniReferences::GetInstance().CreateBoxedObject<jlong>(
-                    value_sourceNodeIdInsideOptionalClassName.c_str(), value_sourceNodeIdInsideOptionalCtorSignature.c_str(),
-                    jnivalue_sourceNodeIdInsideOptional, value_sourceNodeIdInsideOptional);
-                TEMPORARY_RETURN_IGNORED chip::JniReferences::GetInstance().CreateOptional(value_sourceNodeIdInsideOptional,
-                                                                                           value_sourceNodeId);
+                    value_sourceNodeIDInsideOptionalClassName.c_str(), value_sourceNodeIDInsideOptionalCtorSignature.c_str(),
+                    jnivalue_sourceNodeIDInsideOptional, value_sourceNodeIDInsideOptional);
+                TEMPORARY_RETURN_IGNORED chip::JniReferences::GetInstance().CreateOptional(value_sourceNodeIDInsideOptional,
+                                                                                           value_sourceNodeID);
             }
 
             jobject value_sourceStartTimestamp;
@@ -11967,28 +11967,29 @@ jobject DecodeEventValue(const app::ConcreteEventPath & aPath, TLV::TLVReader & 
                     }
 
                     {
-                        jclass trackedContextStructClass_2;
+                        jclass trackedContextStructStructClass_2;
                         err = chip::JniReferences::GetInstance().GetLocalClassRef(
-                            env, "chip/devicecontroller/ChipStructs$AvAnalysisClusterTrackedContext", trackedContextStructClass_2);
+                            env, "chip/devicecontroller/ChipStructs$AvAnalysisClusterTrackedContextStruct",
+                            trackedContextStructStructClass_2);
                         if (err != CHIP_NO_ERROR)
                         {
-                            ChipLogError(Zcl, "Could not find class ChipStructs$AvAnalysisClusterTrackedContext");
+                            ChipLogError(Zcl, "Could not find class ChipStructs$AvAnalysisClusterTrackedContextStruct");
                             return nullptr;
                         }
 
-                        jmethodID trackedContextStructCtor_2;
+                        jmethodID trackedContextStructStructCtor_2;
                         err = chip::JniReferences::GetInstance().FindMethod(
-                            env, trackedContextStructClass_2, "<init>",
+                            env, trackedContextStructStructClass_2, "<init>",
                             "(Ljava/lang/Integer;Lchip/devicecontroller/ChipStructs$AvAnalysisClusterSemanticTagStruct;Ljava/util/"
                             "Optional;Ljava/util/Optional;Ljava/lang/Long;Ljava/lang/Long;)V",
-                            &trackedContextStructCtor_2);
-                        if (err != CHIP_NO_ERROR || trackedContextStructCtor_2 == nullptr)
+                            &trackedContextStructStructCtor_2);
+                        if (err != CHIP_NO_ERROR || trackedContextStructStructCtor_2 == nullptr)
                         {
-                            ChipLogError(Zcl, "Could not find ChipStructs$AvAnalysisClusterTrackedContext constructor");
+                            ChipLogError(Zcl, "Could not find ChipStructs$AvAnalysisClusterTrackedContextStruct constructor");
                             return nullptr;
                         }
 
-                        newElement_1 = env->NewObject(trackedContextStructClass_2, trackedContextStructCtor_2,
+                        newElement_1 = env->NewObject(trackedContextStructStructClass_2, trackedContextStructStructCtor_2,
                                                       newElement_1_identifiedContextID, newElement_1_identifiedContext,
                                                       newElement_1_previousZone, newElement_1_currentZone, newElement_1_startTime,
                                                       newElement_1_endTime);
@@ -12183,28 +12184,29 @@ jobject DecodeEventValue(const app::ConcreteEventPath & aPath, TLV::TLVReader & 
                     }
 
                     {
-                        jclass trackedContextStructClass_2;
+                        jclass trackedContextStructStructClass_2;
                         err = chip::JniReferences::GetInstance().GetLocalClassRef(
-                            env, "chip/devicecontroller/ChipStructs$AvAnalysisClusterTrackedContext", trackedContextStructClass_2);
+                            env, "chip/devicecontroller/ChipStructs$AvAnalysisClusterTrackedContextStruct",
+                            trackedContextStructStructClass_2);
                         if (err != CHIP_NO_ERROR)
                         {
-                            ChipLogError(Zcl, "Could not find class ChipStructs$AvAnalysisClusterTrackedContext");
+                            ChipLogError(Zcl, "Could not find class ChipStructs$AvAnalysisClusterTrackedContextStruct");
                             return nullptr;
                         }
 
-                        jmethodID trackedContextStructCtor_2;
+                        jmethodID trackedContextStructStructCtor_2;
                         err = chip::JniReferences::GetInstance().FindMethod(
-                            env, trackedContextStructClass_2, "<init>",
+                            env, trackedContextStructStructClass_2, "<init>",
                             "(Ljava/lang/Integer;Lchip/devicecontroller/ChipStructs$AvAnalysisClusterSemanticTagStruct;Ljava/util/"
                             "Optional;Ljava/util/Optional;Ljava/lang/Long;Ljava/lang/Long;)V",
-                            &trackedContextStructCtor_2);
-                        if (err != CHIP_NO_ERROR || trackedContextStructCtor_2 == nullptr)
+                            &trackedContextStructStructCtor_2);
+                        if (err != CHIP_NO_ERROR || trackedContextStructStructCtor_2 == nullptr)
                         {
-                            ChipLogError(Zcl, "Could not find ChipStructs$AvAnalysisClusterTrackedContext constructor");
+                            ChipLogError(Zcl, "Could not find ChipStructs$AvAnalysisClusterTrackedContextStruct constructor");
                             return nullptr;
                         }
 
-                        newElement_1 = env->NewObject(trackedContextStructClass_2, trackedContextStructCtor_2,
+                        newElement_1 = env->NewObject(trackedContextStructStructClass_2, trackedContextStructStructCtor_2,
                                                       newElement_1_identifiedContextID, newElement_1_identifiedContext,
                                                       newElement_1_previousZone, newElement_1_currentZone, newElement_1_startTime,
                                                       newElement_1_endTime);
@@ -12397,28 +12399,29 @@ jobject DecodeEventValue(const app::ConcreteEventPath & aPath, TLV::TLVReader & 
                     }
 
                     {
-                        jclass trackedContextStructClass_2;
+                        jclass trackedContextStructStructClass_2;
                         err = chip::JniReferences::GetInstance().GetLocalClassRef(
-                            env, "chip/devicecontroller/ChipStructs$AvAnalysisClusterTrackedContext", trackedContextStructClass_2);
+                            env, "chip/devicecontroller/ChipStructs$AvAnalysisClusterTrackedContextStruct",
+                            trackedContextStructStructClass_2);
                         if (err != CHIP_NO_ERROR)
                         {
-                            ChipLogError(Zcl, "Could not find class ChipStructs$AvAnalysisClusterTrackedContext");
+                            ChipLogError(Zcl, "Could not find class ChipStructs$AvAnalysisClusterTrackedContextStruct");
                             return nullptr;
                         }
 
-                        jmethodID trackedContextStructCtor_2;
+                        jmethodID trackedContextStructStructCtor_2;
                         err = chip::JniReferences::GetInstance().FindMethod(
-                            env, trackedContextStructClass_2, "<init>",
+                            env, trackedContextStructStructClass_2, "<init>",
                             "(Ljava/lang/Integer;Lchip/devicecontroller/ChipStructs$AvAnalysisClusterSemanticTagStruct;Ljava/util/"
                             "Optional;Ljava/util/Optional;Ljava/lang/Long;Ljava/lang/Long;)V",
-                            &trackedContextStructCtor_2);
-                        if (err != CHIP_NO_ERROR || trackedContextStructCtor_2 == nullptr)
+                            &trackedContextStructStructCtor_2);
+                        if (err != CHIP_NO_ERROR || trackedContextStructStructCtor_2 == nullptr)
                         {
-                            ChipLogError(Zcl, "Could not find ChipStructs$AvAnalysisClusterTrackedContext constructor");
+                            ChipLogError(Zcl, "Could not find ChipStructs$AvAnalysisClusterTrackedContextStruct constructor");
                             return nullptr;
                         }
 
-                        newElement_1 = env->NewObject(trackedContextStructClass_2, trackedContextStructCtor_2,
+                        newElement_1 = env->NewObject(trackedContextStructStructClass_2, trackedContextStructStructCtor_2,
                                                       newElement_1_identifiedContextID, newElement_1_identifiedContext,
                                                       newElement_1_previousZone, newElement_1_currentZone, newElement_1_startTime,
                                                       newElement_1_endTime);
@@ -12451,7 +12454,7 @@ jobject DecodeEventValue(const app::ConcreteEventPath & aPath, TLV::TLVReader & 
             }
 
             jobject value = env->NewObject(perceivedContextStructClass, perceivedContextStructCtor, value_sessionID,
-                                           value_sourceNodeId, value_sourceStartTimestamp, value_newIdentifiedContexts,
+                                           value_sourceNodeID, value_sourceStartTimestamp, value_newIdentifiedContexts,
                                            value_currentIdentifiedContexts, value_expiredContexts);
 
             return value;

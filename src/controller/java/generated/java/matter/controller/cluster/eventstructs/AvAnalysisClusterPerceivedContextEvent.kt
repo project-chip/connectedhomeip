@@ -26,19 +26,19 @@ import matter.tlv.TlvWriter
 
 class AvAnalysisClusterPerceivedContextEvent(
   val sessionID: UShort,
-  val sourceNodeId: Optional<ULong>,
+  val sourceNodeID: Optional<ULong>,
   val sourceStartTimestamp: Optional<ULong>,
   val newIdentifiedContexts:
-    Optional<List<matter.controller.cluster.structs.AvAnalysisClusterTrackedContext>>,
+    Optional<List<matter.controller.cluster.structs.AvAnalysisClusterTrackedContextStruct>>,
   val currentIdentifiedContexts:
-    Optional<List<matter.controller.cluster.structs.AvAnalysisClusterTrackedContext>>,
+    Optional<List<matter.controller.cluster.structs.AvAnalysisClusterTrackedContextStruct>>,
   val expiredContexts:
-    Optional<List<matter.controller.cluster.structs.AvAnalysisClusterTrackedContext>>,
+    Optional<List<matter.controller.cluster.structs.AvAnalysisClusterTrackedContextStruct>>,
 ) {
   override fun toString(): String = buildString {
     append("AvAnalysisClusterPerceivedContextEvent {\n")
     append("\tsessionID : $sessionID\n")
-    append("\tsourceNodeId : $sourceNodeId\n")
+    append("\tsourceNodeID : $sourceNodeID\n")
     append("\tsourceStartTimestamp : $sourceStartTimestamp\n")
     append("\tnewIdentifiedContexts : $newIdentifiedContexts\n")
     append("\tcurrentIdentifiedContexts : $currentIdentifiedContexts\n")
@@ -50,9 +50,9 @@ class AvAnalysisClusterPerceivedContextEvent(
     tlvWriter.apply {
       startStructure(tlvTag)
       put(ContextSpecificTag(TAG_SESSION_ID), sessionID)
-      if (sourceNodeId.isPresent) {
-        val optsourceNodeId = sourceNodeId.get()
-        put(ContextSpecificTag(TAG_SOURCE_NODE_ID), optsourceNodeId)
+      if (sourceNodeID.isPresent) {
+        val optsourceNodeID = sourceNodeID.get()
+        put(ContextSpecificTag(TAG_SOURCE_NODE_ID), optsourceNodeID)
       }
       if (sourceStartTimestamp.isPresent) {
         val optsourceStartTimestamp = sourceStartTimestamp.get()
@@ -97,7 +97,7 @@ class AvAnalysisClusterPerceivedContextEvent(
     fun fromTlv(tlvTag: Tag, tlvReader: TlvReader): AvAnalysisClusterPerceivedContextEvent {
       tlvReader.enterStructure(tlvTag)
       val sessionID = tlvReader.getUShort(ContextSpecificTag(TAG_SESSION_ID))
-      val sourceNodeId =
+      val sourceNodeID =
         if (tlvReader.isNextTag(ContextSpecificTag(TAG_SOURCE_NODE_ID))) {
           Optional.of(tlvReader.getULong(ContextSpecificTag(TAG_SOURCE_NODE_ID)))
         } else {
@@ -112,11 +112,11 @@ class AvAnalysisClusterPerceivedContextEvent(
       val newIdentifiedContexts =
         if (tlvReader.isNextTag(ContextSpecificTag(TAG_NEW_IDENTIFIED_CONTEXTS))) {
           Optional.of(
-            buildList<matter.controller.cluster.structs.AvAnalysisClusterTrackedContext> {
+            buildList<matter.controller.cluster.structs.AvAnalysisClusterTrackedContextStruct> {
               tlvReader.enterArray(ContextSpecificTag(TAG_NEW_IDENTIFIED_CONTEXTS))
               while (!tlvReader.isEndOfContainer()) {
                 this.add(
-                  matter.controller.cluster.structs.AvAnalysisClusterTrackedContext.fromTlv(
+                  matter.controller.cluster.structs.AvAnalysisClusterTrackedContextStruct.fromTlv(
                     AnonymousTag,
                     tlvReader,
                   )
@@ -131,11 +131,11 @@ class AvAnalysisClusterPerceivedContextEvent(
       val currentIdentifiedContexts =
         if (tlvReader.isNextTag(ContextSpecificTag(TAG_CURRENT_IDENTIFIED_CONTEXTS))) {
           Optional.of(
-            buildList<matter.controller.cluster.structs.AvAnalysisClusterTrackedContext> {
+            buildList<matter.controller.cluster.structs.AvAnalysisClusterTrackedContextStruct> {
               tlvReader.enterArray(ContextSpecificTag(TAG_CURRENT_IDENTIFIED_CONTEXTS))
               while (!tlvReader.isEndOfContainer()) {
                 this.add(
-                  matter.controller.cluster.structs.AvAnalysisClusterTrackedContext.fromTlv(
+                  matter.controller.cluster.structs.AvAnalysisClusterTrackedContextStruct.fromTlv(
                     AnonymousTag,
                     tlvReader,
                   )
@@ -150,11 +150,11 @@ class AvAnalysisClusterPerceivedContextEvent(
       val expiredContexts =
         if (tlvReader.isNextTag(ContextSpecificTag(TAG_EXPIRED_CONTEXTS))) {
           Optional.of(
-            buildList<matter.controller.cluster.structs.AvAnalysisClusterTrackedContext> {
+            buildList<matter.controller.cluster.structs.AvAnalysisClusterTrackedContextStruct> {
               tlvReader.enterArray(ContextSpecificTag(TAG_EXPIRED_CONTEXTS))
               while (!tlvReader.isEndOfContainer()) {
                 this.add(
-                  matter.controller.cluster.structs.AvAnalysisClusterTrackedContext.fromTlv(
+                  matter.controller.cluster.structs.AvAnalysisClusterTrackedContextStruct.fromTlv(
                     AnonymousTag,
                     tlvReader,
                   )
@@ -171,7 +171,7 @@ class AvAnalysisClusterPerceivedContextEvent(
 
       return AvAnalysisClusterPerceivedContextEvent(
         sessionID,
-        sourceNodeId,
+        sourceNodeID,
         sourceStartTimestamp,
         newIdentifiedContexts,
         currentIdentifiedContexts,
