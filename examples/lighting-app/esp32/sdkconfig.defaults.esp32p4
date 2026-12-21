@@ -1,8 +1,8 @@
 CONFIG_IDF_TARGET="esp32p4"
 
-# Enable BLE Host but use remote controller
+# Enable BLE Host but use remote controller (ESP-Hosted)
 CONFIG_BT_NIMBLE_TRANSPORT_UART=n
-CONFIG_ESP_ENABLE_BT=y
+CONFIG_ESP_HOSTED_HOST_FEAT_BT=y
 
 # Increase main task stack size
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=4096

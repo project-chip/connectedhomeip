@@ -1,0 +1,12 @@
+## IDF Component Manager Manifest File
+dependencies:
+    # ESP32-P4: Wi-Fi and Bluetooth through an ESP-Hosted co-processor
+    espressif/esp_hosted:
+        version: "3.1.0"
+        rules:
+            - if: "target in [esp32p4]"
+
+    espressif/esp_wifi_remote:
+        version: "1.6.5"
+        rules:
+            - if: "target in [esp32p4]"
