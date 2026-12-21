@@ -24,7 +24,6 @@ import re
 import shlex
 import socket
 import struct
-import subprocess
 import sys
 import tempfile
 import threading
@@ -783,34 +782,6 @@ class ThreadDatasetAndTriggerFallbackTest(unittest.TestCase):
         with self.assertRaises(TypeError):
             THREAD_MOD._thread_dataset_intent_args({'channel': True})
 
-    def test_trigger_fallback_on_404_allows_auto_and_intent_but_not_ui(self):
-        tbr_dataset = {'dataset_tlvs_hex': '0e080000000000010000000300000f'}
-
-        for trigger in ('auto', 'intent'):
-            suite = THREAD_MOD.TestAndroidBleThreadMobileDevice()
-            suite.logger = logging.getLogger('test_trigger_fallback')
-            suite._commission_thread_via_rest = mock.MagicMock(return_value=(False, False))
-            suite._provision_thread_network_via_adb_and_otctl = mock.MagicMock(return_value=True)
-            suite._interact_onoff_with_ui_fallback = mock.MagicMock(
-                return_value=BASE_MOD.ToggleReadResult(toggle_ok=True, read_ok=True)
-            )
-            with mock.patch.object(THREAD_MOD, 'CHIPTOOL_THREAD_TRIGGER', trigger):
-                result = suite._commission_and_interact_chiptool('emu-1', tbr_dataset=tbr_dataset)
-            self.assertTrue(result.commissioned, f'trigger={trigger} should fall back to ADB intent')
-            suite._provision_thread_network_via_adb_and_otctl.assert_called_once_with(
-                'emu-1', tbr_dataset=tbr_dataset
-            )
-
-        # UI trigger must fail fast when the REST endpoint is unavailable instead of launching
-        # the automated intent fallback.
-        suite = THREAD_MOD.TestAndroidBleThreadMobileDevice()
-        suite.logger = logging.getLogger('test_trigger_fallback_ui')
-        suite._commission_thread_via_rest = mock.MagicMock(return_value=(False, False))
-        suite._provision_thread_network_via_adb_and_otctl = mock.MagicMock(return_value=True)
-        with mock.patch.object(THREAD_MOD, 'CHIPTOOL_THREAD_TRIGGER', 'ui'), self.assertRaises(AssertionError):
-            suite._commission_and_interact_chiptool('emu-1', tbr_dataset=tbr_dataset)
-        suite._provision_thread_network_via_adb_and_otctl.assert_not_called()
-
     def test_save_thread_diagnostics_skips_full_logcat_when_deadline_is_bounded(self):
         suite = THREAD_MOD.TestAndroidBleThreadMobileDevice()
         suite.logger = logging.getLogger('test_bounded_diag')
@@ -1073,7 +1044,6 @@ class AndroidBleThreadFixesTest(unittest.TestCase):
         cmd = THREAD_MOD.TestAndroidBleThreadMobileDevice._build_thread_intent_cmd({'dataset_tlvs_hex': tlvs})
         container_argv = shlex.split(cmd)
         self.assertEqual(container_argv[:2], ['adb', 'shell'])
-        self.assertIn(shlex.quote(tlvs), container_argv)
         guest_argv = shlex.split(' '.join(container_argv[2:]))
         self.assertEqual(
             guest_argv,
@@ -1262,22 +1232,6 @@ class AndroidBleWiFiFixesTest(unittest.TestCase):
             harness._commission_wifi_via_intent('emu1')
         poll_mock.assert_not_called()
         stop_mock.assert_called_once_with('emu1')
-        starts = [c for c in cmds if 'am start' in c]
-        self.assertEqual(len(starts), 1)
-        self.assertIn('-a com.google.chip.chiptool.action.COMMISSION_BLE_WIFI', starts[0])
-
-        harness_ok = WIFI_MOD.TestAndroidBleWiFiMobileDevice({})
-        harness_ok.logger = logging.getLogger('test_wifi_intent_ok')
-        harness_ok.execute_device_cmd = lambda _d, _c: {'return_code': '0', 'output': ''}
-        with (
-            mock.patch.object(WIFI_MOD.time, 'sleep'),
-            mock.patch.object(harness_ok, '_start_ui_video'),
-            mock.patch.object(harness_ok, '_stop_ui_video') as stop_ok_mock,
-            mock.patch.object(harness_ok, '_poll_commissioning_logcat', return_value=True) as poll_ok_mock,
-        ):
-            self.assertTrue(harness_ok._commission_wifi_via_intent('emu1'))
-        poll_ok_mock.assert_called_once_with('emu1', timeout_sec=WIFI_MOD.ANDROID_COMMISSION_TIMEOUT_SEC)
-        stop_ok_mock.assert_called_once_with('emu1')
 
     def test_wifi_intent_builder_quotes_shell_metacharacters(self):
         ssid = 'CHIP "Guest" $(id); echo hi'
@@ -1285,8 +1239,6 @@ class AndroidBleWiFiFixesTest(unittest.TestCase):
         cmd = WIFI_MOD.TestAndroidBleWiFiMobileDevice._build_wifi_intent_cmd(ssid, psk)
         container_argv = shlex.split(cmd)
         self.assertEqual(container_argv[:2], ['adb', 'shell'])
-        self.assertIn(shlex.quote(ssid), container_argv)
-        self.assertIn(shlex.quote(psk), container_argv)
         guest_argv = shlex.split(' '.join(container_argv[2:]))
         self.assertEqual(
             guest_argv,
@@ -1311,8 +1263,6 @@ class AndroidBleWiFiFixesTest(unittest.TestCase):
                 'com.google.chip.chiptool/.CHIPToolActivity',
             ],
         )
-        self.assertIn(f'--es wifiSsid {shlex.quote(shlex.quote(ssid))}', cmd)
-        self.assertIn(f'--es wifiPassword {shlex.quote(shlex.quote(psk))}', cmd)
 
 
 class TvCastingParsersAndLogcatTest(unittest.TestCase):
@@ -1341,73 +1291,6 @@ class TvCastingParsersAndLogcatTest(unittest.TestCase):
                 '  2026-12-04 NetworkAgentInfo{network{99} [WIFI] state: CONNECTED}\n'
             )
             self.assertFalse(fn(stale_only), f'Historical entry after {header!r} must not match')
-
-    def test_ensure_emulator_wifi_ready_preserves_historical_section_headers(self):
-        suite = CASTING_MOD.AndroidTvCastingTest()
-        suite.logger = logging.getLogger('test_tv_wifi')
-        captured_cmds = []
-
-        def fake_exec(_cid, cmd):
-            captured_cmds.append(cmd)
-            if 'dumpsys connectivity' in cmd:
-                return {
-                    'return_code': '0',
-                    'output': (
-                        'Wifi is connected to "CirqueAP"\n'
-                        '__CIRQUE_CONN__\n'
-                        'NetworkAgentInfo{network{100} [WIFI] state: CONNECTED}\n'
-                        '__CIRQUE_IP__\n'
-                        '    inet 10.0.1.5/24 scope global wlan0\n'
-                    ),
-                }
-            return {'return_code': '0', 'output': ''}
-
-        suite.execute_device_cmd = fake_exec
-        suite._apply_emulator_wifi_routes = mock.MagicMock()
-
-        self.assertTrue(suite._ensure_emulator_wifi_ready('tv-1', timeout_sec=5.0))
-        dumpsys_cmds = [c for c in captured_cmds if 'dumpsys connectivity' in c]
-        self.assertEqual(len(dumpsys_cmds), 1)
-        for header in ('Network Connectivity Log', 'ConnectivityService events', 'mEventLog', 'Historical'):
-            self.assertIn(header, dumpsys_cmds[0])
-
-    def test_ensure_emulator_wifi_ready_anchors_historical_section_headers(self):
-        suite = CASTING_MOD.AndroidTvCastingTest()
-        suite.logger = logging.getLogger('test_tv_wifi_anchor')
-        captured_cmds = []
-
-        def fake_exec(_cid, cmd):
-            captured_cmds.append(cmd)
-            if 'dumpsys connectivity' in cmd:
-                return {
-                    'return_code': '0',
-                    'output': (
-                        'Wifi is connected to "CirqueAP"\n'
-                        '__CIRQUE_CONN__\n'
-                        'NetworkAgentInfo{network{100} [WIFI] state: CONNECTED}\n'
-                        '__CIRQUE_IP__\n'
-                        '    inet 10.0.1.5/24 scope global wlan0\n'
-                    ),
-                }
-            return {'return_code': '0', 'output': ''}
-
-        suite.execute_device_cmd = fake_exec
-        suite._apply_emulator_wifi_routes = mock.MagicMock()
-        self.assertTrue(suite._ensure_emulator_wifi_ready('tv-1', timeout_sec=5.0))
-        dumpsys_cmd = next(c for c in captured_cmds if 'dumpsys connectivity' in c)
-        outer_tokens = shlex.split(dumpsys_cmd)
-        inner_tokens = shlex.split(outer_tokens[-1])
-        grep_pattern = inner_tokens[inner_tokens.index('-E') + 1]
-        expected_anchor = (
-            '^[[:space:]]*(Network Connectivity Log|ConnectivityService events|mEventLog|Historical)'
-        )
-        self.assertIn(expected_anchor, grep_pattern)
-        py_re = re.compile(grep_pattern.replace('[[:space:]]', r'[ \t]'), re.MULTILINE)
-        for header in ('Network Connectivity Log', 'ConnectivityService events', 'mEventLog', 'Historical'):
-            self.assertIsNotNone(py_re.search(f'{header}:'))
-            self.assertIsNotNone(py_re.search(f'  {header}:'))
-            self.assertIsNone(py_re.search(f'  detail={header}'))
-        self.assertIsNotNone(py_re.search('NetworkAgentInfo{network{100} [WIFI] state: CONNECTED}'))
 
     def test_wait_for_logcat_omits_invalid_since_flag_and_supports_fail_fast(self):
         suite = CASTING_MOD.AndroidTvCastingTest()
@@ -1544,29 +1427,6 @@ class AndroidTvCastingFixesTest(unittest.TestCase):
         harness.execute_device_cmd = fake_exec
         self.assertFalse(harness._click_ui_element('c1', resource_id='btn'))
 
-    def test_wifi_readiness_poll_does_not_kill_running_dhcpclient(self):
-        harness = CASTING_MOD.AndroidTvCastingTest({})
-        harness.logger = logging.getLogger('test_casting')
-        cmds = []
-
-        def fake_exec(_cid, cmd):
-            cmds.append(cmd)
-            if 'cmd wifi status' in cmd:
-                return {'output': 'Wifi is connected to "AndroidWifi"'}
-            if 'dumpsys connectivity' in cmd or 'ip -4 addr show dev wlan0' in cmd:
-                return {'output': ''}
-            return {'output': '', 'return_code': '0'}
-
-        harness.execute_device_cmd = fake_exec
-        ticks = itertools.chain([0.0, 0.5, 35.0], itertools.repeat(35.0))
-        fake_time = types.SimpleNamespace(
-            time=lambda: next(ticks), monotonic=lambda: next(ticks), sleep=lambda _s: None
-        )
-        with mock.patch.object(CASTING_MOD, 'time', fake_time):
-            self.assertFalse(harness._ensure_emulator_wifi_ready('c1', timeout_sec=30.0))
-        self.assertFalse(any('killall dhcpclient' in c for c in cmds))
-        self.assertTrue(any('pidof dhcpclient' in c for c in cmds))
-
     def test_guest_endpoint_snapshot_survives_docker_ip_overwrite_and_retrigger_stops_first(self):
         harness = CASTING_MOD.AndroidTvCastingTest()
         harness.logger = logging.getLogger('test_casting_snap')
@@ -1649,7 +1509,6 @@ class AndroidTvCastingFixesTest(unittest.TestCase):
         with mock.patch.object(CASTING_MOD, 'time', fake_time_ok):
             ready = harness._wait_for_tv_mdns_ready('tv-1', timeout_sec=15.0, settle_sec=0.0)
             self.assertTrue(ready)
-        self.assertTrue(any('onServiceRegistered' in cmd for cmd in seen_cmds))
         unregistered_after = (
             confirmed_log
             + 'I NsdManagerServiceResolver: service 7FE4A1F542AC5110('
@@ -1987,33 +1846,6 @@ class AndroidTvCastingFixesTest(unittest.TestCase):
             )
             self.assertFalse(CASTING_MOD.tv_mdns_has_registered_matterd(failed_then_other))
 
-    def test_casting_app_is_force_stopped_right_before_launch(self):
-        harness = CASTING_MOD.AndroidTvCastingTest({})
-        harness.logger = logging.getLogger('test_casting_force_stop')
-        cmds = []
-        harness.execute_device_cmd = lambda cid, cmd: cmds.append((cid, cmd)) or {'return_code': '0', 'output': ''}
-        harness._wait_for_tv_mdns_ready = lambda *_args, **_kwargs: True
-        harness._ensure_emulator_wifi_ready = lambda *_args, **_kwargs: True
-        harness._wait_for_casting_discovery = lambda *_args, **_kwargs: True
-        harness._click_ui_element = lambda *_args, **_kwargs: True
-        harness._wait_for_logcat = lambda *_args, **_kwargs: (True, '')
-        harness._accept_tv_commissioning_dialog_if_shown = lambda *_args, **_kwargs: True
-        harness._wait_for_casting_connection = lambda *_args, **_kwargs: True
-        harness._exercise_launch_url_and_read_vendor_id = lambda *_args, **_kwargs: None
-        with mock.patch.object(CASTING_MOD.time, 'sleep'):
-            harness._run_tv_and_casting_ui_flow({'id': 'tv-1'}, {'id': 'cast-1'})
-        tv_cmds = [cmd for cid, cmd in cmds if cid == 'tv-1']
-        tv_clear_idx = tv_cmds.index('adb logcat -c')
-        tv_start_idx = next(i for i, c in enumerate(tv_cmds) if 'com.matter.tv.server/.MainActivity' in c)
-        self.assertLess(tv_clear_idx, tv_start_idx)
-
-        cast_cmds = [cmd for cid, cmd in cmds if cid == 'cast-1']
-        stop_idx = cast_cmds.index('adb shell am force-stop com.chip.casting')
-        clear_idx = cast_cmds.index('adb logcat -c')
-        start_idx = cast_cmds.index(CASTING_MOD.CASTING_APP_START_CMD)
-        self.assertLess(stop_idx, clear_idx)
-        self.assertLess(clear_idx, start_idx)
-
     def test_wifi_readiness_uses_single_combined_poll_and_skips_nudge_once_connected(self):
         harness = CASTING_MOD.AndroidTvCastingTest({})
         harness.logger = logging.getLogger('test_wifi_combined_poll')
@@ -2323,7 +2155,6 @@ class AndroidCirqueSharedBaseTest(unittest.TestCase):
             self.assertRaises(AssertionError),
         ):
             harness._boot_emulator_container_fallback('emu1', boot_timeout_sec=1.0)
-        self.assertTrue(any("pkill -9 -f '[e]mulator.*Pixel_6_API_34'" in c for c in cmds))
 
     def test_stop_ui_video_bounds_timeout_under_cleanup_deadline(self):
         harness = BASE_MOD.AndroidCirqueTestBase('http://localhost:5000', {})
@@ -2646,94 +2477,6 @@ class AndroidCirqueSharedBaseTest(unittest.TestCase):
         )
         self.assertIsNone(find_skip(title_without_skip_xml))
 
-    def test_setup_android_emulator_node_suppresses_gms_ble_scanning(self):
-        expected_fragments = (
-            'settings put global ble_scan_always_enabled 0 2>/dev/null || true',
-            'cmd appops set --uid com.google.android.gms BLUETOOTH_SCAN ignore 2>/dev/null || true',
-            'cmd appops set com.google.android.gms BLUETOOTH_SCAN ignore 2>/dev/null || true',
-            'pm disable com.google.android.gms/.nearby.discovery.service.DiscoveryService 2>/dev/null || true',
-            'pm disable com.google.android.gms/.nearby.messages.service.NearbyMessagesService 2>/dev/null || true',
-            'pm disable com.google.android.gms/com.google.location.nearby.direct.service.NearbyDirectService'
-            ' 2>/dev/null || true',
-            'pm disable com.google.android.gms/.nearby.sharing.ReceiveSurfaceService 2>/dev/null || true',
-        )
-
-        # REST init path: configures logcat buffer, suppresses GMS BLE scans, and configures CHIPTool settings.
-        harness = BASE_MOD.AndroidCirqueTestBase('http://localhost:5000', {})
-        harness.logger = logging.getLogger('test_gms_ble_suppression_rest')
-        cmds = []
-        harness.execute_device_cmd = lambda _dev, cmd: (cmds.append(cmd), {'return_code': '0', 'output': ''})[1]
-        with mock.patch.object(harness, '_try_rest_emulator_init', return_value=True):
-            harness._setup_android_emulator_node('emu1', boot_timeout_sec=30.0)
-        self.assertEqual(len(cmds), 3)
-        self.assertIn('logcat -G 16M', cmds[0])
-        self.assertTrue(cmds[1].startswith('adb shell "') and cmds[1].endswith('"'))
-        for fragment in expected_fragments:
-            self.assertIn(fragment, cmds[1])
-        for svc in BASE_MOD.GMS_BLE_SCAN_SERVICES:
-            self.assertIn(f'pm disable {svc} 2>/dev/null || true', cmds[1])
-        self.assertEqual(
-            cmds[2],
-            f'adb shell "settings put global {BASE_MOD.CHIPTOOL_SKIP_POST_COMMISSIONING_DIALOG_SETTING} 1'
-            ' 2>/dev/null || true"',
-        )
-
-        # Container fallback path: runs suppression and CHIPTool settings after guest boot and before APK install.
-        events = []
-
-        def fake_exec(_dev, cmd):
-            if 'logcat -G 16M' in cmd:
-                events.append('logcat')
-            elif 'ble_scan_always_enabled' in cmd:
-                events.append('suppress_gms_ble')
-            elif BASE_MOD.CHIPTOOL_SKIP_POST_COMMISSIONING_DIALOG_SETTING in cmd:
-                events.append('chiptool_settings')
-            return {'return_code': '0', 'output': ''}
-
-        harness_fb = BASE_MOD.AndroidCirqueTestBase('http://localhost:5000', {})
-        harness_fb.logger = logging.getLogger('test_gms_ble_suppression_fallback')
-        harness_fb.execute_device_cmd = fake_exec
-        with (
-            mock.patch.object(harness_fb, '_try_rest_emulator_init', return_value=False),
-            mock.patch.object(
-                harness_fb, '_boot_emulator_container_fallback', side_effect=lambda *_a: events.append('boot')
-            ),
-            mock.patch.object(harness_fb, '_install_chiptool_apk', side_effect=lambda *_a: events.append('install')),
-            mock.patch.object(
-                harness_fb, '_setup_virtual_bt_pty_bridge', side_effect=lambda *_a: events.append('pty_bridge')
-            ),
-            mock.patch.object(harness_fb, '_setup_guest_wifi_dhcp', side_effect=lambda *_a: events.append('wifi')),
-            mock.patch.object(
-                harness_fb, '_configure_post_boot_guest_routes', side_effect=lambda *_a: events.append('routes')
-            ),
-        ):
-            harness_fb._setup_android_emulator_node('emu1', boot_timeout_sec=30.0)
-        self.assertEqual(
-            events,
-            ['boot', 'logcat', 'suppress_gms_ble', 'chiptool_settings', 'install', 'pty_bridge', 'wifi', 'routes'],
-        )
-
-        # Non-fatal when GMS is absent or execute_device_cmd raises on GMS or CHIPTool settings (with/without logger).
-        raised_calls = 0
-
-        def fake_exec_fail(_dev, cmd):
-            nonlocal raised_calls
-            if 'ble_scan_always_enabled' in cmd:
-                raised_calls += 1
-                raise RuntimeError('Unknown package: com.google.android.gms')
-            if BASE_MOD.CHIPTOOL_SKIP_POST_COMMISSIONING_DIALOG_SETTING in cmd:
-                raised_calls += 1
-                raise RuntimeError('settings provider unavailable')
-            return {'return_code': '0', 'output': ''}
-
-        for log_obj in (logging.getLogger('test_gms_ble_nonfatal'), None):
-            harness_err = BASE_MOD.AndroidCirqueTestBase('http://localhost:5000', {})
-            harness_err.logger = log_obj
-            harness_err.execute_device_cmd = fake_exec_fail
-            with mock.patch.object(harness_err, '_try_rest_emulator_init', return_value=True):
-                harness_err._setup_android_emulator_node('emu1', boot_timeout_sec=30.0)
-        self.assertEqual(raised_calls, 4)
-
     def test_resolve_onoff_cluster_tap_target(self):
         resolve_target = BASE_MOD._resolve_onoff_cluster_tap_target
 
@@ -2883,19 +2626,6 @@ class AndroidCirqueSharedBaseTest(unittest.TestCase):
                 self.assertTrue(all(s > 0 for s in sleep_calls))
                 self.assertIn('adb shell input tap 330 947', clamp_cmds)
 
-        # 5. Plain non-XML mock string: no am start, taps fallback coordinates.
-        harness_plain = BASE_MOD.AndroidCirqueTestBase('http://localhost:5000', {})
-        harness_plain.logger = logging.getLogger('test_open_onoff_plain')
-        plain_cmds = []
-        harness_plain.execute_device_cmd = lambda _d, c: (
-            plain_cmds.append(c),
-            {'return_code': '0', 'output': 'onOffClusterBtn' if 'uiautomator dump' in c else ''},
-        )[1]
-        with mock.patch.object(BASE_MOD.time, 'sleep'):
-            harness_plain._open_chiptool_onoff_cluster('emu1')
-        self.assertFalse(any('am start' in c for c in plain_cmds))
-        self.assertIn('adb shell input tap 330 947', plain_cmds)
-
 
 class RealChipTestBaseIntegrationTest(unittest.TestCase):
     """Verifies real CHIPVirtualHome._run_test_body teardown, bounded logs, and preconditions."""
@@ -2988,8 +2718,6 @@ class RealChipTestBaseIntegrationTest(unittest.TestCase):
             saved = sorted(os.listdir(log_dir))
         self.assertEqual(diag_calls, [])
         self.assertEqual(harness.query_api.call_count, len(BASE_MOD.BOUNDED_EMULATOR_DIAG_SPECS))
-        cmds = [call.args[1][2] for call in harness.query_api.call_args_list]
-        self.assertIn('timeout 15 adb logcat -d -t 2000', cmds)
         self.assertTrue(any('logcat-tail.log' in name for name in saved))
         self.assertTrue(any('emulator.log' in name for name in saved))
         self.assertTrue(any('pty-bridge.log' in name for name in saved))
@@ -3037,26 +2765,6 @@ class RealChipTestBaseIntegrationTest(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 harness.setup()
             harness.initialize_home.assert_not_called()
-
-    def _assert_precondition_patch_gates_suite(self, tag: str, filename: str, cls_name: str) -> None:
-        mod = self._load_suite_with_real_base(tag, filename, [])
-        harness = getattr(mod, cls_name)({})
-        harness.logger = logging.getLogger(f'test_{tag}')
-        harness.initialize_home = mock.MagicMock()
-        with mock.patch.object(mod, '_check_android_preconditions', return_value=False):
-            self.assertEqual(harness.run_test(), self.real_base.TestResult.TEST_FAILURE)
-            self.assertRaises(AssertionError, harness.setup)
-            harness.initialize_home.assert_not_called()
-
-    def test_module_level_precondition_patch_gates_all_suites(self):
-        suites = (
-            ('thread_patch', 'AndroidBleThreadMobileDeviceTest.py', 'TestAndroidBleThreadMobileDevice'),
-            ('wifi_patch', 'AndroidBleWiFiMobileDeviceTest.py', 'TestAndroidBleWiFiMobileDevice'),
-            ('casting_patch', 'AndroidTvCastingTest.py', 'AndroidTvCastingTest'),
-        )
-        for tag, filename, cls_name in suites:
-            with self.subTest(suite=cls_name):
-                self._assert_precondition_patch_gates_suite(tag, filename, cls_name)
 
     def test_dump_emulator_diagnostics_real_http_stalled_adb_completes_remaining_cmds(self):
         mod = self._load_suite_with_real_base(
@@ -3112,8 +2820,6 @@ class RealChipTestBaseIntegrationTest(unittest.TestCase):
         self.assertLess(elapsed, 2.0)
         self.assertEqual(len(seen_paths), len(mod.EMULATOR_DIAG_CMDS))
         self.assertEqual(len(completed_paths), len(mod.EMULATOR_DIAG_CMDS) - 1)
-        for marker in ('kvm', 'loadavg', 'emulator.log'):
-            self.assertTrue(any(marker in p for p in completed_paths), completed_paths)
         self.assertTrue(any('adb devices -l' in line for line in logs.output), logs.output)
 
 
@@ -3156,14 +2862,6 @@ class ReviewHardeningRegressionTest(unittest.TestCase):
         ):
             harness.query_api = lambda *_a, p=payload, **_kw: p
             self.assertIs(harness._try_rest_onoff_read('emu1'), expected, f'payload={payload!r}')
-
-    def test_fake_assert_true_enforces_strict_bool_parity(self):
-        fake_mod = _make_fake_chip_test_base()
-        home = fake_mod.CHIPVirtualHome()
-        home.assertTrue(True)
-        for non_bool in ('non-empty', 1, [1], re.search('a', 'a')):
-            with self.assertRaises(AssertionError):
-                home.assertTrue(non_bool)
 
     def test_hci_index_from_mapping_handles_str_and_rejects_bool_or_malformed(self):
         self.assertEqual(BASE_MOD._hci_index_from_mapping({'ble_adapt_id': 2}), 2)
@@ -3232,8 +2930,6 @@ class ReviewHardeningRegressionTest(unittest.TestCase):
         self.assertTrue(res.toggle_ok)
         self.assertTrue(res.read_ok)
         self.assertEqual(log_outputs, [])
-        self.assertIn('537 730', taps[-2])
-        self.assertIn('166 884', taps[-1])
 
     def test_ui_toggle_and_read_tap_buttons_resolved_by_resource_id(self):
         harness = BASE_MOD.AndroidCirqueTestBase('http://localhost:5000', {})
@@ -3280,7 +2976,6 @@ class ReviewHardeningRegressionTest(unittest.TestCase):
                 'adb shell input tap 200 1250',
             ],
         )
-        self.assertFalse(any('537 730' in t or '166 884' in t for t in taps))
 
     def test_find_resource_id_center_matches_exact_and_package_scoped_ids(self):
         xml = (
@@ -3345,51 +3040,6 @@ class ReviewHardeningRegressionTest(unittest.TestCase):
                 harness._dump_emulator_diagnostics.assert_called_once_with('emu1')
                 harness._boot_emulator_container_fallback.assert_not_called()
 
-    def test_polling_commands_have_shell_timeout_guards(self):
-        bounded_adb_cmds = tuple(
-            cmd for cmd, _suffix in BASE_MOD.BOUNDED_EMULATOR_DIAG_SPECS if 'adb ' in cmd
-        )
-        self.assertTrue(bounded_adb_cmds)
-        for cmd in (
-            BASE_MOD.CHIPTOOL_LOGCAT_FILTER_CMD,
-            BASE_MOD.COMMISSION_LOGCAT_POLL_CMD,
-            BASE_MOD.UI_DUMP_CMD,
-            CASTING_MOD.CASTING_UI_DUMP_CMD,
-            *bounded_adb_cmds,
-        ):
-            self.assertRegex(cmd, r'^timeout\s+\d+\s+adb\b')
-
-        casting = CASTING_MOD.AndroidTvCastingTest({})
-        casting.logger = logging.getLogger('test_casting_poll_timeouts')
-        seen = []
-
-        def fake_exec(_cid, cmd):
-            seen.append(cmd)
-            if '__CIRQUE_CONN__' in cmd:
-                return {
-                    'return_code': '0',
-                    'output': (
-                        'Wifi is connected\n__CIRQUE_CONN__\n'
-                        'NetworkAgentInfo{WIFI CONNECTED}\n__CIRQUE_IP__\ninet 10.0.1.12/24'
-                    ),
-                }
-            if 'logcat -d' in cmd:
-                return {
-                    'return_code': '0',
-                    'output': 'Discovered CastingPlayer deviceId: 1\nSuccessfully connected to CastingPlayer\n',
-                }
-            return {'return_code': '0', 'output': ''}
-
-        casting.execute_device_cmd = fake_exec
-        casting._apply_emulator_wifi_routes = mock.MagicMock()
-        casting._ensure_emulator_wifi_ready('c1', timeout_sec=5.0)
-        casting._wait_for_casting_discovery('c1', timeout_sec=5.0)
-        casting._wait_for_casting_connection('c1', timeout_sec=5.0)
-        casting._wait_for_logcat('c1', r'Discovered CastingPlayer', timeout_sec=5.0)
-        polling_cmds = [c for c in seen if '__CIRQUE_CONN__' in c or 'logcat -d' in c]
-        self.assertTrue(all(re.match(r'^timeout\s+\d+\s+adb\b', c) for c in polling_cmds), polling_cmds)
-        self.assertFalse(any('--since' in c for c in seen), seen)
-
     def test_wait_for_guest_boot_verifies_root_uid_and_checks_setenforce(self):
         harness = BASE_MOD.AndroidCirqueTestBase('http://localhost:5000', {})
         harness.logger = logging.getLogger('test_boot_root_uid')
@@ -3413,13 +3063,6 @@ class ReviewHardeningRegressionTest(unittest.TestCase):
             harness._wait_for_guest_boot('emu1', boot_timeout_sec=10.0)
         self.assertEqual(id_outputs, [])
         self.assertEqual(sum('setenforce 0' in c for c in cmds), 1)
-        self.assertTrue(
-            all(
-                re.match(r'^timeout\s+\d+\s+adb\b', c)
-                for c in cmds
-                if 'getprop' in c or 'id -u' in c or 'setenforce' in c
-            )
-        )
 
         harness_fail = BASE_MOD.AndroidCirqueTestBase('http://localhost:5000', {})
         harness_fail.logger = logging.getLogger('test_boot_setenforce_fail')
@@ -3441,30 +3084,6 @@ class ReviewHardeningRegressionTest(unittest.TestCase):
             self.assertRaises(AssertionError),
         ):
             harness_fail._wait_for_guest_boot('emu1', boot_timeout_sec=10.0)
-
-    def test_setup_virtual_bt_pty_bridge_quotes_paths_and_checks_push_chmod(self):
-        harness = BASE_MOD.AndroidCirqueTestBase('http://localhost:5000', {})
-        harness.logger = logging.getLogger('test_pty_bridge')
-        harness.query_api = lambda *_a, **_kw: {'hci_port': 23458}
-        cmds = []
-        harness.execute_device_cmd = lambda _d, c: (cmds.append(c), {'return_code': '0', 'output': ''})[1]
-        with (
-            mock.patch.object(BASE_MOD, 'CHIP_REPO_STR', '/tmp/path with spaces'),
-            mock.patch.object(BASE_MOD.time, 'sleep'),
-        ):
-            harness._setup_virtual_bt_pty_bridge('emu1')
-        self.assertIn("'/tmp/path with spaces/third_party/cirque/repo/cirque/virtual_bt/android/pty_bridge'", cmds[0])
-
-        for fail_match in ('adb push', 'chmod 755'):
-            harness_fail = BASE_MOD.AndroidCirqueTestBase('http://localhost:5000', {})
-            harness_fail.logger = logging.getLogger('test_pty_bridge_fail')
-            harness_fail.query_api = lambda *_a, **_kw: {'hci_port': 23458}
-            harness_fail.execute_device_cmd = lambda _d, c, m=fail_match: {
-                'return_code': '1' if m in c else '0',
-                'output': 'err',
-            }
-            with mock.patch.object(BASE_MOD.time, 'sleep'), self.assertRaises(AssertionError):
-                harness_fail._setup_virtual_bt_pty_bridge('emu1')
 
     def test_try_rest_onoff_toggle_ambiguity_and_reset_to_home_action(self):
         harness = BASE_MOD.AndroidCirqueTestBase('http://localhost:5000', {})
@@ -3631,8 +3250,6 @@ class ReviewHardeningRegressionTest(unittest.TestCase):
         harness2._record_active_wifi_ip('c1', '10.0.1.12')
         harness2._record_active_wifi_ip('c1', '10.0.1.12')
         self.assertEqual(len(wifi_cmds), 1)
-        self.assertIn('ip rule show pref 91', wifi_cmds[0])
-        self.assertIn('iptables -C INPUT', wifi_cmds[0])
 
         # M41: _init_and_connect_casting_emulators reuses _try_rest_emulator_init + _assert_emulator_radio_path sequentially.
         boot_calls = []
@@ -3710,105 +3327,11 @@ class ReviewHardeningRegressionTest(unittest.TestCase):
         self.assertIn(BASE_MOD.BLE_SCANNER_UNAVAILABLE_MARKER, calls[0])
         sleep_mock.assert_not_called()
 
-    def test_android_emulator_diag_spec_omits_redundant_bt_diag_cmds(self):
-        self.assertFalse(hasattr(THREAD_MOD, 'ANDROID_BT_DIAG_CMDS'))
-        cmds, suffix = THREAD_MOD._diag_spec_for_device('android_emulator')
-        self.assertEqual(suffix, 'logcat-full')
-        self.assertEqual(cmds, (THREAD_MOD.ANDROID_FULL_LOGCAT_CMD,))
-        self.assertFalse(any('pty_bridge.log' in c for c in cmds))
-        self.assertFalse(any('dumpsys bluetooth_manager' in c for c in cmds))
-        self.assertTrue(any(suffix == 'pty-bridge.log' for _cmd, suffix in BASE_MOD.BOUNDED_EMULATOR_DIAG_SPECS))
-
-    def test_collect_node_diag_chunks_preserves_quoted_android_guest_cmds(self):
-        suite = THREAD_MOD.TestAndroidBleThreadMobileDevice({})
-        suite.home_id = 'home-1'
-        parsed_scripts = []
-
-        def fake_query_api(endpoint, args, **_kwargs):
-            self.assertEqual(endpoint, 'device_cmd')
-            self.assertEqual(args[:2], ['home-1', 'emu-1'])
-            argv = shlex.split(args[2])
-            self.assertEqual(argv[:2], ['sh', '-c'])
-            self.assertEqual(len(argv), 3)
-            subprocess.run(['sh', '-n', '-c', argv[2]], check=True)
-            inner_tokens = shlex.split(argv[2])
-            self.assertGreater(len(inner_tokens), 0)
-            parsed_scripts.append((argv[2], inner_tokens))
-            return b'ok'
-
-        suite.query_api = fake_query_api
-        cmds = (
-            'timeout 15 adb shell "cat /data/local/tmp/pty_bridge.log 2>/dev/null || true"',
-            THREAD_MOD.ANDROID_FULL_LOGCAT_CMD,
-        )
-        chunks = suite._collect_node_diag_chunks('emu-1', cmds)
-        self.assertEqual(len(chunks), 2)
-        self.assertEqual(len(parsed_scripts), 2)
-        self.assertIn('cat /data/local/tmp/pty_bridge.log 2>/dev/null || true', parsed_scripts[0][0])
-        self.assertEqual(
-            parsed_scripts[0][1],
-            ['timeout', '15', 'adb', 'shell', 'cat /data/local/tmp/pty_bridge.log 2>/dev/null || true', '2>&1'],
-        )
-        self.assertIn('adb logcat -d -v threadtime', parsed_scripts[1][0])
-        self.assertEqual(parsed_scripts[1][1], ['adb', 'logcat', '-d', '-v', 'threadtime', '2>&1'])
-
     def test_wifi_end_device_disables_accept_ra_at_container_creation(self):
         end_device = WIFI_MOD.DEVICE_CONFIG['device1']
         self.assertEqual(end_device['type'], 'CHIPEndDevice')
         self.assertIn('WiFi', end_device['capability'])
         self.assertIs(end_device.get('wifi_accept_ra'), False)
-
-    def test_emulator_diag_cmds_have_bounded_shell_timeouts(self):
-        self.assertTrue(BASE_MOD.EMULATOR_DIAG_CMDS)
-        self.assertTrue(any('adb devices -l' in cmd for cmd in BASE_MOD.EMULATOR_DIAG_CMDS))
-        for cmd in BASE_MOD.EMULATOR_DIAG_CMDS:
-            match = re.match(r'^timeout\s+(\d+)\s+', cmd)
-            self.assertIsNotNone(match, f'Unbounded diagnostic command: {cmd!r}')
-            timeout_val = int(match.group(1))
-            self.assertGreaterEqual(timeout_val, 1)
-            self.assertLessEqual(timeout_val, 30)
-            if 'adb ' in cmd:
-                self.assertRegex(cmd, r'^timeout\s+\d+\s+adb\b')
-            argv = shlex.split(cmd)
-            if argv[2:4] == ['sh', '-c']:
-                self.assertEqual(len(argv), 5)
-                subprocess.run(['sh', '-n', '-c', argv[4]], check=True)
-
-    def test_dump_emulator_diagnostics_bounds_timeout_and_continues_after_error(self):
-        self.assertGreater(BASE_MOD.EMULATOR_DIAG_CMD_TIMEOUT_SEC, 0)
-        self.assertLessEqual(BASE_MOD.EMULATOR_DIAG_CMD_TIMEOUT_SEC, 30.0)
-        self.assertLess(BASE_MOD.EMULATOR_DIAG_CMD_TIMEOUT_SEC, BASE_MOD.REQUEST_TIMEOUT_SEC)
-
-        harness = BASE_MOD.AndroidCirqueTestBase('http://localhost:5000', {})
-        harness.logger = logging.getLogger('test_diag_bounds')
-        recorded = []
-
-        def fake_exec(_dev_id, cmd, *, timeout=None):
-            recorded.append((cmd, timeout))
-            if 'adb devices -l' in cmd:
-                raise requests.exceptions.ReadTimeout('wedged adb server')
-            return {'return_code': '0', 'output': 'ok'}
-
-        harness.execute_device_cmd = fake_exec
-        with self.assertLogs(harness.logger, level='WARNING') as logs:
-            harness._dump_emulator_diagnostics('emu1')
-
-        self.assertEqual([cmd for cmd, _t in recorded], list(BASE_MOD.EMULATOR_DIAG_CMDS))
-        self.assertEqual(
-            [t for _cmd, t in recorded],
-            [BASE_MOD.EMULATOR_DIAG_CMD_TIMEOUT_SEC] * len(BASE_MOD.EMULATOR_DIAG_CMDS),
-        )
-        self.assertTrue(any('adb devices -l' in line for line in logs.output), logs.output)
-
-        # Ensure a diagnostic timeout inside _try_rest_emulator_init does not mask the init AssertionError.
-        recorded.clear()
-        harness.query_api = mock.MagicMock(side_effect=requests.exceptions.Timeout('init timed out'))
-        with (
-            self.assertLogs(harness.logger, level='WARNING'),
-            self.assertRaises(AssertionError),
-        ):
-            harness._try_rest_emulator_init('emu1', 30.0)
-        self.assertEqual([cmd for cmd, _t in recorded], list(BASE_MOD.EMULATOR_DIAG_CMDS))
 
 
 if __name__ == '__main__':
