@@ -96,8 +96,10 @@ public:
         /// A broadcast on this kept endpoint failed since the previous Listen() call.
         /// A broadcast sent now may succeed: for example, an IPv6 address that was still
         /// tentative when the endpoint opened has since become usable.
-        virtual void OnEndpointKeptAfterBroadcastFailure(chip::Inet::InterfaceId interfaceId,
-                                                         chip::Inet::IPAddressType addressType) = 0;
+        /// On an error, the next Listen() call reports this endpoint again.
+        /// Must not call Listen() or Shutdown().
+        virtual CHIP_ERROR OnEndpointKeptAfterBroadcastFailure(chip::Inet::InterfaceId interfaceId,
+                                                               chip::Inet::IPAddressType addressType) = 0;
     };
 
     /**

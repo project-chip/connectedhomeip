@@ -160,7 +160,12 @@ public:
         mCount++;
     }
 
-    void OnEndpointKeptAfterBroadcastFailure(InterfaceId, IPAddressType) override { mKeptAfterFailureCount++; }
+    CHIP_ERROR OnEndpointKeptAfterBroadcastFailure(InterfaceId, IPAddressType) override
+    {
+        mKeptAfterFailureCount++;
+        return mKeptAfterFailureResult;
+    }
+    void SetKeptAfterFailureResult(CHIP_ERROR result) { mKeptAfterFailureResult = result; }
 
     size_t Count() const { return mCount; }
     size_t KeptAfterFailureCount() const { return mKeptAfterFailureCount; }
@@ -183,8 +188,9 @@ public:
 
 private:
     Listed mAdded[4];
-    size_t mCount                 = 0;
-    size_t mKeptAfterFailureCount = 0;
+    size_t mCount                      = 0;
+    size_t mKeptAfterFailureCount      = 0;
+    CHIP_ERROR mKeptAfterFailureResult = CHIP_NO_ERROR;
 };
 
 class TestMinimalMdnsServer : public ::testing::Test
@@ -352,7 +358,15 @@ TEST_F(TestMinimalMdnsServer, ReportsAKeptEndpointOnceAfterEachFailedBroadcast)
     EXPECT_NE(failABroadcast(), CHIP_NO_ERROR);
     added.Clear();
     TheseInterfaces fourth(listed);
+    added.SetKeptAfterFailureResult(CHIP_ERROR_NO_MEMORY);
     EXPECT_EQ(server.Listen(EndPoints(), &fourth, 0, &added), CHIP_NO_ERROR);
+    EXPECT_EQ(added.KeptAfterFailureCount(), 1u);
+
+    // The delegate failed, so the next pass reports the endpoint again.
+    added.Clear();
+    added.SetKeptAfterFailureResult(CHIP_NO_ERROR);
+    TheseInterfaces fifth(listed);
+    EXPECT_EQ(server.Listen(EndPoints(), &fifth, 0, &added), CHIP_NO_ERROR);
     EXPECT_EQ(added.KeptAfterFailureCount(), 1u);
     server.Shutdown();
 }

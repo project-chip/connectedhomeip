@@ -412,8 +412,9 @@ TEST_F(TestAdvertiser, AnnouncesOnAnEndpointAddedOrKeptAfterABroadcastFailure)
     EXPECT_TRUE(server.GetLastBroadcastInterface() == added);
 
     server.Reset();
-    GlobalMinimalMdnsServer::Instance().GetListenDelegate()->OnEndpointKeptAfterBroadcastFailure(added,
-                                                                                                 chip::Inet::IPAddressType::kIPv6);
+    EXPECT_EQ(GlobalMinimalMdnsServer::Instance().GetListenDelegate()->OnEndpointKeptAfterBroadcastFailure(
+                  added, chip::Inet::IPAddressType::kIPv6),
+              CHIP_NO_ERROR);
     EXPECT_GT(server.GetBroadcastCount(), 0u);
     EXPECT_TRUE(server.GetLastBroadcastInterface() == added);
 }

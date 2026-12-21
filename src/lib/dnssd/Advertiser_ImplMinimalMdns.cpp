@@ -201,7 +201,8 @@ public:
 
     // ListenDelegate
     void OnEndpointAdded(chip::Inet::InterfaceId interfaceId, chip::Inet::IPAddressType addressType) override;
-    void OnEndpointKeptAfterBroadcastFailure(chip::Inet::InterfaceId interfaceId, chip::Inet::IPAddressType addressType) override;
+    CHIP_ERROR OnEndpointKeptAfterBroadcastFailure(chip::Inet::InterfaceId interfaceId,
+                                                   chip::Inet::IPAddressType addressType) override;
 
 private:
     /// Advertise available records configured within the server.
@@ -1027,8 +1028,8 @@ void AdvertiserMinMdns::OnEndpointAdded(chip::Inet::InterfaceId interfaceId, chi
     }
 }
 
-void AdvertiserMinMdns::OnEndpointKeptAfterBroadcastFailure(chip::Inet::InterfaceId interfaceId,
-                                                            chip::Inet::IPAddressType addressType)
+CHIP_ERROR AdvertiserMinMdns::OnEndpointKeptAfterBroadcastFailure(chip::Inet::InterfaceId interfaceId,
+                                                                  chip::Inet::IPAddressType addressType)
 {
     // Listen() reports a failed endpoint again each time, so log below error level.
     CHIP_ERROR err = AnnounceOn(interfaceId, addressType);
@@ -1036,6 +1037,7 @@ void AdvertiserMinMdns::OnEndpointKeptAfterBroadcastFailure(chip::Inet::Interfac
     {
         ChipLogDetail(Discovery, "Failed to advertise records again: %" CHIP_ERROR_FORMAT, err.Format());
     }
+    return err;
 }
 
 CHIP_ERROR AdvertiserMinMdns::AnnounceOn(chip::Inet::InterfaceId interfaceId, chip::Inet::IPAddressType addressType)
