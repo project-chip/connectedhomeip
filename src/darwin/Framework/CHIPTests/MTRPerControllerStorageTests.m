@@ -861,6 +861,10 @@ static void OnBrowse(DNSServiceRef serviceRef, DNSServiceFlags flags, uint32_t i
     XCTAssertNotNil(controller);
 
     [controller addRunAssertion];
+    // If the test stops early, drop the assertion so the pending shutdown completes before the factory stops.
+    [self addTeardownBlock:^{
+        [controller removeRunAssertion];
+    }];
     [controller shutdown];
     XCTAssertTrue([controller isRunning]);
 
