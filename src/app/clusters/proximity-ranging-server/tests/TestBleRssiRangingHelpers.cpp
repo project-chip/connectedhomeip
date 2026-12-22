@@ -90,12 +90,12 @@ TEST_F(TestBleRssiRangingHelpers, EncodeObfuscatesDeviceId)
 
 // Known-answer test: pins the exact on-air obfuscated bytes so the wire format
 // cannot drift silently. The expected value is HMAC-SHA256(kSessionKey,
-// kDeviceId_BE || kMsgCounter_BE) truncated to the leading kObfuscatedLen bytes,
+// kDeviceId_LE || kMsgCounter_LE) truncated to the leading kObfuscatedLen bytes,
 // computed by an independent implementation (Python's hmac module) rather than
 // by the code under test:
 //
-//   message  = 01 02 03 04 05 06 07 08 2A 2B
-//   full tag = a9e1319f58876ae42c29485c6f6466866c4f296fca290a30650a355a18594d05
+//   message  = 08 07 06 05 04 03 02 01 2B 2A
+//   full tag = b19e68af0e4e09d41b53e32fd9b4365696540c088a8fe58cbec40d09197ed684
 //
 // The round-trip and property tests share EncodeBeaconPayload's internal HMAC
 // helper, so a systematic layout bug (wrong endianness, wrong truncation,
@@ -103,13 +103,104 @@ TEST_F(TestBleRssiRangingHelpers, EncodeObfuscatesDeviceId)
 TEST_F(TestBleRssiRangingHelpers, EncodeMatchesKnownAnswerVector)
 {
     static constexpr uint8_t kExpectedObfuscatedId[kObfuscatedLen] = {
-        0xA9, 0xE1, 0x31, 0x9F, 0x58, 0x87, 0x6A, 0xE4, 0x2C, 0x29, 0x48, 0x5C, 0x6F, 0x64, 0x66, 0x86,
+        0xB1, 0x9E, 0x68, 0xAF, 0x0E, 0x4E, 0x09, 0xD4, 0x1B, 0x53, 0xE3, 0x2F, 0xD9, 0xB4, 0x36, 0x56,
     };
 
     ChipBLEProximityRangingIdentificationInfo payload;
     ASSERT_EQ(EncodeBeaconPayload(kDeviceId, kMsgCounter, kTxPower, ByteSpan(kSessionKey), payload), CHIP_NO_ERROR);
 
     EXPECT_EQ(memcmp(payload.GetObfuscatedBLEDeviceId(), kExpectedObfuscatedId, kObfuscatedLen), 0);
+}
+
+// The exact wire format of the advertisement payload: 20 bytes, OpCode | BLERBCMessageCounter (little-endian) |
+// ObfuscatedBLEDeviceID (16) | TxPower.
+TEST_F(TestBleRssiRangingHelpers, EncodeProducesSpecWireLayout)
+{
+    static constexpr uint8_t kExpectedFrame[] = {
+        0x02,                                                                         // OpCode
+        0x2B, 0x2A,                                                                   // BLERBCMessageCounter 0x2A2B, little-endian
+        0xB1, 0x9E, 0x68, 0xAF, 0x0E, 0x4E, 0x09, 0xD4, 0x1B, 0x53, 0xE3, 0x2F, 0xD9, // ObfuscatedBLEDeviceID (known-answer
+        0xB4, 0x36, 0x56,                                                             // vector, see EncodeMatchesKnownAnswerVector)
+        0xD6,                                                                         // TxPower -42 dBm
+    };
+    static_assert(sizeof(kExpectedFrame) == 20, "Proximity Ranging payload is 20 bytes");
+
+    ChipBLEProximityRangingIdentificationInfo payload;
+    ASSERT_EQ(EncodeBeaconPayload(kDeviceId, kMsgCounter, kTxPower, ByteSpan(kSessionKey), payload), CHIP_NO_ERROR);
+
+    ASSERT_EQ(sizeof(payload), sizeof(kExpectedFrame));
+    EXPECT_EQ(memcmp(&payload, kExpectedFrame, sizeof(kExpectedFrame)), 0);
+}
+
+// A frame received over the air is parsed from raw bytes, so decoding is checked starting from the byte array rather than
+// from a payload built by the encoder.
+TEST_F(TestBleRssiRangingHelpers, DecodeVerifiesRawWireBytes)
+{
+    static constexpr uint8_t kFrame[] = {
+        0x02, 0x2B, 0x2A, 0xB1, 0x9E, 0x68, 0xAF, 0x0E, 0x4E, 0x09, 0xD4, 0x1B, 0x53, 0xE3, 0x2F, 0xD9, 0xB4, 0x36, 0x56, 0xD6,
+    };
+    ChipBLEProximityRangingIdentificationInfo payload;
+    static_assert(sizeof(kFrame) == sizeof(payload), "Frame size must match the payload structure");
+    memcpy(&payload, kFrame, sizeof(kFrame));
+
+    EXPECT_EQ(payload.OpCode, ChipBLEProximityRangingIdentificationInfo::kOpCode);
+    EXPECT_EQ(payload.GetMsgCounter(), kMsgCounter);
+    EXPECT_EQ(payload.GetTxPower(), kTxPower);
+    EXPECT_EQ(DecodeBeaconPayload(payload, kDeviceId, ByteSpan(kSessionKey)), CHIP_NO_ERROR);
+}
+
+// The counter is little-endian on the wire: a frame whose counter bytes are swapped carries a different counter value and
+// therefore does not verify.
+TEST_F(TestBleRssiRangingHelpers, DecodeRejectsByteSwappedMessageCounter)
+{
+    static constexpr uint8_t kFrame[] = {
+        0x02, 0x2A, 0x2B, 0xB1, 0x9E, 0x68, 0xAF, 0x0E, 0x4E, 0x09, 0xD4, 0x1B, 0x53, 0xE3, 0x2F, 0xD9, 0xB4, 0x36, 0x56, 0xD6,
+    };
+    ChipBLEProximityRangingIdentificationInfo payload;
+    memcpy(&payload, kFrame, sizeof(kFrame));
+
+    EXPECT_EQ(payload.GetMsgCounter(), 0x2B2A);
+    EXPECT_EQ(DecodeBeaconPayload(payload, kDeviceId, ByteSpan(kSessionKey)), CHIP_ERROR_NOT_FOUND);
+}
+
+// The message counter accessors use little-endian byte order.
+TEST_F(TestBleRssiRangingHelpers, MessageCounterIsLittleEndian)
+{
+    ChipBLEProximityRangingIdentificationInfo payload;
+    payload.Init();
+
+    payload.SetMsgCounter(0x0102);
+    EXPECT_EQ(payload.MsgCounter[0], 0x02);
+    EXPECT_EQ(payload.MsgCounter[1], 0x01);
+
+    payload.MsgCounter[0] = 0x34;
+    payload.MsgCounter[1] = 0x12;
+    EXPECT_EQ(payload.GetMsgCounter(), 0x1234);
+}
+
+// The counter is 0 at the start of a session and the session ends at 0xFFFF; both ends of the range must encode and verify.
+TEST_F(TestBleRssiRangingHelpers, EncodeDecodeCounterBoundaries)
+{
+    for (uint16_t counter : { static_cast<uint16_t>(0x0000), static_cast<uint16_t>(0x00FF), static_cast<uint16_t>(0x0100),
+                              static_cast<uint16_t>(0xFFFF) })
+    {
+        ChipBLEProximityRangingIdentificationInfo payload;
+        ASSERT_EQ(EncodeBeaconPayload(kDeviceId, counter, kTxPower, ByteSpan(kSessionKey), payload), CHIP_NO_ERROR);
+
+        EXPECT_EQ(payload.GetMsgCounter(), counter);
+        EXPECT_EQ(DecodeBeaconPayload(payload, kDeviceId, ByteSpan(kSessionKey)), CHIP_NO_ERROR);
+    }
+}
+
+// Beacons with different counters carry different obfuscated IDs, so an observer cannot link them.
+TEST_F(TestBleRssiRangingHelpers, ObfuscatedIdDiffersBetweenAdjacentCounters)
+{
+    ChipBLEProximityRangingIdentificationInfo a;
+    ChipBLEProximityRangingIdentificationInfo b;
+    ASSERT_EQ(EncodeBeaconPayload(kDeviceId, 0x00FF, kTxPower, ByteSpan(kSessionKey), a), CHIP_NO_ERROR);
+    ASSERT_EQ(EncodeBeaconPayload(kDeviceId, 0x0100, kTxPower, ByteSpan(kSessionKey), b), CHIP_NO_ERROR);
+
+    EXPECT_NE(memcmp(a.GetObfuscatedBLEDeviceId(), b.GetObfuscatedBLEDeviceId(), kObfuscatedLen), 0);
 }
 
 // Encoding is a pure function of its inputs: identical inputs yield identical
