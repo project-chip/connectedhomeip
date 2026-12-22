@@ -13,26 +13,24 @@
 		};
 		slot0_partition: partition@16000 {
 			label = "image-0";
-			reg = <0x16000 0x150000>;
+			reg = <0x16000 0x10a000>;
 		};
-		factory_partition: partition@166000 {
+		uwb_fw_partition: partition@120000 {
+			label = "uwb-fw";
+			reg = <0x120000 0x38000>;
+			read-only;
+		};
+		factory_partition: partition@158000 {
 			label = "factory-data";
-			reg = <0x166000 0x1000>;
+			reg = <0x158000 0x1000>;
 		};
-		storage_partition: partition@167000 {
+		storage_partition: partition@159000 {
 			label = "storage";
-			reg = <0x167000 0xc000>;
+			reg = <0x159000 0xc000>;
 		};
-
-		/*
-		 * TODO: The secondary slot is too small for the current Aliro
-		 * LZMA image with embedded SR150 firmware.
-		 * Full OTA support on 2 MiB flash requires further
-		 * flash optimization.
-		 */
-		slot1_partition: partition@173000 {
+		slot1_partition: partition@165000 {
 			label = "image-1";
-			reg = <0x173000 0x8b000>;
+			reg = <0x165000 0x99000>;
 		};
 		vendor_partition: partition@1fe000 {
 			label = "vendor-data";

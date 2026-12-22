@@ -9,19 +9,21 @@
 
 		slot0_partition: partition@0 {
 			label = "image-0";
-			reg = <0x0 0x1f1000>;
+			reg = <0x0 0x1b9000>;
 		};
-
+		uwb_fw_partition: partition@1b9000 {
+			label = "uwb-fw";
+			reg = <0x1b9000 0x38000>;
+			read-only;
+		};
 		factory_partition: partition@1f1000 {
 			label = "factory-data";
 			reg = <0x1f1000 0x1000>;
 		};
-
 		storage_partition: partition@1f2000 {
 			label = "storage";
 			reg = <0x1f2000 0xc000>;
 		};
-
 		vendor_partition: partition@1fe000 {
 			label = "vendor-data";
 			reg = <0x1fe000 0x2000>;

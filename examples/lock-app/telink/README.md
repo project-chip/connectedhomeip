@@ -232,30 +232,36 @@ stack.
 
 ### TL7218X flash layout
 
-The default Aliro configuration uses the app-local
-`aliro/boards/tl7218x_2m_flash.overlay` with a single application image in 2 MiB
-flash, without a bootloader or OTA slot. This layout accommodates the embedded
-SR150 firmware while preserving the settings and factory-data regions.
+Aliro uses application-specific flash overlays for 2 MiB and 4 MiB flash, with a
+dedicated read-only `uwb-fw` partition for the SR150 firmware. The firmware is
+extracted from the SDK during the build, verified before loading into the SR150,
+and included in `merged.bin` rather than the Matter OTA image.
 
-| Partition       | Flash offset | Size       |
-| --------------- | ------------ | ---------- |
-| Application     | `0x000000`   | `0x1F1000` |
-| Factory data    | `0x1F1000`   | `0x1000`   |
-| Matter settings | `0x1F2000`   | `0xC000`   |
-| Vendor data     | `0x1FE000`   | `0x2000`   |
+Partition offsets and sizes (in bytes, hexadecimal):
 
-The linker uses the application partition boundary to prevent images that exceed
-the partition size from overwriting settings. OTA and LZMA compression are
-optional.
+| Partition       | 2 MiB (no OTA)       | 2 MiB (LZMA OTA)     | 4 MiB (no OTA)       | 4 MiB (LZMA OTA)      |
+| --------------- | -------------------- | -------------------- | -------------------- | --------------------- |
+| MCUboot         | —                    | `0x0 / 0x16000`      | —                    | `0x0 / 0x16000`       |
+| Application     | `0x0 / 0x1B9000`     | `0x16000 / 0x10A000` | `0x0 / 0x3B9000`     | `0x16000 / 0x1C3000`  |
+| UWB firmware    | `0x1B9000 / 0x38000` | `0x120000 / 0x38000` | `0x3B9000 / 0x38000` | `0x1D9000 / 0x38000`  |
+| Factory data    | `0x1F1000 / 0x1000`  | `0x158000 / 0x1000`  | `0x3F1000 / 0x1000`  | `0x211000 / 0x1000`   |
+| Matter settings | `0x1F2000 / 0xC000`  | `0x159000 / 0xC000`  | `0x3F2000 / 0xC000`  | `0x212000 / 0xC000`   |
+| OTA secondary   | —                    | `0x165000 / 0x99000` | —                    | `0x21E000 / 0x1E0000` |
+| Vendor data     | `0x1FE000 / 0x2000`  | `0x1FE000 / 0x2000`  | `0x3FE000 / 0x2000`  | `0x3FE000 / 0x2000`   |
 
-The 2 MiB LZMA layout can be built with MCUboot, but the secondary slot is
-currently too small for the compressed Aliro firmware image. Use 4 MiB flash for
-OTA-enabled builds intended for OTA testing.
+Matter OTA with LZMA is supported by both flash layouts. The 2 MiB layout has
+limited space for future application growth. OTA and LZMA compression remain
+disabled by default. TL3238X and standard Matter lock flash layouts are
+unchanged.
 
-When switching to this layout, the old settings and factory-data locations are
-not migrated. Use a clean lab flash, regenerate and flash factory data again if
-used, and commission the accessory again. Preserve vendor data when erasing
-flash.
+When switching from an older layout, or between flash layouts, use a clean flash
+with `merged.bin` and commission the accessory again. Settings and factory data
+are not migrated. Regenerate factory data if used and preserve vendor data when
+erasing flash.
+
+Matter OTA does not update the `uwb-fw` partition. OTA images must use the same
+flash layout and SR150 firmware as the installed image. If the SR150 firmware
+changes, flash a new `merged.bin`.
 
 ### Supported devices
 
@@ -369,14 +375,14 @@ revision.
     west build -p always -b tl7218x -d build-tl7218x-ble examples/lock-app/telink -- -DTELINK_ENABLE_ALIRO=y
     ```
 
-    To enable Matter OTA, LZMA compression, and factory data on TL7218X with 4
-    MiB flash:
+    To enable Matter OTA, LZMA compression, and factory data on TL7218X with 2
+    MiB flash (use `-DFLASH_SIZE=4m` for 4 MiB):
 
     ```bash
     west build -p always -b tl7218x -d build-tl7218x-aliro-ota \
         examples/lock-app/telink -- \
         -DTELINK_ENABLE_ALIRO=y \
-        -DFLASH_SIZE=4m \
+        -DFLASH_SIZE=2m \
         -DCONFIG_CHIP_OTA_REQUESTOR=y \
         -DCONFIG_COMPRESS_LZMA=y \
         -DCONFIG_CHIP_FACTORY_DATA=y \
@@ -395,6 +401,22 @@ revision.
 4. Flash the generated `<build-directory>/zephyr/merged.bin` using the normal
    procedure for the selected Telink board. The current board definitions do not
    enable a `west flash` runner.
+
+    TL7218X builds using the `uwb-fw` partition generate `uwb_fw.bin`, which is
+    already included in `merged.bin`. Use `merged.bin` for initial flashing, not
+    `zephyr.bin` or `zephyr.signed.bin` alone. For OTA-enabled builds, use
+    `matter.ota` with the [Linux OTA Provider](#ota-with-linux-ota-provider). To
+    test OTA, flash the lower software version and provide the higher version's
+    `matter.ota` using the same layout and SR150 firmware.
+
+    If OTA fails due to repeated BDX retransmissions, try reducing the provider
+    block size without changing the requestor firmware:
+
+    ```bash
+    ./chip-ota-provider-app -f matter.ota --maxBDXBlockSize 512
+    ```
+
+    The default BDX block size remains unchanged.
 
 #### Build using the Matter build script
 
@@ -416,12 +438,14 @@ TL7218X (BLE and BLE + UWB):
     "./scripts/build/build_examples.py --target telink-tl7218x-lock-aliro build"
 ```
 
-TL7218X with Matter OTA, LZMA compression, factory data, and 4 MiB flash:
+TL7218X with Matter OTA, LZMA compression, factory data, and 2 MiB flash:
 
 ```bash
 ./scripts/run_in_build_env.sh \
-    "./scripts/build/build_examples.py --target telink-tl7218x-lock-aliro-ota-compress-lzma-factory-data-4mb build"
+    "./scripts/build/build_examples.py --target telink-tl7218x-lock-aliro-ota-compress-lzma-factory-data build"
 ```
+
+For 4 MiB flash, append the `-4mb` target modifier to either TL7218X target.
 
 These targets require a compatible published Aliro SDK. To build with a local
 SDK checkout or a different SDK archive, use the direct `west build` commands
