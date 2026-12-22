@@ -90,7 +90,6 @@
         "level-control-cluster.xml",
         "localization-configuration-cluster.xml",
         "low-power-cluster.xml",
-        "measurement-and-sensing.xml",
         "media-input-cluster.xml",
         "media-playback-cluster.xml",
         "messages-cluster.xml",
@@ -940,6 +939,15 @@
                 "name": "FeatureMap",
                 "keepDefault": true
             }
+        ],
+        "Target Navigator": [
+            "TargetList",
+            {
+                "name": "CurrentTarget",
+                "keepDefault": true
+            },
+            "ClusterRevision",
+            "FeatureMap"
         ],
         "Media Playback": [
             "ClusterRevision",

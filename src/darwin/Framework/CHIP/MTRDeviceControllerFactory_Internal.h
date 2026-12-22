@@ -39,6 +39,9 @@
 #include <lib/core/PeerId.h>
 
 namespace chip {
+namespace app {
+    class CodeDrivenDataModelProvider;
+} // namespace app
 namespace Credentials {
     class GroupDataProvider;
 } // namespace Credentials
@@ -109,6 +112,12 @@ MTR_DIRECT_MEMBERS
  */
 - (void)removeServerEndpoint:(MTRServerEndpoint *)endpoint;
 
+/**
+ * The data model provider that server endpoints register with. Only read on
+ * the Matter queue; non-null while the factory is running.
+ */
+@property (readonly) chip::app::CodeDrivenDataModelProvider * dataModelProvider;
+
 @property (readonly) chip::PersistentStorageDelegate * storageDelegate;
 @property (readonly) chip::Credentials::GroupDataProvider * groupDataProvider;
 @property (readonly, assign) MTROperationalBrowser * operationalBrowser;
@@ -142,18 +151,6 @@ MTR_DIRECT_MEMBERS
  * Only called on the Matter queue.
  */
 - (NSArray<MTRAccessGrant *> *)accessGrantsForFabricIndex:(chip::FabricIndex)fabricIndex clusterPath:(MTRClusterPath *)clusterPath;
-
-/**
- * Get the privilege level needed to read the given attribute.  There's no
- * endpoint provided because the expectation is that this information is the
- * same for all cluster instances.
- *
- * Returns nil if we have no such attribute defined on any endpoint, otherwise
- * one of MTRAccessControlEntry* constants wrapped in NSNumber.
- *
- * Only called on the Matter queue.
- */
-- (nullable NSNumber *)neededReadPrivilegeForClusterID:(NSNumber *)clusterID attributeID:(NSNumber *)attributeID;
 
 @end
 
