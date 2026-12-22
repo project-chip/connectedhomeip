@@ -109,7 +109,7 @@ public:
 
     uint32_t GetFeatureMap(EndpointId endpoint) override
     {
-        VerifyOrReturnValue(HasWrapped(), mDefaultFeatureMap);
+        VerifyOrReturnValue(mWrapped != nullptr, mDefaultFeatureMap);
         return mWrapped->GetFeatureMap(endpoint);
     }
 
