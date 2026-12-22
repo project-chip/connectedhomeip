@@ -191,7 +191,7 @@ public:
     bool IsEmergencyBoostActive() const;
 
     /**
-     * While heat is demanded, switch between the normal and emergency heat sources to match the current Boost.
+     * While heat is demanded, request the heat sources matching the current Boost and HeaterTypes.
      */
     Protocols::InteractionModel::Status UpdateHeatingSources();
 
@@ -329,9 +329,6 @@ private:
     // specified in the boost command. Used in conjunction with the boost
     // command boostTargetReheat parameter
     bool mBoostTargetTemperatureReached;
-
-    // Whether the heat sources currently requested were chosen for an emergency Boost
-    bool mEmergencyHeatingApplied = false;
 
     /*********************************************************************************
      *

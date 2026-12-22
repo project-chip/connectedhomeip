@@ -464,13 +464,7 @@ Status WaterHeaterManagementDelegate::ChangeHeatingIfNecessary()
 
     if (heatingOp == HeatingOp::TurnHeatingOn)
     {
-        const bool emergencyBoost = IsEmergencyBoostActive();
-
-        status = mpWaterHeaterManufacturer->TurnHeatingOn(emergencyBoost);
-        if (status == Status::Success)
-        {
-            mEmergencyHeatingApplied = emergencyBoost;
-        }
+        status = mpWaterHeaterManufacturer->TurnHeatingOn(IsEmergencyBoostActive());
     }
     else if (heatingOp == HeatingOp::TurnHeatingOff)
     {
@@ -533,17 +527,9 @@ bool WaterHeaterManagementDelegate::IsEmergencyBoostActive() const
 
 Status WaterHeaterManagementDelegate::UpdateHeatingSources()
 {
-    const bool emergencyBoost = IsEmergencyBoostActive();
+    VerifyOrReturnValue(mHeatDemand.Raw() != 0, Status::Success);
 
-    VerifyOrReturnValue(mHeatDemand.Raw() != 0 && mEmergencyHeatingApplied != emergencyBoost, Status::Success);
-
-    Status status = mpWaterHeaterManufacturer->TurnHeatingOn(emergencyBoost);
-    if (status == Status::Success)
-    {
-        mEmergencyHeatingApplied = emergencyBoost;
-    }
-
-    return status;
+    return mpWaterHeaterManufacturer->TurnHeatingOn(IsEmergencyBoostActive());
 }
 
 Status WaterHeaterManagementDelegate::DetermineIfChangingHeatingState(HeatingOp & heatingOp)
