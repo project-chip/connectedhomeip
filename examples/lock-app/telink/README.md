@@ -409,7 +409,7 @@ revision.
     test OTA, flash the lower software version and provide the higher version's
     `matter.ota` using the same layout and SR150 firmware.
 
-    If OTA fails due to repeated BDX retransmissions, try reducing the provider
+    If OTA fails due to repeated BDX message retries, try reducing the provider
     block size without changing the requestor firmware:
 
     ```bash
