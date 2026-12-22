@@ -14,7 +14,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: restyled-io/actions/setup@32e1fd2462bc7c4ff82f964a63fa75550d146ed7 # v4
+      - uses: restyled-io/actions/setup@89c75111460d46ba032c10c79f5fed92d5521ac1 # v4
 
       - id: restyler
         uses: restyled-io/actions/run@89c75111460d46ba032c10c79f5fed92d5521ac1 # v4
