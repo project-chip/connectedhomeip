@@ -559,6 +559,18 @@ bool SetUpCodePairer::ConnectToDiscoveredDevice()
         mCurrentPASEParameters.ClearValue();
         mCurrentPASEPayload.reset();
         PASEEstablishmentComplete();
+
+        // No OnStatusUpdate or OnPairingComplete comes for this attempt, so handle a failed NFC attempt here the
+        // way OnStatusUpdate does.
+        if (mLastPASEAttemptWasOverNFC)
+        {
+            mLastPASEError = err;
+            if (mDiscoveredParameters.empty() && !NonDNSSDDiscoveryInProgress())
+            {
+                LogErrorOnFailure(StopDiscoveryOverDNSSD());
+                StopPairingIfTransportsExhausted(err);
+            }
+        }
     }
 
     return false;
@@ -919,12 +931,6 @@ void SetUpCodePairer::OnStatusUpdate(DevicePairingDelegate::Status status)
 {
     if (status == DevicePairingDelegate::Status::SecurePairingFailed)
     {
-        // DNS-SD is not expected to find a commissionee that was reached over NFC.
-        if (mLastPASEAttemptWasOverNFC && mDiscoveredParameters.empty() && !NonDNSSDDiscoveryInProgress())
-        {
-            LogErrorOnFailure(StopDiscoveryOverDNSSD());
-        }
-
         // If we're still waiting on discovery, don't propagate this failure
         // (which is due to PASE failure with something we discovered, but the
         // "something" may not have been the right thing) for now.  Wait until
@@ -935,6 +941,12 @@ void SetUpCodePairer::OnStatusUpdate(DevicePairingDelegate::Status status)
         {
             ChipLogProgress(Controller, "Ignoring SecurePairingFailed status for now; we have more discovered devices to try");
             return;
+        }
+
+        // DNS-SD is not expected to find a commissionee that was reached over NFC.
+        if (mLastPASEAttemptWasOverNFC && !NonDNSSDDiscoveryInProgress())
+        {
+            LogErrorOnFailure(StopDiscoveryOverDNSSD());
         }
 
         if (DiscoveryInProgress())
@@ -1008,6 +1020,9 @@ void SetUpCodePairer::OnPairingComplete(CHIP_ERROR error, const std::optional<Re
         mLastPASEError = error;
         return;
     }
+
+    // A synchronous NFC failure in TryNextRendezvousParameters may already have ended the pairing.
+    VerifyOrReturn(mRemoteId != kUndefinedNodeId);
 
     ResetDiscoveryState();
     mRemoteId = kUndefinedNodeId;
