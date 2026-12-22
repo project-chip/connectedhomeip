@@ -18,6 +18,13 @@
 #import <Matter/MTRDeviceController.h>
 #import <Matter/MTRServerEndpoint.h>
 
+namespace chip {
+namespace app {
+    class CodeDrivenDataModelProvider;
+    class ServerClusterInterface;
+} // namespace app
+} // namespace chip
+
 NS_ASSUME_NONNULL_BEGIN
 
 @interface MTRServerEndpoint ()
@@ -25,16 +32,32 @@ NS_ASSUME_NONNULL_BEGIN
 /**
  * Mark this endpoint as associated with a particular controller.  The
  * controller can be nil to indicate that the endpoint is not associated with a
- * specific controller but rather with the controller factory.
+ * specific controller but rather with the controller factory. An endpoint
+ * associated with no controller does not publish changes made after
+ * association.
  *
  * On failure, this method ensures that it undoes any state changes it made.
  */
 - (BOOL)associateWithController:(nullable MTRDeviceController *)controller;
 
 /**
- * Register this endpoint.  Always called on the Matter queue.
+ * Add a built-in cluster to this endpoint: an SDK cluster implementation, as
+ * opposed to a cluster defined through MTRServerCluster. Can only be done
+ * before the endpoint is associated with a controller. The cluster's only path
+ * must be on this endpoint, and its cluster ID must not match another cluster
+ * on the endpoint. It must not be a Descriptor cluster: every endpoint provides
+ * its own. The caller keeps the cluster alive until the endpoint is
+ * unregistered.
+ *
+ * accessGrants apply to this cluster in addition to the endpoint-wide grants.
  */
-- (void)registerMatterEndpoint;
+- (BOOL)addBuiltInServerCluster:(chip::app::ServerClusterInterface &)cluster accessGrants:(NSArray<MTRAccessGrant *> *)accessGrants;
+
+/**
+ * Register this endpoint with the provider.  Always called on the Matter
+ * queue, after a successful associateWithController.
+ */
+- (void)registerMatterEndpointWithProvider:(chip::app::CodeDrivenDataModelProvider &)provider;
 
 /**
  * Unregister this endpoint.  Always called on the Matter queue.
@@ -43,7 +66,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 /**
  * Mark this endpoint as no longer being in use.  Can run on any thread, but
- * will either be called before registerMatterEndpoint or after
+ * will either be called before registerMatterEndpointWithProvider or after
  * unregisterMatterEndpoint.  This undoes anything associateWithController did.
  */
 - (void)invalidate;
