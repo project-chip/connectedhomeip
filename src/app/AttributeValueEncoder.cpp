@@ -109,6 +109,24 @@ void AttributeValueEncoder::EnsureListEnded()
     }
 }
 
+CHIP_ERROR AttributeValueEncoder::FinishList(CHIP_ERROR aCallbackStatus)
+{
+    // Even if encoding list items failed, make sure we EnsureListEnded().
+    // Since we encode list items atomically, in the case when we just
+    // didn't fit the next item we want to make sure our list is properly
+    // ended before the reporting engine starts chunking.
+    EnsureListEnded();
+
+    // The callback may have ignored the failure of an item.
+    CHIP_ERROR err = (aCallbackStatus == CHIP_NO_ERROR) ? mEncodeError : aCallbackStatus;
+    if (err == CHIP_NO_ERROR)
+    {
+        // The Encode procedure finished without any error, clear the state.
+        mEncodeState.Reset();
+    }
+    return RecordEncodeResult(err);
+}
+
 bool AttributeValueEncoder::ShouldEncodeListItem(TLV::TLVWriter & aCheckpoint)
 {
     // EncodeListItem (our caller) must be called after EnsureListStarted(),
@@ -130,6 +148,7 @@ void AttributeValueEncoder::PostEncodeListItem(CHIP_ERROR aEncodeStatus, const T
     if (aEncodeStatus != CHIP_NO_ERROR)
     {
         mAttributeReportIBsBuilder.Rollback(aCheckpoint);
+        RETURN_SAFELY_IGNORED RecordEncodeResult(aEncodeStatus);
         return;
     }
 

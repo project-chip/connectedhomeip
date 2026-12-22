@@ -97,6 +97,28 @@ struct LimitedTestSetup
 
 using TestSetup = LimitedTestSetup<1024>;
 
+struct FailingItem
+{
+    static constexpr bool kIsFabricScoped = false;
+
+    CHIP_ERROR Encode(TLVWriter & aWriter, Tag aTag) const { return mFail ? CHIP_ERROR_INTERNAL : aWriter.PutBoolean(aTag, true); }
+
+    bool mFail;
+};
+
+// A list callback that ignores the failure of every item.
+template <typename T, size_t N>
+auto EncodeIgnoringErrors(const T (&aItems)[N])
+{
+    return [&aItems](const auto & encoder) -> CHIP_ERROR {
+        for (const auto & item : aItems)
+        {
+            RETURN_SAFELY_IGNORED encoder.Encode(item);
+        }
+        return CHIP_NO_ERROR;
+    };
+}
+
 // Macro so we get better error reporting in terms of which test failed, because
 // the reporting uses __LINE__.
 #define VERIFY_BUFFER_STATE(aSetup, aExpected)                                                                                     \
@@ -190,6 +212,83 @@ TEST(TestAttributeValueEncoder, TestEncodeErrorReportsFailedEncode)
         EXPECT_TRUE(err == CHIP_ERROR_NO_MEMORY || err == CHIP_ERROR_BUFFER_TOO_SMALL);
         EXPECT_EQ(test.encoder.EncodeError(), err);
     }
+}
+
+TEST(TestAttributeValueEncoder, TestEncodeListReportsIgnoredItemError)
+{
+    const FailingItem items[] = { { false }, { true }, { false } };
+
+    TestSetup test{};
+    CHIP_ERROR err = test.encoder.EncodeList(EncodeIgnoringErrors(items));
+    EXPECT_EQ(err, CHIP_ERROR_INTERNAL);
+    EXPECT_EQ(test.encoder.EncodeError(), CHIP_ERROR_INTERNAL);
+    // The items after the failed one are not encoded.
+    EXPECT_EQ(test.encoder.GetState().CurrentEncodingListIndex(), 1);
+}
+
+#if !CHIP_CONFIG_IM_ENABLE_ENCODING_SENTINEL_ENUM_VALUES
+TEST(TestAttributeValueEncoder, TestEncodeListReportsIgnoredUnknownEnumValue)
+{
+    using Clusters::OnOff::StartUpOnOffEnum;
+    const StartUpOnOffEnum items[] = { StartUpOnOffEnum::kOn, StartUpOnOffEnum::kUnknownEnumValue, StartUpOnOffEnum::kOff };
+
+    TestSetup test{};
+    CHIP_ERROR err = test.encoder.EncodeList(EncodeIgnoringErrors(items));
+    EXPECT_EQ(err, CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    EXPECT_EQ(test.encoder.EncodeError(), err);
+    EXPECT_EQ(test.encoder.GetState().CurrentEncodingListIndex(), 1);
+}
+#endif // !CHIP_CONFIG_IM_ENABLE_ENCODING_SENTINEL_ENUM_VALUES
+
+TEST(TestAttributeValueEncoder, TestEncodeListReportsIgnoredInvalidFabricIndex)
+{
+    Clusters::AccessControl::Structs::AccessControlExtensionStruct::Type items[2];
+    items[0].fabricIndex = kUndefinedFabricIndex;
+    items[1].fabricIndex = kTestFabricIndex;
+
+    TestSetup test(kTestFabricIndex);
+    CHIP_ERROR err = test.encoder.EncodeList(EncodeIgnoringErrors(items));
+    EXPECT_EQ(err, CHIP_ERROR_INVALID_FABRIC_INDEX);
+    EXPECT_EQ(test.encoder.EncodeError(), err);
+    EXPECT_EQ(test.encoder.GetState().CurrentEncodingListIndex(), 0);
+}
+
+TEST(TestAttributeValueEncoder, TestEncodeListKeepsStateOnIgnoredOutOfSpaceItem)
+{
+    const bool list[] = { true, false, false, true, true, false };
+
+    // As in TestEncodeListChunking, only the first two items fit.
+    LimitedTestSetup<30> test{};
+    CHIP_ERROR err = test.encoder.EncodeList(EncodeIgnoringErrors(list));
+    EXPECT_TRUE(err == CHIP_ERROR_NO_MEMORY || err == CHIP_ERROR_BUFFER_TOO_SMALL);
+    EXPECT_EQ(test.encoder.EncodeError(), err);
+    EXPECT_EQ(test.encoder.GetState().CurrentEncodingListIndex(), 2);
+    EXPECT_TRUE(test.encoder.GetState().AllowPartialData());
+}
+
+TEST(TestAttributeValueEncoder, TestEncodeListSkipsItemsAfterIgnoredOutOfSpaceItem)
+{
+    const uint8_t big[64]  = {};
+    const ByteSpan items[] = { ByteSpan(big, 1), ByteSpan(big), ByteSpan(big, 1) };
+
+    // The second item does not fit, while the third one would.
+    LimitedTestSetup<60> test{};
+    CHIP_ERROR err = test.encoder.EncodeList(EncodeIgnoringErrors(items));
+    EXPECT_TRUE(err == CHIP_ERROR_NO_MEMORY || err == CHIP_ERROR_BUFFER_TOO_SMALL);
+    EXPECT_EQ(test.encoder.GetState().CurrentEncodingListIndex(), 1);
+
+    TestSetup next(0, test.encoder.GetState());
+    EXPECT_SUCCESS(next.encoder.EncodeList(EncodeIgnoringErrors(items)));
+    EXPECT_SUCCESS(next.encoder.EncodeError());
+
+    // The next chunk starts with the item that did not fit: it has the same content as a report of the last two items.
+    AttributeEncodeState state;
+    state.SetCurrentEncodingListIndex(1);
+    TestSetup expected(0, state);
+    EXPECT_SUCCESS(expected.encoder.EncodeList(EncodeIgnoringErrors(items)));
+    EXPECT_GT(next.writer.GetLengthWritten(), sizeof(big));
+    ASSERT_EQ(next.writer.GetLengthWritten(), expected.writer.GetLengthWritten());
+    EXPECT_EQ(memcmp(next.buf, expected.buf, expected.writer.GetLengthWritten()), 0);
 }
 
 TEST(TestAttributeValueEncoder, TestEncodeListOfBools1)

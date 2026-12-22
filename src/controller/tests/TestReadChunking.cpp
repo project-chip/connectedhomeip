@@ -67,7 +67,7 @@ constexpr EndpointId kTestEndpointId3 = 3;
 // Another endpoint, for adding / enabling during running.
 constexpr EndpointId kTestEndpointId4 = 4;
 constexpr EndpointId kTestEndpointId5 = 5;
-// Like kTestEndpointId, but its attribute access interface ignores encoding errors.
+// Like kTestEndpointId, plus a list attribute, with an attribute access interface that ignores encoding errors.
 constexpr EndpointId kTestEndpointIdIgnoringEncodeErrors = 6;
 constexpr AttributeId kTestListAttribute                 = 6;
 constexpr AttributeId kTestBadAttribute =
@@ -86,6 +86,19 @@ DECLARE_DYNAMIC_CLUSTER(Clusters::UnitTesting::Id, testClusterAttrs, ZAP_CLUSTER
     DECLARE_DYNAMIC_CLUSTER_LIST_END;
 
 DECLARE_DYNAMIC_ENDPOINT(testEndpoint, testEndpointClusters);
+
+DECLARE_DYNAMIC_ATTRIBUTE_LIST_BEGIN(testClusterAttrsOnEndpointIgnoringEncodeErrors)
+DECLARE_DYNAMIC_ATTRIBUTE(0x00000001, INT8U, 1, 0), DECLARE_DYNAMIC_ATTRIBUTE(0x00000002, INT8U, 1, 0),
+    DECLARE_DYNAMIC_ATTRIBUTE(0x00000003, INT8U, 1, 0), DECLARE_DYNAMIC_ATTRIBUTE(0x00000004, INT8U, 1, 0),
+    DECLARE_DYNAMIC_ATTRIBUTE(0x00000005, INT8U, 1, 0), DECLARE_DYNAMIC_ATTRIBUTE(kTestListAttribute, ARRAY, 1, 0),
+    DECLARE_DYNAMIC_ATTRIBUTE_LIST_END();
+
+DECLARE_DYNAMIC_CLUSTER_LIST_BEGIN(testEndpointIgnoringEncodeErrorsClusters)
+DECLARE_DYNAMIC_CLUSTER(Clusters::UnitTesting::Id, testClusterAttrsOnEndpointIgnoringEncodeErrors, ZAP_CLUSTER_MASK(SERVER),
+                        nullptr, nullptr),
+    DECLARE_DYNAMIC_CLUSTER_LIST_END;
+
+DECLARE_DYNAMIC_ENDPOINT(testEndpointIgnoringEncodeErrors, testEndpointIgnoringEncodeErrorsClusters);
 
 DECLARE_DYNAMIC_ATTRIBUTE_LIST_BEGIN(testClusterAttrsOnEndpoint3)
 DECLARE_DYNAMIC_ATTRIBUTE(kTestListAttribute, ARRAY, 1, 0), DECLARE_DYNAMIC_ATTRIBUTE(kTestBadAttribute, ARRAY, 1, 0),
@@ -377,6 +390,16 @@ CHIP_ERROR TestAttrAccess::Read(const app::ConcreteReadAttributePath & aPath, ap
 
     if (aPath.mEndpointId == kTestEndpointIdIgnoringEncodeErrors)
     {
+        if (aPath.mAttributeId == kTestListAttribute)
+        {
+            return aEncoder.EncodeList([](const auto & encoder) {
+                for (int i = 0; i < kListAttributeItems; i++)
+                {
+                    RETURN_SAFELY_IGNORED encoder.Encode((uint8_t) gIterationCount);
+                }
+                return CHIP_NO_ERROR;
+            });
+        }
         RETURN_SAFELY_IGNORED aEncoder.Encode((uint8_t) gIterationCount);
         return CHIP_NO_ERROR;
     }
@@ -559,9 +582,9 @@ TEST_F(TestReadChunking, TestChunkingWithAttributeAccessIgnoringEncodeErrors)
     InitDataModelHandler();
 
     // Register our fake dynamic endpoint.
-    DataVersion dataVersionStorage[MATTER_ARRAY_SIZE(testEndpointClusters)];
-    EXPECT_SUCCESS(
-        emberAfSetDynamicEndpoint(0, kTestEndpointIdIgnoringEncodeErrors, &testEndpoint, Span<DataVersion>(dataVersionStorage)));
+    DataVersion dataVersionStorage[MATTER_ARRAY_SIZE(testEndpointIgnoringEncodeErrorsClusters)];
+    EXPECT_SUCCESS(emberAfSetDynamicEndpoint(0, kTestEndpointIdIgnoringEncodeErrors, &testEndpointIgnoringEncodeErrors,
+                                             Span<DataVersion>(dataVersionStorage)));
 
     app::AttributePathParams attributePath(kTestEndpointIdIgnoringEncodeErrors, app::Clusters::UnitTesting::Id);
     app::ReadPrepareParams readParams(sessionHandle);
@@ -597,7 +620,7 @@ TEST_F(TestReadChunking, TestChunkingWithAttributeAccessIgnoringEncodeErrors)
             EXPECT_EQ(readCallback.mReadError, CHIP_NO_ERROR);
             EXPECT_TRUE(readCallback.mOnReportEnd);
             EXPECT_EQ(readCallback.mOnSubscriptionEstablished, type == app::ReadClient::InteractionType::Subscribe);
-            EXPECT_EQ(readCallback.mAttributeCount, 6 + MATTER_ARRAY_SIZE(GlobalAttributesNotInMetadata));
+            EXPECT_EQ(readCallback.mAttributeCount, 7 + MATTER_ARRAY_SIZE(GlobalAttributesNotInMetadata));
             EXPECT_EQ(engine->GetNumActiveReadHandlers(), 0u);
             EXPECT_EQ(GetExchangeManager().GetNumActiveExchanges(), 0u);
         }
