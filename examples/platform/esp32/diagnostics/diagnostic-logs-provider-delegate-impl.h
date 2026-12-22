@@ -126,7 +126,14 @@ private:
     size_t GetCrashSize();
     CHIP_ERROR MapCrashPartition(CrashLogContext * crashLogContext);
 
-    CHIP_ERROR PrepareLogContextForIntent(LogContext * context, IntentEnum intent);
+    /// Starts a collection whose end user support logs take at most `maxEndUserSupportSize` bytes.
+    /// EndLogCollection() clears every entry the collection read from the diagnostic storage, so
+    /// the limit has to be what the caller is able to deliver.
+    CHIP_ERROR StartSizedLogCollection(IntentEnum intent, size_t maxEndUserSupportSize, LogSessionHandle & outHandle);
+    bool IsEndUserSupportCollectionActive() const;
+    void ClearReadEntries();
+
+    CHIP_ERROR PrepareLogContextForIntent(LogContext * context, IntentEnum intent, size_t maxEndUserSupportSize);
     void CleanupLogContextForIntent(LogContext * contex);
     CHIP_ERROR GetDataForIntent(LogContext * context, MutableByteSpan & outBuffer, bool & outIsEndOfLog);
 };

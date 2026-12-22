@@ -79,7 +79,7 @@ CHIP_ERROR LogProvider::GetLogForIntent(IntentEnum intent, MutableByteSpan & out
     CHIP_ERROR err                 = CHIP_NO_ERROR;
     LogSessionHandle sessionHandle = kInvalidLogSessionHandle;
 
-    err = StartLogCollection(intent, sessionHandle, outTimeStamp, outTimeSinceBoot);
+    err = StartSizedLogCollection(intent, std::min(mBufferSize, outBuffer.size()), sessionHandle);
     VerifyOrReturnError(CHIP_NO_ERROR == err, err, outBuffer.reduce_size(0));
 
     bool unusedOutIsEndOfLog;
@@ -123,7 +123,33 @@ size_t LogProvider::GetCrashSize()
     return outSize;
 }
 
-CHIP_ERROR LogProvider::PrepareLogContextForIntent(LogContext * context, IntentEnum intent)
+bool LogProvider::IsEndUserSupportCollectionActive() const
+{
+    for (const auto & session : mSessionContextMap)
+    {
+        if (session.second->intent == IntentEnum::kEndUserSupport)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+void LogProvider::ClearReadEntries()
+{
+    CHIP_ERROR err = mStorageInstance->ClearBuffer(sReadEntries);
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(DeviceLayer, "Failed to clear diagnostic read entries");
+    }
+    else
+    {
+        ChipLogDetail(DeviceLayer, "Cleared all read diagnostics successfully");
+    }
+    sReadEntries = 0;
+}
+
+CHIP_ERROR LogProvider::PrepareLogContextForIntent(LogContext * context, IntentEnum intent, size_t maxEndUserSupportSize)
 {
     context->intent = intent;
 
@@ -132,7 +158,10 @@ CHIP_ERROR LogProvider::PrepareLogContextForIntent(LogContext * context, IntentE
     case IntentEnum::kEndUserSupport: {
         VerifyOrReturnError(mStorageInstance != nullptr, CHIP_ERROR_INTERNAL,
                             ChipLogError(DeviceLayer, "Diagnostic Storage instance cannot be null."));
-        MutableByteSpan endUserSupportSpan(mRetrievalBuffer, mBufferSize);
+        // Every end user support collection reads from the same retrieval buffer.
+        VerifyOrReturnError(!IsEndUserSupportCollectionActive(), CHIP_ERROR_BUSY,
+                            ChipLogError(DeviceLayer, "End user support log collection already in progress"));
+        MutableByteSpan endUserSupportSpan(mRetrievalBuffer, maxEndUserSupportSize);
         VerifyOrReturnError(!mStorageInstance->IsBufferEmpty(), CHIP_ERROR_NOT_FOUND,
                             ChipLogError(DeviceLayer, "Empty Diagnostic buffer"));
         // Retrieve data from the diagnostic storage
@@ -281,6 +310,11 @@ CHIP_ERROR LogProvider::GetDataForIntent(LogContext * context, MutableByteSpan &
 CHIP_ERROR LogProvider::StartLogCollection(IntentEnum intent, LogSessionHandle & outHandle, Optional<uint64_t> & outTimeStamp,
                                            Optional<uint64_t> & outTimeSinceBoot)
 {
+    return StartSizedLogCollection(intent, mBufferSize, outHandle);
+}
+
+CHIP_ERROR LogProvider::StartSizedLogCollection(IntentEnum intent, size_t maxEndUserSupportSize, LogSessionHandle & outHandle)
+{
     VerifyOrReturnValue(IsValidIntent(intent), CHIP_ERROR_INVALID_ARGUMENT);
 
 #if defined(CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH) && defined(CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF)
@@ -295,7 +329,7 @@ CHIP_ERROR LogProvider::StartLogCollection(IntentEnum intent, LogSessionHandle &
     LogContext * context = reinterpret_cast<LogContext *>(Platform::MemoryCalloc(1, sizeof(LogContext)));
     VerifyOrReturnValue(context != nullptr, CHIP_ERROR_NO_MEMORY);
 
-    CHIP_ERROR err = PrepareLogContextForIntent(context, intent);
+    CHIP_ERROR err = PrepareLogContextForIntent(context, intent, maxEndUserSupportSize);
     VerifyOrReturnError(err == CHIP_NO_ERROR, err, Platform::MemoryFree(context));
 
     mLogSessionHandle++;
@@ -312,24 +346,18 @@ CHIP_ERROR LogProvider::EndLogCollection(LogSessionHandle sessionHandle, CHIP_ER
 {
     VerifyOrReturnError(mStorageInstance != nullptr, CHIP_ERROR_INTERNAL,
                         ChipLogError(DeviceLayer, "Diagnostic Storage instance cannot be null."));
-    if (error == CHIP_NO_ERROR)
+
+    auto session         = mSessionContextMap.find(sessionHandle);
+    LogContext * context = (session == mSessionContextMap.end()) ? nullptr : session->second;
+
+    // A BDX transfer reports its success with a handle that is no longer valid, so only a
+    // collection known to have another intent leaves the read entries in the storage.
+    if (error == CHIP_NO_ERROR && (context == nullptr || context->intent == IntentEnum::kEndUserSupport))
     {
-        CHIP_ERROR err = mStorageInstance->ClearBuffer(sReadEntries);
-        if (err != CHIP_NO_ERROR)
-        {
-            ChipLogError(DeviceLayer, "Failed to clear diagnostic read entries");
-        }
-        else
-        {
-            ChipLogDetail(DeviceLayer, "Cleared all read diagnostics successfully");
-        }
+        ClearReadEntries();
     }
 
-    VerifyOrReturnValue(sessionHandle != kInvalidLogSessionHandle, CHIP_ERROR_INVALID_ARGUMENT);
-    VerifyOrReturnValue(mSessionContextMap.count(sessionHandle), CHIP_ERROR_INVALID_ARGUMENT);
-
-    LogContext * context = mSessionContextMap[sessionHandle];
-    VerifyOrReturnError(context, CHIP_ERROR_INCORRECT_STATE);
+    VerifyOrReturnValue(context != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
 
     CleanupLogContextForIntent(context);
     Platform::MemoryFree(context);
