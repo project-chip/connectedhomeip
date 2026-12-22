@@ -143,6 +143,7 @@ void AddCurrentTitle(lv_obj_t * parent, const StackEntry & entry, bool isRoot)
     // back affordances) out of the bar.
     lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
     lv_obj_set_style_max_width(title, lv_pct(60), LV_PART_MAIN);
+    lv_obj_set_height(title, lv_font_get_line_height(Ui::HeadingFont()));
     lv_obj_scroll_to_view(title, LV_ANIM_OFF);
 }
 

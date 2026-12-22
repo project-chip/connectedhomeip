@@ -73,5 +73,5 @@ LED to GPIO `STATUS_LED_GPIO_NUM`. On boards without an LED, read the attribute
 instead:
 
 ```
-$ ./chip-tool onoff read on-off 0x7283 1
+$ out/debug/chip-tool onoff read on-off 12345 1
 ```
