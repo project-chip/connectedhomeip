@@ -100,6 +100,34 @@ class MTRApplicationCallback : public app::ReadHandler::ApplicationCallback {
     }
 };
 
+namespace {
+
+/**
+ * A PersistentStorageDelegate that is always empty: reads and deletes return
+ * CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND, and writes log an error and
+ * return CHIP_ERROR_NOT_IMPLEMENTED.
+ */
+class MTREmptyStorage : public PersistentStorageDelegate {
+public:
+    CHIP_ERROR SyncGetKeyValue(const char * key, void * buffer, uint16_t & size) override
+    {
+        return CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND;
+    }
+
+    CHIP_ERROR SyncSetKeyValue(const char * key, const void * value, uint16_t size) override
+    {
+        MTR_LOG_ERROR("MTREmptyStorage cannot store key: %s", key);
+        return CHIP_ERROR_NOT_IMPLEMENTED;
+    }
+
+    CHIP_ERROR SyncDeleteKeyValue(const char * key) override
+    {
+        return CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND;
+    }
+};
+
+} // anonymous namespace
+
 MTR_DIRECT_MEMBERS
 @interface MTRDeviceControllerFactory ()
 - (void)preWarmCommissioningSessionDone;
@@ -185,6 +213,10 @@ MTR_DIRECT_MEMBERS
     dispatch_queue_t _Nullable _otaProviderDelegateQueue;
     MTRServerEndpoint * _otaProviderEndpoint;
     std::unique_ptr<MTROTAProviderDelegateBridge> _otaProviderDelegateBridge;
+
+    // Storage for the clusters _dataModelProvider serves.  Matter.framework does
+    // not store server cluster state in the API client's storage.
+    MTREmptyStorage _serverClusterStorage;
 
     // Exist while the factory is running.  Only used on the Matter queue.
     std::unique_ptr<app::DefaultAttributePersistenceProvider> _attributePersistenceProvider;
@@ -432,8 +464,8 @@ MTR_DIRECT_MEMBERS
             params.certificateValidityPolicy = &_certificateValidityPolicy;
             params.sessionResumptionStorage = _sessionResumptionStorage;
             _attributePersistenceProvider = std::make_unique<app::DefaultAttributePersistenceProvider>();
-            SuccessOrExit(err = _attributePersistenceProvider->Init(_persistentStorageDelegate));
-            _dataModelProvider = std::make_unique<app::CodeDrivenDataModelProvider>(*_persistentStorageDelegate, *_attributePersistenceProvider);
+            SuccessOrExit(err = _attributePersistenceProvider->Init(&_serverClusterStorage));
+            _dataModelProvider = std::make_unique<app::CodeDrivenDataModelProvider>(_serverClusterStorage, *_attributePersistenceProvider);
             params.dataModelProvider = _dataModelProvider.get();
             SuccessOrExit(err = _controllerFactory->Init(params));
         }
