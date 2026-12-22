@@ -15,11 +15,6 @@
 	path = examples/common/QRCode/repo
 	url = https://github.com/nayuki/QR-Code-generator.git
 	branch  = master
-[submodule "m5stack-tft"]
-	path = examples/common/m5stack-tft/repo
-	url = https://github.com/jeremyjh/ESP32_TFT_library.git
-	branch  = master
-	platforms = esp32
 # Pigweed is mirrored at github.com/google/pigweed. Use GitHub here so
 # fetches work where pigweed.googlesource.com is blocked or unreachable.
 [submodule "pigweed"]

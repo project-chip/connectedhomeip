@@ -12,7 +12,4 @@ examples in order to provide specific functionalities.
 
 ## Available libraries
 
--   **m5stack-tft** - TFT library for ESP32 platform.
 -   **QRCode** - QR Code generator library
--   **screen-framework** - Framework for creating simple on screen user
-    interfaces.
