@@ -191,9 +191,9 @@ public:
     bool IsEmergencyBoostActive() const;
 
     /**
-     * Switch the heat sources back to the normal configuration once an emergency Boost no longer justifies both elements.
+     * While heat is demanded, switch between the normal and emergency heat sources to match the current Boost.
      */
-    Protocols::InteractionModel::Status RestoreNormalHeatingSources();
+    Protocols::InteractionModel::Status UpdateHeatingSources();
 
     /**
      * @brief Static timer callback for when Boost timer expires.

@@ -138,9 +138,19 @@ public:
         VerifyOrReturnValue(systemMode == Thermostat::SystemModeEnum::kOff || systemMode == Thermostat::SystemModeEnum::kHeat,
                             Status::ConstraintError);
 
-        if (!mReflectingWaterHeaterMode)
+        Status status = Status::Success;
+        if (mReflectingWaterHeaterMode)
+        {
+            // The Water Heater Mode has already changed, so SystemMode follows it even if it cannot be stored
+            LogErrorOnFailure(StatusIB(StoreSystemMode(systemMode)).ToChipError());
+        }
+        else
         {
             VerifyOrReturnValue(gWaterHeaterMgmtDelegate && WaterHeaterMode::Instance() != nullptr, Status::InvalidInState);
+
+            // Stored before anything changes, so that a storage failure leaves the heater and SystemMode as they were
+            Status storeStatus = StoreSystemMode(systemMode);
+            VerifyOrReturnValue(storeStatus == Status::Success, storeStatus);
 
             uint8_t currentMode = WaterHeaterMode::Instance()->GetCurrentMode();
             uint8_t targetMode  = currentMode;
@@ -156,15 +166,30 @@ public:
             if (targetMode != currentMode)
             {
                 mApplyingSystemMode = true;
-                Status status       = gWaterHeaterMgmtDelegate->SetWaterHeaterMode(targetMode);
+                status              = gWaterHeaterMgmtDelegate->SetWaterHeaterMode(targetMode);
                 mApplyingSystemMode = false;
-                VerifyOrReturnValue(status == Status::Success, status);
+
+                if (status != Status::Success && WaterHeaterMode::Instance()->GetCurrentMode() != targetMode)
+                {
+                    LogErrorOnFailure(StatusIB(StoreSystemMode(mSystemMode)).ToChipError());
+                    return status;
+                }
             }
         }
 
         changed     = (mSystemMode != systemMode);
         mSystemMode = systemMode;
-        return StoreSystemMode();
+
+        // The Mode can be applied and the heating still fail, and the cluster does not report a failed write
+        if (status != Status::Success && changed)
+        {
+            WaterHeaterThermostatCluster * cluster = Thermostat::FindClusterOnEndpoint<WaterHeaterThermostatCluster>(mEndpointId);
+            if (cluster != nullptr)
+            {
+                cluster->NotifyAttributeChanged(Thermostat::Attributes::SystemMode::Id);
+            }
+        }
+        return status;
     }
 
     Thermostat::ControlSequenceOfOperationEnum GetControlSequenceOfOperation() const override
@@ -297,7 +322,7 @@ public:
         if (cluster == nullptr)
         {
             mSystemMode = systemMode;
-            LogErrorOnFailure(StatusIB(StoreSystemMode()).ToChipError());
+            LogErrorOnFailure(StatusIB(StoreSystemMode(systemMode)).ToChipError());
             return;
         }
         mReflectingWaterHeaterMode = true;
@@ -325,12 +350,12 @@ private:
         return err == CHIP_NO_ERROR ? Status::Success : Status::Failure;
     }
 
-    Protocols::InteractionModel::Status StoreSystemMode()
+    Protocols::InteractionModel::Status StoreSystemMode(Thermostat::SystemModeEnum systemMode)
     {
         using Protocols::InteractionModel::Status;
         VerifyOrReturnValue(mStorage != nullptr, Status::Success);
         CHIP_ERROR err = AttributePersistence(*mStorage).StoreNativeEndianValue(
-            { mEndpointId, Thermostat::Id, Thermostat::Attributes::SystemMode::Id }, mSystemMode);
+            { mEndpointId, Thermostat::Id, Thermostat::Attributes::SystemMode::Id }, systemMode);
         return err == CHIP_NO_ERROR ? Status::Success : Status::Failure;
     }
 };

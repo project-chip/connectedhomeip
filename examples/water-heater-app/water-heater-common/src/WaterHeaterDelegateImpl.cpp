@@ -205,6 +205,9 @@ Status WaterHeaterManagementDelegate::HandleBoost(uint32_t durationS, Optional<b
     // Now running a boost command
     SetBoostState(BoostStateEnum::kActive);
 
+    // A Boost replacing an active one leaves the state unchanged but may change the target temperature
+    SetTankPercentage(CalculateTankPercentage());
+
     if (mpWaterHeaterManufacturer != nullptr)
     {
         status = mpWaterHeaterManufacturer->BoostCommandStarted(durationS, oneShot, emergencyBoost, temporarySetpoint,
@@ -504,23 +507,22 @@ Status WaterHeaterManagementDelegate::ChangeHeatingIfNecessary()
                 if (DetermineIfChangingHeatingState(heatingOpAfterBoost) == Status::Success &&
                     heatingOpAfterBoost != HeatingOp::TurnHeatingOff)
                 {
-                    return RestoreNormalHeatingSources();
+                    return UpdateHeatingSources();
                 }
             }
         }
 
         // Turn the heating off
-        mEmergencyHeatingApplied = false;
-        status                   = mpWaterHeaterManufacturer->TurnHeatingOff();
+        status = mpWaterHeaterManufacturer->TurnHeatingOff();
 
         if (boostCancelledStatus != Status::Success)
         {
             return boostCancelledStatus;
         }
     }
-    else if (mHeatDemand.Raw() != 0)
+    else
     {
-        status = RestoreNormalHeatingSources();
+        status = UpdateHeatingSources();
     }
 
     return status;
@@ -531,14 +533,16 @@ bool WaterHeaterManagementDelegate::IsEmergencyBoostActive() const
     return mBoostState == BoostStateEnum::kActive && mBoostEmergencyBoost.ValueOr(false);
 }
 
-Status WaterHeaterManagementDelegate::RestoreNormalHeatingSources()
+Status WaterHeaterManagementDelegate::UpdateHeatingSources()
 {
-    VerifyOrReturnValue(mEmergencyHeatingApplied && !IsEmergencyBoostActive(), Status::Success);
+    const bool emergencyBoost = IsEmergencyBoostActive();
 
-    Status status = mpWaterHeaterManufacturer->TurnHeatingOn(false);
+    VerifyOrReturnValue(mHeatDemand.Raw() != 0 && mEmergencyHeatingApplied != emergencyBoost, Status::Success);
+
+    Status status = mpWaterHeaterManufacturer->TurnHeatingOn(emergencyBoost);
     if (status == Status::Success)
     {
-        mEmergencyHeatingApplied = false;
+        mEmergencyHeatingApplied = emergencyBoost;
     }
 
     return status;
