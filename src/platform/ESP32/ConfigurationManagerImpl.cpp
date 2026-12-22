@@ -37,6 +37,9 @@
 #include <platform/ESP32/ESP32TEEOperationalKeystore.h>
 #endif
 
+#if defined(CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH)
+#include "esp_core_dump.h"
+#endif
 #if CHIP_DEVICE_CONFIG_ENABLE_ETHERNET
 #include "esp_mac.h"
 #endif
@@ -519,6 +522,16 @@ void ConfigurationManagerImpl::DoFactoryReset(intptr_t arg)
     // orphan operational keys in the TEE. (The TEE DAC key uses a different id and is kept.)
     Internal::ESP32TEEOperationalKeystore::RemoveAllOperationalKeys();
 #endif // CONFIG_SECURE_ENABLE_TEE
+
+#if defined(CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH)
+    // A core dump taken before the reset must not be readable by the next owner of the device,
+    // for example as the crash logs of the Diagnostic Logs cluster.
+    esp_err_t coreDumpError = esp_core_dump_image_erase();
+    if (coreDumpError != ESP_OK && coreDumpError != ESP_ERR_NOT_FOUND)
+    {
+        ChipLogError(DeviceLayer, "esp_core_dump_image_erase() failed: %s", esp_err_to_name(coreDumpError));
+    }
+#endif // CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH
 
     // Erase all key-values including fabric info.
     err = PersistedStorage::KeyValueStoreMgrImpl().EraseAll();

@@ -34,8 +34,9 @@ include(${CMAKE_CURRENT_LIST_DIR}/ota-image.cmake)
 # wpa_supplicant is here for esp_eap_client.h, which the Wi-Fi PDC support in
 # src/platform/ESP32 needs. It is listed unconditionally because the requirements have to be
 # identical during CMake's early expansion pass, where CONFIG_* is not yet available.
+# espcoredump is listed for the same reason: src/platform/ESP32 erases the core dump on factory reset.
 set(CHIP_REQUIRE_COMPONENTS esp_eth freertos lwip bt mbedtls fatfs app_update console openthread nvs_flash spi_flash mdns
-                            wpa_supplicant)
+                            wpa_supplicant espcoredump)
 
 if (NOT CMAKE_BUILD_EARLY_EXPANSION)
     if (CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_DISABLE)
