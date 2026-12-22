@@ -1717,8 +1717,11 @@ TEST_F(TestCommandInteraction, TestCommandHandler_ValidatesCharStringFields)
 TEST_F(TestCommandInteraction, TestCommandSender_InvalidCharStringFieldGetsInvalidCommand)
 {
     CharStringInvokeModel model;
-    auto * engine                     = InteractionModelEngine::GetInstance();
-    DataModel::Provider * oldProvider = engine->SetDataModelProvider(&model);
+    struct RestoreDataModel
+    {
+        DataModel::Provider * provider;
+        ~RestoreDataModel() { InteractionModelEngine::GetInstance()->SetDataModelProvider(provider); }
+    } restore{ InteractionModelEngine::GetInstance()->SetDataModelProvider(&model) };
 
     for (ByteSpan fields : { ByteSpan(kInvalidUtf8Fields), ByteSpan(kTrailingNulFields) })
     {
@@ -1740,8 +1743,6 @@ TEST_F(TestCommandInteraction, TestCommandSender_InvalidCharStringFieldGetsInval
         EXPECT_EQ(mockCommandSenderDelegate.onErrorCalledTimes, 1);
         EXPECT_EQ(mockCommandSenderDelegate.mError, CHIP_IM_GLOBAL_STATUS(InvalidCommand));
     }
-
-    engine->SetDataModelProvider(oldProvider);
 }
 
 TEST_F(TestCommandInteraction, TestCommandHandler_WithOnInvokeReceivedEmptyDataMsg)
