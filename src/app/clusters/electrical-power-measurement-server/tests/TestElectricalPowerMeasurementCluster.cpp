@@ -655,6 +655,19 @@ public:
     {
         return CHIP_ERROR_INTERNAL;
     }
+    CHIP_ERROR EndHarmonicCurrentsRead() override
+    {
+        mEndCurrentsCount++;
+        return CHIP_NO_ERROR;
+    }
+    CHIP_ERROR EndHarmonicPhasesRead() override
+    {
+        mEndPhasesCount++;
+        return CHIP_NO_ERROR;
+    }
+
+    int mEndCurrentsCount = 0;
+    int mEndPhasesCount   = 0;
 };
 
 TEST_F(TestElectricalPowerMeasurementCluster, ReadHarmonicListsReportsDelegateError)
@@ -673,9 +686,11 @@ TEST_F(TestElectricalPowerMeasurementCluster, ReadHarmonicListsReportsDelegateEr
 
     HarmonicCurrents::TypeInfo::DecodableType currents;
     EXPECT_EQ(tester.ReadAttribute(HarmonicCurrents::Id, currents), CHIP_ERROR_INTERNAL);
+    EXPECT_EQ(delegate.mEndCurrentsCount, 1);
 
     HarmonicPhases::TypeInfo::DecodableType phases;
     EXPECT_EQ(tester.ReadAttribute(HarmonicPhases::Id, phases), CHIP_ERROR_INTERNAL);
+    EXPECT_EQ(delegate.mEndPhasesCount, 1);
 
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
