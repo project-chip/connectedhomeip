@@ -217,9 +217,9 @@ MTR_DIRECT_MEMBERS
     // Storage for the clusters _dataModelProvider serves.  Matter.framework does
     // not store server cluster state in the API client's storage.
     MTREmptyStorage _serverClusterStorage;
+    app::DefaultAttributePersistenceProvider _attributePersistenceProvider;
 
-    // Exist while the factory is running.  Only used on the Matter queue.
-    std::unique_ptr<app::DefaultAttributePersistenceProvider> _attributePersistenceProvider;
+    // Exists while the factory is running.  Only used on the Matter queue.
     std::unique_ptr<app::CodeDrivenDataModelProvider> _dataModelProvider;
 
     MTRDiagnosticLogsDownloader * _Nullable _diagnosticLogsDownloader;
@@ -279,6 +279,8 @@ MTR_DIRECT_MEMBERS
     CHIP_ERROR err = _groupDataProvider.Init();
     VerifyOrDieWithMsg(err == CHIP_NO_ERROR, NotSpecified,
         "GroupDataProviderImpl::Init() failed: %" CHIP_ERROR_FORMAT, err.Format());
+
+    SuccessOrDie(_attributePersistenceProvider.Init(&_serverClusterStorage));
 
     _controllersLock = OS_UNFAIR_LOCK_INIT;
     _controllers = [[NSMutableArray alloc] init];
@@ -340,7 +342,6 @@ MTR_DIRECT_MEMBERS
         app::InteractionModelEngine::GetInstance()->SetDataModelProvider(nullptr);
     }
     _dataModelProvider.reset();
-    _attributePersistenceProvider.reset();
 
     if (_persistentStorageDelegate) {
         delete _persistentStorageDelegate;
@@ -463,9 +464,7 @@ MTR_DIRECT_MEMBERS
             params.opCertStore = _opCertStore;
             params.certificateValidityPolicy = &_certificateValidityPolicy;
             params.sessionResumptionStorage = _sessionResumptionStorage;
-            _attributePersistenceProvider = std::make_unique<app::DefaultAttributePersistenceProvider>();
-            SuccessOrExit(err = _attributePersistenceProvider->Init(&_serverClusterStorage));
-            _dataModelProvider = std::make_unique<app::CodeDrivenDataModelProvider>(_serverClusterStorage, *_attributePersistenceProvider);
+            _dataModelProvider = std::make_unique<app::CodeDrivenDataModelProvider>(_serverClusterStorage, _attributePersistenceProvider);
             params.dataModelProvider = _dataModelProvider.get();
             SuccessOrExit(err = _controllerFactory->Init(params));
         }
