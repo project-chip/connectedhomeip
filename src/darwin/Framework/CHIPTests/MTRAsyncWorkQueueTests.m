@@ -688,6 +688,7 @@
     XCTAssertEqual([workQueue itemCount], 0, @"Queue should be empty after all items complete");
 }
 
+#ifdef DEBUG
 // Starts a work item that never completes, then enqueues two more behind it, and returns how many times the queue logged the
 // stuck item as long-running.
 - (NSUInteger)_longRunningLogCountWithThreshold:(NSTimeInterval)threshold waitBeforeEnqueue:(NSTimeInterval)wait
@@ -752,5 +753,6 @@
 {
     XCTAssertEqual([self _longRunningLogCountWithThreshold:30 waitBeforeEnqueue:0.4], 0u);
 }
+#endif // DEBUG
 
 @end
