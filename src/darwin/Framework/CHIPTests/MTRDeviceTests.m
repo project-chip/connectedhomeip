@@ -8497,9 +8497,9 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     XCTAssertEqual(linesContaining(defaultLines, injectedLine).count, 1);
 }
 
-// A report that matches a pending expected value confirms it, so a later report of a different value from the device is
+// A report that matches a pending expected value clears it, so a later report of a different value from the device is
 // delivered at once instead of waiting for the expected value to expire.
-- (void)test049h_ReportMatchingExpectedValueRetiresIt
+- (void)test049h_ReportMatchingExpectedValueClearsIt
 {
     dispatch_queue_t queue = dispatch_get_main_queue();
 
@@ -8541,21 +8541,21 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     [self waitForExpectations:@[ expectedValueDelivered ] timeout:kTimeoutInSeconds];
 
     // The command that set the expected value succeeds. Checked first, so the test runs against a framework without it.
-    if ([device respondsToSelector:@selector(noteCommandSucceededForExpectedValuesAtAttributePaths:expectedValueID:)]) {
-        [device noteCommandSucceededForExpectedValuesAtAttributePaths:@[ path ] expectedValueID:expectedValueID];
+    if ([device respondsToSelector:@selector(noteRequestSucceededForExpectedValuesAtAttributePaths:expectedValueID:)]) {
+        [device noteRequestSucceededForExpectedValuesAtAttributePaths:@[ path ] expectedValueID:expectedValueID];
     }
 
-    // The device confirms the expected value. Delegates already have it, so nothing is reported.
+    // The device reports the expected value, which clears it. Delegates already have it, so nothing is reported.
     NSMutableArray<NSDictionary<NSString *, id> *> * receivedAttributes = [NSMutableArray array];
     delegate.onAttributeDataReceived = ^(NSArray<NSDictionary<NSString *, id> *> * data) {
         [receivedAttributes addObjectsFromArray:data];
     };
-    XCTestExpectation * confirmedEnd = [self expectationWithDescription:@"confirming report end"];
+    XCTestExpectation * matchingEnd = [self expectationWithDescription:@"matching report end"];
     delegate.onReportEnd = ^{
-        [confirmedEnd fulfill];
+        [matchingEnd fulfill];
     };
     [device unitTestInjectAttributeReport:reportWithValue(2, 500) fromSubscription:YES];
-    [self waitForExpectations:@[ confirmedEnd ] timeout:kTimeoutInSeconds];
+    [self waitForExpectations:@[ matchingEnd ] timeout:kTimeoutInSeconds];
     XCTAssertEqual(receivedAttributes.count, 0);
 
     // The device then changes the value itself, well inside the expected value's interval.
@@ -8642,9 +8642,9 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
 }
 
 // The read cache already holds On when commands Off, On set expected values, and the On command succeeds before the device
-// reports either one. The cached On predates those commands, so it does not confirm the last expected value, and the
+// reports either one. The cached On predates those commands, so it does not clear the last expected value, and the
 // device's late report of Off must not reach delegates.
-- (void)test049j_CachedValueFromBeforeCommandsDoesNotConfirmExpectedValue
+- (void)test049j_CachedValueFromBeforeCommandsDoesNotClearExpectedValue
 {
     dispatch_queue_t queue = dispatch_get_main_queue();
 
@@ -8692,8 +8692,8 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     [self waitForExpectations:@[ expectedValuesDelivered ] timeout:kTimeoutInSeconds];
 
     // The On command succeeds before any report of the two commands. Without the success step the test checks nothing.
-    XCTAssertTrue([device respondsToSelector:@selector(noteCommandSucceededForExpectedValuesAtAttributePaths:expectedValueID:)]);
-    [device noteCommandSucceededForExpectedValuesAtAttributePaths:@[ path ] expectedValueID:lastExpectedValueID];
+    XCTAssertTrue([device respondsToSelector:@selector(noteRequestSucceededForExpectedValuesAtAttributePaths:expectedValueID:)]);
+    [device noteRequestSucceededForExpectedValuesAtAttributePaths:@[ path ] expectedValueID:lastExpectedValueID];
 
     NSMutableArray<NSDictionary<NSString *, id> *> * receivedAttributes = [NSMutableArray array];
     delegate.onAttributeDataReceived = ^(NSArray<NSDictionary<NSString *, id> *> * data) {
@@ -8716,9 +8716,9 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
 }
 
 // Commands Off, On leave the On expected value cached. A report of On that arrives before the On command succeeds can
-// predate both commands, so it must not retire the expected value: the device's later report of the Off command stays
-// hidden, and only a matching report after the success retires it.
-- (void)test049k_MatchingReportBeforeCommandSucceedsDoesNotRetireExpectedValue
+// predate both commands, so it must not clear the expected value: the device's later report of the Off command stays
+// hidden, and only a matching report after the success clears it.
+- (void)test049k_MatchingReportBeforeCommandSucceedsDoesNotClearExpectedValue
 {
     dispatch_queue_t queue = dispatch_get_main_queue();
 
@@ -8775,8 +8775,8 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
 
     // A report of On from before either command took effect, then the On command succeeds.
     injectReport(2, 1);
-    XCTAssertTrue([device respondsToSelector:@selector(noteCommandSucceededForExpectedValuesAtAttributePaths:expectedValueID:)]);
-    [device noteCommandSucceededForExpectedValuesAtAttributePaths:@[ path ] expectedValueID:lastExpectedValueID];
+    XCTAssertTrue([device respondsToSelector:@selector(noteRequestSucceededForExpectedValuesAtAttributePaths:expectedValueID:)]);
+    [device noteRequestSucceededForExpectedValuesAtAttributePaths:@[ path ] expectedValueID:lastExpectedValueID];
 
     // The device then reports the Off command, then the On command.
     injectReport(3, 0);
@@ -8784,7 +8784,7 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     injectReport(4, 1);
     XCTAssertEqual(receivedAttributes.count, 0);
 
-    // The report of On after the success retired the expected value, so the device's own change is delivered.
+    // The report of On after the success cleared the expected value, so the device's own change is delivered.
     injectReport(5, 0);
     XCTAssertEqual(receivedAttributes.count, 1);
     XCTAssertEqualObjects(receivedAttributes.firstObject[MTRDataKey][MTRValueKey], @(0));
