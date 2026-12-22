@@ -92,7 +92,7 @@ LogProvider::LogProviderInit providerInit = {
     .retrievalBuffer     = retrievalBuffer,
     .retrievalBufferSize = CONFIG_RETRIEVAL_BUFFER_SIZE,
 };
-CHIP_ERROR err = LogProvider::GetInstance().Init(providerInit);
+ReturnErrorOnFailure(LogProvider::GetInstance().Init(providerInit));
 ```
 
 ### 4. Hand the Log Provider to the Diagnostic Logs Cluster
