@@ -221,20 +221,18 @@ Status WaterHeaterManagementDelegate::HandleBoost(uint32_t durationS, Optional<b
 
     VerifyOrReturnValue(status == Status::Success, status);
 
-    // See if the heat needs to be turned on or off as a result of this boost command
-    status = ChangeHeatingIfNecessary();
-    VerifyOrReturnValue(status == Status::Success, status);
-
-    // Now generate a BoostStarted event
+    // Generate the BoostStarted event first: the heating evaluation may end a one-shot boost and generate BoostEnded
     err = GenerateBoostStartedEvent(durationS, oneShot, emergencyBoost, temporarySetpoint, targetPercentage, targetReheat);
     if (err != CHIP_NO_ERROR)
     {
         ChipLogError(AppServer, "HandleBoost: Failed to generate BoostStarted event: %" CHIP_ERROR_FORMAT, err.Format());
-
-        return Status::Failure;
     }
 
-    return Status::Success;
+    // See if the heat needs to be turned on or off as a result of this boost command
+    status = ChangeHeatingIfNecessary();
+    VerifyOrReturnValue(status == Status::Success, status);
+
+    return (err == CHIP_NO_ERROR) ? Status::Success : Status::Failure;
 }
 
 void WaterHeaterManagementDelegate::BoostTimerExpiry(System::Layer * systemLayer, void * delegate)
