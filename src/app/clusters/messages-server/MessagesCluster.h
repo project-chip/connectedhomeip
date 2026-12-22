@@ -57,9 +57,10 @@ public:
 
     /// responseId, reply and futureMessagesPreference are null when the message was dismissed
     /// automatically instead of answered by the user.
-    CHIP_ERROR GenerateMessageCompleteEvent(ByteSpan messageId, const Optional<DataModel::Nullable<uint32_t>> & responseId,
-                                            const Optional<DataModel::Nullable<CharSpan>> & reply,
-                                            const DataModel::Nullable<Messages::FutureMessagePreferenceEnum> & futureMessagesPreference);
+    CHIP_ERROR
+    GenerateMessageCompleteEvent(ByteSpan messageId, const Optional<DataModel::Nullable<uint32_t>> & responseId,
+                                 const Optional<DataModel::Nullable<CharSpan>> & reply,
+                                 const DataModel::Nullable<Messages::FutureMessagePreferenceEnum> & futureMessagesPreference);
 
 private:
     DataModel::ActionReturnStatus

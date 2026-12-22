@@ -7,8 +7,7 @@ command and forwards all application-specific behavior to a
 ## Migrating from the Ember implementation
 
 The signatures of `SetDefaultDelegate()`, `Messages::Delegate` and the
-`LogMessage...Event()` functions are unchanged. Applications need these
-changes:
+`LogMessage...Event()` functions are unchanged. Applications need these changes:
 
 -   `MatterReportingAttributeChangeCallback()` does not update the data version
     of this cluster. Call `NotifyAttributeChanged()` on the cluster instead.

@@ -79,9 +79,8 @@ CHIP_ERROR MessagesCluster::AcceptedCommands(const ConcreteClusterPath & path,
     return builder.ReferenceExisting(kAcceptedCommands);
 }
 
-std::optional<DataModel::ActionReturnStatus> MessagesCluster::InvokeCommand(const DataModel::InvokeRequest & request,
-                                                                            TLV::TLVReader & input_arguments,
-                                                                            CommandHandler * handler)
+std::optional<DataModel::ActionReturnStatus>
+MessagesCluster::InvokeCommand(const DataModel::InvokeRequest & request, TLV::TLVReader & input_arguments, CommandHandler * handler)
 {
     switch (request.path.mCommandId)
     {
@@ -238,9 +237,10 @@ CHIP_ERROR MessagesCluster::GenerateMessageNotPresentedEvent(ByteSpan messageId,
     return CHIP_NO_ERROR;
 }
 
-CHIP_ERROR MessagesCluster::GenerateMessageCompleteEvent(ByteSpan messageId, const Optional<DataModel::Nullable<uint32_t>> & responseId,
-                                                         const Optional<DataModel::Nullable<CharSpan>> & reply,
-                                                         const DataModel::Nullable<FutureMessagePreferenceEnum> & futureMessagesPreference)
+CHIP_ERROR
+MessagesCluster::GenerateMessageCompleteEvent(ByteSpan messageId, const Optional<DataModel::Nullable<uint32_t>> & responseId,
+                                              const Optional<DataModel::Nullable<CharSpan>> & reply,
+                                              const DataModel::Nullable<FutureMessagePreferenceEnum> & futureMessagesPreference)
 {
     VerifyOrReturnError(mContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
 

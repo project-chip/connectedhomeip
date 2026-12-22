@@ -46,7 +46,8 @@ public:
                                             const DataModel::Nullable<uint32_t> &, const DataModel::Nullable<uint64_t> &,
                                             const CharSpan &,
                                             const Optional<DataModel::DecodableList<Structs::MessageResponseOptionStruct::Type>> &,
-                                            const Optional<CharSpan> &, const Optional<CharSpan> &, FabricIndex fabricIndex) override
+                                            const Optional<CharSpan> &, const Optional<CharSpan> &,
+                                            FabricIndex fabricIndex) override
     {
         presentCount++;
         lastFabricIndex = fabricIndex;
@@ -144,10 +145,10 @@ TEST_F(TestMessagesCluster, AttributeListFollowsFeatureMap)
                                           Attributes::SupportedMimeTypes::kMetadataEntry }));
 
     mDelegate.featureMap = to_underlying(Feature::kSpokenMessages) | to_underlying(Feature::kAudioMessages);
-    EXPECT_TRUE(IsAttributesListEqualTo(
-        mCluster,
-        { Attributes::Messages::kMetadataEntry, Attributes::ActiveMessageIDs::kMetadataEntry,
-          Attributes::SupportedLanguageCodes::kMetadataEntry, Attributes::SupportedMimeTypes::kMetadataEntry }));
+    EXPECT_TRUE(IsAttributesListEqualTo(mCluster,
+                                        { Attributes::Messages::kMetadataEntry, Attributes::ActiveMessageIDs::kMetadataEntry,
+                                          Attributes::SupportedLanguageCodes::kMetadataEntry,
+                                          Attributes::SupportedMimeTypes::kMetadataEntry }));
 }
 
 TEST_F(TestMessagesCluster, AcceptedCommands)
