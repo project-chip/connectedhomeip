@@ -56,7 +56,7 @@
 	nfc0: st25r@0 {
 		compatible = "st,st25r";
 		reg = <0>;
-		spi-max-frequency = <10000000>;
+		spi-max-frequency = <8000000>;
 		irq-gpios = <&gpiod 0 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>;
 	};
 };

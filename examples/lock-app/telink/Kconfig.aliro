@@ -42,7 +42,6 @@ config ALIRO_TRANSPORT_NFC
     select GPIO
     select SPI
 
-
 config ALIRO_TRANSPORT_BLE
     default n if SOC_RISCV_TELINK_TL323X
     default y if SOC_RISCV_TELINK_TL721X
@@ -65,10 +64,20 @@ config ALIRO_BLE_UWB_FLOW_SUPP
     default y
 
 config ALIRO_BLE_UWB_AUTO_LOCK
-    default y if ALIRO_BLE_UWB_FLOW_SUPP
+    depends on ALIRO_BLE_UWB_FLOW_SUPP
+    default n
 
 config ALIRO_NFC_POLLER_THREAD_STACK_SIZE
+    depends on ALIRO_TRANSPORT_NFC
     default 4096
+
+config ALIRO_NFC_ECP_ENABLE
+    depends on ALIRO_TRANSPORT_NFC
+    default n
+
+config ALIRO_NFC_REMOVAL_LED
+    depends on ALIRO_TRANSPORT_NFC
+    default n
 
 config ALIRO_LOG_LEVEL
     range 0 4
