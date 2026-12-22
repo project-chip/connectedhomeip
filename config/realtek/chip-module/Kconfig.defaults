@@ -119,7 +119,7 @@ config NET_IPV6_MLD
 
 # Network buffers
 config NET_PKT_RX_COUNT
-    default 8
+    default 16
 
 config NET_PKT_TX_COUNT
     default 8
