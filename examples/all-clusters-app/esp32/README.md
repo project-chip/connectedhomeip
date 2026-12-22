@@ -66,8 +66,8 @@ driver. Or vice versa.
 
 This demo app illustrates controlling OnOff cluster (Server) attributes of an
 endpoint. For `ESP32-DevKitC`, a GPIO (configurable through
-`CONFIG_STATUS_LED_GPIO_NUM` in menuconfig, defined in `main/Kconfig.projbuild`)
-is updated through the on/off/toggle commands from the `python-controller`. For
+`CONFIG_STATUS_LED_GPIO_NUM` in menuconfig) is updated through
+the on/off/toggle commands from the `python-controller`. For
 `ESP32C3-DevKitM`, the on-board LED shows the actual effect of the commands; on
 `ESP32-DevKitC` connect an external LED to the GPIO set by
 `CONFIG_STATUS_LED_GPIO_NUM`. On boards without an LED, read the attribute

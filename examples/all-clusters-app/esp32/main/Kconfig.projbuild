@@ -105,7 +105,7 @@ menu "Demo"
        default 6 if RENDEZVOUS_MODE_BLE_ON_NETWORK
 
     config STATUS_LED_GPIO_NUM
-        int
+        int "Status LED GPIO number"
         range 0 40
         default 2 if DEVICE_TYPE_ESP32_DEVKITC         #Use LED1 (blue LED) as status LED on DevKitC
         default 2 if DEVICE_TYPE_ESP32_ETHERNET_KIT
