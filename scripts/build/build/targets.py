@@ -102,6 +102,7 @@ _ALL_DEVICES_APP_DEVICES = [
     'speaker',
     'temperature-sensor',
     'thermostat',
+    'thermostat-controller',
     'thread-border-router',
     'water-freeze-detector',
     'water-heater',
