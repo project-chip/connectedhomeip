@@ -36,8 +36,8 @@
 #import "MTRLogging_Internal.h"
 #import "MTRMetricKeys.h"
 #import "MTRMetricsCollector.h"
-#import "MTROTAProviderDelegateBridge.h"
 #import "MTROTAProviderServer.h"
+#import "MTROTAUnsolicitedBDXMessageHandler.h"
 #import "MTROperationalBrowser.h"
 #import "MTRP256KeypairBridge.h"
 #import "MTRPersistentStorageDelegateBridge.h"
@@ -212,7 +212,7 @@ MTR_DIRECT_MEMBERS
     id<MTROTAProviderDelegate> _Nullable _otaProviderDelegate;
     dispatch_queue_t _Nullable _otaProviderDelegateQueue;
     MTRServerEndpoint * _otaProviderEndpoint;
-    std::unique_ptr<MTROTAProviderDelegateBridge> _otaProviderDelegateBridge;
+    std::unique_ptr<MTROTAUnsolicitedBDXMessageHandler> _otaUnsolicitedBDXMsgHandler;
 
     // Storage for the clusters _dataModelProvider serves.  Matter.framework does
     // not store server cluster state in the API client's storage.
@@ -894,7 +894,7 @@ MTR_DIRECT_MEMBERS
     return YES;
 }
 
-// Initialize the MTROTAProviderDelegateBridge if it has not been initialized already
+// Initialize the OTA provider if it has not been initialized already
 //
 // Returns nil on failure, the input controller on success.
 // If the provider has been initialized already, it is not considered as a failure.
@@ -908,8 +908,9 @@ MTR_DIRECT_MEMBERS
     auto * otaProviderEndpoint = [MTRServerEndpoint rootNodeEndpoint];
 
     // Not expected to fail, since we are following the rules for clusters here.
-    [otaProviderEndpoint addBuiltInServerCluster:MTROTAProviderServer()
-                                    accessGrants:@[ [MTRAccessGrant accessGrantForAllNodesWithPrivilege:MTRAccessControlEntryPrivilegeOperate] ]];
+    [otaProviderEndpoint addBuiltInServerClusterWithID:MTRClusterIDTypeOTASoftwareUpdateProviderID
+                                               creator:MTRCreateOTAProviderServer
+                                          accessGrants:@[ [MTRAccessGrant accessGrantForAllNodesWithPrivilege:MTRAccessControlEntryPrivilegeOperate] ]];
 
     if (![self addServerEndpoint:otaProviderEndpoint]) {
         MTR_LOG_ERROR("Failed to add OTA endpoint on factory.  Why?");
@@ -928,15 +929,13 @@ MTR_DIRECT_MEMBERS
         self->_otaProviderEndpoint = otaProviderEndpoint;
         [otaProviderEndpoint registerMatterEndpointWithProvider:*self->_dataModelProvider];
 
-        // Now that our endpoint exists, go ahead and create the OTA delegate
-        // bridge.  Its constructor relies on the endpoint existing.
-        _otaProviderDelegateBridge = std::make_unique<MTROTAProviderDelegateBridge>();
+        _otaUnsolicitedBDXMsgHandler = std::make_unique<MTROTAUnsolicitedBDXMessageHandler>();
 
         auto systemState = _controllerFactory->GetSystemState();
-        err = _otaProviderDelegateBridge->Init(systemState->SystemLayer(), systemState->ExchangeMgr());
+        err = _otaUnsolicitedBDXMsgHandler->Init(systemState->SystemLayer(), systemState->ExchangeMgr());
     });
     if (CHIP_NO_ERROR != err) {
-        MTR_LOG_ERROR("Failed to init provider delegate bridge: %" CHIP_ERROR_FORMAT, err.Format());
+        MTR_LOG_ERROR("Failed to init the OTA BDX message handler: %" CHIP_ERROR_FORMAT, err.Format());
         [controller shutdown];
         return nil;
     }
@@ -992,12 +991,12 @@ MTR_DIRECT_MEMBERS
 
         // If there are no other controllers left, we can shut down some things.
         // Do this before we shut down the controller itself, because the
-        // OtaProviderDelegateBridge uses some services provided by the system
+        // OTA BDX message handler uses some services provided by the system
         // state without retaining it.
         if (_controllers.count == 0) {
-            if (_otaProviderDelegateBridge) {
-                _otaProviderDelegateBridge->Shutdown();
-                _otaProviderDelegateBridge.reset();
+            if (_otaUnsolicitedBDXMsgHandler) {
+                _otaUnsolicitedBDXMsgHandler->Shutdown();
+                _otaUnsolicitedBDXMsgHandler.reset();
             }
 
             if (_otaProviderEndpoint != nil) {
@@ -1006,8 +1005,8 @@ MTR_DIRECT_MEMBERS
                 [self removeServerEndpoint:_otaProviderEndpoint];
                 _otaProviderEndpoint = nil;
             }
-        } else if (_otaProviderDelegateBridge) {
-            _otaProviderDelegateBridge->ControllerShuttingDown(controller);
+        } else if (_otaUnsolicitedBDXMsgHandler) {
+            _otaUnsolicitedBDXMsgHandler->ControllerShuttingDown(controller);
         }
 
         if (_diagnosticLogsDownloader != nil) {

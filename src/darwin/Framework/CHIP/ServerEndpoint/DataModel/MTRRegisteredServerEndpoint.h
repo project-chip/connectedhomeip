@@ -52,11 +52,10 @@ public:
      * through InterfaceForCluster.
      *
      * builtInClusters are SDK cluster implementations hosted on this endpoint,
-     * each with its only path on this endpoint. The caller owns them and keeps
-     * them alive while the endpoint is registered.
+     * each with its only path on this endpoint.
      */
     MTRRegisteredServerEndpoint(chip::EndpointId endpointId, NSArray<MTRDeviceTypeRevision *> * deviceTypes,
-        NSArray<MTRServerCluster *> * clusters, const std::vector<chip::app::ServerClusterInterface *> & builtInClusters);
+        NSArray<MTRServerCluster *> * clusters, std::vector<std::unique_ptr<chip::app::ServerClusterInterface>> builtInClusters);
 
     /**
      * Returns nullptr for built-in clusters, which have no MTRServerCluster
@@ -88,12 +87,9 @@ public:
 #endif
 
 private:
-    // TODO: Have this object own built-in clusters too (the OTA Provider cluster
-    // would then own its delegate bridge), so every slot owns its cluster.
     struct ClusterSlot {
         chip::ClusterId clusterId;
-        std::unique_ptr<chip::app::ServerClusterInterface> ownedCluster;
-        chip::app::ServerClusterInterface * cluster;
+        std::unique_ptr<chip::app::ServerClusterInterface> cluster;
         MTRServerClusterInterface * clusterInterface; // nullptr for built-in clusters
     };
 
