@@ -374,6 +374,7 @@ class TC_OPSTATE_BASE:
             defined_states = [state.value for state in cluster.Enums.OperationalStateEnum
                               if state != cluster.Enums.OperationalStateEnum.kUnknownEnumValue]
 
+            error_state_present = False
             for state in operational_state_list:
                 in_range = (0x80 <= state.operationalStateID <= 0xBF)
                 asserts.assert_true(state.operationalStateID in defined_states or in_range,
