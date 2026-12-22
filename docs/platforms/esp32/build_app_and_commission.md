@@ -89,8 +89,7 @@ functionality can still work fine.
 
     To build the default configuration (`sdkconfig.defaults`) skip this step.
 
-    To build a specific configuration (example `rpc` or `esp32h2` or
-    `esp32c6`):
+    To build a specific configuration (example `rpc` or `esp32h2` or `esp32c6`):
 
     ```
     $ rm sdkconfig
