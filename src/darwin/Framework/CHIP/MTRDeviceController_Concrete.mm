@@ -1092,6 +1092,12 @@ static inline void emitMetricForSetupPayload(MTRSetupPayload * payload)
                 MATTER_LOG_METRIC_BEGIN(kMetricSetupPASESession);
                 errorCode = self->_cppCommissioner->EstablishPASEConnection(
                     nodeId, [pairingCode UTF8String], chip::Controller::DiscoveryType::kDiscoveryNetworkOnly, resolutionData);
+                // A setup-code EstablishPASEConnection can succeed without starting PASE for this node (for example while
+                // another node's PASE is pending), and a session begun for it would never end.
+                chip::CommissioneeDeviceProxy * deviceProxy = nullptr;
+                if (CHIP_NO_ERROR == errorCode && CHIP_NO_ERROR != self->_cppCommissioner->GetDeviceBeingCommissioned(nodeId, &deviceProxy)) {
+                    errorCode = CHIP_ERROR_INCORRECT_STATE;
+                }
                 if (CHIP_NO_ERROR == errorCode) {
                     anyPASEStarted = YES;
                     self->_deviceControllerDelegateBridge->SetDeviceNodeID(nodeId);
