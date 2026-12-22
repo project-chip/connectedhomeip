@@ -469,31 +469,33 @@ struct ValueFailingToEncode
 };
 
 // Reads kEncodeErrorIgnoringAttributeId the way an attribute access interface that ignores encoding errors does: the first
-// mFailingReads reads fail to encode the value and still report success. Later reads encode the value normally.
+// mMaxFailedReads reads fail to encode the value and still report success. Later reads encode the value normally.
 class EncodeErrorIgnoringDataModel : public chip::app::TestImCustomDataModel
 {
 public:
     static constexpr chip::AttributeId kEncodeErrorIgnoringAttributeId = chip::Testing::MockAttributeId(2);
 
-    EncodeErrorIgnoringDataModel(CHIP_ERROR encodeError, uint32_t failingReads) :
-        mEncodeError(encodeError), mFailingReads(failingReads)
+    EncodeErrorIgnoringDataModel(CHIP_ERROR encodeError, uint32_t maxFailedReads) :
+        mEncodeError(encodeError), mMaxFailedReads(maxFailedReads)
     {}
 
     chip::app::DataModel::ActionReturnStatus ReadAttribute(const chip::app::DataModel::ReadAttributeRequest & request,
                                                            chip::app::AttributeValueEncoder & encoder) override
     {
-        if (request.path.mAttributeId != kEncodeErrorIgnoringAttributeId || mFailingReads == 0)
+        if (request.path.mAttributeId != kEncodeErrorIgnoringAttributeId || mFailedReads == mMaxFailedReads)
         {
             return TestImCustomDataModel::ReadAttribute(request, encoder);
         }
-        mFailingReads--;
+        mFailedReads++;
         RETURN_SAFELY_IGNORED encoder.Encode(ValueFailingToEncode{ mEncodeError });
         return CHIP_NO_ERROR;
     }
 
+    uint32_t mFailedReads = 0;
+
 private:
     CHIP_ERROR mEncodeError;
-    uint32_t mFailingReads;
+    uint32_t mMaxFailedReads;
 };
 
 // Records the last status received for each attribute (Success for attribute data).
@@ -720,10 +722,10 @@ public:
     static void GenerateReportData(System::PacketBufferHandle & aPayload, ReportType aReportType, bool aSuppressResponse,
                                    bool aHasSubscriptionId);
 
-    // Reads or subscribes to aPaths of kMockEndpoint2/MockClusterId(3) served by aProvider, then checks that no read handler
+    // Reads or subscribes to aAttributeIds of kMockEndpoint2/MockClusterId(3) served by aProvider, then checks that no read handler
     // other than an established subscription and no exchange is left behind.
     void ReadMockAttributes(DataModel::Provider & aProvider, ReadClient::InteractionType aType,
-                            std::initializer_list<AttributeId> aAttributeIds, AttributeStatusCallback & aCallback);
+                            const std::vector<AttributeId> & aAttributeIds, AttributeStatusCallback & aCallback);
 
 protected:
     chip::MonotonicallyIncreasingCounter<chip::EventNumber> mEventCounter;
@@ -4548,7 +4550,7 @@ void TestReadInteraction::TestReadReportFailure()
 }
 
 void TestReadInteraction::ReadMockAttributes(DataModel::Provider & aProvider, ReadClient::InteractionType aType,
-                                             std::initializer_list<AttributeId> aAttributeIds, AttributeStatusCallback & aCallback)
+                                             const std::vector<AttributeId> & aAttributeIds, AttributeStatusCallback & aCallback)
 {
     auto * engine = InteractionModelEngine::GetInstance();
     {
@@ -4589,33 +4591,35 @@ TEST_F_FROM_FIXTURE_NO_BODY(TestReadInteractionSync, TestReadIgnoredEncodeErrorG
 void TestReadInteraction::TestReadIgnoredEncodeErrorGivesAttributeStatus()
 {
     using Protocols::InteractionModel::Status;
-    constexpr AttributeId kBadAttributeId = EncodeErrorIgnoringDataModel::kEncodeErrorIgnoringAttributeId;
+    constexpr AttributeId kGood1 = Testing::MockAttributeId(1);
+    constexpr AttributeId kBad   = EncodeErrorIgnoringDataModel::kEncodeErrorIgnoringAttributeId;
+    constexpr AttributeId kGood2 = Testing::MockAttributeId(3);
+
+    const struct
+    {
+        std::vector<AttributeId> attributeIds;
+        uint32_t expectedBadReads;
+    } testCases[] = {
+        // The paths are processed in reverse order.
+        { { kGood1, kGood2, kBad }, 1 }, // First in the chunk: not retried.
+        { { kGood1, kBad, kGood2 }, 2 }, // Retried once, as the first one in the next chunk.
+        { { kBad, kGood1, kGood2 }, 2 },
+    };
 
     for (auto type : { ReadClient::InteractionType::Read, ReadClient::InteractionType::Subscribe })
     {
+        for (const auto & testCase : testCases)
         {
-            // The bad attribute is in the middle whichever order the paths are processed in.
             EncodeErrorIgnoringDataModel provider(CHIP_ERROR_INTERNAL, UINT32_MAX);
             AttributeStatusCallback callback;
-            ReadMockAttributes(provider, type, { Testing::MockAttributeId(1), kBadAttributeId, Testing::MockAttributeId(3) },
-                               callback);
+            ReadMockAttributes(provider, type, testCase.attributeIds, callback);
 
             EXPECT_EQ(callback.mError, CHIP_NO_ERROR);
             EXPECT_EQ(callback.mSubscriptionEstablished, type == ReadClient::InteractionType::Subscribe);
+            EXPECT_EQ(provider.mFailedReads, testCase.expectedBadReads);
             EXPECT_TRUE((callback.mStatuses ==
-                         std::map<AttributeId, Status>{ { Testing::MockAttributeId(1), Status::Success },
-                                                        { kBadAttributeId, Status::Failure },
-                                                        { Testing::MockAttributeId(3), Status::Success } }));
-        }
-        {
-            // The bad attribute is the last one in the report.
-            EncodeErrorIgnoringDataModel provider(CHIP_ERROR_INTERNAL, UINT32_MAX);
-            AttributeStatusCallback callback;
-            ReadMockAttributes(provider, type, { kBadAttributeId }, callback);
-
-            EXPECT_EQ(callback.mError, CHIP_NO_ERROR);
-            EXPECT_EQ(callback.mSubscriptionEstablished, type == ReadClient::InteractionType::Subscribe);
-            EXPECT_TRUE((callback.mStatuses == std::map<AttributeId, Status>{ { kBadAttributeId, Status::Failure } }));
+                         std::map<AttributeId, Status>{
+                             { kGood1, Status::Success }, { kBad, Status::Failure }, { kGood2, Status::Success } }));
         }
     }
 }

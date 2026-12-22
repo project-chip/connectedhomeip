@@ -108,7 +108,8 @@ std::optional<Status> ValidateAttributeIsReadable(DataModel::Provider * dataMode
 
 DataModel::ActionReturnStatus RetrieveClusterData(DataModel::Provider * dataModel, const SubjectDescriptor & subjectDescriptor,
                                                   BitFlags<ReadFlags> flags, AttributeReportIBs::Builder & reportBuilder,
-                                                  const ConcreteReadAttributePath & path, AttributeEncodeState * encoderState)
+                                                  const ConcreteReadAttributePath & path, AttributeEncodeState * encoderState,
+                                                  bool isFirstInChunk)
 {
     ChipLogDetail(DataManagement, "<RE:Run> Cluster %" PRIx32 ", Attribute %" PRIx32 " is dirty", path.mClusterId,
                   path.mAttributeId);
@@ -181,16 +182,13 @@ DataModel::ActionReturnStatus RetrieveClusterData(DataModel::Provider * dataMode
         status = dataModel->ReadAttribute(readRequest, attributeValueEncoder);
     }
 
-    if (status.IsSuccess() && attributeValueEncoder.EncodeError() != CHIP_NO_ERROR)
+    if (status.IsSuccess() && attributeValueEncoder.HasOpenAttributeReportIB())
     {
-        // The read ignored a failed encode, which may have left an incomplete AttributeReportIB in the report. Handle it
-        // as if the read had returned that error, so that the report is rolled back, and chunked or given a status for this path.
-        ChipLogError(DataManagement,
-                     "Read of clusterId: " ChipLogFormatMEI ", attributeId: " ChipLogFormatMEI
-                     " ignored an encoding error: %" CHIP_ERROR_FORMAT,
-                     ChipLogValueMEI(path.mClusterId), ChipLogValueMEI(path.mAttributeId),
-                     attributeValueEncoder.EncodeError().Format());
-        status = attributeValueEncoder.EncodeError();
+        // The read ignored an encoding error, most likely because the chunk is full: have the caller roll back the attribute and
+        // retry it from the start in the next chunk, so encoderState is not updated. If the attribute already was the first one in
+        // its chunk, a retry would not help, so report a failure.
+        ChipLogError(DataManagement, "Attribute read ignored an encoding error");
+        return isFirstInChunk ? CHIP_IM_GLOBAL_STATUS(Failure) : CHIP_ERROR_BUFFER_TOO_SMALL;
     }
 
     if (status.IsSuccess())
@@ -466,9 +464,9 @@ CHIP_ERROR Engine::BuildSingleReportDataAttributeReportIBs(ReportDataMessage::Bu
             BitFlags<ReadFlags> flags;
             flags.Set(ReadFlags::kFabricFiltered, apReadHandler->IsFabricFiltered());
             flags.Set(ReadFlags::kAllowsLargePayload, apReadHandler->AllowsLargePayload());
-            DataModel::ActionReturnStatus status =
-                RetrieveClusterData(mpImEngine->GetDataModelProvider(), apReadHandler->GetSubjectDescriptor(), flags,
-                                    attributeReportIBs, pathForRetrieval, &encodeState);
+            DataModel::ActionReturnStatus status = RetrieveClusterData(
+                mpImEngine->GetDataModelProvider(), apReadHandler->GetSubjectDescriptor(), flags, attributeReportIBs,
+                pathForRetrieval, &encodeState, attributeReportIBs.GetWriter()->GetLengthWritten() == emptyReportDataLength);
             if (status.IsError())
             {
                 // Operation error set, since this will affect early return or override on status encoding

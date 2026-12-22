@@ -97,8 +97,7 @@ public:
         template <typename T, std::enable_if_t<IsBaseType<T> && DataModel::IsFabricScoped<T>::value, bool> = true>
         CHIP_ERROR Encode(const T & aArg) const
         {
-            VerifyOrReturnError(aArg.GetFabricIndex() != kUndefinedFabricIndex,
-                                mAttributeValueEncoder.RecordEncodeResult(CHIP_ERROR_INVALID_FABRIC_INDEX));
+            VerifyOrReturnError(aArg.GetFabricIndex() != kUndefinedFabricIndex, CHIP_ERROR_INVALID_FABRIC_INDEX);
 
             // If we are encoding for a fabric filtered attribute read and the fabric index does not match that present in the
             // request, skip encoding this list item.
@@ -124,8 +123,7 @@ public:
             using UnderlyingType = std::remove_cv_t<std::remove_reference_t<decltype(to_underlying(aArg))>>;
             static_assert(!std::is_same_v<UnderlyingType, T>, "Encode will call itself recursively");
 
-            CHIP_ERROR err = CheckEnumValueEncodable(aArg);
-            VerifyOrReturnError(err == CHIP_NO_ERROR, mAttributeValueEncoder.RecordEncodeResult(err));
+            CHIP_DM_ENCODING_MAYBE_FAIL_UNKNOWN_ENUM_VALUE(aArg);
 
             return Encode(to_underlying(aArg));
         }
@@ -162,7 +160,7 @@ public:
     CHIP_ERROR Encode(const T & aArg)
     {
         mTriedEncode = true;
-        return RecordEncodeResult(EncodeAttributeReportIB(aArg));
+        return EncodeAttributeReportIB(aArg);
     }
 
     template <typename T, std::enable_if_t<IsBaseType<T> && IsMatterEnum<T>, bool> = true>
@@ -171,9 +169,8 @@ public:
         using UnderlyingType = std::remove_cv_t<std::remove_reference_t<decltype(to_underlying(aArg))>>;
         static_assert(!std::is_same_v<UnderlyingType, T>, "Encode will call itself recursively");
 
-        mTriedEncode   = true;
-        CHIP_ERROR err = CheckEnumValueEncodable(aArg);
-        VerifyOrReturnError(err == CHIP_NO_ERROR, RecordEncodeResult(err));
+        mTriedEncode = true;
+        CHIP_DM_ENCODING_MAYBE_FAIL_UNKNOWN_ENUM_VALUE(aArg);
 
         return Encode(to_underlying(aArg));
     }
@@ -207,11 +204,11 @@ public:
      * elements one by one.  If any of those Encode() calls returns failure, aCallback must stop encoding and return failure.  When
      * all items are encoded aCallback is expected to return success.
      *
-     * If aCallback ignores such a failure, the following items are not encoded and EncodeList returns that failure.
-     *
      * aCallback may not be called.  Consumers must not assume it will be called.
      *
      * When EncodeList returns an error, the consumers must abort the encoding, and return the exact error to the caller.
+     *
+     * TODO: Can we hold a error state in the AttributeValueEncoder itself?
      *
      * Consumers are allowed to make either one call to EncodeList or one call to Encode to handle a read.
      *
@@ -224,21 +221,28 @@ public:
         // EmptyList acts as the beginning of the whole array type attribute report.
         // An empty list is encoded iff both mCurrentEncodingListIndex and mEncodeState.mCurrentEncodingListIndex are invalid
         // values. After encoding the empty list, mEncodeState.mCurrentEncodingListIndex and mCurrentEncodingListIndex are set to 0.
-        ReturnErrorOnFailure(RecordEncodeResult(EnsureListStarted()));
+        ReturnErrorOnFailure(EnsureListStarted());
         CHIP_ERROR err = aCallback(ListEncodeHelper(*this));
 
-        return FinishList(err);
+        // Even if encoding list items failed, make sure we EnsureListEnded().
+        // Since we encode list items atomically, in the case when we just
+        // didn't fit the next item we want to make sure our list is properly
+        // ended before the reporting engine starts chunking.
+        EnsureListEnded();
+        if (err == CHIP_NO_ERROR)
+        {
+            // The Encode procedure finished without any error, clear the state.
+            mEncodeState.Reset();
+        }
+        return err;
     }
 
     bool TriedEncode() const { return mTriedEncode; }
 
     /**
-     * The error returned by the first Encode or EncodeList call that failed, or CHIP_NO_ERROR if none failed.
-     *
-     * A failed encode may leave an incomplete AttributeReportIB behind, so a read that ignored such an error and reported
-     * success must still be handled as a failed read.
+     * True if a failed encode left an incomplete AttributeReportIB in the report, which must then be rolled back.
      */
-    CHIP_ERROR EncodeError() const { return mEncodeError; }
+    bool HasOpenAttributeReportIB() const { return mHasOpenAttributeReportIB; }
 
     const Access::SubjectDescriptor & GetSubjectDescriptor() const { return mSubjectDescriptor; }
 
@@ -265,17 +269,6 @@ private:
     // Does any cleanup work needed after attempting to encode a list item.
     void PostEncodeListItem(CHIP_ERROR aEncodeStatus, const TLV::TLVWriter & aCheckpoint);
 
-    // Remembers the first failed Encode or EncodeList result for EncodeError(), and returns aEncodeStatus.
-    CHIP_ERROR RecordEncodeResult(CHIP_ERROR aEncodeStatus);
-
-    // Returns the error that an Encode of aValue fails with before writing anything, or CHIP_NO_ERROR.
-    template <typename T>
-    static CHIP_ERROR CheckEnumValueEncodable([[maybe_unused]] const T & aValue)
-    {
-        CHIP_DM_ENCODING_MAYBE_FAIL_UNKNOWN_ENUM_VALUE(aValue);
-        return CHIP_NO_ERROR;
-    }
-
     // EncodeListItem may be given an extra FabricIndex argument as a second
     // arg, or not.  Represent that via a parameter pack (which might be
     // empty). In practice, for any given ItemType the extra arg is either there
@@ -283,9 +276,6 @@ private:
     template <typename ItemType, typename... ExtraArgTypes>
     CHIP_ERROR EncodeListItem(TLV::TLVWriter & aCheckpoint, const ItemType & aItem, ExtraArgTypes &&... aExtraArgs)
     {
-        // An item that follows a failed one would take its place in the list.
-        ReturnErrorOnFailure(mEncodeError);
-
         if (!ShouldEncodeListItem(aCheckpoint))
         {
             return CHIP_NO_ERROR;
@@ -325,12 +315,16 @@ private:
     CHIP_ERROR EncodeAttributeReportIB(const ItemType & aItem, ExtraArgTypes &&... aExtraArgs)
     {
         AttributeReportBuilder builder;
-        ReturnErrorOnFailure(builder.PrepareAttribute(mAttributeReportIBsBuilder, mPath, mDataVersion));
+        ReturnErrorOnFailure(OpenAttributeReportIB());
         ReturnErrorOnFailure(builder.EncodeValue(mAttributeReportIBsBuilder, TLV::ContextTag(AttributeDataIB::Tag::kData), aItem,
                                                  std::forward<ExtraArgTypes>(aExtraArgs)...));
 
-        return builder.FinishAttribute(mAttributeReportIBsBuilder);
+        return CloseAttributeReportIB();
     }
+
+    // Start and finish an AttributeReportIB for mPath, keeping track of whether one is open.
+    CHIP_ERROR OpenAttributeReportIB();
+    CHIP_ERROR CloseAttributeReportIB();
 
     /**
      * EnsureListStarted sets our mCurrentEncodingListIndex to 0, and:
@@ -348,15 +342,13 @@ private:
      */
     void EnsureListEnded();
 
-    // Ends the list and returns the result of EncodeList, given the result of its callback.
-    CHIP_ERROR FinishList(CHIP_ERROR aCallbackStatus);
-
     AttributeReportIBs::Builder & mAttributeReportIBsBuilder;
     const Access::SubjectDescriptor mSubjectDescriptor;
     ConcreteDataAttributePath mPath;
     DataVersion mDataVersion;
-    bool mTriedEncode      = false;
-    bool mIsFabricFiltered = false;
+    bool mTriedEncode              = false;
+    bool mHasOpenAttributeReportIB = false;
+    bool mIsFabricFiltered         = false;
     // mEncodingInitialList is true if we're encoding a list and we have not
     // started chunking it yet, so we're encoding a single attribute report IB
     // for the whole list, not one per item.
@@ -365,7 +357,6 @@ private:
     bool mEncodedAtLeastOneListItem     = false;
     ListIndex mCurrentEncodingListIndex = kInvalidListIndex;
     AttributeEncodeState mEncodeState;
-    CHIP_ERROR mEncodeError = CHIP_NO_ERROR;
 };
 
 } // namespace app

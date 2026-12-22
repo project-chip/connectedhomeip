@@ -28,6 +28,19 @@ constexpr TLV::TLVType kAttributeDataIBType         = TLV::kTLVType_Structure;
 
 } // anonymous namespace
 
+CHIP_ERROR AttributeValueEncoder::OpenAttributeReportIB()
+{
+    mHasOpenAttributeReportIB = true;
+    return AttributeReportBuilder().PrepareAttribute(mAttributeReportIBsBuilder, mPath, mDataVersion);
+}
+
+CHIP_ERROR AttributeValueEncoder::CloseAttributeReportIB()
+{
+    ReturnErrorOnFailure(AttributeReportBuilder().FinishAttribute(mAttributeReportIBsBuilder));
+    mHasOpenAttributeReportIB = false;
+    return CHIP_NO_ERROR;
+}
+
 CHIP_ERROR AttributeValueEncoder::EnsureListStarted()
 {
     VerifyOrDie(mCurrentEncodingListIndex == kInvalidListIndex);
@@ -40,10 +53,8 @@ CHIP_ERROR AttributeValueEncoder::EnsureListStarted()
         // next time is ok.
         mEncodeState.SetAllowPartialData(false);
 
-        AttributeReportBuilder builder;
-
         mPath.mListOp = ConcreteDataAttributePath::ListOperation::ReplaceAll;
-        ReturnErrorOnFailure(builder.PrepareAttribute(mAttributeReportIBsBuilder, mPath, mDataVersion));
+        ReturnErrorOnFailure(OpenAttributeReportIB());
 
         auto * attributeDataWriter = mAttributeReportIBsBuilder.GetAttributeReport().GetAttributeData().GetWriter();
         TLV::TLVType outerType;
@@ -92,8 +103,7 @@ void AttributeValueEncoder::EnsureListEnded()
     SuccessOrDie(attributeDataWriter->UnreserveBuffer(kEndOfListByteCount + kEndOfAttributeReportIBByteCount));
     SuccessOrDie(attributeDataWriter->EndContainer(kAttributeDataIBType));
 
-    AttributeReportBuilder builder;
-    SuccessOrDie(builder.FinishAttribute(mAttributeReportIBsBuilder));
+    SuccessOrDie(CloseAttributeReportIB());
 
     if (!mEncodedAtLeastOneListItem)
     {
@@ -107,24 +117,6 @@ void AttributeValueEncoder::EnsureListEnded()
         // so it's safe to set it to false even if encoding succeeded.
         mEncodeState.SetAllowPartialData(false);
     }
-}
-
-CHIP_ERROR AttributeValueEncoder::FinishList(CHIP_ERROR aCallbackStatus)
-{
-    // Even if encoding list items failed, make sure we EnsureListEnded().
-    // Since we encode list items atomically, in the case when we just
-    // didn't fit the next item we want to make sure our list is properly
-    // ended before the reporting engine starts chunking.
-    EnsureListEnded();
-
-    // The callback may have ignored the failure of an item.
-    CHIP_ERROR err = (aCallbackStatus == CHIP_NO_ERROR) ? mEncodeError : aCallbackStatus;
-    if (err == CHIP_NO_ERROR)
-    {
-        // The Encode procedure finished without any error, clear the state.
-        mEncodeState.Reset();
-    }
-    return RecordEncodeResult(err);
 }
 
 bool AttributeValueEncoder::ShouldEncodeListItem(TLV::TLVWriter & aCheckpoint)
@@ -148,22 +140,14 @@ void AttributeValueEncoder::PostEncodeListItem(CHIP_ERROR aEncodeStatus, const T
     if (aEncodeStatus != CHIP_NO_ERROR)
     {
         mAttributeReportIBsBuilder.Rollback(aCheckpoint);
-        RETURN_SAFELY_IGNORED RecordEncodeResult(aEncodeStatus);
+        // The AttributeReportIB of an initial list stays open until EnsureListEnded().
+        mHasOpenAttributeReportIB = mEncodingInitialList;
         return;
     }
 
     mCurrentEncodingListIndex++;
     mEncodeState.SetCurrentEncodingListIndex(mCurrentEncodingListIndex);
     mEncodedAtLeastOneListItem = true;
-}
-
-CHIP_ERROR AttributeValueEncoder::RecordEncodeResult(CHIP_ERROR aEncodeStatus)
-{
-    if (mEncodeError == CHIP_NO_ERROR)
-    {
-        mEncodeError = aEncodeStatus;
-    }
-    return aEncodeStatus;
 }
 
 } // namespace app
