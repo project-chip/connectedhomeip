@@ -274,9 +274,7 @@ typedef NS_ENUM(NSUInteger, MTRDeviceExpectedValueFieldIndex) {
     MTRDeviceExpectedValueFieldValueIndex = 1,
     MTRDeviceExpectedValueFieldIDIndex = 2,
     // Optional; YES once the command that set the expected value has succeeded.
-    MTRDeviceExpectedValueFieldCommandSucceededIndex = 3,
-    // Optional; YES while the latest report since the expected value was set matches it.
-    MTRDeviceExpectedValueFieldReportMatchesIndex = 4
+    MTRDeviceExpectedValueFieldCommandSucceededIndex = 3
 };
 
 static BOOL MTRExpectedValueFlag(NSArray * expectedValue, MTRDeviceExpectedValueFieldIndex index)
@@ -4938,18 +4936,13 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
             NSArray * expectedValue = _expectedValueCache[attributePath];
 
             // Once its command has succeeded, a report that matches the expected value confirms it, so retire it: delegates
-            // already saw this value, and a later report that differs is the device's own change. Before that, a matching
-            // report can come from an earlier command, so the expected value stays and only notes whether the latest
-            // report matches it.
+            // already saw this value, and a later report that differs is the device's own change. A matching report that
+            // arrives before the command succeeds can predate the command, so it confirms nothing.
             BOOL confirmedExpectedValue = NO;
-            if (expectedValue) {
-                BOOL reportMatches = [self _attributeDataValue:attributeDataValue isEqualToDataValue:expectedValue[MTRDeviceExpectedValueFieldValueIndex]];
-                if (reportMatches && MTRExpectedValueFlag(expectedValue, MTRDeviceExpectedValueFieldCommandSucceededIndex)) {
-                    _expectedValueCache[attributePath] = nil;
-                    confirmedExpectedValue = YES;
-                } else if (reportMatches != MTRExpectedValueFlag(expectedValue, MTRDeviceExpectedValueFieldReportMatchesIndex)) {
-                    _expectedValueCache[attributePath] = MTRExpectedValueWithFlag(expectedValue, MTRDeviceExpectedValueFieldReportMatchesIndex, reportMatches);
-                }
+            if (expectedValue && MTRExpectedValueFlag(expectedValue, MTRDeviceExpectedValueFieldCommandSucceededIndex)
+                && [self _attributeDataValue:attributeDataValue isEqualToDataValue:expectedValue[MTRDeviceExpectedValueFieldValueIndex]]) {
+                _expectedValueCache[attributePath] = nil;
+                confirmedExpectedValue = YES;
             }
 
             // Report the attribute if a read would get a changed value.  This happens
@@ -5346,11 +5339,6 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
         NSArray * expectedValue = _expectedValueCache[attributePath];
         if (!expectedValue || [expectedValue[MTRDeviceExpectedValueFieldIDIndex] unsignedLongLongValue] != expectedValueID) {
             // A later command set a newer expected value, which waits for its own command.
-            continue;
-        }
-        if (MTRExpectedValueFlag(expectedValue, MTRDeviceExpectedValueFieldReportMatchesIndex)) {
-            // The device already reported this value, which delegates have, so the expected value has nothing left to hide.
-            _expectedValueCache[attributePath] = nil;
             continue;
         }
         _expectedValueCache[attributePath] = MTRExpectedValueWithFlag(expectedValue, MTRDeviceExpectedValueFieldCommandSucceededIndex, YES);
