@@ -157,8 +157,8 @@ protected:
         SetUpCodePairerParameters params;
         params.SetPeerAddress(peer);
         Access().PushDiscoveredParameters(params);
-        EXPECT_FALSE(Access().CallConnectToDiscoveredDevice());
-        Access().ExpectPASEEstablishment();
+        AllowPASEAttempts();
+        EXPECT_TRUE(Access().CallConnectToDiscoveredDevice());
 
         Access().SetWaitingForDiscovery(PairerAccess::kIPTransport, true);
         if (otherWaitingTransport >= 0)
@@ -176,8 +176,8 @@ protected:
     // Lets the commissioner start a PASE attempt: with kPaseOnly the pairer calls EstablishPASEConnection(), and
     // the commissioner finds a commissionee for the same node id and peer address (NFC candidates resolve to the
     // default UDP address) whose session setup is in progress, and returns CHIP_NO_ERROR.  The commissioner is not
-    // initialized in this fixture, so without this every attempt is rejected synchronously.  Call this after the
-    // first attempt was started; ReleaseCommissioneeDevices() must run before the test ends.
+    // initialized in this fixture, so without this every attempt is rejected synchronously with
+    // CHIP_ERROR_INCORRECT_STATE.  ReleaseCommissioneeDevices() must run before the test ends.
     void AllowPASEAttempts()
     {
         Testing::DeviceCommissionerTestAccess access(mCommissioner.get());
@@ -488,7 +488,6 @@ TEST_F(TestSetUpCodePairer, NFCPASEFailure_KeepsDNSSDWhileCandidatesQueued)
 TEST_F(TestSetUpCodePairer, QueuedCandidate_AttemptedAfterPASEFailure)
 {
     StartPASEAttempt(Transport::PeerAddress::UDP(Inet::IPAddress::Any, 5540));
-    AllowPASEAttempts();
     SetUpCodePairerParameters queued;
     queued.SetPeerAddress(Transport::PeerAddress::NFC(0x5678));
     Access().PushDiscoveredParameters(queued);
@@ -519,6 +518,59 @@ TEST_F(TestSetUpCodePairer, UDPPASEFailure_WaitsForDNSSD)
     EXPECT_EQ(mDelegate.mPairingCompletes, 0u);
     EXPECT_TRUE(Access().GetWaitingForDiscovery(PairerAccess::kIPTransport));
     EXPECT_NE(Access().GetRemoteId(), kUndefinedNodeId);
+}
+
+// The commissioner in this fixture rejects an attempt synchronously (CHIP_ERROR_INCORRECT_STATE), so no
+// OnStatusUpdate or OnPairingComplete comes for it.
+TEST_F(TestSetUpCodePairer, NFCSyncPASEFailure_ReportedWithoutWaitingForDNSSD)
+{
+    Commissioner().RegisterPairingDelegate(&mDelegate);
+    Access().SetRemoteId(1);
+    SetupPayload payload;
+    payload.setUpPINCode = 20202021;
+    Access().PushSetupPayload(payload);
+    SetUpCodePairerParameters params;
+    params.SetPeerAddress(Transport::PeerAddress::NFC(0x1234));
+    Access().PushDiscoveredParameters(params);
+    Access().SetWaitingForDiscovery(PairerAccess::kIPTransport, true);
+
+    EXPECT_FALSE(Access().CallConnectToDiscoveredDevice());
+
+    EXPECT_FALSE(Access().GetWaitingForDiscovery(PairerAccess::kIPTransport));
+    EXPECT_EQ(mDelegate.mStatusUpdates, 1u);
+    EXPECT_EQ(mDelegate.mLastStatus, DevicePairingDelegate::Status::SecurePairingFailed);
+    EXPECT_EQ(Access().GetRemoteId(), kUndefinedNodeId);
+    // The pairing ends with the last PASE error, so this is the error reported instead of CHIP_ERROR_TIMEOUT.
+    EXPECT_EQ(Access().GetLastPASEError(), CHIP_ERROR_INCORRECT_STATE);
+
+    Access().FireTimeoutCallback();
+
+    EXPECT_EQ(mDelegate.mStatusUpdates, 1u);
+    EXPECT_EQ(mDelegate.mPairingCompletes, 0u);
+}
+
+// An NFC candidate queued behind a failed attempt is tried from OnPairingComplete, and fails synchronously there.
+TEST_F(TestSetUpCodePairer, NFCSyncPASEFailure_AfterQueuedAttemptReportedOnce)
+{
+    Commissioner().RegisterPairingDelegate(&mDelegate);
+    Access().SetRemoteId(1);
+    SetupPayload payload;
+    payload.setUpPINCode = 20202021;
+    Access().PushSetupPayload(payload);
+    Access().ExpectPASEEstablishment();
+    SetUpCodePairerParameters queued;
+    queued.SetPeerAddress(Transport::PeerAddress::NFC(0x5678));
+    Access().PushDiscoveredParameters(queued);
+    Access().SetWaitingForDiscovery(PairerAccess::kIPTransport, true);
+
+    FailPASE(CHIP_ERROR_INTEGRITY_CHECK_FAILED);
+
+    EXPECT_TRUE(Access().GetLastPASEAttemptWasOverNFC());
+    EXPECT_FALSE(Access().GetWaitingForDiscovery(PairerAccess::kIPTransport));
+    EXPECT_EQ(mDelegate.mStatusUpdates, 1u);
+    EXPECT_EQ(mDelegate.mPairingCompletes, 0u);
+    EXPECT_EQ(Access().GetRemoteId(), kUndefinedNodeId);
+    EXPECT_EQ(Access().GetLastPASEError(), CHIP_ERROR_INCORRECT_STATE);
 }
 
 } // namespace
