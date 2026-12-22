@@ -17,12 +17,10 @@
 
 #include <app/clusters/messages-server/CodegenIntegration.h>
 
-#include <app/EventLogging.h>
 #include <app/static-cluster-config/Messages.h>
 #include <app/util/attribute-storage.h>
 #include <app/util/config.h>
 #include <app/util/endpoint-config-api.h>
-#include <clusters/Messages/Events.h>
 #include <data-model-providers/codegen/ClusterIntegration.h>
 #include <lib/support/CodeUtils.h>
 #include <lib/support/logging/CHIPLogging.h>
@@ -243,54 +241,26 @@ MessagesCluster * FindClusterOnEndpoint(EndpointId endpoint)
     return static_cast<MessagesCluster *>(serverCluster);
 }
 
-// These record events in the event log directly and do not use the cluster instance, so an
-// application can record an event while the endpoint is disabled.
 CHIP_ERROR LogMessageNotPresentedEvent(EndpointId endpoint, const ByteSpan & messageId, bool removedFromQueue,
                                        FabricIndex fabricIndex)
 {
-    Events::MessageNotPresented::Type event;
-    event.messageID        = messageId;
-    event.removedFromQueue = removedFromQueue;
-    event.fabricIndex      = fabricIndex;
-
-    EventNumber eventNumber;
-    CHIP_ERROR err = LogEvent(event, endpoint, eventNumber);
-    if (err != CHIP_NO_ERROR)
-    {
-        ChipLogError(Zcl, "LogMessageNotPresentedEvent: unable to send event: %" CHIP_ERROR_FORMAT " [endpointId=%d]", err.Format(),
-                     endpoint);
-    }
-    return err;
+    MessagesCluster * cluster = FindClusterOnEndpoint(endpoint);
+    VerifyOrReturnError(cluster != nullptr, CHIP_ERROR_NOT_FOUND);
+    return cluster->GenerateMessageNotPresentedEvent(messageId, removedFromQueue, fabricIndex);
 }
 
 CHIP_ERROR LogMessageQueuedEvent(EndpointId endpoint, const ByteSpan & messageId)
 {
-    Events::MessageQueued::Type event;
-    event.messageID = messageId;
-
-    EventNumber eventNumber;
-    CHIP_ERROR err = LogEvent(event, endpoint, eventNumber);
-    if (err != CHIP_NO_ERROR)
-    {
-        ChipLogError(Zcl, "LogMessageQueuedEvent: unable to send event: %" CHIP_ERROR_FORMAT " [endpointId=%d]", err.Format(),
-                     endpoint);
-    }
-    return err;
+    MessagesCluster * cluster = FindClusterOnEndpoint(endpoint);
+    VerifyOrReturnError(cluster != nullptr, CHIP_ERROR_NOT_FOUND);
+    return cluster->GenerateMessageQueuedEvent(messageId);
 }
 
 CHIP_ERROR LogMessagePresentedEvent(EndpointId endpoint, const ByteSpan & messageId)
 {
-    Events::MessagePresented::Type event;
-    event.messageID = messageId;
-
-    EventNumber eventNumber;
-    CHIP_ERROR err = LogEvent(event, endpoint, eventNumber);
-    if (err != CHIP_NO_ERROR)
-    {
-        ChipLogError(Zcl, "LogMessagePresentedEvent: unable to send event: %" CHIP_ERROR_FORMAT " [endpointId=%d]", err.Format(),
-                     endpoint);
-    }
-    return err;
+    MessagesCluster * cluster = FindClusterOnEndpoint(endpoint);
+    VerifyOrReturnError(cluster != nullptr, CHIP_ERROR_NOT_FOUND);
+    return cluster->GenerateMessagePresentedEvent(messageId);
 }
 
 CHIP_ERROR LogMessageCompleteEvent(EndpointId endpoint, const ByteSpan & messageId,
@@ -298,20 +268,9 @@ CHIP_ERROR LogMessageCompleteEvent(EndpointId endpoint, const ByteSpan & message
                                    const Optional<DataModel::Nullable<CharSpan>> & reply,
                                    const DataModel::Nullable<FutureMessagePreferenceEnum> & futureMessagesPreference)
 {
-    Events::MessageComplete::Type event;
-    event.messageID                = messageId;
-    event.responseID               = responseId;
-    event.reply                    = reply;
-    event.futureMessagesPreference = futureMessagesPreference;
-
-    EventNumber eventNumber;
-    CHIP_ERROR err = LogEvent(event, endpoint, eventNumber);
-    if (err != CHIP_NO_ERROR)
-    {
-        ChipLogError(Zcl, "LogMessageCompleteEvent: unable to send event: %" CHIP_ERROR_FORMAT " [endpointId=%d]", err.Format(),
-                     endpoint);
-    }
-    return err;
+    MessagesCluster * cluster = FindClusterOnEndpoint(endpoint);
+    VerifyOrReturnError(cluster != nullptr, CHIP_ERROR_NOT_FOUND);
+    return cluster->GenerateMessageCompleteEvent(messageId, responseId, reply, futureMessagesPreference);
 }
 
 } // namespace Messages

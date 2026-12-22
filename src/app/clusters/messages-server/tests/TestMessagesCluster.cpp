@@ -434,6 +434,38 @@ TEST_F(TestMessagesCluster, ResponseOptionLabelTooLongRejected)
     EXPECT_EQ(mDelegate.presentCount, 0u);
 }
 
+TEST_F(TestMessagesCluster, NullSentinelStartTimeRejectedWithConstraintError)
+{
+    // 0xFFFFFFFF is the reserved null encoding of a nullable uint32, so it is not a valid StartTime.
+    auto request = MakeValidRequest();
+    request.startTime.SetNonNull(0xFFFFFFFFu);
+    EXPECT_EQ(Invoke(request), Status::ConstraintError);
+    EXPECT_EQ(mDelegate.presentCount, 0u);
+}
+
+TEST_F(TestMessagesCluster, NullSentinelDurationRejectedWithConstraintError)
+{
+    // 0xFFFFFFFFFFFFFFFF is the reserved null encoding of a nullable uint64, so it is not a valid Duration.
+    auto request = MakeValidRequest();
+    request.duration.SetNonNull(0xFFFFFFFFFFFFFFFFu);
+    EXPECT_EQ(Invoke(request), Status::ConstraintError);
+    EXPECT_EQ(mDelegate.presentCount, 0u);
+}
+
+TEST_F(TestMessagesCluster, MalformedPresentRequestRejectedWithInvalidCommand)
+{
+    // The fields of CancelMessagesRequest do not decode as PresentMessagesRequest: field 0 is a list
+    // where PresentMessagesRequest expects an octet string.
+    const ByteSpan messageIds[] = { ByteSpan(kMessageId) };
+    Commands::CancelMessagesRequest::Type payload;
+    payload.messageIDs = DataModel::List<const ByteSpan>(messageIds);
+
+    auto result = mClusterTester.Invoke(Commands::PresentMessagesRequest::Id, payload);
+    ASSERT_TRUE(result.status.has_value());
+    EXPECT_EQ(result.status->GetStatusCode().GetStatus(), Status::InvalidCommand);
+    EXPECT_EQ(mDelegate.presentCount, 0u);
+}
+
 TEST_F(TestMessagesCluster, PresentPassesAccessingFabricIndexToDelegate)
 {
     constexpr FabricIndex kFabricIndex = 2;

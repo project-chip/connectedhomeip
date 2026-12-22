@@ -37,6 +37,9 @@ void SetDefaultDelegate(EndpointId endpoint, Delegate * delegate);
 /// Returns the Messages cluster instance on `endpoint`, or nullptr if there is none.
 MessagesCluster * FindClusterOnEndpoint(EndpointId endpoint);
 
+/// The functions below return CHIP_ERROR_NOT_FOUND and generate no event when `endpoint` is
+/// disabled or has no Messages cluster.
+
 // Logs a MessageNotPresented event for the given endpoint.
 CHIP_ERROR LogMessageNotPresentedEvent(chip::EndpointId endpoint, const ByteSpan & messageId, bool removedFromQueue,
                                        chip::FabricIndex fabricIndex);

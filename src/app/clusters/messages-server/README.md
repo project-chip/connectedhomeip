@@ -23,6 +23,9 @@ The signatures of `SetDefaultDelegate()`, `Messages::Delegate` and the
 -   The `LogMessage...Event()` functions are declared in `CodegenIntegration.h`,
     not in `messages-delegate.h`. Code that calls them must include
     `messages-server.h` or `CodegenIntegration.h`.
+-   The `LogMessage...Event()` functions generate the event through the cluster
+    instance. They return `CHIP_ERROR_NOT_FOUND` and generate no event when the
+    endpoint is disabled or has no Messages cluster.
 -   ZAP no longer generates `Messages::Attributes::FeatureMap::Get()` / `Set()`
     or `ClusterRevision::Get()` / `Set()`. `FeatureMap` comes from
     `Delegate::GetFeatureMap()`.

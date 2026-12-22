@@ -86,14 +86,26 @@ MessagesCluster::InvokeCommand(const DataModel::InvokeRequest & request, TLV::TL
     {
     case Commands::PresentMessagesRequest::Id: {
         Commands::PresentMessagesRequest::DecodableType commandData;
-        VerifyOrReturnValue(commandData.Decode(input_arguments, request.GetAccessingFabricIndex()) == CHIP_NO_ERROR,
-                            Status::InvalidCommand);
+        if (CHIP_ERROR err = commandData.Decode(input_arguments, request.GetAccessingFabricIndex()); err != CHIP_NO_ERROR)
+        {
+            if (err.IsIMStatus())
+            {
+                return err;
+            }
+            return Status::InvalidCommand;
+        }
         return HandlePresentMessagesRequest(commandData, request.GetAccessingFabricIndex());
     }
     case Commands::CancelMessagesRequest::Id: {
         Commands::CancelMessagesRequest::DecodableType commandData;
-        VerifyOrReturnValue(commandData.Decode(input_arguments, request.GetAccessingFabricIndex()) == CHIP_NO_ERROR,
-                            Status::InvalidCommand);
+        if (CHIP_ERROR err = commandData.Decode(input_arguments, request.GetAccessingFabricIndex()); err != CHIP_NO_ERROR)
+        {
+            if (err.IsIMStatus())
+            {
+                return err;
+            }
+            return Status::InvalidCommand;
+        }
         return HandleCancelMessagesRequest(commandData);
     }
     default:
