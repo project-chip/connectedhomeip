@@ -609,17 +609,16 @@ CHIP_ERROR CommandHandlerImpl::PopulateGroupTargetedEndpoints(InvokeRequests::Pa
 
 namespace {
 
-// Controllers must keep accepting what deployed devices send, and these are the server clusters a controller can host whose
-// commands carry strings (QueryImage from OTA Requestors, SDP and ICE candidates from cameras, ContentAppMessage from content
-// apps). This check cannot tell a controller from a device, so devices hosting these clusters are not validated either.
-// CHIP_CONFIG_TLV_VALIDATE_CHAR_STRING_ON_READ validates them in all nodes.
+// Skip validation on server clusters that controllers host and deployed devices invoke,
+// so controllers stay compatible with field devices that send non-conformant strings.
+// (Devices hosting these clusters also skip validation unless CHIP_CONFIG_TLV_VALIDATE_CHAR_STRING_ON_READ is set.)
 bool ValidatesCharStrings(ClusterId clusterId)
 {
     switch (clusterId)
     {
-    case Clusters::OtaSoftwareUpdateProvider::Id:
-    case Clusters::WebRTCTransportRequestor::Id:
-    case Clusters::ContentAppObserver::Id:
+    case Clusters::OtaSoftwareUpdateProvider::Id: // QueryImage from OTA Requestors
+    case Clusters::WebRTCTransportRequestor::Id:  // SDP / ICE candidates from cameras
+    case Clusters::ContentAppObserver::Id:        // ContentAppMessage from content apps
         return false;
     default:
         return true;
