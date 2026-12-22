@@ -41,8 +41,15 @@ using namespace chip::DeviceLayer;
 
 namespace {
 
-constexpr int64_t kIdleSleepMs    = 100;
-constexpr int32_t kLoopStopWaitMs = 100;
+constexpr int64_t kIdleSleepMs = 100;
+
+K_THREAD_STACK_DEFINE(sEventLoopStack, CHIP_DEVICE_CONFIG_CHIP_TASK_STACK_SIZE);
+struct k_thread sEventLoopThread;
+
+void EventLoopThreadMain(void *, void *, void *)
+{
+    PlatformMgr().RunEventLoop();
+}
 
 } // namespace
 
@@ -69,7 +76,10 @@ TEST_F(TestNativeSimEventLoop, IdleEventLoopDoesNotStallOtherThreads)
 #endif
 
     ASSERT_SUCCESS(PlatformMgr().InitChipStack());
-    ASSERT_SUCCESS(PlatformMgr().StartEventLoopTask());
+
+    // The test owns the event loop thread so that it can join it before the callback state goes out of scope.
+    k_thread_create(&sEventLoopThread, sEventLoopStack, K_THREAD_STACK_SIZEOF(sEventLoopStack), EventLoopThreadMain, nullptr,
+                    nullptr, nullptr, CHIP_DEVICE_CONFIG_CHIP_TASK_PRIORITY, 0, K_NO_WAIT);
 
     std::atomic<bool> workRan{ false };
     EXPECT_SUCCESS(DeviceLayer::SystemLayer().ScheduleLambda([&]() { workRan = true; }));
@@ -80,9 +90,7 @@ TEST_F(TestNativeSimEventLoop, IdleEventLoopDoesNotStallOtherThreads)
     EXPECT_TRUE(workRan);
 
     EXPECT_SUCCESS(PlatformMgr().StopEventLoopTask());
-
-    // StopEventLoopTask() does not wait for the loop to exit.
-    k_msleep(kLoopStopWaitMs);
+    EXPECT_EQ(k_thread_join(&sEventLoopThread, K_FOREVER), 0);
 
     PlatformMgr().Shutdown();
 }

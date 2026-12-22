@@ -67,7 +67,8 @@ examples-nrfconnect.yaml / nRF Connect SDK / Run unit tests for Zephyr native_po
 examples-nrfconnect.yaml / nRF Connect SDK / Run event loop yield tests for Zephyr native_sim platform
   on:     push{"branches": ["master", "v*-branch"]}, pull_request, merge_group
   job-if: github.actor != 'restyled-io[bot]'
-  if:     github.event_name == 'push' || steps.changed_paths.outputs.nrfconnect == 'true'
+  if:     github.event_name == 'push' || steps.changed_paths.outputs.nrfconnect == 'true' || steps.changed_paths.outputs.event_loop == 'true'
+  filter: changed_paths.event_loop = src/include/platform/internal/GenericPlatformManagerImpl_ZephyrSelect.ipp, src/platform/tests/TestNativeSimEventLoop.cpp
   filter: changed_paths.nrfconnect = **/nrfconnect/**, **/Zephyr/**, **/zephyr/**
   targets: nrf-native-sim-tests-event-loop-yield
 

@@ -92,8 +92,9 @@ void StartPeriodicWakeThreadOnce()
     static bool sStarted = false;
     if (!sStarted)
     {
+        VerifyOrDieWithMsg(pthread_create(&sThread, nullptr, PeriodicWakeThreadFn, nullptr) == 0, DeviceLayer,
+                           "Failed to create the periodic wake thread");
         sStarted = true;
-        pthread_create(&sThread, nullptr, PeriodicWakeThreadFn, nullptr);
     }
 }
 #endif // CONFIG_CHIP_EVENT_LOOP_YIELD
@@ -234,15 +235,18 @@ void GenericPlatformManagerImpl_Zephyr<ImplClass>::_RunEventLoop(void)
 
         Impl()->UnlockChipStack();
         SystemLayerSelectLoop().WaitForEvents();
-#ifdef CONFIG_CHIP_EVENT_LOOP_YIELD
-        // Yield to other threads.
-        k_sleep(K_MSEC(kYieldInterval));
-#endif
         Impl()->LockChipStack();
 
         SystemLayerSelectLoop().HandleEvents();
 
         ProcessDeviceEvents();
+
+#ifdef CONFIG_CHIP_EVENT_LOOP_YIELD
+        // Yield to other threads after the selected events are dispatched, without holding the stack lock.
+        Impl()->UnlockChipStack();
+        k_sleep(K_MSEC(kYieldInterval));
+        Impl()->LockChipStack();
+#endif
     }
 #ifdef CONFIG_CHIP_EVENT_LOOP_YIELD
     sEventLoopRunning = false;

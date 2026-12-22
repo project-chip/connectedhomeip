@@ -96,8 +96,12 @@ function(nrfconnect_generate_gn_args args_file chip_app_zap_dir)
     endif()
 
     if (CONFIG_ARCH_POSIX)
-        matter_add_cflags(-DIPV6_MULTICAST_IMPLEMENTED)
-        matter_add_cxxflags(-DIPV6_MULTICAST_IMPLEMENTED)
+        set(CHIP_POSIX_HOST_SOCKET_FLAGS
+            -DIPV6_MULTICAST_IMPLEMENTED
+            -DCHIP_SYSTEM_CONFIG_USE_ZEPHYR_SOCKET_EXTENSIONS=0
+            -DCHIP_SYSTEM_CONFIG_USE_ZEPHYR_NET_IF=0
+            -DCHIP_SYSTEM_CONFIG_USE_BSD_IFADDRS=1)
+        matter_add_flags("${CHIP_POSIX_HOST_SOCKET_FLAGS}")
     endif()
 
     if (CONFIG_NRF_SECURITY)
@@ -238,8 +242,9 @@ function(nrfconnect_generate_gn_args args_file chip_app_zap_dir)
 
     if (CONFIG_ARCH_POSIX)
         matter_add_gn_arg_bool("treat_warnings_as_errors" false)
-        matter_add_gn_arg_bool("chip_use_zephyr_ota_image_processor" true)
     endif()
+
+    matter_add_gn_arg_bool("chip_use_zephyr_ota_image_processor" CONFIG_CHIP_USE_ZEPHYR_OTA_IMAGE_PROCESSOR)
 
     if (BOARD STREQUAL "native_sim")
         matter_add_gn_arg_string("target_cpu" "x86")
