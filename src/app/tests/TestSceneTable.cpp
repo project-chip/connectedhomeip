@@ -2095,6 +2095,24 @@ TEST_F(TestSceneTable, TestEndpointScenes)
     EXPECT_EQ(0, fabric_capacity);
 }
 
+TEST_F(TestSceneTable, TestRemoveEndpointClearsLastValidFabricIndex)
+{
+    SceneTable * sceneTable = scenes::GetSceneTableImpl(kTestEndpoint1, defaultTestTableSize);
+    ASSERT_NE(nullptr, sceneTable);
+    ResetSceneTable(sceneTable);
+
+    SceneTableEntry scene;
+
+    EXPECT_EQ(CHIP_NO_ERROR, sceneTable->SetSceneTableEntry(kMaxValidFabricIndex, scene1));
+    EXPECT_EQ(CHIP_NO_ERROR, sceneTable->GetSceneTableEntry(kMaxValidFabricIndex, sceneId1, scene));
+
+    EXPECT_EQ(CHIP_NO_ERROR, sceneTable->RemoveEndpoint());
+
+    EXPECT_EQ(CHIP_ERROR_NOT_FOUND, sceneTable->GetSceneTableEntry(kMaxValidFabricIndex, sceneId1, scene));
+
+    EXPECT_SUCCESS(sceneTable->RemoveFabric(kMaxValidFabricIndex));
+}
+
 TEST_F(TestSceneTable, TestOTAChanges)
 {
     SceneTable * sceneTable = scenes::GetSceneTableImpl(kTestEndpoint1, defaultTestTableSize);
