@@ -1654,7 +1654,7 @@ static inline void emitMetricForSetupPayload(MTRSetupPayload * payload)
 
     [self asyncDispatchToMatterQueue:^() {
         [self->_serverEndpoints addObject:endpoint];
-        [endpoint registerMatterEndpoint];
+        [endpoint registerMatterEndpointWithProvider:*self->_factory.dataModelProvider];
         MTR_LOG("%@ Added server endpoint %u to controller %@", self, static_cast<chip::EndpointId>(endpoint.endpointID.unsignedLongLongValue),
             self.uniqueIdentifier);
     }
@@ -2188,29 +2188,6 @@ static inline void emitMetricForSetupPayload(MTRSetupPayload * payload)
 
     // Nothing matched, no grants.
     return @[];
-}
-
-- (nullable NSNumber *)neededReadPrivilegeForClusterID:(NSNumber *)clusterID attributeID:(NSNumber *)attributeID
-{
-    assertChipStackLockedByCurrentThread();
-
-    for (MTRServerEndpoint * endpoint in _serverEndpoints) {
-        for (MTRServerCluster * cluster in endpoint.serverClusters) {
-            if (![cluster.clusterID isEqual:clusterID]) {
-                continue;
-            }
-
-            for (MTRServerAttribute * attr in cluster.attributes) {
-                if (![attr.attributeID isEqual:attributeID]) {
-                    continue;
-                }
-
-                return @(attr.requiredReadPrivilege);
-            }
-        }
-    }
-
-    return nil;
 }
 
 - (NSArray<NSNumber *> *)nodesWithStoredData
