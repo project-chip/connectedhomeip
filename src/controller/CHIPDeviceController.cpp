@@ -722,12 +722,6 @@ bool DeviceCommissioner::IsIdleCommissionee(const CommissioneeDeviceProxy & devi
     return &device != mDeviceInPASEEstablishment && !IsBeingCommissioned(device);
 }
 
-bool DeviceCommissioner::HasLivePASESession(NodeId nodeId)
-{
-    CommissioneeDeviceProxy * commissionee = FindCommissioneeDevice(nodeId);
-    return commissionee != nullptr && commissionee->IsSecureConnected();
-}
-
 void DeviceCommissioner::OnCommissioneeSessionReleased(CommissioneeDeviceProxy & device)
 {
     // A commissionee in PASE establishment or being commissioned has its own failure path.
@@ -1290,7 +1284,8 @@ CHIP_ERROR DeviceCommissioner::StopPairing(NodeId remoteDeviceId)
     }
     else
     {
-        // During PASE establishment this ends PASE with no callback, as documented in DevicePairingDelegate.h.
+        // Reports OnCommissioneeReleased() for an Idle commissionee. A PASE attempt started from RendezvousParameters
+        // ends here with no callback (see DevicePairingDelegate.h).
         ReleaseCommissioneeDevice(device, CHIP_ERROR_CANCELLED);
     }
     return CHIP_NO_ERROR;
@@ -2411,7 +2406,7 @@ void DeviceCommissioner::CleanupCommissioning(DeviceProxy * proxy, NodeId nodeId
             mOnNetworkClientUnregistrationFinishNodeId   = nodeId;
             return;
         }
-        FinishKeepingPASESession(nodeId);
+        HandleCommissioningFailureAtOrAfterNetworkSetup(nodeId);
     }
     else
     {
@@ -2434,12 +2429,13 @@ void DeviceCommissioner::OnClientUnregisteredFromCleanupFinishCommissioning(void
 {
     OnClientUnregistered(context, status); // call base variant first
     DeviceCommissioner * commissioner = static_cast<DeviceCommissioner *>(context);
-    commissioner->FinishKeepingPASESession(commissioner->mOnNetworkClientUnregistrationFinishNodeId);
+    commissioner->HandleCommissioningFailureAtOrAfterNetworkSetup(commissioner->mOnNetworkClientUnregistrationFinishNodeId);
 }
 
-void DeviceCommissioner::FinishKeepingPASESession(NodeId nodeId)
+void DeviceCommissioner::HandleCommissioningFailureAtOrAfterNetworkSetup(NodeId nodeId)
 {
-    if (!HasLivePASESession(nodeId))
+    CommissioneeDeviceProxy * commissionee = FindCommissioneeDevice(nodeId);
+    if (commissionee == nullptr || !commissionee->IsSecureConnected())
     {
         // The PASE session was lost during commissioning, so there is nothing to keep for a retry, and no session to disarm
         // the failsafe over. End as the disarm path does: release the commissionee and send the completion callbacks.

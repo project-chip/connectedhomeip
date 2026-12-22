@@ -38,7 +38,7 @@ namespace Controller {
  * A commissionee is in one of the following states.
  *
  *  - PASE: entered on EstablishPASEConnection() or PairDevice(). Normally ends with OnPairingComplete(), but not
- *    always exactly once: StopPairing() during PASE establishment ends it with no callback, and
+ *    always exactly once: StopPairing() during a PASE attempt can end it with no callback, and
  *    EstablishPASEConnection() for a commissionee that is already connected with the same ID calls
  *    OnPairingComplete(CHIP_NO_ERROR) again.
  *  - Idle: entered on OnPairingComplete(CHIP_NO_ERROR) after EstablishPASEConnection(), or on an
