@@ -3030,8 +3030,11 @@ static void OnBrowse(DNSServiceRef serviceRef, DNSServiceFlags flags, uint32_t i
     dispatch_semaphore_t releaseRemoval = dispatch_semaphore_create(0);
     dispatch_semaphore_t releaseQueuedChange = dispatch_semaphore_create(0);
 
+    XCTestExpectation * removalReleased = [self expectationWithDescription:@"Removal released before its hold expired"];
     [controller asyncDispatchToMatterQueue:^{
-        dispatch_semaphore_wait(releaseRemoval, dispatch_time(DISPATCH_TIME_NOW, (int64_t) (kTimeoutInSeconds * NSEC_PER_SEC)));
+        if (dispatch_semaphore_wait(releaseRemoval, dispatch_time(DISPATCH_TIME_NOW, (int64_t) (kTimeoutInSeconds * NSEC_PER_SEC))) == 0) {
+            [removalReleased fulfill];
+        }
     }
                               errorHandler:nil];
 
@@ -3043,19 +3046,23 @@ static void OnBrowse(DNSServiceRef serviceRef, DNSServiceFlags flags, uint32_t i
                           }];
 
     XCTestExpectation * removalRan = [self expectationWithDescription:@"Removal ran on the Matter queue"];
+    XCTestExpectation * queuedChangeReleased = [self expectationWithDescription:@"Queued change released before its hold expired"];
     [controller asyncDispatchToMatterQueue:^{
         [removalRan fulfill];
-        dispatch_semaphore_wait(releaseQueuedChange, dispatch_time(DISPATCH_TIME_NOW, (int64_t) (kTimeoutInSeconds * NSEC_PER_SEC)));
+        if (dispatch_semaphore_wait(releaseQueuedChange, dispatch_time(DISPATCH_TIME_NOW, (int64_t) (kTimeoutInSeconds * NSEC_PER_SEC))) == 0) {
+            [queuedChangeReleased fulfill];
+        }
     }
                               errorHandler:nil];
 
     queuedChange();
     dispatch_semaphore_signal(releaseRemoval);
-    [self waitForExpectations:@[ removalRan, removed ] timeout:kTimeoutInSeconds];
+    [self waitForExpectations:@[ removalReleased, removalRan, removed ] timeout:kTimeoutInSeconds];
 
     detachedChange();
     XCTAssertTrue([controller addServerEndpoint:endpoint]);
     dispatch_semaphore_signal(releaseQueuedChange);
+    [self waitForExpectations:@[ queuedChangeReleased ] timeout:kTimeoutInSeconds];
 }
 
 static NSDictionary<NSString *, id> * ServerTestUnsignedValue(NSUInteger value)
