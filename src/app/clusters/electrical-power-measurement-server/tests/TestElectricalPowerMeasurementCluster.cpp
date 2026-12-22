@@ -19,8 +19,10 @@
 #include "app/server-cluster/ServerClusterInterface.h"
 #include <app/clusters/electrical-power-measurement-server/ElectricalPowerMeasurementCluster.h>
 #include <app/clusters/electrical-power-measurement-server/tests/MockElectricalPowerMeasurementDelegate.h>
+#include <lib/support/tests/ExtraPwTestMacros.h>
 #include <pw_unit_test/framework.h>
 
+#include <app/data-model-provider/tests/ReadTesting.h>
 #include <app/server-cluster/testing/ClusterTester.h>
 #include <app/server-cluster/testing/TestEventGenerator.h>
 #include <app/server-cluster/testing/TestServerClusterContext.h>
@@ -28,6 +30,9 @@
 #include <clusters/ElectricalPowerMeasurement/Attributes.h>
 #include <clusters/ElectricalPowerMeasurement/Events.h>
 #include <clusters/ElectricalPowerMeasurement/Metadata.h>
+
+#include <memory>
+#include <vector>
 
 using namespace chip;
 using namespace chip::app;
@@ -600,6 +605,186 @@ TEST_F(TestElectricalPowerMeasurementCluster, ReadPolyphaseAttributes)
 
     EXPECT_EQ(tester.ReadAttribute(NeutralCurrent::Id, value), CHIP_NO_ERROR);
     EXPECT_EQ(value.Value(), expectedNeutralCurrent);
+
+    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
+// Serves the maximum number of harmonic entries the specification allows.
+class MaxHarmonicsDelegate : public MockElectricalPowerMeasurementDelegate
+{
+public:
+    static constexpr uint8_t kCount = 25;
+
+    CHIP_ERROR GetHarmonicCurrentsByIndex(uint8_t index, Structs::HarmonicMeasurementStruct::Type & out) override
+    {
+        return Fill(index, out);
+    }
+    CHIP_ERROR GetHarmonicPhasesByIndex(uint8_t index, Structs::HarmonicMeasurementStruct::Type & out) override
+    {
+        return Fill(index, out);
+    }
+
+private:
+    static CHIP_ERROR Fill(uint8_t index, Structs::HarmonicMeasurementStruct::Type & out)
+    {
+        VerifyOrReturnError(index < kCount, CHIP_ERROR_PROVIDER_LIST_EXHAUSTED);
+        out.order = static_cast<uint8_t>(index + 1);
+        out.measurement.SetNonNull(static_cast<int64_t>(1) << 62);
+        return CHIP_NO_ERROR;
+    }
+};
+
+// Reads a list attribute the way the reporting engine does: when a chunk fails because the buffer is full,
+// resume from the encoder's saved state in a fresh buffer. The first buffer already holds `usedBytes` of other data,
+// as when earlier attributes share the report. Returns the `order` of every item received.
+void ReadHarmonicListChunked(ElectricalPowerMeasurementCluster & cluster, AttributeId attributeId, size_t usedBytes,
+                             std::vector<uint8_t> & orders, int & chunks)
+{
+    AttributeEncodeState state;
+    for (chunks = 1; chunks <= 100; chunks++)
+    {
+        ReadOperation read(kTestEndpointId, ElectricalPowerMeasurement::Id, attributeId);
+        std::unique_ptr<AttributeValueEncoder> encoder =
+            read.StartEncoding(ReadOperation::EncodingParams().SetEncodingState(state));
+        ASSERT_NE(encoder, nullptr);
+        if (chunks == 1 && usedBytes > 0)
+        {
+            std::vector<uint8_t> filler(usedBytes);
+            ASSERT_SUCCESS(encoder->Encode(ByteSpan(filler.data(), filler.size())));
+        }
+
+        DataModel::ActionReturnStatus status = cluster.ReadAttribute(read.GetRequest(), *encoder);
+        ASSERT_SUCCESS(read.FinishEncoding());
+
+        std::vector<DecodedAttributeData> reports;
+        ASSERT_SUCCESS(read.GetEncodedIBs().Decode(reports));
+        for (auto & report : reports)
+        {
+            if (report.dataReader.GetType() == TLV::kTLVType_ByteString)
+            {
+                continue; // filler
+            }
+            if (report.dataReader.GetType() == TLV::kTLVType_Array)
+            {
+                DataModel::DecodableList<Structs::HarmonicMeasurementStruct::DecodableType> list;
+                ASSERT_SUCCESS(DataModel::Decode(report.dataReader, list));
+                auto it = list.begin();
+                while (it.Next())
+                {
+                    orders.push_back(it.GetValue().order);
+                }
+                ASSERT_SUCCESS(it.GetStatus());
+            }
+            else
+            {
+                Structs::HarmonicMeasurementStruct::DecodableType item;
+                ASSERT_SUCCESS(DataModel::Decode(report.dataReader, item));
+                orders.push_back(item.order);
+            }
+        }
+
+        if (status.IsSuccess())
+        {
+            return;
+        }
+        ASSERT_TRUE(status.IsOutOfSpaceEncodingResponse());
+        state = encoder->GetState();
+    }
+    ChipLogError(Test, "list read did not complete");
+    FAIL();
+}
+
+TEST_F(TestElectricalPowerMeasurementCluster, ReadHarmonicListsAcrossChunks)
+{
+    chip::Testing::TestServerClusterContext context;
+    MaxHarmonicsDelegate delegate;
+
+    ElectricalPowerMeasurementCluster cluster(ElectricalPowerMeasurementCluster::Config{
+        .endpointId         = kTestEndpointId,
+        .delegate           = delegate,
+        .features           = BitMask<Feature>(Feature::kAlternatingCurrent, Feature::kHarmonics, Feature::kPowerQuality),
+        .optionalAttributes = ElectricalPowerMeasurementCluster::OptionalAttributesSet(),
+    });
+    ASSERT_SUCCESS(cluster.Startup(context.Get()));
+
+    for (AttributeId attributeId : { HarmonicCurrents::Id, HarmonicPhases::Id })
+    {
+        for (size_t usedBytes : { 0u, 800u })
+        {
+            std::vector<uint8_t> orders;
+            int chunks = 0;
+            ReadHarmonicListChunked(cluster, attributeId, usedBytes, orders, chunks);
+            ChipLogProgress(Test, "attribute 0x%" PRIx32 ", %u bytes used: received %u of %u items in %d chunk(s)", attributeId,
+                            static_cast<unsigned>(usedBytes), static_cast<unsigned>(orders.size()),
+                            static_cast<unsigned>(MaxHarmonicsDelegate::kCount), chunks);
+            EXPECT_EQ(orders.size(), static_cast<size_t>(MaxHarmonicsDelegate::kCount));
+            EXPECT_EQ(chunks > 1, usedBytes > 0);
+            for (size_t i = 0; i < orders.size(); i++)
+            {
+                EXPECT_EQ(orders[i], static_cast<uint8_t>(i + 1));
+            }
+        }
+    }
+
+    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
+// Fails partway through the list, after some entries were provided.
+class FailingHarmonicsDelegate : public MockElectricalPowerMeasurementDelegate
+{
+public:
+    CHIP_ERROR GetHarmonicCurrentsByIndex(uint8_t index, Structs::HarmonicMeasurementStruct::Type & out) override
+    {
+        return Fill(index, out);
+    }
+    CHIP_ERROR GetHarmonicPhasesByIndex(uint8_t index, Structs::HarmonicMeasurementStruct::Type & out) override
+    {
+        return Fill(index, out);
+    }
+    CHIP_ERROR EndHarmonicCurrentsRead() override
+    {
+        mEndReadCount++;
+        return CHIP_NO_ERROR;
+    }
+    CHIP_ERROR EndHarmonicPhasesRead() override
+    {
+        mEndReadCount++;
+        return CHIP_NO_ERROR;
+    }
+
+    int mEndReadCount = 0;
+
+private:
+    static CHIP_ERROR Fill(uint8_t index, Structs::HarmonicMeasurementStruct::Type & out)
+    {
+        VerifyOrReturnError(index < 2, CHIP_ERROR_INTERNAL);
+        out.order = static_cast<uint8_t>(index + 1);
+        out.measurement.SetNonNull(1000);
+        return CHIP_NO_ERROR;
+    }
+};
+
+TEST_F(TestElectricalPowerMeasurementCluster, ReadHarmonicListsReportsDelegateError)
+{
+    chip::Testing::TestServerClusterContext context;
+    FailingHarmonicsDelegate delegate;
+
+    ElectricalPowerMeasurementCluster cluster(ElectricalPowerMeasurementCluster::Config{
+        .endpointId         = kTestEndpointId,
+        .delegate           = delegate,
+        .features           = BitMask<Feature>(Feature::kAlternatingCurrent, Feature::kHarmonics, Feature::kPowerQuality),
+        .optionalAttributes = ElectricalPowerMeasurementCluster::OptionalAttributesSet(),
+    });
+    ASSERT_SUCCESS(cluster.Startup(context.Get()));
+    chip::Testing::ClusterTester tester(cluster);
+
+    HarmonicCurrents::TypeInfo::DecodableType currents;
+    EXPECT_EQ(tester.ReadAttribute(HarmonicCurrents::Id, currents), CHIP_ERROR_INTERNAL);
+    EXPECT_EQ(delegate.mEndReadCount, 1);
+
+    HarmonicPhases::TypeInfo::DecodableType phases;
+    EXPECT_EQ(tester.ReadAttribute(HarmonicPhases::Id, phases), CHIP_ERROR_INTERNAL);
+    EXPECT_EQ(delegate.mEndReadCount, 2);
 
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }

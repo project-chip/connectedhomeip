@@ -263,8 +263,9 @@ CHIP_ERROR ElectricalPowerMeasurementCluster::EncodeHarmonicCurrents(const Attri
 
 exit:
     // Tell the delegate the read is complete
-    err = mDelegate.EndHarmonicCurrentsRead();
-    return err;
+    CHIP_ERROR endErr = mDelegate.EndHarmonicCurrentsRead();
+    // An encode error tells EncodeList that the list continues in the next chunk, so it must not be replaced.
+    return (err != CHIP_NO_ERROR) ? err : endErr;
 }
 
 CHIP_ERROR ElectricalPowerMeasurementCluster::EncodeHarmonicPhases(const AttributeValueEncoder::ListEncodeHelper & encoder)
@@ -292,8 +293,9 @@ CHIP_ERROR ElectricalPowerMeasurementCluster::EncodeHarmonicPhases(const Attribu
 
 exit:
     // Tell the delegate the read is complete
-    err = mDelegate.EndHarmonicPhasesRead();
-    return err;
+    CHIP_ERROR endErr = mDelegate.EndHarmonicPhasesRead();
+    // An encode error tells EncodeList that the list continues in the next chunk, so it must not be replaced.
+    return (err != CHIP_NO_ERROR) ? err : endErr;
 }
 
 } // namespace ElectricalPowerMeasurement
