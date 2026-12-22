@@ -315,6 +315,7 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
     DataModel::WrappedStructEncoder encoder{ aWriter, aTag };
     encoder.Encode(to_underlying(Fields::kTechnology), technology);
     encoder.Encode(to_underlying(Fields::kRole), role);
+    encoder.Encode(to_underlying(Fields::kBLTCSMode), BLTCSMode);
     encoder.Encode(to_underlying(Fields::kEnabled), enabled);
     encoder.Encode(to_underlying(Fields::kMinRangingInterval), minRangingInterval);
     encoder.Encode(to_underlying(Fields::kMaxSessionDuration), maxSessionDuration);
@@ -339,6 +340,10 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         else if (__context_tag == to_underlying(Fields::kRole))
         {
             err = DataModel::Decode(reader, role);
+        }
+        else if (__context_tag == to_underlying(Fields::kBLTCSMode))
+        {
+            err = DataModel::Decode(reader, BLTCSMode);
         }
         else if (__context_tag == to_underlying(Fields::kEnabled))
         {

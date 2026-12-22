@@ -63,14 +63,14 @@ NS_ASSUME_NONNULL_BEGIN
 /**
  * Start a new controller.  Returns whether startup succeeded.  If this fails,
  * it guarantees that it has called controllerShuttingDown on the
- * MTRDeviceControllerFactory.
+ * MTRDeviceControllerFactory, and sets error to the reason startup failed.
  *
  * The return value will always match [controller isRunning] for this
  * controller.
  *
  * Only MTRDeviceControllerFactory should be calling this.
  */
-- (BOOL)startup:(MTRDeviceControllerStartupParamsInternal *)startupParams;
+- (BOOL)startup:(MTRDeviceControllerStartupParamsInternal *)startupParams error:(NSError * __autoreleasing *)error;
 
 /**
  * Shut down the underlying C++ controller.  Must be called on the Matter work
@@ -189,18 +189,6 @@ NS_ASSUME_NONNULL_BEGIN
  * Get the access grants that apply for the given cluster path.
  */
 - (NSArray<MTRAccessGrant *> *)accessGrantsForClusterPath:(MTRClusterPath *)clusterPath;
-
-/**
- * Get the privilege level needed to read the given attribute.  There's no
- * endpoint provided because the expectation is that this information is the
- * same for all cluster instances.
- *
- * Returns nil if we have no such attribute defined on any endpoint, otherwise
- * one of MTRAccessControlEntry* constants wrapped in NSNumber.
- *
- * Only called on the Matter queue.
- */
-- (nullable NSNumber *)neededReadPrivilegeForClusterID:(NSNumber *)clusterID attributeID:(NSNumber *)attributeID;
 
 /**
  * Try to asynchronously dispatch the given block on the Matter queue.  If the
