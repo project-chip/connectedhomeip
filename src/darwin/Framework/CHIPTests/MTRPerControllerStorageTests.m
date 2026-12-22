@@ -3020,6 +3020,44 @@ static void OnBrowse(DNSServiceRef serviceRef, DNSServiceFlags flags, uint32_t i
     XCTAssertEqual(pathError.code, expectedError);
 }
 
+// Whatever queuedChange dispatches to the Matter queue runs after endpoint is
+// removed and added back; detachedChange runs while endpoint is removed.
+- (void)reAddServerEndpoint:(MTRServerEndpoint *)endpoint
+               toController:(MTRDeviceController *)controller
+           withQueuedChange:(dispatch_block_t)queuedChange
+             detachedChange:(dispatch_block_t)detachedChange
+{
+    dispatch_semaphore_t releaseRemoval = dispatch_semaphore_create(0);
+    dispatch_semaphore_t releaseQueuedChange = dispatch_semaphore_create(0);
+
+    [controller asyncDispatchToMatterQueue:^{
+        dispatch_semaphore_wait(releaseRemoval, dispatch_time(DISPATCH_TIME_NOW, (int64_t) (kTimeoutInSeconds * NSEC_PER_SEC)));
+    }
+                              errorHandler:nil];
+
+    XCTestExpectation * removed = [self expectationWithDescription:@"Endpoint removed"];
+    [controller removeServerEndpoint:endpoint
+                               queue:dispatch_get_main_queue()
+                          completion:^{
+                              [removed fulfill];
+                          }];
+
+    XCTestExpectation * removalRan = [self expectationWithDescription:@"Removal ran on the Matter queue"];
+    [controller asyncDispatchToMatterQueue:^{
+        [removalRan fulfill];
+        dispatch_semaphore_wait(releaseQueuedChange, dispatch_time(DISPATCH_TIME_NOW, (int64_t) (kTimeoutInSeconds * NSEC_PER_SEC)));
+    }
+                              errorHandler:nil];
+
+    queuedChange();
+    dispatch_semaphore_signal(releaseRemoval);
+    [self waitForExpectations:@[ removalRan, removed ] timeout:kTimeoutInSeconds];
+
+    detachedChange();
+    XCTAssertTrue([controller addServerEndpoint:endpoint]);
+    dispatch_semaphore_signal(releaseQueuedChange);
+}
+
 static NSDictionary<NSString *, id> * ServerTestUnsignedValue(NSUInteger value)
 {
     return @{
@@ -3295,6 +3333,105 @@ static MTRServerEndpoint * ServerTestEndpoint(NSNumber * endpointID, NSNumber * 
                      fromNodeID:nodeIDServer
                      controller:controllerClient
                      givesValue:ServerTestUnsignedValue(6)];
+
+    [controllerClient shutdown];
+    [controllerServer shutdown];
+}
+
+- (void)testControllerServerLateEndpointGrantUpdateAfterReAdd
+{
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+    NSNumber * fabricID = @(456);
+    NSNumber * nodeIDServer = @(123);
+    NSNumber * nodeIDClient = @(789);
+    __auto_type * controllerServer = [self startServerTestControllerWithRootKeys:rootKeys fabricID:fabricID nodeID:nodeIDServer];
+    __auto_type * controllerClient = [self startServerTestControllerWithRootKeys:rootKeys fabricID:fabricID nodeID:nodeIDClient];
+
+    __auto_type * clientManageGrant = [MTRAccessGrant accessGrantForNodeID:nodeIDClient privilege:MTRAccessControlEntryPrivilegeManage];
+    __auto_type * endpoint = ServerTestEndpoint(@(82), @(0), 5, MTRAccessControlEntryPrivilegeManage, nil);
+    XCTAssertTrue([controllerServer addServerEndpoint:endpoint]);
+    [self reAddServerEndpoint:endpoint
+        toController:controllerServer
+        withQueuedChange:^{
+            [endpoint addAccessGrant:clientManageGrant];
+        }
+        detachedChange:^{
+            [endpoint removeAccessGrant:clientManageGrant];
+        }];
+
+    __auto_type * attributePath = [MTRAttributeRequestPath requestPathWithEndpointID:@(82) clusterID:@(0xFFF1FC02) attributeID:@(0)];
+    [self checkServerTestReadOf:attributePath fromNodeID:nodeIDServer controller:controllerClient givesError:MTRInteractionErrorCodeUnsupportedAccess];
+
+    // A removed endpoint also fails the access check, so show that the
+    // endpoint is back and grants still take effect.
+    [endpoint addAccessGrant:clientManageGrant];
+    [self checkServerTestReadOf:attributePath fromNodeID:nodeIDServer controller:controllerClient givesValue:ServerTestUnsignedValue(5)];
+
+    [controllerClient shutdown];
+    [controllerServer shutdown];
+}
+
+- (void)testControllerServerLateClusterGrantUpdateAfterReAdd
+{
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+    NSNumber * fabricID = @(456);
+    NSNumber * nodeIDServer = @(123);
+    NSNumber * nodeIDClient = @(789);
+    __auto_type * controllerServer = [self startServerTestControllerWithRootKeys:rootKeys fabricID:fabricID nodeID:nodeIDServer];
+    __auto_type * controllerClient = [self startServerTestControllerWithRootKeys:rootKeys fabricID:fabricID nodeID:nodeIDClient];
+
+    __auto_type * clientManageGrant = [MTRAccessGrant accessGrantForNodeID:nodeIDClient privilege:MTRAccessControlEntryPrivilegeManage];
+    __auto_type * endpoint = ServerTestEndpoint(@(83), @(0), 5, MTRAccessControlEntryPrivilegeManage, nil);
+    MTRServerCluster * cluster = endpoint.serverClusters[0];
+    XCTAssertTrue([controllerServer addServerEndpoint:endpoint]);
+    [self reAddServerEndpoint:endpoint
+        toController:controllerServer
+        withQueuedChange:^{
+            [cluster addAccessGrant:clientManageGrant];
+        }
+        detachedChange:^{
+            [cluster removeAccessGrant:clientManageGrant];
+        }];
+
+    __auto_type * attributePath = [MTRAttributeRequestPath requestPathWithEndpointID:@(83) clusterID:@(0xFFF1FC02) attributeID:@(0)];
+    [self checkServerTestReadOf:attributePath fromNodeID:nodeIDServer controller:controllerClient givesError:MTRInteractionErrorCodeUnsupportedAccess];
+
+    // A removed endpoint also fails the access check, so show that the
+    // endpoint is back and grants still take effect.
+    [cluster addAccessGrant:clientManageGrant];
+    [self checkServerTestReadOf:attributePath fromNodeID:nodeIDServer controller:controllerClient givesValue:ServerTestUnsignedValue(5)];
+
+    [controllerClient shutdown];
+    [controllerServer shutdown];
+}
+
+- (void)testControllerServerLateValueUpdateAfterReAdd
+{
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+    NSNumber * fabricID = @(456);
+    NSNumber * nodeIDServer = @(123);
+    __auto_type * controllerServer = [self startServerTestControllerWithRootKeys:rootKeys fabricID:fabricID nodeID:nodeIDServer];
+    __auto_type * controllerClient = [self startServerTestControllerWithRootKeys:rootKeys fabricID:fabricID nodeID:@(789)];
+
+    MTRServerAttribute * attribute;
+    __auto_type * endpoint = ServerTestEndpoint(@(84), @(0), 5, MTRAccessControlEntryPrivilegeView, &attribute);
+    XCTAssertTrue([controllerServer addServerEndpoint:endpoint]);
+    [self reAddServerEndpoint:endpoint
+        toController:controllerServer
+        withQueuedChange:^{
+            XCTAssertTrue([attribute setValue:ServerTestUnsignedValue(6)]);
+        }
+        detachedChange:^{
+            XCTAssertTrue([attribute setValue:ServerTestUnsignedValue(7)]);
+        }];
+
+    [self checkServerTestReadOf:[MTRAttributeRequestPath requestPathWithEndpointID:@(84) clusterID:@(0xFFF1FC02) attributeID:@(0)]
+                     fromNodeID:nodeIDServer
+                     controller:controllerClient
+                     givesValue:ServerTestUnsignedValue(7)];
 
     [controllerClient shutdown];
     [controllerServer shutdown];
