@@ -46,6 +46,7 @@
 #include <lib/core/TLV.h>
 #include <lib/core/TLVDebug.h>
 #include <lib/core/TLVUtilities.h>
+#include <lib/support/Defer.h>
 #include <lib/support/TestGroupData.h>
 #include <lib/support/logging/CHIPLogging.h>
 #include <lib/support/tests/ExtraPwTestMacros.h>
@@ -1717,11 +1718,9 @@ TEST_F(TestCommandInteraction, TestCommandHandler_ValidatesCharStringFields)
 TEST_F(TestCommandInteraction, TestCommandSender_InvalidCharStringFieldGetsInvalidCommand)
 {
     CharStringInvokeModel model;
-    struct RestoreDataModel
-    {
-        DataModel::Provider * provider;
-        ~RestoreDataModel() { InteractionModelEngine::GetInstance()->SetDataModelProvider(provider); }
-    } restore{ InteractionModelEngine::GetInstance()->SetDataModelProvider(&model) };
+    auto * engine                     = InteractionModelEngine::GetInstance();
+    DataModel::Provider * oldProvider = engine->SetDataModelProvider(&model);
+    auto restoreProvider              = MakeDefer([&] { engine->SetDataModelProvider(oldProvider); });
 
     for (ByteSpan fields : { ByteSpan(kInvalidUtf8Fields), ByteSpan(kTrailingNulFields) })
     {
