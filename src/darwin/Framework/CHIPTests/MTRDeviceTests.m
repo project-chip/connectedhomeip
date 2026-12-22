@@ -8715,6 +8715,81 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     XCTAssertEqualObjects([device readAttributeWithEndpointID:@(1) clusterID:@(MTRClusterIDTypeUnitTestingID) attributeID:@(attributeIndex) params:nil][MTRValueKey], @(1));
 }
 
+// Commands Off, On leave the On expected value cached. A report of On that arrives before the On command succeeds can
+// predate both commands, so it must not retire the expected value: the device's later report of the Off command stays
+// hidden, and only a matching report after the success retires it.
+- (void)test049k_MatchingReportBeforeCommandSucceedsDoesNotRetireExpectedValue
+{
+    dispatch_queue_t queue = dispatch_get_main_queue();
+
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(kDeviceId1) controller:sController];
+    __auto_type * delegate = [[MTRDeviceTestDelegateWithSubscriptionSetupOverride alloc] init];
+    delegate.skipSetupSubscription = YES;
+    [device setDelegate:delegate queue:queue];
+
+    const NSUInteger attributeIndex = 6;
+    __auto_type * path = [MTRAttributePath attributePathWithEndpointID:@(1) clusterID:@(MTRClusterIDTypeUnitTestingID) attributeID:@(attributeIndex)];
+    NSArray * (^reportWithValue)(unsigned int, NSUInteger) = ^(unsigned int dataVersion, NSUInteger value) {
+        return @[ @{
+            MTRAttributePathKey : path,
+            MTRDataKey : @ { MTRDataVersionKey : @(dataVersion), MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : @(value) },
+        } ];
+    };
+    void (^injectReport)(unsigned int, NSUInteger) = ^(unsigned int dataVersion, NSUInteger value) {
+        XCTestExpectation * reportEnd = [self expectationWithDescription:[NSString stringWithFormat:@"report %lu (data version %u) end", (unsigned long) value, dataVersion]];
+        delegate.onReportEnd = ^{
+            [reportEnd fulfill];
+        };
+        [device unitTestInjectAttributeReport:reportWithValue(dataVersion, value) fromSubscription:YES];
+        [self waitForExpectations:@[ reportEnd ] timeout:kTimeoutInSeconds];
+    };
+
+    injectReport(1, 1);
+
+    // Commands Off (0), On (1). Each expected value differs from what delegates last saw, so each is reported.
+    XCTestExpectation * expectedValuesDelivered = [self expectationWithDescription:@"expected values delivered"];
+    expectedValuesDelivered.expectedFulfillmentCount = 2;
+    delegate.onAttributeDataReceived = ^(NSArray<NSDictionary<NSString *, id> *> * data) {
+        [expectedValuesDelivered fulfill];
+    };
+    __block uint64_t lastExpectedValueID = 0;
+    for (NSNumber * value in @[ @(0), @(1) ]) {
+        uint64_t expectedValueID = 0;
+        [device setExpectedValues:@[ @{
+            MTRAttributePathKey : path,
+            MTRDataKey : @ { MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : value },
+        } ]
+            expectedValueInterval:@(60000)
+                  expectedValueID:&expectedValueID];
+        lastExpectedValueID = expectedValueID;
+    }
+    [self addTeardownBlock:^{
+        [device removeExpectedValuesForAttributePaths:@[ path ] expectedValueID:lastExpectedValueID];
+    }];
+    [self waitForExpectations:@[ expectedValuesDelivered ] timeout:kTimeoutInSeconds];
+
+    NSMutableArray<NSDictionary<NSString *, id> *> * receivedAttributes = [NSMutableArray array];
+    delegate.onAttributeDataReceived = ^(NSArray<NSDictionary<NSString *, id> *> * data) {
+        [receivedAttributes addObjectsFromArray:data];
+    };
+
+    // A report of On from before either command took effect, then the On command succeeds.
+    injectReport(2, 1);
+    XCTAssertTrue([device respondsToSelector:@selector(noteCommandSucceededForExpectedValuesAtAttributePaths:expectedValueID:)]);
+    [device noteCommandSucceededForExpectedValuesAtAttributePaths:@[ path ] expectedValueID:lastExpectedValueID];
+
+    // The device then reports the Off command, then the On command.
+    injectReport(3, 0);
+    XCTAssertEqual(receivedAttributes.count, 0);
+    injectReport(4, 1);
+    XCTAssertEqual(receivedAttributes.count, 0);
+
+    // The report of On after the success retired the expected value, so the device's own change is delivered.
+    injectReport(5, 0);
+    XCTAssertEqual(receivedAttributes.count, 1);
+    XCTAssertEqualObjects(receivedAttributes.firstObject[MTRDataKey][MTRValueKey], @(0));
+}
+
 - (void)test049g_ReportPathDefaultLogsCarryNodeIDNotDeviceDescription
 {
     dispatch_queue_t queue = dispatch_get_main_queue();
