@@ -1082,8 +1082,13 @@ CHIP_ERROR BLEManagerImpl::DeinitBLE()
 #endif
 
 #if defined(CONFIG_ESP_HOSTED_HOST_FEAT_BT)
-    // NimBLE has stopped: unbind it from the HCI transport and shut down the co-processor's controller
-    err = esp_hosted_bt_host_stack_teardown();
+    // NimBLE has stopped: unbind it from the HCI transport and shut down the co-processor's controller. NimBLE is
+    // already deinitialized, so a failure here is logged and does not hold back the end of the BLE deinit.
+    CHIP_ERROR hostedErr = MapBLEError(esp_hosted_bt_host_stack_teardown());
+    if (hostedErr != CHIP_NO_ERROR)
+    {
+        ChipLogError(Ble, "esp_hosted_bt_host_stack_teardown() failed: %" CHIP_ERROR_FORMAT, hostedErr.Format());
+    }
 #endif
 
     return MapBLEError(err);
