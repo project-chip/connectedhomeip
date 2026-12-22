@@ -94,6 +94,7 @@
 #include <device/types/speaker/impl/LoggingSpeaker.h>
 #include <device/types/temperature-sensor/TemperatureSensor.h>
 #include <device/types/temperature-sensor/impl/IncreasingTemperatureSensor.h>
+#include <device/types/thermostat-controller/ThermostatController.h>
 #include <device/types/thermostat/impl/LoggingThermostat.h>
 #include <device/types/thread-border-router/impl/SimulatedThreadBorderRouter.h>
 #include <device/types/water-heater/impl/SimulatedWaterHeater.h>
@@ -1051,6 +1052,21 @@ private:
                 });
             });
         }
+        if constexpr (ALL_DEVICES_ENABLE_THERMOSTAT_CONTROLLER)
+        {
+            RegisterCreator("thermostat-controller", [this]() {
+                VerifyOrDie(mContext.has_value());
+                return MakeDevice<ThermostatController>(ThermostatController::Config{
+                    .bindingTable               = mContext->bindingTable,
+                    .bindingManager             = mContext->bindingManager,
+                    .platformManager            = mContext->platformManager,
+                    .bindingHandler             = mContext->bindingHandler,
+                    .withIdentifyClient         = true,
+                    .withGroupsClient           = true,
+                    .withScenesManagementClient = true,
+                });
+            });
+        }
         if constexpr (ALL_DEVICES_ENABLE_THREAD_BORDER_ROUTER)
         {
             RegisterCreator("thread-border-router-simulated", [this](const std::string & nodeLabel) {
@@ -1497,6 +1513,7 @@ private:
                 VerifyOrDie(mContext.has_value());
                 return MakeDevice<SimulatedRoboticVacuumCleaner>(SimulatedRoboticVacuumCleaner::Context{
                     .timerDelegate          = mContext->timerDelegate,
+                    .identifyDelegate       = mContext->identifyDelegate,
                     .diagnosticDataProvider = mContext->diagnosticDataProvider,
                 });
             });
