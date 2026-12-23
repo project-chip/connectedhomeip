@@ -21,38 +21,42 @@
 
 #include <lib/core/DataModelTypes.h>
 
-// TODO: These attribute-*.h and Span bits are a hack that should eventually go away.
-#include <app/util/attribute-metadata.h>
-#include <lib/support/Span.h>
+class MTRServerClusterInterface;
 
 NS_ASSUME_NONNULL_BEGIN
 
 @interface MTRServerCluster ()
 
 /**
- * Mark this cluster as associated with a particular controller.  The
- * controller can be nil to indicate that the endpoint is not associated with a
- * specific controller but rather with the controller factory.  This method does
- * NOT perform any cleanup on failure; it's the caller's responsibility to call
- * invalidate if it fails.
+ * Freeze the cluster's attribute list: from now until invalidate, addAttribute:
+ * fails.  Called while associating the cluster's endpoint, before the
+ * endpoint's Matter-side state is built from the attribute list.  Returns NO
+ * if the attribute list is already frozen.
  */
-- (BOOL)associateWithController:(nullable MTRDeviceController *)controller;
+- (BOOL)freezeAttributesForAssociation;
 
 /**
- * Register this cluster.  Always called on the Matter queue.
+ * Mark this cluster as associated with a particular controller.  Fails unless
+ * freezeAttributesForAssociation has succeeded.  The controller can be nil to
+ * indicate that the endpoint is not associated with a specific controller but
+ * rather with the controller factory.  This method does NOT perform any
+ * cleanup on failure; it's the caller's responsibility to call invalidate if
+ * it fails.
+ *
+ * clusterInterface is the Matter-side cluster that serves this cluster.
+ * clusterInterface is told, on the Matter queue, about changes to the
+ * attributes' values until invalidate is called.
+ *
+ * The caller must keep clusterInterface alive until the MTRServerCluster is
+ * invalidated.
  */
-- (void)registerMatterCluster;
-
-/**
- * Unregister this cluster.  Always called on the Matter queue.
- */
-- (void)unregisterMatterCluster;
+- (BOOL)associateWithController:(nullable MTRDeviceController *)controller clusterInterface:(MTRServerClusterInterface *)clusterInterface;
 
 /**
  * Mark this cluster as part of an endpoint that is no longer being used.  Can
- * run on any thread, but will either be called before registerMatterCluster or
- * after unregisterMatterCluster.  This undoes anything associateWithController
- * did.
+ * run on any thread, but will either be called before the endpoint is
+ * registered or after it is unregistered.  This undoes anything
+ * associateWithController did.
  */
 - (void)invalidate;
 
@@ -72,31 +76,6 @@ NS_ASSUME_NONNULL_BEGIN
  * parentEndpoint will be kInvalidEndpointId until the cluster is added to an endpoint.
  */
 @property (atomic, assign, readonly) chip::EndpointId parentEndpoint;
-
-/**
- * The attribute metadata for the cluster.  Only valid after associateWithController: has succeeded.
- */
-@property (atomic, assign, readonly) chip::Span<const EmberAfAttributeMetadata> matterAttributeMetadata;
-
-/**
- * The list of accepted command IDs.
- */
-@property (atomic, copy, nullable) NSArray<NSNumber *> * acceptedCommands;
-
-/**
- * The list of generated command IDs.
- */
-@property (atomic, copy, nullable) NSArray<NSNumber *> * generatedCommands;
-
-/**
- * The list of accepted commands IDs in the format the Matter stack needs.
- */
-@property (atomic, assign, nullable, readonly) chip::CommandId * matterAcceptedCommands;
-
-/**
- * The list of generated commands IDs in the format the Matter stack needs.
- */
-@property (atomic, assign, nullable, readonly) chip::CommandId * matterGeneratedCommands;
 
 @end
 
