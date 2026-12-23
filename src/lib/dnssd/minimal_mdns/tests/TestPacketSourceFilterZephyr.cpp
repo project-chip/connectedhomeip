@@ -163,6 +163,17 @@ TEST_F(TestPacketSourceFilterZephyr, UsesConfiguredIPv4Netmask)
     EXPECT_FALSE(IsIPv4OnLink(mIndexA, "192.168.1.129"));
 }
 
+TEST_F(TestPacketSourceFilterZephyr, RejectsIPv4WhenNetmaskIsUnset)
+{
+    const in_addr unset = IPv4("0.0.0.0");
+    ASSERT_TRUE(net_if_ipv4_set_netmask_by_addr(mInterfaceA, &mAddressA, &unset));
+
+    EXPECT_FALSE(IsIPv4OnLink(mIndexA, "198.51.100.7"));
+    EXPECT_FALSE(IsIPv4OnLink(mIndexA, "192.168.1.20"));
+    EXPECT_FALSE(IsIPv4OnLink(0, "198.51.100.7"));
+    EXPECT_TRUE(IsIPv4OnLink(0, "192.168.2.20"));
+}
+
 TEST_F(TestPacketSourceFilterZephyr, UsesIPv6OnLinkPrefix)
 {
     in6_addr prefix = IPv6("2001:db8:1::");

@@ -24,6 +24,16 @@
 namespace mdns {
 namespace Minimal {
 
+namespace {
+
+// An address whose netmask is unset (0.0.0.0) would match every source.
+bool IsInIPv4Subnet(net_if * iface, const in_addr & source)
+{
+    return net_if_ipv4_get_netmask_by_addr(iface, &source).s_addr != 0;
+}
+
+} // namespace
+
 bool IsOnLinkForZephyrInterface(int interfaceIndex, chip::ByteSpan address)
 {
     net_if * iface = nullptr;
@@ -40,11 +50,11 @@ bool IsOnLinkForZephyrInterface(int interfaceIndex, chip::ByteSpan address)
         memcpy(&source, address.data(), sizeof(source));
         if (iface != nullptr)
         {
-            return net_if_ipv4_addr_mask_cmp(iface, &source);
+            return IsInIPv4Subnet(iface, source);
         }
         for (int index = 1; (iface = net_if_get_by_index(index)) != nullptr; ++index)
         {
-            if (net_if_ipv4_addr_mask_cmp(iface, &source))
+            if (IsInIPv4Subnet(iface, source))
             {
                 return true;
             }
