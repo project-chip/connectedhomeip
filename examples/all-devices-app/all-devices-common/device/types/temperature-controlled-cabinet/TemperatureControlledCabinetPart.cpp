@@ -27,8 +27,8 @@ TemperatureControlledCabinetPart::TemperatureControlledCabinetPart(
 
 TemperatureControlledCabinetPart::TemperatureControlledCabinetPart(
     Config config, Clusters::OperationalState::OperationalStateCluster::Delegate & opStateDelegate) :
-    SingleEndpoint(Span<const DataModel::DeviceTypeEntry>(&Device::Type::kTemperatureControlledCabinet, 1)), mConfig(config),
-    mOperationalStateDelegate(opStateDelegate)
+    SingleEndpoint(Span<const DataModel::DeviceTypeEntry>(&Device::Type::kTemperatureControlledCabinet, 1)),
+    mConfig(config), mOperationalStateDelegate(opStateDelegate)
 {}
 
 CHIP_ERROR TemperatureControlledCabinetPart::Register(EndpointId endpoint, CodeDrivenDataModelProvider & provider,

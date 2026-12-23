@@ -26,8 +26,8 @@ LoggingTemperatureControlledCabinetPart::LoggingTemperatureControlledCabinetPart
 
 LoggingTemperatureControlledCabinetPart::LoggingTemperatureControlledCabinetPart(TimerDelegate & timerDelegate, Config config,
                                                                                  const char * name) :
-    TemperatureControlledCabinetPart(config, static_cast<Clusters::OperationalState::Delegate &>(*this)), mName(name),
-    mTimerDelegate(timerDelegate)
+    TemperatureControlledCabinetPart(config, static_cast<Clusters::OperationalState::Delegate &>(*this)),
+    mName(name), mTimerDelegate(timerDelegate)
 {}
 
 LoggingTemperatureControlledCabinetPart::~LoggingTemperatureControlledCabinetPart()
