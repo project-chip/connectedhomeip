@@ -14,98 +14,112 @@
  *    limitations under the License.
  */
 
-#include <app-common/zap-generated/callback.h>
-#include <app-common/zap-generated/cluster-objects.h>
-#include <app/EventManagement.h>
-#include <app/clusters/messages-server/messages-delegate.h>
-#include <app/clusters/messages-server/messages-server.h>
-#include <app/server-cluster/testing/MockCommandHandler.h>
-#include <app/tests/test-ember-api.h>
-#include <lib/support/CHIPCounter.h>
-#include <lib/support/CHIPMem.h>
-#include <protocols/interaction_model/StatusCode.h>
+#include <app/clusters/messages-server/MessagesCluster.h>
 #include <pw_unit_test/framework.h>
+
+#include <app/server-cluster/testing/ClusterTester.h>
+#include <app/server-cluster/testing/TestServerClusterContext.h>
+#include <app/server-cluster/testing/ValidateGlobalAttributes.h>
+#include <clusters/Messages/Attributes.h>
+#include <clusters/Messages/Commands.h>
+#include <clusters/Messages/Events.h>
+#include <clusters/Messages/Metadata.h>
+#include <lib/support/tests/ExtraPwTestMacros.h>
 
 using namespace chip;
 using namespace chip::app;
+using namespace chip::app::Clusters;
 using namespace chip::app::Clusters::Messages;
-using chip::Protocols::InteractionModel::Status;
+using namespace chip::Testing;
+
+using Protocols::InteractionModel::Status;
 
 namespace {
 
-constexpr EndpointId kTestEndpointId = 1;
-
-// EventManagement backing storage, so LogMessageQueuedEvent/LogMessagePresentedEvent/
-// LogMessageCompleteEvent can actually be logged and observed by tests.
-uint8_t gDebugEventBuffer[128];
-uint8_t gInfoEventBuffer[128];
-uint8_t gCritEventBuffer[128];
-chip::app::CircularEventBuffer gCircularEventBuffer[3];
+constexpr EndpointId kTestEndpointId       = 1;
+const uint8_t kMessageId[kMessageIdLength] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
 
 class FakeMessagesDelegate : public Delegate
 {
 public:
-    CHIP_ERROR
-    HandlePresentMessagesRequest(const ByteSpan &, const MessagePriorityEnum &, const chip::BitMask<MessageControlBitmap> &,
-                                 const DataModel::Nullable<uint32_t> &, const DataModel::Nullable<uint64_t> &, const CharSpan &,
-                                 const chip::Optional<DataModel::DecodableList<Structs::MessageResponseOptionStruct::Type>> &,
-                                 const chip::Optional<CharSpan> &, const chip::Optional<CharSpan> &, chip::FabricIndex) override
+    CHIP_ERROR HandlePresentMessagesRequest(const ByteSpan &, const MessagePriorityEnum &, const BitMask<MessageControlBitmap> &,
+                                            const DataModel::Nullable<uint32_t> &, const DataModel::Nullable<uint64_t> &,
+                                            const CharSpan &,
+                                            const Optional<DataModel::DecodableList<Structs::MessageResponseOptionStruct::Type>> &,
+                                            const Optional<CharSpan> &, const Optional<CharSpan> &,
+                                            FabricIndex fabricIndex) override
     {
-        return CHIP_NO_ERROR;
+        presentCount++;
+        lastFabricIndex = fabricIndex;
+        return commandResult;
     }
 
-    CHIP_ERROR HandleCancelMessagesRequest(const DataModel::DecodableList<ByteSpan> &) override { return CHIP_NO_ERROR; }
+    CHIP_ERROR HandleCancelMessagesRequest(const DataModel::DecodableList<ByteSpan> &) override
+    {
+        cancelCount++;
+        return commandResult;
+    }
 
-    CHIP_ERROR HandleGetMessages(AttributeValueEncoder &) override { return CHIP_NO_ERROR; }
-    CHIP_ERROR HandleGetActiveMessageIds(AttributeValueEncoder &) override { return CHIP_NO_ERROR; }
-    CHIP_ERROR HandleGetSupportedLanguageCodes(AttributeValueEncoder &) override { return CHIP_NO_ERROR; }
-    CHIP_ERROR HandleGetSupportedMimeTypes(AttributeValueEncoder &) override { return CHIP_NO_ERROR; }
+    CHIP_ERROR HandleGetMessages(AttributeValueEncoder & encoder) override
+    {
+        getMessagesCount++;
+        return encoder.EncodeEmptyList();
+    }
 
-    uint32_t GetFeatureMap(EndpointId) override { return mFeatureMap; }
+    CHIP_ERROR HandleGetActiveMessageIds(AttributeValueEncoder & encoder) override
+    {
+        getActiveMessageIdsCount++;
+        return encoder.EncodeEmptyList();
+    }
 
-    void SetFeatureMap(uint32_t featureMap) { mFeatureMap = featureMap; }
+    CHIP_ERROR HandleGetSupportedLanguageCodes(AttributeValueEncoder & encoder) override
+    {
+        getSupportedLanguageCodesCount++;
+        return encoder.EncodeEmptyList();
+    }
 
-private:
-    uint32_t mFeatureMap = 0;
+    CHIP_ERROR HandleGetSupportedMimeTypes(AttributeValueEncoder & encoder) override
+    {
+        getSupportedMimeTypesCount++;
+        return encoder.EncodeEmptyList();
+    }
+
+    uint32_t GetFeatureMap(EndpointId) override { return featureMap; }
+
+    uint32_t featureMap                   = 0;
+    CHIP_ERROR commandResult              = CHIP_NO_ERROR;
+    size_t presentCount                   = 0;
+    size_t cancelCount                    = 0;
+    size_t getMessagesCount               = 0;
+    size_t getActiveMessageIdsCount       = 0;
+    size_t getSupportedLanguageCodesCount = 0;
+    size_t getSupportedMimeTypesCount     = 0;
+    FabricIndex lastFabricIndex           = kUndefinedFabricIndex;
 };
 
-class TestMessagesCluster : public ::testing::Test
+struct TestMessagesCluster : public ::testing::Test
 {
-public:
-    static void SetUpTestSuite() { ASSERT_EQ(chip::Platform::MemoryInit(), CHIP_NO_ERROR); }
-    static void TearDownTestSuite() { chip::Platform::MemoryShutdown(); }
+    static void SetUpTestSuite() { ASSERT_SUCCESS(Platform::MemoryInit()); }
+    static void TearDownTestSuite() { Platform::MemoryShutdown(); }
 
-    void SetUp() override
+    void SetUp() override { ASSERT_SUCCESS(mCluster.Startup(mClusterTester.GetServerClusterContext())); }
+    void TearDown() override { mCluster.Shutdown(ClusterShutdownType::kClusterShutdown); }
+
+    template <typename RequestType>
+    Status Invoke(const RequestType & request)
     {
-        chip::Testing::numEndpoints = kTestEndpointId + 1;
-        SetDefaultDelegate(kTestEndpointId, &mDelegate);
-
-        const chip::app::LogStorageResources logStorageResources[] = {
-            { &gDebugEventBuffer[0], sizeof(gDebugEventBuffer), chip::app::PriorityLevel::Debug },
-            { &gInfoEventBuffer[0], sizeof(gInfoEventBuffer), chip::app::PriorityLevel::Info },
-            { &gCritEventBuffer[0], sizeof(gCritEventBuffer), chip::app::PriorityLevel::Critical },
-        };
-
-        ASSERT_EQ(mEventCounter.Init(0), CHIP_NO_ERROR);
-        chip::app::EventManagement::CreateEventManagement(nullptr, MATTER_ARRAY_SIZE(logStorageResources), gCircularEventBuffer,
-                                                          logStorageResources, &mEventCounter);
+        auto result = mClusterTester.Invoke(request);
+        VerifyOrReturnValue(result.status.has_value(), Status::Failure);
+        return result.status->GetStatusCode().GetStatus();
     }
 
-    void TearDown() override
-    {
-        chip::app::EventManagement::DestroyEventManagement();
-        SetDefaultDelegate(kTestEndpointId, nullptr);
-    }
-
-protected:
     FakeMessagesDelegate mDelegate;
-    chip::MonotonicallyIncreasingCounter<chip::EventNumber> mEventCounter;
+    MessagesCluster mCluster{ kTestEndpointId, mDelegate };
+    ClusterTester mClusterTester{ mCluster };
 };
 
 Commands::PresentMessagesRequest::Type MakeValidRequest()
 {
-    static const uint8_t kMessageId[16] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
-
     Commands::PresentMessagesRequest::Type request;
     request.messageID   = ByteSpan(kMessageId);
     request.priority    = MessagePriorityEnum::kLow;
@@ -113,42 +127,86 @@ Commands::PresentMessagesRequest::Type MakeValidRequest()
     return request;
 }
 
-// Encodes `request` to TLV and decodes it back into a DecodableType, mirroring what the
-// Interaction Model engine does before invoking a cluster's command callback. This lets tests
-// populate DecodableList-based fields (e.g. `responses`) the same way ClusterTester does for
-// code-driven clusters, even though messages-server predates that harness.
-//
-// NOTE: `buf` must outlive `decoded` and the callback invocation below -- the decoded
-// ByteSpan/CharSpan/DecodableList fields reference memory inside it, they don't own copies.
-Status InvokePresentMessagesRequest(const Commands::PresentMessagesRequest::Type & request)
+} // namespace
+
+TEST_F(TestMessagesCluster, AttributeListFollowsFeatureMap)
 {
-    uint8_t buf[512];
-    TLV::TLVWriter writer;
-    writer.Init(buf);
-    VerifyOrReturnValue(request.Encode(writer, TLV::AnonymousTag()) == CHIP_NO_ERROR, Status::Failure);
-    VerifyOrReturnValue(writer.Finalize() == CHIP_NO_ERROR, Status::Failure);
+    EXPECT_TRUE(
+        IsAttributesListEqualTo(mCluster, { Attributes::Messages::kMetadataEntry, Attributes::ActiveMessageIDs::kMetadataEntry }));
 
-    TLV::TLVReader reader;
-    reader.Init(buf, writer.GetLengthWritten());
-    VerifyOrReturnValue(reader.Next(TLV::kTLVType_Structure, TLV::AnonymousTag()) == CHIP_NO_ERROR, Status::Failure);
+    mDelegate.featureMap = to_underlying(Feature::kSpokenMessages);
+    EXPECT_TRUE(IsAttributesListEqualTo(mCluster,
+                                        { Attributes::Messages::kMetadataEntry, Attributes::ActiveMessageIDs::kMetadataEntry,
+                                          Attributes::SupportedLanguageCodes::kMetadataEntry }));
 
-    Commands::PresentMessagesRequest::DecodableType decoded;
-    VerifyOrReturnValue(decoded.Decode(reader, kUndefinedFabricIndex) == CHIP_NO_ERROR, Status::Failure);
+    mDelegate.featureMap = to_underlying(Feature::kAudioMessages);
+    EXPECT_TRUE(IsAttributesListEqualTo(mCluster,
+                                        { Attributes::Messages::kMetadataEntry, Attributes::ActiveMessageIDs::kMetadataEntry,
+                                          Attributes::SupportedMimeTypes::kMetadataEntry }));
 
-    chip::Testing::MockCommandHandler mockHandler;
-    ConcreteCommandPath commandPath(kTestEndpointId, Id, Commands::PresentMessagesRequest::Id);
-
-    emberAfMessagesClusterPresentMessagesRequestCallback(&mockHandler, commandPath, decoded);
-
-    VerifyOrReturnValue(mockHandler.HasStatus(), Status::Failure);
-    return mockHandler.GetLastStatus().status.GetStatus();
+    mDelegate.featureMap = to_underlying(Feature::kSpokenMessages) | to_underlying(Feature::kAudioMessages);
+    EXPECT_TRUE(IsAttributesListEqualTo(mCluster,
+                                        { Attributes::Messages::kMetadataEntry, Attributes::ActiveMessageIDs::kMetadataEntry,
+                                          Attributes::SupportedLanguageCodes::kMetadataEntry,
+                                          Attributes::SupportedMimeTypes::kMetadataEntry }));
 }
 
-} // namespace
+TEST_F(TestMessagesCluster, AcceptedCommands)
+{
+    EXPECT_TRUE(IsAcceptedCommandsListEqualTo(
+        mCluster, { Commands::PresentMessagesRequest::kMetadataEntry, Commands::CancelMessagesRequest::kMetadataEntry }));
+}
+
+TEST_F(TestMessagesCluster, ReadClusterRevision)
+{
+    uint16_t clusterRevision = 0;
+    ASSERT_SUCCESS(mClusterTester.ReadAttribute(Attributes::ClusterRevision::Id, clusterRevision));
+    EXPECT_EQ(clusterRevision, Messages::kRevision);
+}
+
+TEST_F(TestMessagesCluster, ReadFeatureMapFromDelegate)
+{
+    const uint32_t kExpectedFeatureMaps[] = {
+        0,
+        to_underlying(Feature::kReceivedConfirmation),
+        to_underlying(Feature::kSpokenMessages) | to_underlying(Feature::kAudioMessages),
+    };
+
+    for (uint32_t expected : kExpectedFeatureMaps)
+    {
+        mDelegate.featureMap = expected;
+
+        uint32_t featureMap = 0xFFFFFFFF;
+        ASSERT_SUCCESS(mClusterTester.ReadAttribute(Attributes::FeatureMap::Id, featureMap));
+        EXPECT_EQ(featureMap, expected);
+    }
+}
+
+TEST_F(TestMessagesCluster, ListAttributeReadsAreForwardedToDelegate)
+{
+    mDelegate.featureMap = to_underlying(Feature::kSpokenMessages) | to_underlying(Feature::kAudioMessages);
+
+    Attributes::Messages::TypeInfo::DecodableType messages;
+    ASSERT_SUCCESS(mClusterTester.ReadAttribute(Attributes::Messages::Id, messages));
+    EXPECT_EQ(mDelegate.getMessagesCount, 1u);
+
+    Attributes::ActiveMessageIDs::TypeInfo::DecodableType activeMessageIds;
+    ASSERT_SUCCESS(mClusterTester.ReadAttribute(Attributes::ActiveMessageIDs::Id, activeMessageIds));
+    EXPECT_EQ(mDelegate.getActiveMessageIdsCount, 1u);
+
+    Attributes::SupportedLanguageCodes::TypeInfo::DecodableType languageCodes;
+    ASSERT_SUCCESS(mClusterTester.ReadAttribute(Attributes::SupportedLanguageCodes::Id, languageCodes));
+    EXPECT_EQ(mDelegate.getSupportedLanguageCodesCount, 1u);
+
+    Attributes::SupportedMimeTypes::TypeInfo::DecodableType mimeTypes;
+    ASSERT_SUCCESS(mClusterTester.ReadAttribute(Attributes::SupportedMimeTypes::Id, mimeTypes));
+    EXPECT_EQ(mDelegate.getSupportedMimeTypesCount, 1u);
+}
 
 TEST_F(TestMessagesCluster, ValidRequestSucceeds)
 {
-    EXPECT_EQ(InvokePresentMessagesRequest(MakeValidRequest()), Status::Success);
+    EXPECT_EQ(Invoke(MakeValidRequest()), Status::Success);
+    EXPECT_EQ(mDelegate.presentCount, 1u);
 }
 
 TEST_F(TestMessagesCluster, InvalidMessageIdLengthRejected)
@@ -156,7 +214,8 @@ TEST_F(TestMessagesCluster, InvalidMessageIdLengthRejected)
     static const uint8_t kShortId[4] = { 0, 1, 2, 3 };
     auto request                     = MakeValidRequest();
     request.messageID                = ByteSpan(kShortId);
-    EXPECT_EQ(InvokePresentMessagesRequest(request), Status::ConstraintError);
+    EXPECT_EQ(Invoke(request), Status::ConstraintError);
+    EXPECT_EQ(mDelegate.presentCount, 0u);
 }
 
 TEST_F(TestMessagesCluster, MessageTextTooLongRejected)
@@ -167,7 +226,8 @@ TEST_F(TestMessagesCluster, MessageTextTooLongRejected)
 
     auto request        = MakeValidRequest();
     request.messageText = CharSpan::fromCharString(longText);
-    EXPECT_EQ(InvokePresentMessagesRequest(request), Status::ConstraintError);
+    EXPECT_EQ(Invoke(request), Status::ConstraintError);
+    EXPECT_EQ(mDelegate.presentCount, 0u);
 }
 
 TEST_F(TestMessagesCluster, SpokenMessageBitWithoutFeatureRejected)
@@ -175,35 +235,39 @@ TEST_F(TestMessagesCluster, SpokenMessageBitWithoutFeatureRejected)
     auto request = MakeValidRequest();
     request.messageControl.Set(MessageControlBitmap::kSpokenMessage);
     request.languageCode = MakeOptional("en-US"_span);
-    // mDelegate's feature map defaults to 0 (no SpokenMessages feature).
-    EXPECT_EQ(InvokePresentMessagesRequest(request), Status::InvalidCommand);
+    // The delegate's feature map defaults to 0 (no SpokenMessages feature).
+    EXPECT_EQ(Invoke(request), Status::InvalidCommand);
+    EXPECT_EQ(mDelegate.presentCount, 0u);
 }
 
 TEST_F(TestMessagesCluster, SpokenMessageBitWithoutLanguageCodeRejected)
 {
-    mDelegate.SetFeatureMap(to_underlying(Feature::kSpokenMessages));
-    auto request = MakeValidRequest();
+    mDelegate.featureMap = to_underlying(Feature::kSpokenMessages);
+    auto request         = MakeValidRequest();
     request.messageControl.Set(MessageControlBitmap::kSpokenMessage);
     // languageCode intentionally omitted.
-    EXPECT_EQ(InvokePresentMessagesRequest(request), Status::ConstraintError);
+    EXPECT_EQ(Invoke(request), Status::ConstraintError);
+    EXPECT_EQ(mDelegate.presentCount, 0u);
 }
 
 TEST_F(TestMessagesCluster, SpokenMessageWithLanguageCodeSucceeds)
 {
-    mDelegate.SetFeatureMap(to_underlying(Feature::kSpokenMessages));
-    auto request = MakeValidRequest();
+    mDelegate.featureMap = to_underlying(Feature::kSpokenMessages);
+    auto request         = MakeValidRequest();
     request.messageControl.Set(MessageControlBitmap::kSpokenMessage);
     request.languageCode = MakeOptional("en-US"_span);
-    EXPECT_EQ(InvokePresentMessagesRequest(request), Status::Success);
+    EXPECT_EQ(Invoke(request), Status::Success);
+    EXPECT_EQ(mDelegate.presentCount, 1u);
 }
 
 TEST_F(TestMessagesCluster, EmptyLanguageCodeRejected)
 {
-    mDelegate.SetFeatureMap(to_underlying(Feature::kSpokenMessages));
-    auto request = MakeValidRequest();
+    mDelegate.featureMap = to_underlying(Feature::kSpokenMessages);
+    auto request         = MakeValidRequest();
     request.messageControl.Set(MessageControlBitmap::kSpokenMessage);
     request.languageCode = MakeOptional(CharSpan());
-    EXPECT_EQ(InvokePresentMessagesRequest(request), Status::ConstraintError);
+    EXPECT_EQ(Invoke(request), Status::ConstraintError);
+    EXPECT_EQ(mDelegate.presentCount, 0u);
 }
 
 TEST_F(TestMessagesCluster, LanguageCodeTooLongRejected)
@@ -212,11 +276,12 @@ TEST_F(TestMessagesCluster, LanguageCodeTooLongRejected)
     memset(longCode, 'a', sizeof(longCode) - 1);
     longCode[sizeof(longCode) - 1] = '\0';
 
-    mDelegate.SetFeatureMap(to_underlying(Feature::kSpokenMessages));
-    auto request = MakeValidRequest();
+    mDelegate.featureMap = to_underlying(Feature::kSpokenMessages);
+    auto request         = MakeValidRequest();
     request.messageControl.Set(MessageControlBitmap::kSpokenMessage);
     request.languageCode = MakeOptional(CharSpan::fromCharString(longCode));
-    EXPECT_EQ(InvokePresentMessagesRequest(request), Status::ConstraintError);
+    EXPECT_EQ(Invoke(request), Status::ConstraintError);
+    EXPECT_EQ(mDelegate.presentCount, 0u);
 }
 
 TEST_F(TestMessagesCluster, AudioMessageBitWithoutFeatureRejected)
@@ -224,34 +289,38 @@ TEST_F(TestMessagesCluster, AudioMessageBitWithoutFeatureRejected)
     auto request = MakeValidRequest();
     request.messageControl.Set(MessageControlBitmap::kAudioMessage);
     request.messageURI = MakeOptional("https://example.com/msg.mp3"_span);
-    EXPECT_EQ(InvokePresentMessagesRequest(request), Status::InvalidCommand);
+    EXPECT_EQ(Invoke(request), Status::InvalidCommand);
+    EXPECT_EQ(mDelegate.presentCount, 0u);
 }
 
 TEST_F(TestMessagesCluster, AudioMessageBitWithoutMessageUriRejected)
 {
-    mDelegate.SetFeatureMap(to_underlying(Feature::kAudioMessages));
-    auto request = MakeValidRequest();
+    mDelegate.featureMap = to_underlying(Feature::kAudioMessages);
+    auto request         = MakeValidRequest();
     request.messageControl.Set(MessageControlBitmap::kAudioMessage);
     // messageURI intentionally omitted.
-    EXPECT_EQ(InvokePresentMessagesRequest(request), Status::ConstraintError);
+    EXPECT_EQ(Invoke(request), Status::ConstraintError);
+    EXPECT_EQ(mDelegate.presentCount, 0u);
 }
 
 TEST_F(TestMessagesCluster, AudioMessageWithMessageUriSucceeds)
 {
-    mDelegate.SetFeatureMap(to_underlying(Feature::kAudioMessages));
-    auto request = MakeValidRequest();
+    mDelegate.featureMap = to_underlying(Feature::kAudioMessages);
+    auto request         = MakeValidRequest();
     request.messageControl.Set(MessageControlBitmap::kAudioMessage);
     request.messageURI = MakeOptional("https://example.com/msg.mp3"_span);
-    EXPECT_EQ(InvokePresentMessagesRequest(request), Status::Success);
+    EXPECT_EQ(Invoke(request), Status::Success);
+    EXPECT_EQ(mDelegate.presentCount, 1u);
 }
 
 TEST_F(TestMessagesCluster, EmptyMessageUriRejected)
 {
-    mDelegate.SetFeatureMap(to_underlying(Feature::kAudioMessages));
-    auto request = MakeValidRequest();
+    mDelegate.featureMap = to_underlying(Feature::kAudioMessages);
+    auto request         = MakeValidRequest();
     request.messageControl.Set(MessageControlBitmap::kAudioMessage);
     request.messageURI = MakeOptional(CharSpan());
-    EXPECT_EQ(InvokePresentMessagesRequest(request), Status::ConstraintError);
+    EXPECT_EQ(Invoke(request), Status::ConstraintError);
+    EXPECT_EQ(mDelegate.presentCount, 0u);
 }
 
 TEST_F(TestMessagesCluster, MessageUriTooLongRejected)
@@ -260,34 +329,37 @@ TEST_F(TestMessagesCluster, MessageUriTooLongRejected)
     memset(longUri, 'a', sizeof(longUri) - 1);
     longUri[sizeof(longUri) - 1] = '\0';
 
-    mDelegate.SetFeatureMap(to_underlying(Feature::kAudioMessages));
-    auto request = MakeValidRequest();
+    mDelegate.featureMap = to_underlying(Feature::kAudioMessages);
+    auto request         = MakeValidRequest();
     request.messageControl.Set(MessageControlBitmap::kAudioMessage);
     request.messageURI = MakeOptional(CharSpan::fromCharString(longUri));
-    EXPECT_EQ(InvokePresentMessagesRequest(request), Status::ConstraintError);
+    EXPECT_EQ(Invoke(request), Status::ConstraintError);
+    EXPECT_EQ(mDelegate.presentCount, 0u);
 }
 
 TEST_F(TestMessagesCluster, BothBitsWithoutMultiModalFeatureRejected)
 {
-    mDelegate.SetFeatureMap(to_underlying(Feature::kSpokenMessages) | to_underlying(Feature::kAudioMessages));
-    auto request = MakeValidRequest();
+    mDelegate.featureMap = to_underlying(Feature::kSpokenMessages) | to_underlying(Feature::kAudioMessages);
+    auto request         = MakeValidRequest();
     request.messageControl.Set(MessageControlBitmap::kSpokenMessage);
     request.messageControl.Set(MessageControlBitmap::kAudioMessage);
     request.languageCode = MakeOptional("en-US"_span);
     request.messageURI   = MakeOptional("https://example.com/msg.mp3"_span);
-    EXPECT_EQ(InvokePresentMessagesRequest(request), Status::InvalidCommand);
+    EXPECT_EQ(Invoke(request), Status::InvalidCommand);
+    EXPECT_EQ(mDelegate.presentCount, 0u);
 }
 
 TEST_F(TestMessagesCluster, BothBitsWithMultiModalFeatureSucceeds)
 {
-    mDelegate.SetFeatureMap(to_underlying(Feature::kSpokenMessages) | to_underlying(Feature::kAudioMessages) |
-                            to_underlying(Feature::kMultiModalMessages));
+    mDelegate.featureMap = to_underlying(Feature::kSpokenMessages) | to_underlying(Feature::kAudioMessages) |
+        to_underlying(Feature::kMultiModalMessages);
     auto request = MakeValidRequest();
     request.messageControl.Set(MessageControlBitmap::kSpokenMessage);
     request.messageControl.Set(MessageControlBitmap::kAudioMessage);
     request.languageCode = MakeOptional("en-US"_span);
     request.messageURI   = MakeOptional("https://example.com/msg.mp3"_span);
-    EXPECT_EQ(InvokePresentMessagesRequest(request), Status::Success);
+    EXPECT_EQ(Invoke(request), Status::Success);
+    EXPECT_EQ(mDelegate.presentCount, 1u);
 }
 
 TEST_F(TestMessagesCluster, ResponsesWithoutConfirmationResponseFeatureRejected)
@@ -297,9 +369,10 @@ TEST_F(TestMessagesCluster, ResponsesWithoutConfirmationResponseFeatureRejected)
     option.label             = MakeOptional("Yes"_span);
 
     auto request = MakeValidRequest();
-    // mDelegate's feature map defaults to 0 (no ConfirmationResponse feature).
+    // The delegate's feature map defaults to 0 (no ConfirmationResponse feature).
     request.responses = MakeOptional(DataModel::List<const Structs::MessageResponseOptionStruct::Type>(&option, 1));
-    EXPECT_EQ(InvokePresentMessagesRequest(request), Status::InvalidCommand);
+    EXPECT_EQ(Invoke(request), Status::InvalidCommand);
+    EXPECT_EQ(mDelegate.presentCount, 0u);
 }
 
 TEST_F(TestMessagesCluster, ResponsesWithConfirmationResponseFeatureSucceeds)
@@ -308,10 +381,11 @@ TEST_F(TestMessagesCluster, ResponsesWithConfirmationResponseFeatureSucceeds)
     option.messageResponseID = MakeOptional(static_cast<uint32_t>(1));
     option.label             = MakeOptional("Yes"_span);
 
-    mDelegate.SetFeatureMap(to_underlying(Feature::kConfirmationResponse));
-    auto request      = MakeValidRequest();
-    request.responses = MakeOptional(DataModel::List<const Structs::MessageResponseOptionStruct::Type>(&option, 1));
-    EXPECT_EQ(InvokePresentMessagesRequest(request), Status::Success);
+    mDelegate.featureMap = to_underlying(Feature::kConfirmationResponse);
+    auto request         = MakeValidRequest();
+    request.responses    = MakeOptional(DataModel::List<const Structs::MessageResponseOptionStruct::Type>(&option, 1));
+    EXPECT_EQ(Invoke(request), Status::Success);
+    EXPECT_EQ(mDelegate.presentCount, 1u);
 }
 
 TEST_F(TestMessagesCluster, TooManyResponseOptionsRejected)
@@ -323,10 +397,11 @@ TEST_F(TestMessagesCluster, TooManyResponseOptionsRejected)
         options[i].label             = MakeOptional("Option"_span);
     }
 
-    mDelegate.SetFeatureMap(to_underlying(Feature::kConfirmationResponse));
-    auto request      = MakeValidRequest();
-    request.responses = MakeOptional(DataModel::List<const Structs::MessageResponseOptionStruct::Type>(options, 5));
-    EXPECT_EQ(InvokePresentMessagesRequest(request), Status::ConstraintError);
+    mDelegate.featureMap = to_underlying(Feature::kConfirmationResponse);
+    auto request         = MakeValidRequest();
+    request.responses    = MakeOptional(DataModel::List<const Structs::MessageResponseOptionStruct::Type>(options, 5));
+    EXPECT_EQ(Invoke(request), Status::ConstraintError);
+    EXPECT_EQ(mDelegate.presentCount, 0u);
 }
 
 TEST_F(TestMessagesCluster, ResponseOptionMissingIdRejected)
@@ -335,10 +410,11 @@ TEST_F(TestMessagesCluster, ResponseOptionMissingIdRejected)
     option.label = MakeOptional("Yes"_span);
     // messageResponseID intentionally omitted.
 
-    mDelegate.SetFeatureMap(to_underlying(Feature::kConfirmationResponse));
-    auto request      = MakeValidRequest();
-    request.responses = MakeOptional(DataModel::List<const Structs::MessageResponseOptionStruct::Type>(&option, 1));
-    EXPECT_EQ(InvokePresentMessagesRequest(request), Status::InvalidCommand);
+    mDelegate.featureMap = to_underlying(Feature::kConfirmationResponse);
+    auto request         = MakeValidRequest();
+    request.responses    = MakeOptional(DataModel::List<const Structs::MessageResponseOptionStruct::Type>(&option, 1));
+    EXPECT_EQ(Invoke(request), Status::InvalidCommand);
+    EXPECT_EQ(mDelegate.presentCount, 0u);
 }
 
 TEST_F(TestMessagesCluster, ResponseOptionLabelTooLongRejected)
@@ -351,51 +427,175 @@ TEST_F(TestMessagesCluster, ResponseOptionLabelTooLongRejected)
     option.messageResponseID = MakeOptional(static_cast<uint32_t>(1));
     option.label             = MakeOptional(CharSpan::fromCharString(longLabel));
 
-    mDelegate.SetFeatureMap(to_underlying(Feature::kConfirmationResponse));
-    auto request      = MakeValidRequest();
-    request.responses = MakeOptional(DataModel::List<const Structs::MessageResponseOptionStruct::Type>(&option, 1));
-    EXPECT_EQ(InvokePresentMessagesRequest(request), Status::ConstraintError);
+    mDelegate.featureMap = to_underlying(Feature::kConfirmationResponse);
+    auto request         = MakeValidRequest();
+    request.responses    = MakeOptional(DataModel::List<const Structs::MessageResponseOptionStruct::Type>(&option, 1));
+    EXPECT_EQ(Invoke(request), Status::ConstraintError);
+    EXPECT_EQ(mDelegate.presentCount, 0u);
 }
 
-TEST_F(TestMessagesCluster, LogMessageQueuedEventFires)
+TEST_F(TestMessagesCluster, NullSentinelStartTimeRejectedWithConstraintError)
 {
-    static const uint8_t kMessageId[16] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
-
-    EventNumber before = EventManagement::GetInstance().GetLastEventNumber();
-    EXPECT_EQ(LogMessageQueuedEvent(kTestEndpointId, ByteSpan(kMessageId)), CHIP_NO_ERROR);
-    EXPECT_GT(EventManagement::GetInstance().GetLastEventNumber(), before);
+    // 0xFFFFFFFF is the reserved null encoding of a nullable uint32, so it is not a valid StartTime.
+    auto request = MakeValidRequest();
+    request.startTime.SetNonNull(0xFFFFFFFFu);
+    EXPECT_EQ(Invoke(request), Status::ConstraintError);
+    EXPECT_EQ(mDelegate.presentCount, 0u);
 }
 
-TEST_F(TestMessagesCluster, LogMessagePresentedEventFires)
+TEST_F(TestMessagesCluster, NullSentinelDurationRejectedWithConstraintError)
 {
-    static const uint8_t kMessageId[16] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
-
-    EventNumber before = EventManagement::GetInstance().GetLastEventNumber();
-    EXPECT_EQ(LogMessagePresentedEvent(kTestEndpointId, ByteSpan(kMessageId)), CHIP_NO_ERROR);
-    EXPECT_GT(EventManagement::GetInstance().GetLastEventNumber(), before);
+    // 0xFFFFFFFFFFFFFFFF is the reserved null encoding of a nullable uint64, so it is not a valid Duration.
+    auto request = MakeValidRequest();
+    request.duration.SetNonNull(0xFFFFFFFFFFFFFFFFu);
+    EXPECT_EQ(Invoke(request), Status::ConstraintError);
+    EXPECT_EQ(mDelegate.presentCount, 0u);
 }
 
-TEST_F(TestMessagesCluster, LogMessageCompleteEventFiresWithNullResponse)
+TEST_F(TestMessagesCluster, MalformedPresentRequestRejectedWithInvalidCommand)
 {
-    static const uint8_t kMessageId[16] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+    // The fields of CancelMessagesRequest do not decode as PresentMessagesRequest: field 0 is a list
+    // where PresentMessagesRequest expects an octet string.
+    const ByteSpan messageIds[] = { ByteSpan(kMessageId) };
+    Commands::CancelMessagesRequest::Type payload;
+    payload.messageIDs = DataModel::List<const ByteSpan>(messageIds);
 
-    EventNumber before = EventManagement::GetInstance().GetLastEventNumber();
-    EXPECT_EQ(LogMessageCompleteEvent(kTestEndpointId, ByteSpan(kMessageId), Optional<DataModel::Nullable<uint32_t>>(),
-                                      Optional<DataModel::Nullable<CharSpan>>(),
-                                      DataModel::Nullable<FutureMessagePreferenceEnum>()),
-              CHIP_NO_ERROR);
-    EXPECT_GT(EventManagement::GetInstance().GetLastEventNumber(), before);
+    auto result = mClusterTester.Invoke(Commands::PresentMessagesRequest::Id, payload);
+    ASSERT_TRUE(result.status.has_value());
+    EXPECT_EQ(result.status->GetStatusCode().GetStatus(), Status::InvalidCommand);
+    EXPECT_EQ(mDelegate.presentCount, 0u);
 }
 
-TEST_F(TestMessagesCluster, LogMessageCompleteEventFiresWithRealResponse)
+TEST_F(TestMessagesCluster, PresentPassesAccessingFabricIndexToDelegate)
 {
-    static const uint8_t kMessageId[16] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+    constexpr FabricIndex kFabricIndex = 2;
+    mClusterTester.SetFabricIndex(kFabricIndex);
 
-    EventNumber before = EventManagement::GetInstance().GetLastEventNumber();
-    EXPECT_EQ(LogMessageCompleteEvent(kTestEndpointId, ByteSpan(kMessageId),
-                                      MakeOptional(DataModel::Nullable<uint32_t>(static_cast<uint32_t>(1))),
-                                      MakeOptional(DataModel::Nullable<CharSpan>("Yes"_span)),
-                                      DataModel::Nullable<FutureMessagePreferenceEnum>(FutureMessagePreferenceEnum::kAllowed)),
-              CHIP_NO_ERROR);
-    EXPECT_GT(EventManagement::GetInstance().GetLastEventNumber(), before);
+    EXPECT_EQ(Invoke(MakeValidRequest()), Status::Success);
+    EXPECT_EQ(mDelegate.lastFabricIndex, kFabricIndex);
+}
+
+TEST_F(TestMessagesCluster, DelegateErrorIsReportedAsFailure)
+{
+    mDelegate.commandResult = CHIP_ERROR_INTERNAL;
+    EXPECT_EQ(Invoke(MakeValidRequest()), Status::Failure);
+}
+
+TEST_F(TestMessagesCluster, DelegateStatusErrorIsReturnedAsThatStatus)
+{
+    mDelegate.commandResult = CHIP_IM_GLOBAL_STATUS(NotFound);
+    EXPECT_EQ(Invoke(MakeValidRequest()), Status::NotFound);
+}
+
+TEST_F(TestMessagesCluster, CancelValidRequestSucceeds)
+{
+    const ByteSpan messageIds[] = { ByteSpan(kMessageId) };
+
+    Commands::CancelMessagesRequest::Type request;
+    request.messageIDs = DataModel::List<const ByteSpan>(messageIds);
+    EXPECT_EQ(Invoke(request), Status::Success);
+    EXPECT_EQ(mDelegate.cancelCount, 1u);
+}
+
+TEST_F(TestMessagesCluster, CancelInvalidMessageIdLengthRejected)
+{
+    static const uint8_t kShortId[4] = { 0, 1, 2, 3 };
+    const ByteSpan messageIds[]      = { ByteSpan(kMessageId), ByteSpan(kShortId) };
+
+    Commands::CancelMessagesRequest::Type request;
+    request.messageIDs = DataModel::List<const ByteSpan>(messageIds);
+    EXPECT_EQ(Invoke(request), Status::ConstraintError);
+    EXPECT_EQ(mDelegate.cancelCount, 0u);
+}
+
+TEST_F(TestMessagesCluster, MessageQueuedEventCarriesMessageId)
+{
+    ASSERT_SUCCESS(mCluster.GenerateMessageQueuedEvent(ByteSpan(kMessageId)));
+
+    auto event = mClusterTester.GetNextGeneratedEvent();
+    ASSERT_TRUE(event.has_value());
+    EXPECT_EQ(event->eventOptions.mPath.mEndpointId, kTestEndpointId);
+    EXPECT_EQ(event->eventOptions.mPath.mClusterId, Messages::Id);
+    EXPECT_EQ(event->eventOptions.mPath.mEventId, Events::MessageQueued::Id);
+
+    Events::MessageQueued::DecodableType decoded;
+    ASSERT_SUCCESS(event->GetEventData(decoded));
+    EXPECT_TRUE(decoded.messageID.data_equal(ByteSpan(kMessageId)));
+}
+
+TEST_F(TestMessagesCluster, MessagePresentedEventCarriesMessageId)
+{
+    ASSERT_SUCCESS(mCluster.GenerateMessagePresentedEvent(ByteSpan(kMessageId)));
+
+    auto event = mClusterTester.GetNextGeneratedEvent();
+    ASSERT_TRUE(event.has_value());
+    EXPECT_EQ(event->eventOptions.mPath.mEventId, Events::MessagePresented::Id);
+
+    Events::MessagePresented::DecodableType decoded;
+    ASSERT_SUCCESS(event->GetEventData(decoded));
+    EXPECT_TRUE(decoded.messageID.data_equal(ByteSpan(kMessageId)));
+}
+
+TEST_F(TestMessagesCluster, MessageNotPresentedEventCarriesFields)
+{
+    constexpr FabricIndex kFabricIndex = 2;
+    ASSERT_SUCCESS(mCluster.GenerateMessageNotPresentedEvent(ByteSpan(kMessageId), true, kFabricIndex));
+
+    auto event = mClusterTester.GetNextGeneratedEvent();
+    ASSERT_TRUE(event.has_value());
+    EXPECT_EQ(event->eventOptions.mPath.mEventId, Events::MessageNotPresented::Id);
+
+    Events::MessageNotPresented::DecodableType decoded;
+    ASSERT_SUCCESS(event->GetEventData(decoded));
+    EXPECT_TRUE(decoded.messageID.data_equal(ByteSpan(kMessageId)));
+    EXPECT_TRUE(decoded.removedFromQueue);
+    EXPECT_EQ(decoded.fabricIndex, kFabricIndex);
+}
+
+TEST_F(TestMessagesCluster, MessageCompleteEventWithNullResponse)
+{
+    ASSERT_SUCCESS(mCluster.GenerateMessageCompleteEvent(ByteSpan(kMessageId), Optional<DataModel::Nullable<uint32_t>>(),
+                                                         Optional<DataModel::Nullable<CharSpan>>(),
+                                                         DataModel::Nullable<FutureMessagePreferenceEnum>()));
+
+    auto event = mClusterTester.GetNextGeneratedEvent();
+    ASSERT_TRUE(event.has_value());
+    EXPECT_EQ(event->eventOptions.mPath.mEventId, Events::MessageComplete::Id);
+
+    Events::MessageComplete::DecodableType decoded;
+    ASSERT_SUCCESS(event->GetEventData(decoded));
+    EXPECT_TRUE(decoded.messageID.data_equal(ByteSpan(kMessageId)));
+    EXPECT_FALSE(decoded.responseID.HasValue());
+    EXPECT_FALSE(decoded.reply.HasValue());
+    EXPECT_TRUE(decoded.futureMessagesPreference.IsNull());
+}
+
+TEST_F(TestMessagesCluster, MessageCompleteEventWithRealResponse)
+{
+    ASSERT_SUCCESS(mCluster.GenerateMessageCompleteEvent(
+        ByteSpan(kMessageId), MakeOptional(DataModel::Nullable<uint32_t>(static_cast<uint32_t>(1))),
+        MakeOptional(DataModel::Nullable<CharSpan>("Yes"_span)),
+        DataModel::Nullable<FutureMessagePreferenceEnum>(FutureMessagePreferenceEnum::kAllowed)));
+
+    auto event = mClusterTester.GetNextGeneratedEvent();
+    ASSERT_TRUE(event.has_value());
+
+    Events::MessageComplete::DecodableType decoded;
+    ASSERT_SUCCESS(event->GetEventData(decoded));
+    ASSERT_TRUE(decoded.responseID.HasValue());
+    ASSERT_FALSE(decoded.responseID.Value().IsNull());
+    EXPECT_EQ(decoded.responseID.Value().Value(), 1u);
+    ASSERT_TRUE(decoded.reply.HasValue());
+    ASSERT_FALSE(decoded.reply.Value().IsNull());
+    EXPECT_TRUE(decoded.reply.Value().Value().data_equal("Yes"_span));
+    ASSERT_FALSE(decoded.futureMessagesPreference.IsNull());
+    EXPECT_EQ(decoded.futureMessagesPreference.Value(), FutureMessagePreferenceEnum::kAllowed);
+}
+
+TEST_F(TestMessagesCluster, EventBeforeStartupFails)
+{
+    FakeMessagesDelegate delegate;
+    MessagesCluster cluster(kTestEndpointId, delegate);
+
+    EXPECT_EQ(cluster.GenerateMessageQueuedEvent(ByteSpan(kMessageId)), CHIP_ERROR_INCORRECT_STATE);
 }

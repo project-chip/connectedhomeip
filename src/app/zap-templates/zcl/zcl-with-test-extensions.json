@@ -690,6 +690,13 @@
                 "keepDefault": true
             }
         ],
+        "Messages": [
+            "ClusterRevision",
+            {
+                "name": "FeatureMap",
+                "keepDefault": true
+            }
+        ],
         "Network Commissioning": [
             "ClusterRevision",
             "ConnectMaxTimeSeconds",
