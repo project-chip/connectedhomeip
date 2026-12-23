@@ -34401,26 +34401,6 @@ public class ChipClusters {
       return 0L;
     }
 
-    public void modifyEnabledAlarms(DefaultClusterCallback callback, Long mask) {
-      modifyEnabledAlarms(callback, mask, 0);
-    }
-
-    public void modifyEnabledAlarms(DefaultClusterCallback callback, Long mask, int timedInvokeTimeoutMs) {
-      final long commandId = 1L;
-
-      ArrayList<StructElement> elements = new ArrayList<>();
-      final long maskFieldID = 0L;
-      BaseTLVType masktlvValue = new UIntType(mask);
-      elements.add(new StructElement(maskFieldID, masktlvValue));
-
-      StructType commandArgs = new StructType(elements);
-      invoke(new InvokeCallbackImpl(callback) {
-          @Override
-          public void onResponse(StructType invokeStructValue) {
-          callback.onSuccess();
-        }}, commandId, commandArgs, timedInvokeTimeoutMs);
-    }
-
     public interface ArcCauseAttributeCallback extends BaseAttributeCallback {
       void onSuccess(@Nullable Integer value);
     }
@@ -47727,11 +47707,11 @@ public class ChipClusters {
       return 0L;
     }
 
-    public void startEffect(DefaultClusterCallback callback, Integer effectID, Integer speed, @Nullable Integer colorMode, @Nullable ArrayList<ChipStructs.DynamicLightingClusterEffectColorStruct> colorPalette) {
+    public void startEffect(DefaultClusterCallback callback, Integer effectID, @Nullable Integer speed, @Nullable Integer colorMode, @Nullable ArrayList<ChipStructs.DynamicLightingClusterEffectColorStruct> colorPalette) {
       startEffect(callback, effectID, speed, colorMode, colorPalette, 0);
     }
 
-    public void startEffect(DefaultClusterCallback callback, Integer effectID, Integer speed, @Nullable Integer colorMode, @Nullable ArrayList<ChipStructs.DynamicLightingClusterEffectColorStruct> colorPalette, int timedInvokeTimeoutMs) {
+    public void startEffect(DefaultClusterCallback callback, Integer effectID, @Nullable Integer speed, @Nullable Integer colorMode, @Nullable ArrayList<ChipStructs.DynamicLightingClusterEffectColorStruct> colorPalette, int timedInvokeTimeoutMs) {
       final long commandId = 0L;
 
       ArrayList<StructElement> elements = new ArrayList<>();
@@ -47740,7 +47720,7 @@ public class ChipClusters {
       elements.add(new StructElement(effectIDFieldID, effectIDtlvValue));
 
       final long speedFieldID = 1L;
-      BaseTLVType speedtlvValue = new UIntType(speed);
+      BaseTLVType speedtlvValue = speed != null ? new UIntType(speed) : new NullType();
       elements.add(new StructElement(speedFieldID, speedtlvValue));
 
       final long colorModeFieldID = 2L;
@@ -61787,11 +61767,11 @@ public class ChipClusters {
         }}, commandId, commandArgs, timedInvokeTimeoutMs);
     }
 
-    public void launchURL(LauncherResponseCallback callback, String contentURL, Optional<String> displayString, Optional<ChipStructs.ContentLauncherClusterBrandingInformationStruct> brandingInformation, Optional<ChipStructs.ContentLauncherClusterPlaybackPreferencesStruct> playbackPreferences, @Nullable Optional<String> contentType, @Nullable Optional<ArrayList<String>> contentHeaders, @Nullable Optional<Long> offsetMillisecs, @Nullable Optional<Integer> queueType, @Nullable Optional<String> nextUrl) {
-      launchURL(callback, contentURL, displayString, brandingInformation, playbackPreferences, contentType, contentHeaders, offsetMillisecs, queueType, nextUrl, 0);
+    public void launchURL(LauncherResponseCallback callback, String contentURL, Optional<String> displayString, Optional<ChipStructs.ContentLauncherClusterBrandingInformationStruct> brandingInformation, Optional<ChipStructs.ContentLauncherClusterPlaybackPreferencesStruct> playbackPreferences, @Nullable Optional<String> contentType, @Nullable Optional<ArrayList<String>> contentHeaders, @Nullable Optional<Long> offsetMillisecs, @Nullable Optional<Integer> queueType, @Nullable Optional<String> nextURL) {
+      launchURL(callback, contentURL, displayString, brandingInformation, playbackPreferences, contentType, contentHeaders, offsetMillisecs, queueType, nextURL, 0);
     }
 
-    public void launchURL(LauncherResponseCallback callback, String contentURL, Optional<String> displayString, Optional<ChipStructs.ContentLauncherClusterBrandingInformationStruct> brandingInformation, Optional<ChipStructs.ContentLauncherClusterPlaybackPreferencesStruct> playbackPreferences, @Nullable Optional<String> contentType, @Nullable Optional<ArrayList<String>> contentHeaders, @Nullable Optional<Long> offsetMillisecs, @Nullable Optional<Integer> queueType, @Nullable Optional<String> nextUrl, int timedInvokeTimeoutMs) {
+    public void launchURL(LauncherResponseCallback callback, String contentURL, Optional<String> displayString, Optional<ChipStructs.ContentLauncherClusterBrandingInformationStruct> brandingInformation, Optional<ChipStructs.ContentLauncherClusterPlaybackPreferencesStruct> playbackPreferences, @Nullable Optional<String> contentType, @Nullable Optional<ArrayList<String>> contentHeaders, @Nullable Optional<Long> offsetMillisecs, @Nullable Optional<Integer> queueType, @Nullable Optional<String> nextURL, int timedInvokeTimeoutMs) {
       final long commandId = 1L;
 
       ArrayList<StructElement> elements = new ArrayList<>();
@@ -61827,9 +61807,9 @@ public class ChipClusters {
       BaseTLVType queueTypetlvValue = queueType != null ? queueType.<BaseTLVType>map((nonOptionalqueueType) -> new UIntType(nonOptionalqueueType)).orElse(new EmptyType()) : new NullType();
       elements.add(new StructElement(queueTypeFieldID, queueTypetlvValue));
 
-      final long nextUrlFieldID = 8L;
-      BaseTLVType nextUrltlvValue = nextUrl != null ? nextUrl.<BaseTLVType>map((nonOptionalnextUrl) -> new StringType(nonOptionalnextUrl)).orElse(new EmptyType()) : new NullType();
-      elements.add(new StructElement(nextUrlFieldID, nextUrltlvValue));
+      final long nextURLFieldID = 8L;
+      BaseTLVType nextURLtlvValue = nextURL != null ? nextURL.<BaseTLVType>map((nonOptionalnextURL) -> new StringType(nonOptionalnextURL)).orElse(new EmptyType()) : new NullType();
+      elements.add(new StructElement(nextURLFieldID, nextURLtlvValue));
 
       StructType commandArgs = new StructType(elements);
       invoke(new InvokeCallbackImpl(callback) {
@@ -61871,7 +61851,7 @@ public class ChipClusters {
           final long statusFieldID = 0L;
           Integer status = null;
           final long replicationInfoFieldID = 1L;
-          @Nullable Optional<ChipStructs.ContentLauncherClusterReplicationInfo> replicationInfo = null;
+          @Nullable Optional<ChipStructs.ContentLauncherClusterReplicationInfoStruct> replicationInfo = null;
           for (StructElement element: invokeStructValue.value()) {
             if (element.contextTagNum() == statusFieldID) {
               if (element.value(BaseTLVType.class).type() == TLVType.UInt) {
@@ -61881,7 +61861,7 @@ public class ChipClusters {
             } else if (element.contextTagNum() == replicationInfoFieldID) {
               if (element.value(BaseTLVType.class).type() == TLVType.Struct) {
                 StructType castingValue = element.value(StructType.class);
-                replicationInfo = Optional.of(ChipStructs.ContentLauncherClusterReplicationInfo.decodeTlv(castingValue));
+                replicationInfo = Optional.of(ChipStructs.ContentLauncherClusterReplicationInfoStruct.decodeTlv(castingValue));
               }
             }
           }
@@ -61914,7 +61894,7 @@ public class ChipClusters {
     }
 
     public interface ContentReplicationResponseCallback extends BaseClusterCallback {
-      void onSuccess(Integer status, @Nullable Optional<ChipStructs.ContentLauncherClusterReplicationInfo> replicationInfo);
+      void onSuccess(Integer status, @Nullable Optional<ChipStructs.ContentLauncherClusterReplicationInfoStruct> replicationInfo);
     }
 
     public interface AcceptHeaderAttributeCallback extends BaseAttributeCallback {

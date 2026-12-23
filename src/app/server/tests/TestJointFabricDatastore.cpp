@@ -1878,6 +1878,22 @@ TEST(JointFabricDatastoreTest, BindingStageFailureStillRunsAclStage)
     ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
     SeedAcl(store, 123, 7, Privilege::kView, AuthMode::kCase, { 0x1111 }, State::kPending);
 
+    // A pending binding is needed, otherwise RefreshNode skips the Binding write.
+    ASSERT_EQ(store.TestAddEndpointEntry(1, 123, "ep"_span), CHIP_NO_ERROR);
+    EndpointEntryType endpoint;
+    endpoint.nodeID     = 123;
+    endpoint.endpointID = 1;
+    delegate.endpointsToFetch.push_back(endpoint);
+
+    BindingEntryType bindingEntry;
+    bindingEntry.nodeID     = 123;
+    bindingEntry.endpointID = 1;
+    bindingEntry.listID     = 9;
+    bindingEntry.binding.group.SetValue(10);
+    bindingEntry.statusEntry.state = State::kPending;
+    store.GetEndpointBindingList().push_back({ bindingEntry });
+    delegate.bindingsToFetch.push_back(bindingEntry);
+
     delegate.completeWith[SyncKind::kBindingList] = CHIP_IM_GLOBAL_STATUS(Timeout);
     ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
 

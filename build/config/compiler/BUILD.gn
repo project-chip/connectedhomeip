@@ -40,9 +40,6 @@ declare_args() {
   # with unfixed or unsupported wanings.
   treat_warnings_as_errors = true
 
-  # Enable Thread sanitizer
-  is_tsan = false
-
   # enable undefined behavior sanitizer
   is_ubsan = false
 

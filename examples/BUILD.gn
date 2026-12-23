@@ -31,6 +31,7 @@ if (chip_build_tests) {
         "${chip_root}/examples/all-devices-app/all-devices-common/providers/tests",
         "${chip_root}/examples/evse-app/evse-common/tests",
         "${chip_root}/examples/evse-app/evse-common/tests:tests-delegate",
+        "${chip_root}/examples/jf-admin-app/jfa-common/tests",
       ]
     }
 
@@ -46,6 +47,7 @@ if (chip_build_tests) {
       "${chip_root}/examples/all-devices-app/all-devices-common/device/types/bridged-node/tests",
       "${chip_root}/examples/all-devices-app/all-devices-common/device/types/closure-controller/tests",
       "${chip_root}/examples/all-devices-app/all-devices-common/device/types/color-dimmer-switch/tests",
+      "${chip_root}/examples/all-devices-app/all-devices-common/device/types/cooktop/tests",
       "${chip_root}/examples/all-devices-app/all-devices-common/device/types/device-energy-management/tests",
       "${chip_root}/examples/all-devices-app/all-devices-common/device/types/dimmer-switch/tests",
       "${chip_root}/examples/all-devices-app/all-devices-common/device/types/doorbell/tests",
@@ -59,9 +61,11 @@ if (chip_build_tests) {
       "${chip_root}/examples/all-devices-app/all-devices-common/device/types/on-off-light-switch/tests",
       "${chip_root}/examples/all-devices-app/all-devices-common/device/types/on-off-sensor/tests",
       "${chip_root}/examples/all-devices-app/all-devices-common/device/types/pressure-sensor/tests",
+      "${chip_root}/examples/all-devices-app/all-devices-common/device/types/robotic-vacuum-cleaner/tests",
       "${chip_root}/examples/all-devices-app/all-devices-common/device/types/smoke-co-alarm/tests",
       "${chip_root}/examples/all-devices-app/all-devices-common/device/types/solar-power/tests",
       "${chip_root}/examples/all-devices-app/all-devices-common/device/types/temperature-sensor/tests",
+      "${chip_root}/examples/all-devices-app/all-devices-common/device/types/thermostat-controller/tests",
       "${chip_root}/examples/all-devices-app/all-devices-common/device/types/water-heater/tests",
       "${chip_root}/examples/all-devices-app/all-devices-common/device/types/window-covering-controller/tests",
       "${chip_root}/examples/all-devices-app/all-devices-common/oob-accessors/tests",
