@@ -105,8 +105,7 @@ Use `FindClusterOnEndpoint()` to reach the cluster instance, for example to call
     `MatterReportingAttributeChangeCallback`, which does not increase the data
     version of a code-driven cluster.
 -   The attribute and command lists follow the delegate feature map; the
-    per-attribute and per-command settings in the `.zap` file are not
-    consulted.
+    per-attribute and per-command settings in the `.zap` file are not consulted.
 
 ## Applications that construct the cluster directly
 
