@@ -1584,6 +1584,15 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 {
     os_unfair_lock_assert_owner(&self->_lock);
 
+    return [self _threadNetworkInterfaceState].value_or(NO);
+}
+
+// Whether this device uses a Thread network interface: YES or NO when the cached attributes say so,
+// std::nullopt when they don't say yet.
+- (std::optional<BOOL>)_threadNetworkInterfaceState
+{
+    os_unfair_lock_assert_owner(&self->_lock);
+
 #ifdef DEBUG
     // Note: This is a hack to allow our unit tests to test the subscription pooling behavior we have implemented for thread, so we mock devices to be a thread device
     __block BOOL pretendThreadEnabled = NO;
@@ -1599,49 +1608,45 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 
     MTRClusterPath * networkCommissioningClusterPath = [MTRClusterPath clusterPathWithEndpointID:@(kRootEndpointId) clusterID:@(MTRClusterIDTypeNetworkCommissioningID)];
     MTRDeviceClusterData * networkCommissioningClusterData = [self _clusterDataForPath:networkCommissioningClusterPath];
-    NSNumber * networkCommissioningClusterFeatureMapValueNumber = networkCommissioningClusterData.attributes[@(MTRClusterGlobalAttributeFeatureMapID)][MTRValueKey];
+    id networkCommissioningClusterFeatureMapValueNumber = networkCommissioningClusterData.attributes[@(MTRClusterGlobalAttributeFeatureMapID)][MTRValueKey];
 
-    if (networkCommissioningClusterFeatureMapValueNumber == nil)
-        return NO;
-    if (![networkCommissioningClusterFeatureMapValueNumber isKindOfClass:[NSNumber class]]) {
-        MTR_LOG_ERROR("%@ Unexpected NetworkCommissioning FeatureMap value %@", self, networkCommissioningClusterFeatureMapValueNumber);
-        return NO;
-    }
+    if (networkCommissioningClusterFeatureMapValueNumber != nil) {
+        // We have our network commissioning feature map, so we know whether we're using thread or not.
+        if (![networkCommissioningClusterFeatureMapValueNumber isKindOfClass:[NSNumber class]]) {
+            MTR_LOG_ERROR("%@ Unexpected NetworkCommissioning FeatureMap value %@", self, networkCommissioningClusterFeatureMapValueNumber);
+            return NO;
+        }
 
-    uint32_t networkCommissioningClusterFeatureMapValue = static_cast<uint32_t>(networkCommissioningClusterFeatureMapValueNumber.unsignedLongValue);
-
-    return (networkCommissioningClusterFeatureMapValue & MTRNetworkCommissioningFeatureThreadNetworkInterface) != 0 ? YES : NO;
-}
-
-// Whether subscription establishment for this device waits for a slot in the controller's
-// subscription pool. A device whose network interface is not known yet, because its root
-// NetworkCommissioning FeatureMap has not been read, may be on Thread, so it waits too: a
-// controller started with no stored attributes would otherwise start CASE and a priming read to
-// every such Thread device at once. Once the root endpoint's server list is known and has no
-// NetworkCommissioning cluster, the FeatureMap will never arrive and the device is not on Thread.
-- (BOOL)_shouldUseSubscriptionPool
-{
-    os_unfair_lock_assert_owner(&self->_lock);
-
-    if ([self _deviceUsesThread]) {
-        return YES;
-    }
-
-    MTRClusterPath * networkCommissioningClusterPath = [MTRClusterPath clusterPathWithEndpointID:@(kRootEndpointId) clusterID:@(MTRClusterIDTypeNetworkCommissioningID)];
-    MTRDeviceClusterData * networkCommissioningClusterData = [self _clusterDataForPath:networkCommissioningClusterPath];
-    if (networkCommissioningClusterData.attributes[@(MTRClusterGlobalAttributeFeatureMapID)][MTRValueKey] != nil) {
-        return NO;
+        uint32_t networkCommissioningClusterFeatureMapValue = static_cast<uint32_t>([networkCommissioningClusterFeatureMapValueNumber unsignedLongValue]);
+        return (networkCommissioningClusterFeatureMapValue & MTRNetworkCommissioningFeatureThreadNetworkInterface) != 0 ? YES : NO;
     }
 
     auto * rootServerListPath = [MTRAttributePath attributePathWithEndpointID:@(kRootEndpointId)
                                                                     clusterID:@(MTRClusterIDTypeDescriptorID)
                                                                   attributeID:@(MTRAttributeIDTypeClusterDescriptorAttributeServerListID)];
-    MTRDeviceDataValueDictionary rootServerListValue = [self _cachedAttributeValueForPath:rootServerListPath];
-    if (rootServerListValue == nil) {
-        return YES;
+    if ([self _cachedAttributeValueForPath:rootServerListPath] == nil) {
+        // We don't have a server list yet, so don't know whether we have a network commissioning cluster.
+        return std::nullopt;
     }
 
-    return [[self _serverListForEndpointID:@(kRootEndpointId)] containsObject:@(MTRClusterIDTypeNetworkCommissioningID)];
+    if ([[self _serverListForEndpointID:@(kRootEndpointId)] containsObject:@(MTRClusterIDTypeNetworkCommissioningID)]) {
+        // We have a network commissioning cluster but haven't read its feature map yet.
+        return std::nullopt;
+    }
+
+    // We know we don't have a network commissioning cluster, so we can't be on Thread.
+    return NO;
+}
+
+// Whether subscription establishment for this device waits for a slot in the controller's
+// subscription pool. A device whose network interface is not known yet may be on Thread, so it
+// waits too: a controller started with no stored attributes would otherwise start CASE and a
+// priming read to every such Thread device at once.
+- (BOOL)_shouldUseSubscriptionPool
+{
+    os_unfair_lock_assert_owner(&self->_lock);
+
+    return [self _threadNetworkInterfaceState].value_or(YES);
 }
 
 - (void)_clearSubscriptionPoolWork
