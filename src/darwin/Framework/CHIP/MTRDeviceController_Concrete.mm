@@ -390,19 +390,24 @@ typedef void (^CommissionDeviceBlock)(MTRCommissioningParameters *);
     });
 }
 
-- (BOOL)matchesPendingShutdownControllerWithOperationalCertificate:(nullable MTRCertificateDERBytes)operationalCertificate andRootCertificate:(nullable MTRCertificateDERBytes)rootCertificate
+- (BOOL)claimPendingShutdownWithOperationalCertificate:(nullable MTRCertificateDERBytes)operationalCertificate andRootCertificate:(nullable MTRCertificateDERBytes)rootCertificate
 {
     if (!operationalCertificate || !rootCertificate) {
-        return FALSE;
+        return NO;
     }
     NSNumber * nodeID = [MTRDeviceControllerParameters nodeIDFromNOC:operationalCertificate];
     NSNumber * fabricID = [MTRDeviceControllerParameters fabricIDFromNOC:operationalCertificate];
     NSData * publicKey = [MTRDeviceControllerParameters publicKeyFromCertificate:rootCertificate];
+    // MTREqualObjects treats two nils as equal, so an identity that failed to parse must not match.
+    VerifyOrReturnValue(nodeID != nil && fabricID != nil && publicKey != nil, NO);
 
     std::lock_guard lock(_assertionLock);
 
-    // If any of the local above are nil, the return will be false since MTREqualObjects handles them correctly
-    return _keepRunningAssertionCounter > 0 && _shutdownPending && MTREqualObjects(nodeID, self.nodeID) && MTREqualObjects(fabricID, self.fabricID) && MTREqualObjects(publicKey, self.rootPublicKey);
+    VerifyOrReturnValue(_keepRunningAssertionCounter > 0 && _shutdownPending, NO);
+    // A run assertion can only be held once startup has finished, so our identity is only safe to read after this check.
+    VerifyOrReturnValue(MTREqualObjects(nodeID, self.nodeID) && MTREqualObjects(fabricID, self.fabricID) && MTREqualObjects(publicKey, self.rootPublicKey), NO);
+    _shutdownPending = NO;
+    return YES;
 }
 
 - (void)addRunAssertion
@@ -429,12 +434,6 @@ typedef void (^CommissionDeviceBlock)(MTRCommissioningParameters *);
             [self finalShutdown];
         }
     }
-}
-
-- (void)clearPendingShutdown
-{
-    std::lock_guard lock(_assertionLock);
-    _shutdownPending = NO;
 }
 
 - (void)shutdown
@@ -1655,7 +1654,7 @@ static inline void emitMetricForSetupPayload(MTRSetupPayload * payload)
 
     [self asyncDispatchToMatterQueue:^() {
         [self->_serverEndpoints addObject:endpoint];
-        [endpoint registerMatterEndpoint];
+        [endpoint registerMatterEndpointWithProvider:*self->_factory.dataModelProvider];
         MTR_LOG("%@ Added server endpoint %u to controller %@", self, static_cast<chip::EndpointId>(endpoint.endpointID.unsignedLongLongValue),
             self.uniqueIdentifier);
     }
@@ -2189,29 +2188,6 @@ static inline void emitMetricForSetupPayload(MTRSetupPayload * payload)
 
     // Nothing matched, no grants.
     return @[];
-}
-
-- (nullable NSNumber *)neededReadPrivilegeForClusterID:(NSNumber *)clusterID attributeID:(NSNumber *)attributeID
-{
-    assertChipStackLockedByCurrentThread();
-
-    for (MTRServerEndpoint * endpoint in _serverEndpoints) {
-        for (MTRServerCluster * cluster in endpoint.serverClusters) {
-            if (![cluster.clusterID isEqual:clusterID]) {
-                continue;
-            }
-
-            for (MTRServerAttribute * attr in cluster.attributes) {
-                if (![attr.attributeID isEqual:attributeID]) {
-                    continue;
-                }
-
-                return @(attr.requiredReadPrivilege);
-            }
-        }
-    }
-
-    return nil;
 }
 
 - (NSArray<NSNumber *> *)nodesWithStoredData

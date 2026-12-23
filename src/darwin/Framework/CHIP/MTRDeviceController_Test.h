@@ -40,6 +40,8 @@ NS_ASSUME_NONNULL_BEGIN
 // MTRDeviceController_Concrete.mm adopts the protocol in a class extension, so the compiler checks them the same way.
 @protocol MTRDeviceControllerConcreteTestMethods <NSObject>
 - (void)syncRunOnWorkQueue:(void (^)(void))block error:(NSError * __autoreleasing *)error;
+- (void)addRunAssertion;
+- (void)removeRunAssertion;
 @property (nonatomic, readonly) MTRAsyncWorkQueue<MTRDeviceController *> * concurrentSubscriptionPool;
 // MTRDeviceController_Concrete.h declares this as an MTRDeviceControllerDataStore, which adopts the protocol.
 @property (nonatomic, readonly, nullable) id<MTRDeviceControllerDataStoreAttributeStoreMethods> controllerDataStore;

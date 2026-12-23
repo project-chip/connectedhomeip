@@ -22,7 +22,6 @@
 
 #import <Matter/MTRClusterConstants.h>
 #import <Matter/MTRDeviceControllerParameters.h>
-#import <Matter/MTRServerCluster.h>
 
 #import "MTRCertificates.h"
 #import "MTRDemuxingStorage.h"
@@ -39,11 +38,11 @@
 #import "MTRMetricKeys.h"
 #import "MTRMetricsCollector.h"
 #import "MTROTAProviderDelegateBridge.h"
+#import "MTROTAProviderServer.h"
 #import "MTROperationalBrowser.h"
 #import "MTRP256KeypairBridge.h"
 #import "MTRPersistentStorageDelegateBridge.h"
 #import "MTRServerAccessControl.h"
-#import "MTRServerCluster_Internal.h"
 #import "MTRServerEndpoint_Internal.h"
 #import "MTRSessionResumptionStorageBridge.h"
 #import "MTRUnfairLock.h"
@@ -51,6 +50,7 @@
 
 #import <os/lock.h>
 
+#include <app/persistence/DefaultAttributePersistenceProvider.h>
 #include <app/server/Dnssd.h>
 #include <controller/CHIPDeviceControllerFactory.h>
 #include <credentials/CHIPCert.h>
@@ -59,7 +59,7 @@
 #include <credentials/PersistentStorageOpCertStore.h>
 #include <crypto/PersistentStorageOperationalKeystore.h>
 #include <crypto/RawKeySessionKeystore.h>
-#include <data-model-providers/codegen/Instance.h>
+#include <data-model-providers/codedriven/CodeDrivenDataModelProvider.h>
 #include <lib/support/Pool.h>
 #include <lib/support/TestPersistentStorageDelegate.h>
 #include <messaging/ReliableMessageMgr.h>
@@ -94,6 +94,34 @@ class MTRApplicationCallback : public app::ReadHandler::ApplicationCallback {
         return readHandler.SetMaxReportingInterval(maximumMaxInterval);
     }
 };
+
+namespace {
+
+/**
+ * A PersistentStorageDelegate that is always empty: reads and deletes return
+ * CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND, and writes log an error and
+ * return CHIP_ERROR_NOT_IMPLEMENTED.
+ */
+class MTREmptyStorage : public PersistentStorageDelegate {
+public:
+    CHIP_ERROR SyncGetKeyValue(const char * key, void * buffer, uint16_t & size) override
+    {
+        return CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND;
+    }
+
+    CHIP_ERROR SyncSetKeyValue(const char * key, const void * value, uint16_t size) override
+    {
+        MTR_LOG_ERROR("MTREmptyStorage cannot store key: %s", key);
+        return CHIP_ERROR_NOT_IMPLEMENTED;
+    }
+
+    CHIP_ERROR SyncDeleteKeyValue(const char * key) override
+    {
+        return CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND;
+    }
+};
+
+} // anonymous namespace
 
 MTR_DIRECT_MEMBERS
 @interface MTRDeviceControllerFactory ()
@@ -165,6 +193,9 @@ MTR_DIRECT_MEMBERS
     // C. Apart from item A, accesses on the Matter queue must be reads only and
     //    must lock.
     // D. Locking around reads not from the Matter queue is OK but not required.
+    // E. Never call into a controller, take another lock or dispatch_sync while
+    //    holding this lock: controllers call controllerShuttingDown: while
+    //    holding their own locks.
     os_unfair_lock _controllersLock;
     NSMutableArray<MTRDeviceController_Concrete *> * _controllers;
     MTRDeviceController_Concrete * _controllerBeingStarted;
@@ -180,6 +211,14 @@ MTR_DIRECT_MEMBERS
     dispatch_queue_t _Nullable _otaProviderDelegateQueue;
     MTRServerEndpoint * _otaProviderEndpoint;
     std::unique_ptr<MTROTAProviderDelegateBridge> _otaProviderDelegateBridge;
+
+    // Storage for the clusters _dataModelProvider serves.  Matter.framework does
+    // not store server cluster state in the API client's storage.
+    MTREmptyStorage _serverClusterStorage;
+    app::DefaultAttributePersistenceProvider _attributePersistenceProvider;
+
+    // Exists while the factory is running.  Only used on the Matter queue.
+    std::unique_ptr<app::CodeDrivenDataModelProvider> _dataModelProvider;
 
     MTRDiagnosticLogsDownloader * _Nullable _diagnosticLogsDownloader;
 
@@ -239,6 +278,8 @@ MTR_DIRECT_MEMBERS
     VerifyOrDieWithMsg(err == CHIP_NO_ERROR, NotSpecified,
         "GroupDataProviderImpl::Init() failed: %" CHIP_ERROR_FORMAT, err.Format());
 
+    SuccessOrDie(_attributePersistenceProvider.Init(&_serverClusterStorage));
+
     _controllersLock = OS_UNFAIR_LOCK_INIT;
     _controllers = [[NSMutableArray alloc] init];
 
@@ -292,6 +333,13 @@ MTR_DIRECT_MEMBERS
         delete _sessionResumptionStorage;
         _sessionResumptionStorage = nullptr;
     }
+
+    // A startup that failed partway through system state init leaves the
+    // interaction model engine pointing at our provider.
+    if (app::InteractionModelEngine::GetInstance()->GetDataModelProvider() == _dataModelProvider.get()) {
+        app::InteractionModelEngine::GetInstance()->SetDataModelProvider(nullptr);
+    }
+    _dataModelProvider.reset();
 
     if (_persistentStorageDelegate) {
         delete _persistentStorageDelegate;
@@ -414,7 +462,8 @@ MTR_DIRECT_MEMBERS
             params.opCertStore = _opCertStore;
             params.certificateValidityPolicy = &_certificateValidityPolicy;
             params.sessionResumptionStorage = _sessionResumptionStorage;
-            params.dataModelProvider = app::CodegenDataModelProviderInstance(_persistentStorageDelegate);
+            _dataModelProvider = std::make_unique<app::CodeDrivenDataModelProvider>(_serverClusterStorage, _attributePersistenceProvider);
+            params.dataModelProvider = _dataModelProvider.get();
             SuccessOrExit(err = _controllerFactory->Init(params));
         }
 
@@ -854,25 +903,13 @@ MTR_DIRECT_MEMBERS
 
     VerifyOrReturnValue([_controllers count] == 1, controller);
 
-    _otaProviderEndpoint = [MTRServerEndpoint rootNodeEndpoint];
-
-    // TODO: Have the OTA Provider cluster revision accessible somewhere?
-    auto * otaProviderCluster = [[MTRServerCluster alloc] initWithClusterID:@(MTRClusterIDTypeOTASoftwareUpdateProviderID) revision:@(1)];
-    otaProviderCluster.acceptedCommands = @[
-        @(MTRCommandIDTypeClusterOTASoftwareUpdateProviderCommandQueryImageID),
-        @(MTRCommandIDTypeClusterOTASoftwareUpdateProviderCommandApplyUpdateRequestID),
-        @(MTRCommandIDTypeClusterOTASoftwareUpdateProviderCommandNotifyUpdateAppliedID),
-    ];
-    otaProviderCluster.generatedCommands = @[
-        @(MTRCommandIDTypeClusterOTASoftwareUpdateProviderCommandQueryImageResponseID),
-        @(MTRCommandIDTypeClusterOTASoftwareUpdateProviderCommandApplyUpdateResponseID),
-    ];
-    [otaProviderCluster addAccessGrant:[MTRAccessGrant accessGrantForAllNodesWithPrivilege:MTRAccessControlEntryPrivilegeOperate]];
+    auto * otaProviderEndpoint = [MTRServerEndpoint rootNodeEndpoint];
 
     // Not expected to fail, since we are following the rules for clusters here.
-    [_otaProviderEndpoint addServerCluster:otaProviderCluster];
+    [otaProviderEndpoint addBuiltInServerCluster:MTROTAProviderServer()
+                                    accessGrants:@[ [MTRAccessGrant accessGrantForAllNodesWithPrivilege:MTRAccessControlEntryPrivilegeOperate] ]];
 
-    if (![self addServerEndpoint:_otaProviderEndpoint]) {
+    if (![self addServerEndpoint:otaProviderEndpoint]) {
         MTR_LOG_ERROR("Failed to add OTA endpoint on factory.  Why?");
         [controller shutdown];
         return nil;
@@ -880,11 +917,14 @@ MTR_DIRECT_MEMBERS
 
     // This endpoint is not actually associated with a specific controller; we
     // just need to have a working Matter event loop to bring it up.
-    [_otaProviderEndpoint associateWithController:nil];
+    [otaProviderEndpoint associateWithController:nil];
 
     __block CHIP_ERROR err;
     dispatch_sync(_chipWorkQueue, ^{
-        [self->_otaProviderEndpoint registerMatterEndpoint];
+        // Access checks read _otaProviderEndpoint on the Matter queue, so it is
+        // only set there, once the endpoint is fully associated.
+        self->_otaProviderEndpoint = otaProviderEndpoint;
+        [otaProviderEndpoint registerMatterEndpointWithProvider:*self->_dataModelProvider];
 
         // Now that our endpoint exists, go ahead and create the OTA delegate
         // bridge.  Its constructor relies on the endpoint existing.
@@ -1025,6 +1065,12 @@ MTR_DIRECT_MEMBERS
     return [self runningControllerForFabricIndex:fabricIndex includeControllerStartingUp:YES includeControllerShuttingDown:YES];
 }
 
+- (chip::app::CodeDrivenDataModelProvider *)dataModelProvider
+{
+    assertChipStackLockedByCurrentThread();
+    return _dataModelProvider.get();
+}
+
 - (BOOL)addServerEndpoint:(MTRServerEndpoint *)endpoint
 {
     os_unfair_lock_lock(&_serverEndpointsLock);
@@ -1084,34 +1130,6 @@ MTR_DIRECT_MEMBERS
     return [controller accessGrantsForClusterPath:clusterPath];
 }
 
-- (nullable NSNumber *)neededReadPrivilegeForClusterID:(NSNumber *)clusterID attributeID:(NSNumber *)attributeID
-{
-    assertChipStackLockedByCurrentThread();
-
-    for (MTRServerCluster * cluster in _otaProviderEndpoint.serverClusters) {
-        if (![cluster.clusterID isEqual:clusterID]) {
-            continue;
-        }
-
-        for (MTRServerAttribute * attr in cluster.attributes) {
-            if (![attr.attributeID isEqual:attributeID]) {
-                continue;
-            }
-
-            return @(attr.requiredReadPrivilege);
-        }
-    }
-
-    for (MTRDeviceController_Concrete * controller in [self getRunningControllers]) {
-        NSNumber * _Nullable neededPrivilege = [controller neededReadPrivilegeForClusterID:clusterID attributeID:attributeID];
-        if (neededPrivilege != nil) {
-            return neededPrivilege;
-        }
-    }
-
-    return nil;
-}
-
 - (void)downloadLogFromNodeWithID:(NSNumber *)nodeID
                        controller:(MTRDeviceController_Concrete *)controller
                              type:(MTRDiagnosticLogType)type
@@ -1161,14 +1179,9 @@ MTR_DIRECT_MEMBERS
 
 - (nullable MTRDeviceController_Concrete *)_findPendingShutdownControllerWithOperationalCertificate:(nullable MTRCertificateDERBytes)operationalCertificate andRootCertificate:(nullable MTRCertificateDERBytes)rootCertificate
 {
-    std::lock_guard lock(_controllersLock);
-    for (MTRDeviceController_Concrete * controller in _controllers) {
-        // TODO: Once we know our controllers are MTRDeviceController_Concrete, move
-        // matchesPendingShutdownControllerWithOperationalCertificate and clearPendingShutdown to that
-        // interface and remove them from base MTRDeviceController_Internal.
-        if ([controller matchesPendingShutdownControllerWithOperationalCertificate:operationalCertificate andRootCertificate:rootCertificate]) {
+    for (MTRDeviceController_Concrete * controller in [self getRunningControllers]) {
+        if ([controller claimPendingShutdownWithOperationalCertificate:operationalCertificate andRootCertificate:rootCertificate]) {
             MTR_LOG("%@ Found existing controller %@ that is pending shutdown and matching parameters, re-using it", self, controller);
-            [controller clearPendingShutdown];
             return controller;
         }
     }
