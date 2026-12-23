@@ -8829,6 +8829,28 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
         }
     };
 
+    // When the new subscription is established, read the MinIntervalFloor its ReadClient actually
+    // subscribed with. onInternalStateTransition runs synchronously on the Matter queue, which the
+    // hook needs, and the ReadClient is already active when the established state is entered.
+    XCTestExpectation * resubscriptionEstablishedExpectation = [self expectationWithDescription:@"Subscription established after the reset"];
+    __block NSNumber * establishedMinIntervalFloor = nil;
+    __weak __auto_type weakDevice = device;
+    delegate.onInternalStateTransition = ^(NSUInteger state) {
+        if (state != MTRInternalDeviceStateInitialSubscriptionEstablished && state != MTRInternalDeviceStateLaterSubscriptionEstablished) {
+            return;
+        }
+        os_unfair_lock_lock(&resetLock);
+        BOOL afterReset = subscriptionWasReset;
+        os_unfair_lock_unlock(&resetLock);
+        if (!afterReset) {
+            return;
+        }
+        establishedMinIntervalFloor = [weakDevice unitTestEstablishedSubscriptionMinIntervalFloorSeconds];
+        [resubscriptionEstablishedExpectation fulfill];
+        __strong __auto_type strongDelegate = weakDelegate;
+        strongDelegate.onInternalStateTransition = nil;
+    };
+
     // Report a changing value every 0.2 s for 8 s, so there is always data to persist.
     unsigned int testValue = 1;
     for (int i = 0; i < 40; i++) {
@@ -8840,7 +8862,8 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     // The device has been reporting excessively for longer than the threshold, so the subscription
     // must be set up again with timeBetweenReportsTooShortMinThreshold as its minimum interval floor.
     XCTAssertEqual([device unitTestSubscriptionMinIntervalFloorSeconds], 1);
-    [self waitForExpectations:@[ subscriptionResetExpectation, resubscribedExpectation ] timeout:60 enforceOrder:YES];
+    [self waitForExpectations:@[ subscriptionResetExpectation, resubscribedExpectation, resubscriptionEstablishedExpectation ] timeout:60 enforceOrder:YES];
+    XCTAssertEqualObjects(establishedMinIntervalFloor, @(1));
 
     // The floor lasts for the life of the MTRDevice; don't leave it on the shared device for later tests.
     [sController removeDevice:device];
