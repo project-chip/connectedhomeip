@@ -37,6 +37,7 @@ MTR_DIRECT_MEMBERS
 @implementation MTRAsyncWorkItem {
     dispatch_queue_t _queue;
     MTRAsyncWorkItemState _state; // protected by queue lock once enqueued
+    BOOL _cancelledBeforeEnqueue; // protected by the lock of the queue that cancelled it
 }
 
 #pragma mark Configuration by the client
@@ -93,6 +94,21 @@ MTR_DIRECT_MEMBERS
 {
     [self assertMutable];
     _state = MTRAsyncWorkItemEnqueued;
+}
+
+// Returns YES if the item has not been enqueued or cancelled before, and records that enqueueing it must cancel it.
+- (BOOL)markCancelledBeforeEnqueue
+{
+    if (_state != MTRAsyncWorkItemMutable || _cancelledBeforeEnqueue) {
+        return NO;
+    }
+    _cancelledBeforeEnqueue = YES;
+    return YES;
+}
+
+- (BOOL)isCancelledBeforeEnqueue
+{
+    return _cancelledBeforeEnqueue;
 }
 
 - (NSInteger)retryCount
@@ -262,6 +278,11 @@ struct ContextSnapshot {
 
     std::lock_guard lock(_lock);
     [item markEnqueued];
+    if (item.isCancelledBeforeEnqueue) {
+        MTR_LOG("MTRAsyncWorkQueue<%@> work item [%llu] was cancelled before it was enqueued", context.description, item.uniqueID);
+        [item cancel];
+        return;
+    }
     [_items addObject:item];
 
     if (description) {
@@ -289,7 +310,22 @@ struct ContextSnapshot {
 
 - (BOOL)cancelWorkItemIfUnsent:(MTRAsyncWorkItem *)workItem
 {
-    return NO;
+    ContextSnapshot context(self); // outside of lock
+    std::lock_guard lock(_lock);
+    if ([workItem markCancelledBeforeEnqueue]) {
+        MTR_LOG("MTRAsyncWorkQueue<%@> cancelled work item [%llu] before it was enqueued", context.description, workItem.uniqueID);
+        return YES;
+    }
+
+    // Items at indexes below _runningWorkItemCount have started.
+    NSUInteger index = [_items indexOfObjectIdenticalTo:workItem];
+    if (index == NSNotFound || index < _runningWorkItemCount) {
+        return NO;
+    }
+    [workItem cancel];
+    [_items removeObjectAtIndex:index];
+    MTR_LOG("MTRAsyncWorkQueue<%@, items count: %lu> cancelled queued work item [%llu]", context.description, static_cast<unsigned long>(_items.count), workItem.uniqueID);
+    return YES;
 }
 
 - (void)_postProcessWorkItem:(MTRAsyncWorkItem *)workItem
