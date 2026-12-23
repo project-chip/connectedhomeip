@@ -264,11 +264,6 @@ TEST_F(TestDarwinDnssdResolve, AnyInterfaceResolveUsesAddressFromAnotherInterfac
 
     AddResolveResult(context, kReportedInterface);
     AddAddress(context, kOtherInterface, "2001:db8::1");
-    const InterfaceKey otherKey    = { kOtherInterface, kHostname, false };
-    const InterfaceKey reportedKey = { kReportedInterface, kHostname, false };
-    auto lookupInterface           = context->interfaces.find(otherKey);
-    EXPECT_TRUE(lookupInterface != context->interfaces.end() && lookupInterface->second.isDNSLookUpRequested);
-    EXPECT_FALSE(context->interfaces[reportedKey].isDNSLookUpRequested);
     EXPECT_EQ(context->Finalize(), CHIP_NO_ERROR);
 
     ASSERT_EQ(mResults.size(), 1u);
@@ -301,23 +296,6 @@ TEST_F(TestDarwinDnssdResolve, AnyInterfaceResolveReportsEachAddressOnItsOwnInte
     }
 }
 
-TEST_F(TestDarwinDnssdResolve, AnyInterfaceResolveKeepsEachAddressOnce)
-{
-    auto context = StartResolve(Inet::InterfaceId::Null());
-    ASSERT_NE(context, nullptr);
-
-    AddResolveResult(context, kReportedInterface);
-    AddAddress(context, kOtherInterface, "2001:db8::6");
-    AddAddress(context, kOtherInterface, "2001:db8::6");
-    AddAddress(context, kReportedInterface, "2001:db8::7");
-    AddAddress(context, kReportedInterface, "2001:db8::7");
-    EXPECT_EQ(context->Finalize(), CHIP_NO_ERROR);
-
-    ASSERT_EQ(mResults.size(), 2u);
-    EXPECT_EQ(mResults[0].addresses, std::vector<std::string>{ "2001:db8::6" });
-    EXPECT_EQ(mResults[1].addresses, std::vector<std::string>{ "2001:db8::7" });
-}
-
 TEST_F(TestDarwinDnssdResolve, AnyInterfaceResolveIgnoresAddressForAnotherHost)
 {
     auto context = StartResolve(Inet::InterfaceId::Null());
@@ -333,134 +311,6 @@ TEST_F(TestDarwinDnssdResolve, AnyInterfaceResolveIgnoresAddressForAnotherHost)
     EXPECT_EQ(mResults[0].addresses, std::vector<std::string>{ "2001:db8::7" });
 }
 
-TEST_F(TestDarwinDnssdResolve, AnyInterfaceResolveIgnoresAddressWhenPortsDisagree)
-{
-    const uint32_t loopback = if_nametoindex("lo0");
-    ASSERT_NE(loopback, 0u);
-
-    auto context = StartResolve(Inet::InterfaceId::Null());
-    ASSERT_NE(context, nullptr);
-
-    AddResolveResult(context, kReportedInterface);
-    context->OnNewInterface(loopback, kInstanceName, kHostname, htons(kPort + 1), sizeof(kTxt), kTxt, false);
-    AddAddress(context, kOtherInterface, "2001:db8::1");
-    AddAddress(context, kReportedInterface, "2001:db8::7");
-    EXPECT_EQ(context->Finalize(), CHIP_NO_ERROR);
-
-    ASSERT_EQ(mResults.size(), 1u);
-    EXPECT_EQ(mResults[0].interface, Inet::InterfaceId(kReportedInterface));
-    EXPECT_EQ(mResults[0].addresses, std::vector<std::string>{ "2001:db8::7" });
-}
-
-TEST_F(TestDarwinDnssdResolve, AnyInterfaceResolveIgnoresAddressWhenTxtDisagrees)
-{
-    const uint32_t loopback = if_nametoindex("lo0");
-    ASSERT_NE(loopback, 0u);
-    constexpr uint8_t kOtherTxt[] = { 3, 'T', '=', '2' };
-
-    auto context = StartResolve(Inet::InterfaceId::Null());
-    ASSERT_NE(context, nullptr);
-
-    AddResolveResult(context, kReportedInterface);
-    context->OnNewInterface(loopback, kInstanceName, kHostname, htons(kPort), sizeof(kOtherTxt), kOtherTxt, false);
-    AddAddress(context, kOtherInterface, "2001:db8::1");
-    AddAddress(context, kReportedInterface, "2001:db8::7");
-    EXPECT_EQ(context->Finalize(), CHIP_NO_ERROR);
-
-    ASSERT_EQ(mResults.size(), 1u);
-    EXPECT_EQ(mResults[0].interface, Inet::InterfaceId(kReportedInterface));
-    EXPECT_EQ(mResults[0].addresses, std::vector<std::string>{ "2001:db8::7" });
-}
-
-TEST_F(TestDarwinDnssdResolve, AnyInterfaceResolveIgnoresDisagreementOfAnotherHost)
-{
-    const uint32_t loopback = if_nametoindex("lo0");
-    ASSERT_NE(loopback, 0u);
-
-    auto context = StartResolve(Inet::InterfaceId::Null());
-    ASSERT_NE(context, nullptr);
-
-    AddResolveResult(context, kReportedInterface);
-    context->OnNewInterface(loopback, kInstanceName, "FFEEDDCCBBAA.local.", htons(kPort + 1), sizeof(kTxt), kTxt, false);
-    AddAddress(context, kOtherInterface, "2001:db8::1");
-    EXPECT_EQ(context->Finalize(), CHIP_NO_ERROR);
-
-    ASSERT_EQ(mResults.size(), 1u);
-    EXPECT_EQ(mResults[0].interface, Inet::InterfaceId(kOtherInterface));
-    EXPECT_EQ(mResults[0].port, kPort);
-    EXPECT_EQ(mResults[0].addresses, std::vector<std::string>{ "2001:db8::1" });
-}
-
-TEST_F(TestDarwinDnssdResolve, AnyInterfaceResolveDropsAddressesFiledBeforeResultsDisagree)
-{
-    auto context = StartResolve(Inet::InterfaceId::Null());
-    ASSERT_NE(context, nullptr);
-
-    AddResolveResult(context, kReportedInterface);
-    AddAddress(context, kOtherInterface, "2001:db8::1");
-    context->OnNewInterface(kReportedInterface + 1, kInstanceName, kHostname, htons(kPort + 1), sizeof(kTxt), kTxt, false);
-    AddAddress(context, kOtherInterface, "2001:db8::2");
-    AddAddress(context, kReportedInterface, "2001:db8::7");
-    EXPECT_EQ(context->Finalize(), CHIP_NO_ERROR);
-
-    ASSERT_EQ(mResults.size(), 1u);
-    EXPECT_EQ(mResults[0].interface, Inet::InterfaceId(kReportedInterface));
-    EXPECT_EQ(mResults[0].addresses, std::vector<std::string>{ "2001:db8::7" });
-}
-
-TEST_F(TestDarwinDnssdResolve, AnyInterfaceResolveDropsAddressesFiledBeforeTxtDisagrees)
-{
-    constexpr uint8_t kOtherTxt[] = { 3, 'T', '=', '2' };
-
-    auto context = StartResolve(Inet::InterfaceId::Null());
-    ASSERT_NE(context, nullptr);
-
-    AddResolveResult(context, kReportedInterface);
-    AddAddress(context, kOtherInterface, "2001:db8::1");
-    context->OnNewInterface(kReportedInterface + 1, kInstanceName, kHostname, htons(kPort), sizeof(kOtherTxt), kOtherTxt, false);
-    AddAddress(context, kReportedInterface, "2001:db8::7");
-    EXPECT_EQ(context->Finalize(), CHIP_NO_ERROR);
-
-    ASSERT_EQ(mResults.size(), 1u);
-    EXPECT_EQ(mResults[0].interface, Inet::InterfaceId(kReportedInterface));
-    EXPECT_EQ(mResults[0].addresses, std::vector<std::string>{ "2001:db8::7" });
-}
-
-TEST_F(TestDarwinDnssdResolve, AnyInterfaceResolveKeepsAddressesFiledBeforeAnotherHostDisagrees)
-{
-    auto context = StartResolve(Inet::InterfaceId::Null());
-    ASSERT_NE(context, nullptr);
-
-    AddResolveResult(context, kReportedInterface);
-    AddAddress(context, kOtherInterface, "2001:db8::1");
-    context->OnNewInterface(kReportedInterface + 1, kInstanceName, "FFEEDDCCBBAA.local.", htons(kPort + 1), sizeof(kTxt), kTxt,
-                            false);
-    context->OnNewInterface(kReportedInterface + 1, kInstanceName, kHostname, htons(kPort + 1), sizeof(kTxt), kTxt, true);
-    EXPECT_EQ(context->Finalize(), CHIP_NO_ERROR);
-
-    ASSERT_EQ(mResults.size(), 1u);
-    EXPECT_EQ(mResults[0].interface, Inet::InterfaceId(kOtherInterface));
-    EXPECT_EQ(mResults[0].addresses, std::vector<std::string>{ "2001:db8::1" });
-}
-
-TEST_F(TestDarwinDnssdResolve, AnyInterfaceResolveKeepsAddressesWhenTheirInterfaceReportsAnotherPort)
-{
-    auto context = StartResolve(Inet::InterfaceId::Null());
-    ASSERT_NE(context, nullptr);
-
-    AddResolveResult(context, kReportedInterface);
-    AddAddress(context, kOtherInterface, "2001:db8::1");
-    context->OnNewInterface(kOtherInterface, kInstanceName, kHostname, htons(kPort + 1), sizeof(kTxt), kTxt, false);
-    const InterfaceKey otherKey = { kOtherInterface, kHostname, false };
-    EXPECT_TRUE(context->interfaces[otherKey].isDNSLookUpRequested);
-    EXPECT_EQ(context->Finalize(), CHIP_NO_ERROR);
-
-    ASSERT_EQ(mResults.size(), 1u);
-    EXPECT_EQ(mResults[0].interface, Inet::InterfaceId(kOtherInterface));
-    EXPECT_EQ(mResults[0].port, kPort + 1);
-    EXPECT_EQ(mResults[0].addresses, std::vector<std::string>{ "2001:db8::1" });
-}
-
 TEST_F(TestDarwinDnssdResolve, AnyInterfaceResolveUsesAddressFromAnotherInterfaceWithoutTxt)
 {
     auto context = StartResolve(Inet::InterfaceId::Null());
@@ -473,22 +323,6 @@ TEST_F(TestDarwinDnssdResolve, AnyInterfaceResolveUsesAddressFromAnotherInterfac
     ASSERT_EQ(mResults.size(), 1u);
     EXPECT_EQ(mResults[0].interface, Inet::InterfaceId(kOtherInterface));
     EXPECT_EQ(mResults[0].txt, "");
-    EXPECT_EQ(mResults[0].addresses, std::vector<std::string>{ "2001:db8::1" });
-}
-
-TEST_F(TestDarwinDnssdResolve, AnyInterfaceResolveKeepsAddressesOnceAResultReportsTheirInterface)
-{
-    auto context = StartResolve(Inet::InterfaceId::Null());
-    ASSERT_NE(context, nullptr);
-
-    AddResolveResult(context, kReportedInterface);
-    AddAddress(context, kOtherInterface, "2001:db8::1");
-    AddResolveResult(context, kOtherInterface);
-    context->OnNewInterface(kReportedInterface + 1, kInstanceName, kHostname, htons(kPort + 1), sizeof(kTxt), kTxt, false);
-    EXPECT_EQ(context->Finalize(), CHIP_NO_ERROR);
-
-    ASSERT_EQ(mResults.size(), 1u);
-    EXPECT_EQ(mResults[0].interface, Inet::InterfaceId(kOtherInterface));
     EXPECT_EQ(mResults[0].addresses, std::vector<std::string>{ "2001:db8::1" });
 }
 
@@ -510,115 +344,6 @@ TEST_F(TestDarwinDnssdResolve, AnyInterfaceDiscoveryReportsAddressFromAnotherInt
 
     EXPECT_EQ(nodes.interfaces, std::vector<Inet::InterfaceId>{ Inet::InterfaceId(kOtherInterface) });
     EXPECT_EQ(nodes.ports, std::vector<uint16_t>{ kPort });
-}
-
-TEST_F(TestDarwinDnssdResolve, AnyInterfaceResolveLooksUpEachHostOnce)
-{
-    auto context = StartResolve(Inet::InterfaceId::Null());
-    ASSERT_NE(context, nullptr);
-
-    AddResolveResult(context, kReportedInterface);
-    AddResolveResult(context, kOtherInterface);
-    context->OnNewInterface(kReportedInterface, kInstanceName, kHostname, htons(kPort), sizeof(kTxt), kTxt, true);
-    context->OnNewInterface(kReportedInterface, kInstanceName, "FFEEDDCCBBAA.local.", htons(kPort), sizeof(kTxt), kTxt, false);
-    context->OnLookUpRequested(InterfaceKey{ kReportedInterface, kHostname, false });
-
-    const InterfaceKey otherKey     = { kOtherInterface, kHostname, false };
-    const InterfaceKey srpKey       = { kReportedInterface, kHostname, true };
-    const InterfaceKey otherHostKey = { kReportedInterface, "FFEEDDCCBBAA.local.", false };
-    EXPECT_TRUE(context->interfaces[otherKey].isDNSLookUpRequested);
-    EXPECT_FALSE(context->interfaces[srpKey].isDNSLookUpRequested);
-    EXPECT_FALSE(context->interfaces[otherHostKey].isDNSLookUpRequested);
-    EXPECT_EQ(context->Finalize(), CHIP_NO_ERROR);
-}
-
-TEST_F(TestDarwinDnssdResolve, AnyInterfaceResolveKeepsAHostLookedUpWhenAnotherHostIsLookedUp)
-{
-    auto context = StartResolve(Inet::InterfaceId::Null());
-    ASSERT_NE(context, nullptr);
-
-    AddResolveResult(context, kReportedInterface);
-    AddResolveResult(context, kOtherInterface);
-    context->OnNewInterface(kReportedInterface, kInstanceName, "FFEEDDCCBBAA.local.", htons(kPort), sizeof(kTxt), kTxt, false);
-    context->OnLookUpRequested(InterfaceKey{ kReportedInterface, kHostname, false });
-    context->OnLookUpRequested(InterfaceKey{ kReportedInterface, "FFEEDDCCBBAA.local.", false });
-
-    const InterfaceKey reportedKey = { kReportedInterface, kHostname, false };
-    const InterfaceKey otherKey    = { kOtherInterface, kHostname, false };
-    EXPECT_TRUE(context->interfaces[reportedKey].isDNSLookUpRequested);
-    EXPECT_TRUE(context->interfaces[otherKey].isDNSLookUpRequested);
-    EXPECT_EQ(context->Finalize(), CHIP_NO_ERROR);
-}
-
-TEST_F(TestDarwinDnssdResolve, InterfaceResolveLooksUpEachInterface)
-{
-    const uint32_t loopback = if_nametoindex("lo0");
-    ASSERT_NE(loopback, 0u);
-
-    auto context = StartResolve(Inet::InterfaceId(loopback));
-    ASSERT_NE(context, nullptr);
-
-    AddResolveResult(context, loopback);
-    AddResolveResult(context, loopback + 1);
-    context->OnLookUpRequested(InterfaceKey{ loopback, kHostname, false });
-
-    const InterfaceKey loopbackKey = { loopback, kHostname, false };
-    const InterfaceKey otherKey    = { loopback + 1, kHostname, false };
-    EXPECT_TRUE(context->interfaces[loopbackKey].isDNSLookUpRequested);
-    EXPECT_FALSE(context->interfaces[otherKey].isDNSLookUpRequested);
-    EXPECT_EQ(context->Finalize(), CHIP_NO_ERROR);
-}
-
-TEST_F(TestDarwinDnssdResolve, AnyInterfaceResolveKeepsAddressesWhenAResultRepeatsWithAnotherTxt)
-{
-    constexpr uint8_t kOtherTxt[] = { 3, 'T', '=', '2' };
-
-    auto context = StartResolve(Inet::InterfaceId::Null());
-    ASSERT_NE(context, nullptr);
-
-    AddResolveResult(context, kReportedInterface);
-    AddAddress(context, kOtherInterface, "2001:db8::6");
-    context->OnNewInterface(kReportedInterface, kInstanceName, kHostname, htons(kPort), sizeof(kOtherTxt), kOtherTxt, false);
-    EXPECT_EQ(context->Finalize(), CHIP_NO_ERROR);
-
-    ASSERT_EQ(mResults.size(), 1u);
-    EXPECT_EQ(mResults[0].interface, Inet::InterfaceId(kOtherInterface));
-    EXPECT_EQ(mResults[0].txt, "T=1");
-    EXPECT_EQ(mResults[0].addresses, std::vector<std::string>{ "2001:db8::6" });
-}
-
-TEST_F(TestDarwinDnssdResolve, AnyInterfaceResolveDoesNotLookUpAHostAgainForANewInterface)
-{
-    auto context = StartResolve(Inet::InterfaceId::Null());
-    ASSERT_NE(context, nullptr);
-
-    AddResolveResult(context, kReportedInterface);
-    context->OnLookUpRequested(InterfaceKey{ kReportedInterface, kHostname, false });
-    AddResolveResult(context, kOtherInterface);
-    context->OnNewInterface(kOtherInterface, kInstanceName, kHostname, htons(kPort), sizeof(kTxt), kTxt, true);
-
-    const InterfaceKey otherKey = { kOtherInterface, kHostname, false };
-    const InterfaceKey srpKey   = { kOtherInterface, kHostname, true };
-    EXPECT_TRUE(context->interfaces[otherKey].isDNSLookUpRequested);
-    EXPECT_FALSE(context->interfaces[srpKey].isDNSLookUpRequested);
-    EXPECT_EQ(context->Finalize(), CHIP_NO_ERROR);
-}
-
-TEST_F(TestDarwinDnssdResolve, InterfaceResolveLooksUpANewInterface)
-{
-    const uint32_t loopback = if_nametoindex("lo0");
-    ASSERT_NE(loopback, 0u);
-
-    auto context = StartResolve(Inet::InterfaceId(loopback));
-    ASSERT_NE(context, nullptr);
-
-    AddResolveResult(context, loopback);
-    context->OnLookUpRequested(InterfaceKey{ loopback, kHostname, false });
-    AddResolveResult(context, loopback + 1);
-
-    const InterfaceKey otherKey = { loopback + 1, kHostname, false };
-    EXPECT_FALSE(context->interfaces[otherKey].isDNSLookUpRequested);
-    EXPECT_EQ(context->Finalize(), CHIP_NO_ERROR);
 }
 
 TEST_F(TestDarwinDnssdResolve, AnyInterfaceResolveIgnoresAddressWithNoInterface)

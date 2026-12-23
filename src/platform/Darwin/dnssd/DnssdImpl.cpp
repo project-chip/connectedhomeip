@@ -277,7 +277,7 @@ static void GetAddrInfo(ResolveContext * sdCtx)
 
     for (auto & interface : sdCtx->interfaces)
     {
-        if (interface.second.isDNSLookUpRequested)
+        if (sdCtx->IsLookUpRequested(interface.first))
         {
             continue;
         }
@@ -292,7 +292,7 @@ static void GetAddrInfo(ResolveContext * sdCtx)
         auto err = DNSServiceGetAddrInfo(&sdRefCopy, kDNSServiceFlagsShareConnection, interfaceId, protocol, hostname,
                                          OnGetAddrInfo, contextWithType);
         VerifyOrReturn(kDNSServiceErr_NoError == err, TEMPORARY_RETURN_IGNORED sdCtx->Finalize(err));
-        sdCtx->OnLookUpRequested(interface.first);
+        interface.second.isDNSLookUpRequested = true;
     }
 }
 

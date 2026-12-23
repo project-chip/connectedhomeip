@@ -237,8 +237,7 @@ struct InterfaceInfo
     std::vector<Inet::IPAddress> addresses;
     std::string fullyQualifiedDomainName;
     std::string rawTxtRecord;
-    bool isDNSLookUpRequested   = false;
-    bool isUnconfirmedByResolve = false;
+    bool isDNSLookUpRequested = false;
     bool HasAddresses() const { return addresses.size() != 0; };
 };
 
@@ -257,6 +256,11 @@ struct InterfaceKey
     inline bool operator==(const InterfaceKey & other) const
     {
         return this->interfaceId == other.interfaceId && this->hostname == other.hostname && this->isSRPResult == other.isSRPResult;
+    }
+
+    inline bool IsSameHost(const InterfaceKey & other) const
+    {
+        return this->hostname == other.hostname && this->isSRPResult == other.isSRPResult;
     }
 
     uint32_t interfaceId;
@@ -302,7 +306,9 @@ struct ResolveContext : public GenericContext
     void OnNewInterface(uint32_t interfaceId, const char * fullname, const char * hostname, uint16_t port, uint16_t txtLen,
                         const unsigned char * txtRecord, bool isSRPResult);
     bool HasInterface();
-    void OnLookUpRequested(const InterfaceKey & interfaceKey);
+    // A resolve on any interface looks each host up once, on any interface,
+    // so a lookup for one interface of a host is a lookup for all of them.
+    bool IsLookUpRequested(const InterfaceKey & interfaceKey) const;
     bool Matches(const char * otherInstanceName) const { return instanceName == otherInstanceName; }
 };
 

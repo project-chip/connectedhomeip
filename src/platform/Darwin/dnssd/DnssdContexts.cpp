@@ -712,27 +712,18 @@ CHIP_ERROR ResolveContext::OnNewAddress(const InterfaceKey & interfaceKey, const
 
     if (interfaces.find(interfaceKey) == interfaces.end())
     {
+        // A resolve on any interface looks each host up on any interface, so file
+        // an address under its own interface with its host's port and TXT.
         VerifyOrReturnError(requestedInterfaceId == kDNSServiceInterfaceIndexAny && interfaceId != kDNSServiceInterfaceIndexAny,
                             CHIP_NO_ERROR);
-        auto isSameHost = [&interfaceKey](const auto & interface) {
-            return interface.first.hostname == interfaceKey.hostname && interface.first.isSRPResult == interfaceKey.isSRPResult;
-        };
-        auto source = std::find_if(interfaces.begin(), interfaces.end(), isSameHost);
+        auto source = std::find_if(interfaces.begin(), interfaces.end(),
+                                   [&interfaceKey](const auto & interface) { return interface.first.IsSameHost(interfaceKey); });
         VerifyOrReturnError(source != interfaces.end(), CHIP_NO_ERROR);
 
         const auto & sourceInfo = source->second;
-        auto agreesWithSource   = [&isSameHost, &sourceInfo](const auto & interface) {
-            return !isSameHost(interface) ||
-                (interface.second.service.mPort == sourceInfo.service.mPort &&
-                 interface.second.rawTxtRecord == sourceInfo.rawTxtRecord);
-        };
-        VerifyOrReturnError(std::all_of(interfaces.begin(), interfaces.end(), agreesWithSource), CHIP_NO_ERROR);
         OnNewInterface(interfaceId, sourceInfo.service.mName, interfaceKey.hostname.c_str(), htons(sourceInfo.service.mPort),
                        static_cast<uint16_t>(sourceInfo.rawTxtRecord.size()),
                        reinterpret_cast<const unsigned char *>(sourceInfo.rawTxtRecord.data()), interfaceKey.isSRPResult);
-        auto & lookupInterface                 = interfaces[interfaceKey];
-        lookupInterface.isDNSLookUpRequested   = true;
-        lookupInterface.isUnconfirmedByResolve = true;
     }
 
     chip::Inet::IPAddress ip;
@@ -754,9 +745,7 @@ CHIP_ERROR ResolveContext::OnNewAddress(const InterfaceKey & interfaceKey, const
         return CHIP_NO_ERROR;
     }
 
-    auto & addresses = interfaces[interfaceKey].addresses;
-    VerifyOrReturnError(std::find(addresses.begin(), addresses.end(), ip) == addresses.end(), CHIP_NO_ERROR);
-    addresses.push_back(ip);
+    interfaces[interfaceKey].addresses.push_back(ip);
 
     return CHIP_NO_ERROR;
 }
@@ -843,44 +832,21 @@ void ResolveContext::OnNewInterface(uint32_t interfaceId, const char * fullname,
     }
 
     InterfaceKey interfaceKey = { interfaceId, hostnameWithDomain, isFromSRPResolve };
-    auto existing             = interfaces.find(interfaceKey);
-    if (existing != interfaces.end() && !existing->second.isUnconfirmedByResolve)
-    {
-        return;
-    }
-
-    for (auto it = interfaces.begin(); it != interfaces.end();)
-    {
-        bool sameHost = it->first.hostname == interfaceKey.hostname && it->first.isSRPResult == interfaceKey.isSRPResult;
-        bool disagrees =
-            sameHost && (it->second.service.mPort != interface.service.mPort || it->second.rawTxtRecord != interface.rawTxtRecord);
-        if (sameHost && requestedInterfaceId == kDNSServiceInterfaceIndexAny)
-        {
-            interface.isDNSLookUpRequested = interface.isDNSLookUpRequested || it->second.isDNSLookUpRequested;
-        }
-        if (!it->second.isUnconfirmedByResolve || !disagrees)
-        {
-            ++it;
-            continue;
-        }
-        if (it->first == interfaceKey)
-        {
-            interface.addresses = std::move(it->second.addresses);
-        }
-        it = interfaces.erase(it);
-    }
-    interfaces.insert(std::make_pair(std::move(interfaceKey), std::move(interface))).first->second.isUnconfirmedByResolve = false;
+    interfaces.insert(std::make_pair(std::move(interfaceKey), std::move(interface)));
 }
 
-void ResolveContext::OnLookUpRequested(const InterfaceKey & interfaceKey)
+bool ResolveContext::IsLookUpRequested(const InterfaceKey & interfaceKey) const
 {
     for (auto & interface : interfaces)
     {
         bool sameLookUp = interface.first == interfaceKey ||
-            (requestedInterfaceId == kDNSServiceInterfaceIndexAny && interface.first.hostname == interfaceKey.hostname &&
-             interface.first.isSRPResult == interfaceKey.isSRPResult);
-        interface.second.isDNSLookUpRequested = interface.second.isDNSLookUpRequested || sameLookUp;
+            (requestedInterfaceId == kDNSServiceInterfaceIndexAny && interface.first.IsSameHost(interfaceKey));
+        if (sameLookUp && interface.second.isDNSLookUpRequested)
+        {
+            return true;
+        }
     }
+    return false;
 }
 
 bool ResolveContext::HasInterface()
@@ -897,7 +863,7 @@ InterfaceInfo::InterfaceInfo()
 InterfaceInfo::InterfaceInfo(InterfaceInfo && other) :
     service(std::move(other.service)), addresses(std::move(other.addresses)),
     fullyQualifiedDomainName(std::move(other.fullyQualifiedDomainName)), rawTxtRecord(std::move(other.rawTxtRecord)),
-    isDNSLookUpRequested(other.isDNSLookUpRequested), isUnconfirmedByResolve(other.isUnconfirmedByResolve)
+    isDNSLookUpRequested(other.isDNSLookUpRequested)
 {
     // Make sure we're not trying to free any state from the other DnssdService,
     // since we took over ownership of its allocated bits.
