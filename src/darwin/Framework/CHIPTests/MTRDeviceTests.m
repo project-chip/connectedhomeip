@@ -8847,32 +8847,14 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     XCTAssertLessThan(recovery, kMaxRecoveryAfterNodeReturnsSeconds);
 }
 
-// Subscribes, then holds a new CASE attempt open against the suspended server and delivers a message on the previous, defunct
-// session while that attempt is outstanding.  A failed setup's backoff is held at 300 s.  Returns the seconds from that
-// attempt failing to the next subscription setup starting.
-- (NSTimeInterval)_secondsUntilNextSetupAfterSessionRecoversDuringSetupWithFailedRequestRetryDelay:(NSNumber * _Nullable)failedRequestRetryDelay
+// Subscribes, suspends the server and marks the node's CASE sessions defunct, so the next setup needs a new CASE session.
+// Resets the subscription; that setup's Sigma1 goes unanswered, and the reattempt after it fails is held at 300 s.
+// Returns with that reattempt waiting.
+- (MTRDevice *)_deviceWaitingToReattemptSubscriptionWithController:(MTRDeviceController *)controller
+                                                               app:(MTRTestCaseServerApp *)app
+                                                          delegate:(MTRDeviceTestDelegate *)delegate
+                                                             queue:(dispatch_queue_t)queue
 {
-    MTRDeviceController * controller = [self createControllerOnTestFabric];
-    XCTAssertNotNil(controller);
-
-    MTRTestCaseServerApp * app = [self startCommissionedAppWithName:@"all-clusters"
-                                                          arguments:@[]
-                                                         controller:controller
-                                                            payload:kOnboardingPayload2
-                                                             nodeID:@(kDeviceId2)];
-    XCTAssertNotNil(app);
-    __block BOOL suspended = NO;
-    [self addTeardownBlock:^{
-        if (suspended) {
-            [app resume];
-        }
-    }];
-
-    dispatch_queue_t queue = dispatch_queue_create("recovery-during-setup-test.delegate", DISPATCH_QUEUE_SERIAL);
-    __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
-    // Recovery has to come from the watched session, not from the node being seen advertising.
-    delegate.ignoreOperationalAdvertisements = YES;
-
     XCTestExpectation * subscribed = [self expectationWithDescription:@"Subscription established"];
     delegate.onReportEnd = ^{
         [subscribed fulfill];
@@ -8883,28 +8865,14 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     [self waitForExpectations:@[ subscribed ] timeout:60];
     delegate.onReportEnd = nil;
 
-    // With the node suspended and the subscription's session defunct, a new subscription needs a new CASE session, and its
-    // Sigma1 goes unanswered.
     XCTAssertTrue([app suspend]);
-    suspended = YES;
-    XCTestExpectation * defunct = [self expectationWithDescription:@"Watched session marked defunct"];
-    __block BOOL markedDefunct = NO;
-    [controller asyncDispatchToMatterQueue:^{
-        markedDefunct = [device unitTestMarkWatchedSessionDefunct];
+    XCTestExpectation * defunct = [self expectationWithDescription:@"CASE sessions marked defunct"];
+    [device unitTestMarkCASESessionsDefunctWithCompletion:^{
         [defunct fulfill];
-    } errorHandler:nil];
+    }];
     [self waitForExpectations:@[ defunct ] timeout:10];
-    XCTAssertTrue(markedDefunct);
 
-    __block NSDate * requestFailedAt = nil;
     __weak __auto_type weakDelegate = delegate;
-    delegate.onSessionRequestFailedRetryDelay = ^NSNumber *
-    {
-        weakDelegate.onSessionRequestFailedRetryDelay = nil;
-        requestFailedAt = [NSDate now];
-        return failedRequestRetryDelay;
-    };
-
     XCTestExpectation * requestStarted = [self expectationWithDescription:@"Session request started"];
     delegate.onSubscriptionSessionRequestStarted = ^{
         weakDelegate.onSubscriptionSessionRequestStarted = nil;
@@ -8912,56 +8880,30 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
         weakDelegate.subscriptionResetDelayOverrideMs = @(300 * 1000);
         [requestStarted fulfill];
     };
-    [device unitTestResetSubscription];
-    [self waitForExpectations:@[ requestStarted ] timeout:60];
-
-    // The old session hears from the node while that CASE attempt is outstanding.  The session request is already queued on
-    // the Matter queue, so it runs first and finds no usable session.
-    XCTestExpectation * received = [self expectationWithDescription:@"Watched session received a message"];
-    __block BOOL receivedOnWatchedSession = NO;
-    [controller asyncDispatchToMatterQueue:^{
-        receivedOnWatchedSession = [device unitTestReceiveOnWatchedSession];
-        [received fulfill];
-    } errorHandler:nil];
-    [self waitForExpectations:@[ received ] timeout:10];
-    XCTAssertTrue(receivedOnWatchedSession);
-
-    XCTestExpectation * nextSetupStarted = [self expectationWithDescription:@"Next subscription setup started"];
-    __block NSDate * nextSetupStartedAt = nil;
-    delegate.onSubscriptionSetupStarted = ^{
-        weakDelegate.onSubscriptionSetupStarted = nil;
-        nextSetupStartedAt = [NSDate now];
-        [nextSetupStarted fulfill];
+    XCTestExpectation * requestFailed = [self expectationWithDescription:@"Session request failed"];
+    delegate.onSubscriptionSessionRequestFailed = ^(NSError * error) {
+        weakDelegate.onSubscriptionSessionRequestFailed = nil;
+        [requestFailed fulfill];
     };
-    [self waitForExpectations:@[ nextSetupStarted ] timeout:120];
+    [device unitTestResetSubscription];
+    [self waitForExpectations:@[ requestStarted, requestFailed ] timeout:120 enforceOrder:YES];
 
-    __block NSTimeInterval untilNextSetup = 0;
-    dispatch_sync(queue, ^{
-        XCTAssertNotNil(requestFailedAt);
-        untilNextSetup = [nextSetupStartedAt timeIntervalSinceDate:requestFailedAt];
-    });
-
-    XCTAssertTrue([app resume]);
-    suspended = NO;
-    return untilNextSetup;
+    return device;
 }
 
-- (void)test052_ReattemptWithoutBackoffWhenSessionRecoversDuringSubscriptionSetup
+- (BOOL)_isListeningForMessagesFromNode:(MTRDevice *)device controller:(MTRDeviceController *)controller
 {
-    // The CASE attempt fails with no server-provided delay; the next setup starts without the 300 s backoff.
-    NSTimeInterval untilNextSetup = [self _secondsUntilNextSetupAfterSessionRecoversDuringSetupWithFailedRequestRetryDelay:nil];
-    XCTAssertLessThan(untilNextSetup, 10);
+    XCTestExpectation * checked = [self expectationWithDescription:@"Listening checked"];
+    __block BOOL listening = NO;
+    [controller asyncDispatchToMatterQueue:^{
+        listening = [device unitTestIsListeningForMessagesFromNode];
+        [checked fulfill];
+    } errorHandler:nil];
+    [self waitForExpectations:@[ checked ] timeout:10];
+    return listening;
 }
 
-- (void)test053_HonorServerDelayWhenSessionRecoversDuringSubscriptionSetup
-{
-    // The CASE attempt fails with a server-provided busy delay; the next setup waits for it, but not for the 300 s backoff.
-    NSTimeInterval untilNextSetup = [self _secondsUntilNextSetupAfterSessionRecoversDuringSetupWithFailedRequestRetryDelay:@(20)];
-    XCTAssertGreaterThanOrEqual(untilNextSetup, 19);
-    XCTAssertLessThan(untilNextSetup, 60);
-}
-
-- (void)test054_RecoveryBeforeControllerSuspendDoesNotSkipBackoffAfterResume
+- (void)test052_ReattemptNowWhenNodeIsHeardFromWhileReattemptWaits
 {
     MTRDeviceController * controller = [self createControllerOnTestFabric];
     XCTAssertNotNil(controller);
@@ -8972,116 +8914,134 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
                                                             payload:kOnboardingPayload2
                                                              nodeID:@(kDeviceId2)];
     XCTAssertNotNil(app);
-    __block BOOL suspended = NO;
-    __block BOOL controllerSuspended = NO;
+    __block BOOL resumed = NO;
     [self addTeardownBlock:^{
-        if (controllerSuspended) {
-            [controller resume];
-        }
-        if (suspended) {
+        if (!resumed) {
             [app resume];
         }
     }];
 
-    dispatch_queue_t queue = dispatch_queue_create("recovery-before-suspend-test.delegate", DISPATCH_QUEUE_SERIAL);
+    dispatch_queue_t queue = dispatch_queue_create("heard-from-node-test.delegate", DISPATCH_QUEUE_SERIAL);
+    __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
+    // The node is also seen advertising when it resumes; ignore that, so the reattempt has to come from its message.
+    delegate.ignoreOperationalAdvertisements = YES;
+    // So the server's subscription report comes due while it is suspended, and it sends it on its old session when resumed.
+    delegate.subscriptionMaxIntervalOverride = @(5);
+
+    MTRDevice * device = [self _deviceWaitingToReattemptSubscriptionWithController:controller app:app delegate:delegate queue:queue];
+    XCTAssertTrue([self _isListeningForMessagesFromNode:device controller:controller]);
+
+    __weak __auto_type weakDelegate = delegate;
+    XCTestExpectation * setupStarted = [self expectationWithDescription:@"Next subscription setup started"];
+    __block NSDate * setupStartedAt = nil;
+    delegate.onSubscriptionSetupStarted = ^{
+        weakDelegate.onSubscriptionSetupStarted = nil;
+        setupStartedAt = [NSDate now];
+        [setupStarted fulfill];
+    };
+    XCTestExpectation * reachable = [self expectationWithDescription:@"Reachable"];
+    delegate.onReachable = ^{
+        weakDelegate.onReachable = nil;
+        [reachable fulfill];
+    };
+
+    NSDate * resumedAt = [NSDate now];
+    resumed = [app resume];
+    XCTAssertTrue(resumed);
+    [self waitForExpectations:@[ setupStarted, reachable ] timeout:60 enforceOrder:YES];
+
+    __block NSTimeInterval untilSetup = 0;
+    dispatch_sync(queue, ^{
+        untilSetup = [setupStartedAt timeIntervalSinceDate:resumedAt];
+    });
+    XCTAssertLessThan(untilSetup, kMaxRecoveryAfterNodeReturnsSeconds);
+
+    // With the subscription established, nothing is waiting, so the device stops listening.
+    XCTAssertFalse([self _isListeningForMessagesFromNode:device controller:controller]);
+}
+
+- (void)test053_AdvertisementDoesNotReleaseSetupStartedByMessageFromNode
+{
+    MTRDeviceController * controller = [self createControllerOnTestFabric];
+    XCTAssertNotNil(controller);
+
+    MTRTestCaseServerApp * app = [self startCommissionedAppWithName:@"all-clusters"
+                                                          arguments:@[]
+                                                         controller:controller
+                                                            payload:kOnboardingPayload2
+                                                             nodeID:@(kDeviceId2)];
+    XCTAssertNotNil(app);
+    __block BOOL resumed = NO;
+    [self addTeardownBlock:^{
+        if (!resumed) {
+            [app resume];
+        }
+    }];
+
+    dispatch_queue_t queue = dispatch_queue_create("advertisement-during-setup-test.delegate", DISPATCH_QUEUE_SERIAL);
     __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
     delegate.ignoreOperationalAdvertisements = YES;
 
-    XCTestExpectation * subscribed = [self expectationWithDescription:@"Subscription established"];
-    delegate.onReportEnd = ^{
-        [subscribed fulfill];
-    };
+    MTRDevice * device = [self _deviceWaitingToReattemptSubscriptionWithController:controller app:app delegate:delegate queue:queue];
+    // From here a failed attempt is retried at the usual delays.  The resumed server can still be answering the stale
+    // Sigma1 of the attempt that timed out, and say it is busy.
+    delegate.subscriptionResetDelayOverrideMs = nil;
 
-    __auto_type * device = [MTRDevice deviceWithNodeID:@(kDeviceId2) controller:controller];
-    [device setDelegate:delegate queue:queue];
-    [self waitForExpectations:@[ subscribed ] timeout:60];
-    delegate.onReportEnd = nil;
-
-    XCTAssertTrue([app suspend]);
-    suspended = YES;
-    XCTestExpectation * defunct = [self expectationWithDescription:@"Watched session marked defunct"];
-    __block BOOL markedDefunct = NO;
-    [controller asyncDispatchToMatterQueue:^{
-        markedDefunct = [device unitTestMarkWatchedSessionDefunct];
-        [defunct fulfill];
-    } errorHandler:nil];
-    [self waitForExpectations:@[ defunct ] timeout:10];
-    XCTAssertTrue(markedDefunct);
-
-    __weak __auto_type weakDelegate = delegate;
+    // Called on the Matter queue.
+    __block NSUInteger sessionRequests = 0;
+    __block NSUInteger cancelledSessionRequests = 0;
     XCTestExpectation * requestStarted = [self expectationWithDescription:@"Session request started"];
     delegate.onSubscriptionSessionRequestStarted = ^{
-        weakDelegate.onSubscriptionSessionRequestStarted = nil;
-        [requestStarted fulfill];
+        if (++sessionRequests == 1) {
+            [requestStarted fulfill];
+        }
     };
-    [device unitTestResetSubscription];
-    [self waitForExpectations:@[ requestStarted ] timeout:60];
+    delegate.onSubscriptionSessionRequestFailed = ^(NSError * error) {
+        if ([error.domain isEqualToString:MTRErrorDomain] && error.code == MTRErrorCodeCancelled) {
+            ++cancelledSessionRequests;
+        }
+    };
 
-    // The old session recovers during that setup, so MTRDevice records it.
-    XCTestExpectation * received = [self expectationWithDescription:@"Watched session received a message"];
-    __block BOOL receivedOnWatchedSession = NO;
+    // Hearing from the node starts the waiting reattempt.  The server is still suspended, so its CASE attempt stays in
+    // flight.
+    XCTestExpectation * heard = [self expectationWithDescription:@"Heard from the node"];
+    __block BOOL wasListening = NO;
     [controller asyncDispatchToMatterQueue:^{
-        receivedOnWatchedSession = [device unitTestReceiveOnWatchedSession];
-        [received fulfill];
+        wasListening = [device unitTestHearFromNode];
+        [heard fulfill];
     } errorHandler:nil];
-    [self waitForExpectations:@[ received ] timeout:10];
-    XCTAssertTrue(receivedOnWatchedSession);
+    [self waitForExpectations:@[ heard, requestStarted ] timeout:10 enforceOrder:YES];
+    XCTAssertTrue(wasListening);
 
-    // The recovery is handled in a later Matter queue turn; wait for it, so MTRDevice has recorded it.  The node is still
-    // suspended, so mark the session defunct again: a setup after the resume then needs a new CASE session, which fails.
-    XCTestExpectation * recoveryHandled = [self expectationWithDescription:@"Recovery handled"];
-    __block BOOL markedDefunctAgain = NO;
+    // An advertisement during that CASE attempt must not release it.
+    delegate.ignoreOperationalAdvertisements = NO;
+    XCTestExpectation * advertised = [self expectationWithDescription:@"Advertisement handled"];
     [controller asyncDispatchToMatterQueue:^{
-        markedDefunctAgain = [device unitTestMarkWatchedSessionDefunct];
-        [recoveryHandled fulfill];
+        [device nodeMayBeAdvertisingOperational];
+        [advertised fulfill];
     } errorHandler:nil];
-    [self waitForExpectations:@[ recoveryHandled ] timeout:10];
-    XCTAssertTrue(markedDefunctAgain);
+    [self waitForExpectations:@[ advertised ] timeout:10];
+    delegate.ignoreOperationalAdvertisements = YES;
 
-    // The controller suspends before that setup completes, and its CASE attempt fails while suspended.
-    XCTestExpectation * suspendedRequestFailed = [self expectationWithDescription:@"Session request failed while suspended"];
-    delegate.onSessionRequestFailedRetryDelay = ^NSNumber *
-    {
-        weakDelegate.onSessionRequestFailedRetryDelay = nil;
-        [suspendedRequestFailed fulfill];
-        return nil;
+    __weak __auto_type weakDelegate = delegate;
+    XCTestExpectation * reachable = [self expectationWithDescription:@"Reachable"];
+    delegate.onReachable = ^{
+        weakDelegate.onReachable = nil;
+        [reachable fulfill];
     };
-    [controller suspend];
-    controllerSuspended = YES;
-    [self waitForExpectations:@[ suspendedRequestFailed ] timeout:120];
+    resumed = [app resume];
+    XCTAssertTrue(resumed);
+    [self waitForExpectations:@[ reachable ] timeout:60];
 
-    // The resume starts a new setup.
-    delegate.subscriptionResetDelayOverrideMs = @(300 * 1000);
-    XCTestExpectation * resumedRequestStarted = [self expectationWithDescription:@"Session request started after resume"];
-    delegate.onSubscriptionSessionRequestStarted = ^{
-        weakDelegate.onSubscriptionSessionRequestStarted = nil;
-        [resumedRequestStarted fulfill];
-    };
-    [controller resume];
-    controllerSuspended = NO;
-    [self waitForExpectations:@[ resumedRequestStarted ] timeout:60];
-
-    // The node is still suspended, so that setup fails.  The recovery seen before the suspension must not make the next
-    // attempt skip the backoff.
-    XCTestExpectation * resumedRequestFailed = [self expectationWithDescription:@"Session request failed after resume"];
-    delegate.onSessionRequestFailedRetryDelay = ^NSNumber *
-    {
-        weakDelegate.onSessionRequestFailedRetryDelay = nil;
-        [resumedRequestFailed fulfill];
-        return nil;
-    };
-    [self waitForExpectations:@[ resumedRequestFailed ] timeout:120];
-
-    XCTestExpectation * noImmediateSetup = [self expectationWithDescription:@"No subscription setup before the backoff"];
-    noImmediateSetup.inverted = YES;
-    delegate.onSubscriptionSetupStarted = ^{
-        [noImmediateSetup fulfill];
-    };
-    [self waitForExpectations:@[ noImmediateSetup ] timeout:45];
-    delegate.onSubscriptionSetupStarted = nil;
-
-    XCTAssertTrue([app resume]);
-    suspended = NO;
+    // Releasing the attempt would have cancelled its session request.
+    XCTestExpectation * counted = [self expectationWithDescription:@"Session requests counted"];
+    __block NSUInteger cancelledSeen = 0;
+    [controller asyncDispatchToMatterQueue:^{
+        cancelledSeen = cancelledSessionRequests;
+        [counted fulfill];
+    } errorHandler:nil];
+    [self waitForExpectations:@[ counted ] timeout:10];
+    XCTAssertEqual(cancelledSeen, 0);
 }
 #endif // DEBUG
 

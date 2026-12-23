@@ -94,12 +94,11 @@
     }
 }
 
-- (NSNumber *)unitTestRetryDelayOverrideForFailedSessionRequest:(MTRDevice *)device
+- (void)unitTestSubscriptionSessionRequestFailedForDevice:(MTRDevice *)device error:(NSError *)error
 {
-    if (self.onSessionRequestFailedRetryDelay != nil) {
-        return self.onSessionRequestFailedRetryDelay();
+    if (self.onSubscriptionSessionRequestFailed != nil) {
+        self.onSubscriptionSessionRequestFailed(error);
     }
-    return nil;
 }
 
 - (NSNumber *)unitTestMaxIntervalOverrideForSubscription:(MTRDevice *)device

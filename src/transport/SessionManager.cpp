@@ -175,6 +175,8 @@ void SessionManager::Shutdown()
 
     mMessageCounterManager = nullptr;
 
+    mPeerMessageListeners.Clear();
+
     mSystemLayer  = nullptr;
     mTransportMgr = nullptr;
     mCB           = nullptr;
@@ -688,6 +690,37 @@ void SessionManager::UpdateAllSessionsPeerAddress(const ScopedNodeId & node, con
     });
 }
 
+void SessionManager::RegisterPeerMessageListener(const ScopedNodeId & peer, PeerMessageListener & listener)
+{
+    listener.mPeer = peer;
+    if (!listener.IsInList())
+    {
+        mPeerMessageListeners.PushBack(&listener);
+    }
+}
+
+void SessionManager::UnregisterPeerMessageListener(PeerMessageListener & listener)
+{
+    if (listener.IsInList())
+    {
+        mPeerMessageListeners.Remove(&listener);
+    }
+}
+
+void SessionManager::NotifyPeerMessageListeners(const ScopedNodeId & peer)
+{
+    for (auto it = mPeerMessageListeners.begin(); it != mPeerMessageListeners.end();)
+    {
+        // Advance first, so a listener that unregisters itself does not break the walk.
+        PeerMessageListener & listener = *it;
+        ++it;
+        if (listener.mPeer == peer)
+        {
+            listener.OnMessageFromPeer();
+        }
+    }
+}
+
 Optional<SessionHandle> SessionManager::AllocateSession(SecureSession::Type secureSessionType,
                                                         const ScopedNodeId & sessionEvictionHint)
 {
@@ -1061,6 +1094,11 @@ void SessionManager::SecureUnicastMessageDispatch(const PacketHeader & partialPa
     }
 
     secureSession->MarkActiveRx();
+
+    if (secureSession->GetSecureSessionType() == SecureSession::Type::kCASE)
+    {
+        NotifyPeerMessageListeners(secureSession->GetPeer());
+    }
 
     if (isDuplicate == SessionMessageDelegate::DuplicateMessage::Yes && !payloadHeader.NeedsAck())
     {
