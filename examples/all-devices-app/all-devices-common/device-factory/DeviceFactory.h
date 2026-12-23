@@ -432,7 +432,6 @@ private:
                 VerifyOrDie(mContext.has_value());
                 return MakeDevice<LoggingAirPurifier>(LoggingAirPurifier::Context{
                     .groupDataProvider = mContext->groupDataProvider,
-                    .fabricTable       = mContext->fabricTable,
                     .timerDelegate     = mContext->timerDelegate,
                     .fanControl        = FanLoad::FanControlConfig::Defaults(),
                 });
@@ -1123,7 +1122,6 @@ private:
                 VerifyOrDie(mContext.has_value());
                 return MakeDevice<LoggingExtractorHood>(LoggingExtractorHood::Context{
                     .groupDataProvider   = mContext->groupDataProvider,
-                    .fabricTable         = mContext->fabricTable,
                     .timerDelegate       = mContext->timerDelegate,
                     .includeOnOffCluster = true,
                     .fanControl          = FanLoad::FanControlConfig::Defaults(),
@@ -1149,7 +1147,6 @@ private:
                 };
                 return MakeDevice<LoggingFan>(FanLoad::Context{
                     .groupDataProvider   = mContext->groupDataProvider,
-                    .fabricTable         = mContext->fabricTable,
                     .timerDelegate       = mContext->timerDelegate,
                     .includeOnOffCluster = true,
                     .fanControl          = FanLoad::FanControlConfig::Defaults(),
@@ -1166,7 +1163,6 @@ private:
                 };
                 return MakeDevice<LoggingFan>(FanLoad::Context{
                     .groupDataProvider   = mContext->groupDataProvider,
-                    .fabricTable         = mContext->fabricTable,
                     .timerDelegate       = mContext->timerDelegate,
                     .includeOnOffCluster = false,
                     .fanControl          = FanLoad::FanControlConfig::Defaults(),
