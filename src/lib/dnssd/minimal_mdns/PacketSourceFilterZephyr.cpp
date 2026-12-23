@@ -24,6 +24,7 @@
 namespace mdns {
 namespace Minimal {
 
+#if defined(CONFIG_NET_NATIVE_IPV4)
 namespace {
 
 // An address whose netmask is unset (0.0.0.0) would match every source.
@@ -33,6 +34,7 @@ bool IsInIPv4Subnet(net_if * iface, const in_addr & source)
 }
 
 } // namespace
+#endif // defined(CONFIG_NET_NATIVE_IPV4)
 
 bool IsOnLinkForZephyrInterface(int interfaceIndex, chip::ByteSpan address)
 {

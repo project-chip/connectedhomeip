@@ -17,6 +17,7 @@
 // Includes only Zephyr network headers: on native_sim they cannot be combined with
 // the host network headers that the CHIP Inet headers include.
 #include <lib/dnssd/minimal_mdns/PacketSourceFilterZephyr.h>
+#include <lib/support/tests/ExtraPwTestMacros.h>
 
 #include <pw_unit_test/framework.h>
 
