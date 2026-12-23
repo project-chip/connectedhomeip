@@ -34,11 +34,15 @@
 #include <posix/named_pipe/translators/OnOffSensorTranslator.h>
 #include <posix/named_pipe/translators/OnOffTranslator.h>
 #include <posix/named_pipe/translators/ProximityRangingTranslator.h>
+#include <posix/named_pipe/translators/PumpControllerTranslator.h>
 #include <posix/named_pipe/translators/RvcTranslator.h>
 #include <posix/named_pipe/translators/ThermostatControllerTranslator.h>
 #include <posix/named_pipe/translators/WindowCoveringControllerTranslator.h>
 
 #include <clusters/Groups/Commands.h>
+#include <clusters/LevelControl/Commands.h>
+#include <clusters/OnOff/Commands.h>
+#include <clusters/ScenesManagement/Commands.h>
 #include <clusters/Thermostat/Commands.h>
 #include <lib/core/CHIPError.h>
 #include <lib/core/TLV.h>
@@ -980,6 +984,97 @@ TEST_F(TestNamedPipeTranslators, ThermostatControllerTranslator)
               CHIP_ERROR_INVALID_ARGUMENT);
     EXPECT_EQ(translator.TranslateAndExecute(
                   kEndpoint, ParseJson(R"({"Name": "ThermostatSetActivePresetRequest", "PresetHandle": "abc"})"), mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "UnknownAction"})"), mRegistry),
+              CHIP_ERROR_NOT_FOUND);
+}
+
+TEST_F(TestNamedPipeTranslators, PumpControllerTranslator)
+{
+    using namespace chip::app::Clusters;
+    static constexpr EndpointId kEndpoint = 3;
+    PumpControllerTranslator translator;
+    EXPECT_EQ(translator.GetActionNames().size(), 31U);
+
+    // Positions `reader` on the command fields (tag 2) of the last action, which the bound server decodes.
+    auto readFields = [this](TLV::TLVReader & reader) {
+        reader.Init(mMockAccessor->mLastData.data(), mMockAccessor->mLastData.size());
+        ASSERT_EQ(reader.Next(TLV::kTLVType_Structure, TLV::AnonymousTag()), CHIP_NO_ERROR);
+        TLV::TLVType outerType;
+        ASSERT_EQ(reader.EnterContainer(outerType), CHIP_NO_ERROR);
+        ASSERT_EQ(reader.Next(TLV::ContextTag(1)), CHIP_NO_ERROR);
+        EndpointId endpointId;
+        ASSERT_EQ(reader.Get(endpointId), CHIP_NO_ERROR);
+        EXPECT_EQ(endpointId, kEndpoint);
+        ASSERT_EQ(reader.Next(TLV::kTLVType_Structure, TLV::ContextTag(2)), CHIP_NO_ERROR);
+    };
+
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "PumpMoveToLevel", "Level": 128,
+        "TransitionTime": null, "OptionsMask": 1, "OptionsOverride": 0})"),
+                                             mRegistry),
+              CHIP_NO_ERROR);
+    EXPECT_EQ(mMockAccessor->mLastAction, "PumpMoveToLevel");
+    {
+        TLV::TLVReader reader;
+        readFields(reader);
+        LevelControl::Commands::MoveToLevel::DecodableType command;
+        ASSERT_EQ(command.Decode(reader), CHIP_NO_ERROR);
+        EXPECT_EQ(command.level, 128);
+        EXPECT_TRUE(command.transitionTime.IsNull());
+        EXPECT_EQ(command.optionsMask.Raw(), 1);
+        EXPECT_EQ(command.optionsOverride.Raw(), 0);
+    }
+
+    EXPECT_EQ(translator.TranslateAndExecute(
+                  kEndpoint, ParseJson(R"({"Name": "PumpOnWithTimedOff", "OnOffControl": 1, "OnTime": 600, "OffWaitTime": 30})"),
+                  mRegistry),
+              CHIP_NO_ERROR);
+    {
+        TLV::TLVReader reader;
+        readFields(reader);
+        OnOff::Commands::OnWithTimedOff::DecodableType command;
+        ASSERT_EQ(command.Decode(reader), CHIP_NO_ERROR);
+        EXPECT_EQ(command.onOffControl.Raw(), 1);
+        EXPECT_EQ(command.onTime, 600);
+        EXPECT_EQ(command.offWaitTime, 30);
+    }
+
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "PumpAddScene", "GroupID": 257, "SceneID": 1,
+        "TransitionTime": 0, "SceneName": "Night",
+        "ExtensionFieldSetStructs": [{"ClusterID": 6, "AttributeValueList": [{"AttributeID": 0, "ValueUnsigned8": 1}]}]})"),
+                                             mRegistry),
+              CHIP_NO_ERROR);
+    {
+        TLV::TLVReader reader;
+        readFields(reader);
+        ScenesManagement::Commands::AddScene::DecodableType command;
+        ASSERT_EQ(command.Decode(reader, kUndefinedFabricIndex), CHIP_NO_ERROR);
+        EXPECT_EQ(command.groupID, 257);
+        EXPECT_TRUE(command.sceneName.data_equal("Night"_span));
+        auto fieldSets = command.extensionFieldSetStructs.begin();
+        ASSERT_TRUE(fieldSets.Next());
+        EXPECT_EQ(fieldSets.GetValue().clusterID, OnOff::Id);
+        auto pairs = fieldSets.GetValue().attributeValueList.begin();
+        ASSERT_TRUE(pairs.Next());
+        EXPECT_EQ(pairs.GetValue().attributeID, 0U);
+        ASSERT_TRUE(pairs.GetValue().valueUnsigned8.HasValue());
+        EXPECT_EQ(pairs.GetValue().valueUnsigned8.Value(), 1);
+        EXPECT_FALSE(pairs.Next());
+        EXPECT_EQ(pairs.GetStatus(), CHIP_NO_ERROR);
+        EXPECT_FALSE(fieldSets.Next());
+        EXPECT_EQ(fieldSets.GetStatus(), CHIP_NO_ERROR);
+    }
+
+    // Commands without fields still carry an empty tag 2 structure.
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "PumpToggle"})"), mRegistry), CHIP_NO_ERROR);
+    {
+        TLV::TLVReader reader;
+        readFields(reader);
+    }
+
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "PumpMoveToLevel", "Level": "high"})"), mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "PumpMoveToLevel", "Level": -1})"), mRegistry),
               CHIP_ERROR_INVALID_ARGUMENT);
     EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "UnknownAction"})"), mRegistry),
               CHIP_ERROR_NOT_FOUND);

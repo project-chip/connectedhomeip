@@ -15,12 +15,14 @@
  *    limitations under the License.
  */
 
+#include <device/types/pump-controller/OOBAccessors.h>
 #include <device/types/pump-controller/PumpController.h>
 #include <pw_unit_test/framework.h>
 
 #include <app/CASEClientPool.h>
 #include <app/CASESessionManager.h>
 #include <app/OperationalSessionSetupPool.h>
+#include <app/data-model/Encode.h>
 #include <app/server-cluster/testing/TestServerClusterContext.h>
 #include <binding-handler/BindingHandler.h>
 #include <binding-handler/SimpleBindingCommand.h>
@@ -42,14 +44,17 @@
 #include <credentials/GroupDataProviderImpl.h>
 #include <crypto/DefaultSessionKeystore.h>
 #include <data-model-providers/codedriven/CodeDrivenDataModelProvider.h>
+#include <lib/core/TLV.h>
 #include <lib/support/TestGroupData.h>
 #include <lib/support/TestPersistentStorageDelegate.h>
 #include <lib/support/TimerDelegateMock.h>
 #include <lib/support/tests/ExtraPwTestMacros.h>
 #include <messaging/tests/MessagingContext.h>
+#include <oob-accessors/InMemoryOOBAccessorRegistry.h>
 #include <platform/CHIPDeviceLayer.h>
 
 #include <algorithm>
+#include <optional>
 #include <vector>
 
 using namespace chip;
@@ -60,6 +65,39 @@ namespace {
 
 constexpr EndpointId kControllerEndpoint = 1;
 constexpr EndpointId kOtherEndpoint      = 2;
+
+using MoveToLevel = LevelControl::Commands::MoveToLevel::Type;
+
+/// Action TLV described in OOBAccessors.h. Tag 1 is omitted when `endpointId` is empty, and tag 2 when
+/// `fields` is null.
+class ActionPayload
+{
+public:
+    explicit ActionPayload(std::optional<EndpointId> endpointId = kControllerEndpoint, const MoveToLevel * fields = nullptr)
+    {
+        TLV::TLVWriter writer;
+        writer.Init(mBuffer);
+        TLV::TLVType outerType;
+        EXPECT_SUCCESS(writer.StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Structure, outerType));
+        if (endpointId.has_value())
+        {
+            EXPECT_SUCCESS(writer.Put(TLV::ContextTag(1), *endpointId));
+        }
+        if (fields != nullptr)
+        {
+            EXPECT_SUCCESS(DataModel::Encode(writer, TLV::ContextTag(2), *fields));
+        }
+        EXPECT_SUCCESS(writer.EndContainer(outerType));
+        EXPECT_SUCCESS(writer.Finalize());
+        mLength = writer.GetLengthWritten();
+    }
+
+    ByteSpan Span() const { return ByteSpan(mBuffer, mLength); }
+
+private:
+    uint8_t mBuffer[32];
+    size_t mLength = 0;
+};
 
 template <typename CommandType>
 Platform::UniquePtr<BindingCommand> MakeCommand(CommandType command = {})
@@ -99,6 +137,7 @@ public:
     void TearDown() override
     {
         DrainAndServiceIO();
+        mRegistry.Clear();
         mBindingHandler.Shutdown();
         mBindingManager.Shutdown();
         mCASESessionManager.Shutdown();
@@ -166,6 +205,7 @@ protected:
     Testing::TestServerClusterContext mContext;
     CodeDrivenDataModelProvider mProvider{ mContext.StorageDelegate(), mContext.AttributePersistenceProvider() };
     TimerDelegateMock mTimerDelegate;
+    InMemoryOOBAccessorRegistry mRegistry;
 
     TestPersistentStorageDelegate mStorage;
     TestPersistentStorageDelegate mGroupStorage;
@@ -241,6 +281,69 @@ TEST_F(TestPumpController, DispatchSendsToGroupBinding)
     sentBefore = loopback.mSentMessageCount;
     EXPECT_SUCCESS(controller.Dispatch(MakeCommand<LevelControl::Commands::Stop::Type>()));
     EXPECT_EQ(loopback.mSentMessageCount, sentBefore);
+
+    controller.Unregister(mProvider);
+}
+
+TEST_F(TestPumpController, OOBAccessorSendsCommands)
+{
+    ProvisionGroupKeys();
+    AddGroupBinding(LevelControl::Id);
+    AddGroupBinding(OnOff::Id);
+
+    PumpController controller(MakeConfig());
+    ASSERT_SUCCESS(controller.Register(kControllerEndpoint, mProvider));
+    RegisterOOBAccessors(controller, mRegistry);
+    auto & loopback = GetLoopback();
+
+    MoveToLevel fields;
+    fields.level        = 128;
+    uint32_t sentBefore = loopback.mSentMessageCount;
+    EXPECT_SUCCESS(mRegistry.HandleAction("PumpMoveToLevel"_span, ActionPayload(kControllerEndpoint, &fields).Span()));
+    EXPECT_GT(loopback.mSentMessageCount, sentBefore);
+
+    // A command without fields omits tag 2.
+    sentBefore = loopback.mSentMessageCount;
+    EXPECT_SUCCESS(mRegistry.HandleAction("PumpToggle"_span, ActionPayload().Span()));
+    EXPECT_GT(loopback.mSentMessageCount, sentBefore);
+
+    controller.Unregister(mProvider);
+}
+
+TEST_F(TestPumpController, OOBAccessorQueuesUnicastCommands)
+{
+    // The binding refers to a fabric the device does not know, so session setup cannot start and the
+    // command stays queued, holding its own copy of the action's fields.
+    constexpr FabricIndex kUnknownFabricIndex = 200;
+    ASSERT_SUCCESS(mBindingManager.GetBindingTable().Add(Binding::TableEntry::ForNode(
+        kUnknownFabricIndex, 0x1234 /* node */, kControllerEndpoint, 1 /* remote */, LevelControl::Id)));
+
+    PumpController controller(MakeConfig());
+    ASSERT_SUCCESS(controller.Register(kControllerEndpoint, mProvider));
+    RegisterOOBAccessors(controller, mRegistry);
+
+    MoveToLevel fields;
+    const uint32_t sentBefore = GetLoopback().mSentMessageCount;
+    EXPECT_SUCCESS(mRegistry.HandleAction("PumpMoveToLevel"_span, ActionPayload(kControllerEndpoint, &fields).Span()));
+    EXPECT_EQ(GetLoopback().mSentMessageCount, sentBefore);
+
+    controller.Unregister(mProvider);
+}
+
+TEST_F(TestPumpController, OOBAccessorRejectsInvalidActions)
+{
+    PumpController controller(MakeConfig(false /* withOptionalClients */));
+    ASSERT_SUCCESS(controller.Register(kControllerEndpoint, mProvider));
+    RegisterOOBAccessors(controller, mRegistry);
+
+    // Unknown actions and other endpoints are left to other accessors.
+    EXPECT_EQ(mRegistry.HandleAction("SwitchToggle"_span, ActionPayload().Span()), CHIP_ERROR_NOT_FOUND);
+    EXPECT_EQ(mRegistry.HandleAction("PumpToggle"_span, ActionPayload(kOtherEndpoint).Span()), CHIP_ERROR_NOT_FOUND);
+
+    EXPECT_EQ(mRegistry.HandleAction("PumpToggle"_span, ActionPayload(std::nullopt).Span()), CHIP_ERROR_INVALID_ARGUMENT);
+
+    // Level Control is not an enabled client cluster in this configuration.
+    EXPECT_EQ(mRegistry.HandleAction("PumpStop"_span, ActionPayload().Span()), CHIP_ERROR_INVALID_ARGUMENT);
 
     controller.Unregister(mProvider);
 }
