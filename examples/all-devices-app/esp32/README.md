@@ -30,8 +30,8 @@ idf.py set-target esp32
 idf.py build flash monitor
 ```
 
-The defaults select the AXP192 power chip of the Core2 V1.0. A V1.1 board
-carries an AXP2101: set `CONFIG_BSP_PMU_AXP2101=y` instead, or the backlight
+The defaults select the `AXP192` power chip of the Core2 V1.0. A V1.1 board
+carries an `AXP2101`: set `CONFIG_BSP_PMU_AXP2101=y` instead, or the backlight
 stays off.
 
 ### ESP-Mosaico (ESP32-S31)
