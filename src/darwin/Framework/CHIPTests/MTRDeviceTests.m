@@ -8861,8 +8861,11 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
 
     // The device has been reporting excessively for longer than the threshold, so the subscription
     // must be set up again with timeBetweenReportsTooShortMinThreshold as its minimum interval floor.
+    // onReadClientCreated is delivered on the device queue and establishment on the Matter queue, so
+    // establishment is not ordered against the creation hook.
+    [self waitForExpectations:@[ subscriptionResetExpectation, resubscribedExpectation ] timeout:60 enforceOrder:YES];
+    [self waitForExpectations:@[ resubscriptionEstablishedExpectation ] timeout:60];
     XCTAssertEqual([device unitTestSubscriptionMinIntervalFloorSeconds], 1);
-    [self waitForExpectations:@[ subscriptionResetExpectation, resubscribedExpectation, resubscriptionEstablishedExpectation ] timeout:60 enforceOrder:YES];
     XCTAssertEqualObjects(establishedMinIntervalFloor, @(1));
 
     // The floor lasts for the life of the MTRDevice; don't leave it on the shared device for later tests.

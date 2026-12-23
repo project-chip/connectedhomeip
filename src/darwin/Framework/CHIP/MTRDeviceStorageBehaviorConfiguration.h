@@ -78,7 +78,8 @@ MTR_AVAILABLE(ios(17.6), macos(14.6), watchos(10.6), tvos(17.6))
 
 /**
  * If disableStorageBehaviorOptimization is set to YES, then all the waiting mechanism as described above
- * is disabled, and so is the minimum interval floor for devices that report excessively.
+ * is disabled, and the minimum interval floor for devices that report excessively is not raised. A floor
+ * that is already raised stays in place.
  */
 @property (nonatomic, assign) BOOL disableStorageBehaviorOptimization;
 
