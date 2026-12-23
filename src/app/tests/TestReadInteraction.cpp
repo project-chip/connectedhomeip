@@ -459,6 +459,54 @@ public:
     }
 };
 
+// Fails to read MockAttributeId(2) for lack of space, which ends the first chunk before it, and leaves no room for any later
+// report.
+class ReportBuildFailingAfterFirstChunkDataModel : public chip::app::TestImCustomDataModel
+{
+public:
+    chip::app::DataModel::ActionReturnStatus ReadAttribute(const chip::app::DataModel::ReadAttributeRequest & request,
+                                                           chip::app::AttributeValueEncoder & encoder) override
+    {
+        if (request.path.mAttributeId != chip::Testing::MockAttributeId(2))
+        {
+            return TestImCustomDataModel::ReadAttribute(request, encoder);
+        }
+        chip::app::InteractionModelEngine::GetInstance()->GetReportingEngine().SetWriterReserved(UINT32_MAX);
+        return CHIP_ERROR_NO_MEMORY;
+    }
+};
+
+// Allows the given number of event access checks and fails the later ones with CHIP_IM_GLOBAL_STATUS(Busy).
+class FailingEventAccessControlDelegate : public chip::Access::AccessControl::Delegate
+{
+public:
+    explicit FailingEventAccessControlDelegate(unsigned allowedEventChecks) : mAllowedEventChecks(allowedEventChecks) {}
+
+    CHIP_ERROR Check(const chip::Access::SubjectDescriptor & subjectDescriptor, const chip::Access::RequestPath & requestPath,
+                     chip::Access::Privilege requestPrivilege) override
+    {
+        if (requestPath.requestType != chip::Access::RequestType::kEventReadRequest)
+        {
+            return CHIP_NO_ERROR;
+        }
+        if (mAllowedEventChecks == 0)
+        {
+            return CHIP_IM_GLOBAL_STATUS(Busy);
+        }
+        mAllowedEventChecks--;
+        return CHIP_NO_ERROR;
+    }
+
+private:
+    unsigned mAllowedEventChecks;
+};
+
+class NoDeviceTypeResolver : public chip::Access::AccessControl::DeviceTypeResolver
+{
+public:
+    bool IsDeviceTypeOnEndpoint(chip::DeviceTypeId deviceType, chip::EndpointId endpoint) override { return false; }
+};
+
 class WildcardEventCallback : public MockInteractionModelApp
 {
 public:
@@ -598,6 +646,9 @@ public:
     void TestReadHandlerMalformedSubscribeRequest();
     void TestReadHandlerSetMaxReportingInterval();
     void TestReadInvalidAttributePathRoundtrip();
+    void TestReadReportBuildFailureSendsStatusResponse();
+    void TestReadLaterChunkBuildFailureSendsStatusResponse();
+    void TestReadReportBuildErrorSendsItsStatus();
     void TestReadReportFailure();
     void TestReadRoundtrip();
     void TestReadRoundtripWithDataVersionFilter();
@@ -662,6 +713,11 @@ public:
 
     static void GenerateReportData(System::PacketBufferHandle & aPayload, ReportType aReportType, bool aSuppressResponse,
                                    bool aHasSubscriptionId);
+
+    // Reads or subscribes, expects the request to fail with aError after aNumAttributeResponses attributes, and checks that no
+    // read handler and no exchange is left behind.
+    void ExpectReportFailure(ReadClient::InteractionType aType, ReadPrepareParams & aParams, CHIP_ERROR aError,
+                             int aNumAttributeResponses);
 
 protected:
     chip::MonotonicallyIncreasingCounter<chip::EventNumber> mEventCounter;
@@ -4483,6 +4539,100 @@ void TestReadInteraction::TestReadReportFailure()
     EXPECT_EQ(engine->GetNumActiveReadClients(), 0u);
     engine->Shutdown();
     EXPECT_EQ(GetExchangeManager().GetNumActiveExchanges(), 0u);
+}
+
+void TestReadInteraction::ExpectReportFailure(ReadClient::InteractionType aType, ReadPrepareParams & aParams, CHIP_ERROR aError,
+                                              int aNumAttributeResponses)
+{
+    MockInteractionModelApp delegate;
+    auto * engine = InteractionModelEngine::GetInstance();
+    ASSERT_EQ(engine->Init(&GetExchangeManager(), &GetFabricTable(), gReportScheduler), CHIP_NO_ERROR);
+
+    aParams.mMaxIntervalCeilingSeconds = 1;
+    {
+        ReadClient readClient(engine, &GetExchangeManager(), delegate, aType);
+        EXPECT_EQ(readClient.SendRequest(aParams), CHIP_NO_ERROR);
+        DrainAndServiceIO();
+
+        EXPECT_EQ(delegate.mError, aError);
+        EXPECT_EQ(delegate.mNumAttributeResponse, aNumAttributeResponses);
+        EXPECT_EQ(engine->GetNumActiveReadHandlers(), 0u);
+    }
+    engine->GetReportingEngine().SetWriterReserved(0);
+    engine->Shutdown();
+    EXPECT_EQ(GetExchangeManager().GetNumActiveExchanges(), 0u);
+}
+
+TEST_F_FROM_FIXTURE_NO_BODY(TestReadInteraction, TestReadReportBuildFailureSendsStatusResponse)
+TEST_F_FROM_FIXTURE_NO_BODY(TestReadInteractionSync, TestReadReportBuildFailureSendsStatusResponse)
+void TestReadInteraction::TestReadReportBuildFailureSendsStatusResponse()
+{
+    AttributePathParams attributePath(Testing::kMockEndpoint2, Testing::MockClusterId(3), Testing::MockAttributeId(1));
+
+    for (auto type : { ReadClient::InteractionType::Read, ReadClient::InteractionType::Subscribe })
+    {
+        ReadPrepareParams readPrepareParams(GetSessionBobToAlice());
+        readPrepareParams.mpAttributePathParamsList    = &attributePath;
+        readPrepareParams.mAttributePathParamsListSize = 1;
+
+        // No report fits in the packet buffer, as when it cannot be allocated.
+        InteractionModelEngine::GetInstance()->GetReportingEngine().SetWriterReserved(UINT32_MAX);
+        ExpectReportFailure(type, readPrepareParams, CHIP_IM_GLOBAL_STATUS(ResourceExhausted), 0);
+    }
+}
+
+TEST_F_FROM_FIXTURE_NO_BODY(TestReadInteraction, TestReadLaterChunkBuildFailureSendsStatusResponse)
+TEST_F_FROM_FIXTURE_NO_BODY(TestReadInteractionSync, TestReadLaterChunkBuildFailureSendsStatusResponse)
+void TestReadInteraction::TestReadLaterChunkBuildFailureSendsStatusResponse()
+{
+    AttributePathParams attributePaths[] = {
+        { Testing::kMockEndpoint2, Testing::MockClusterId(3), Testing::MockAttributeId(1) },
+        { Testing::kMockEndpoint2, Testing::MockClusterId(3), Testing::MockAttributeId(2) },
+        { Testing::kMockEndpoint2, Testing::MockClusterId(3), Testing::MockAttributeId(3) },
+    };
+    ReportBuildFailingAfterFirstChunkDataModel provider;
+    InteractionModelEngine::GetInstance()->SetDataModelProvider(&provider);
+
+    for (auto type : { ReadClient::InteractionType::Read, ReadClient::InteractionType::Subscribe })
+    {
+        ReadPrepareParams readPrepareParams(GetSessionBobToAlice());
+        readPrepareParams.mpAttributePathParamsList    = attributePaths;
+        readPrepareParams.mAttributePathParamsListSize = MATTER_ARRAY_SIZE(attributePaths);
+
+        // The first chunk carries one attribute, then the report for the next chunk cannot be built.
+        ExpectReportFailure(type, readPrepareParams, CHIP_IM_GLOBAL_STATUS(ResourceExhausted), 1);
+    }
+
+    InteractionModelEngine::GetInstance()->SetDataModelProvider(&TestImCustomDataModel::Instance());
+}
+
+TEST_F_FROM_FIXTURE_NO_BODY(TestReadInteraction, TestReadReportBuildErrorSendsItsStatus)
+TEST_F_FROM_FIXTURE_NO_BODY(TestReadInteractionSync, TestReadReportBuildErrorSendsItsStatus)
+void TestReadInteraction::TestReadReportBuildErrorSendsItsStatus()
+{
+    GenerateEvents();
+
+    EventPathParams eventPath(kTestEventEndpointId, kTestEventClusterId, kTestEventIdCritical);
+    auto & previousAccessControl = Access::GetAccessControl();
+
+    for (auto type : { ReadClient::InteractionType::Read, ReadClient::InteractionType::Subscribe })
+    {
+        // A subscribe request has its access checked once before the priming report is built.
+        FailingEventAccessControlDelegate accessControlDelegate(type == ReadClient::InteractionType::Subscribe ? 1 : 0);
+        NoDeviceTypeResolver deviceTypeResolver;
+        Access::AccessControl accessControl;
+        ASSERT_EQ(accessControl.Init(&accessControlDelegate, deviceTypeResolver), CHIP_NO_ERROR);
+        Access::SetAccessControl(accessControl);
+
+        ReadPrepareParams readPrepareParams(GetSessionBobToAlice());
+        readPrepareParams.mpEventPathParamsList    = &eventPath;
+        readPrepareParams.mEventPathParamsListSize = 1;
+
+        ExpectReportFailure(type, readPrepareParams, CHIP_IM_GLOBAL_STATUS(Busy), 0);
+
+        Access::SetAccessControl(previousAccessControl);
+        accessControl.Finish();
+    }
 }
 
 TEST_F_FROM_FIXTURE_NO_BODY(TestReadInteraction, TestSubscribeRoundtripChunkStatusReportTimeout)
