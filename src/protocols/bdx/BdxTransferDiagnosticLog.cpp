@@ -117,24 +117,21 @@ CHIP_ERROR BdxTransferDiagnosticLog::OnMessageReceived(Messaging::ExchangeContex
             Responder::PrepareForTransfer(mSystemLayer, kBdxRole, flags, kMaxBdxBlockSize, kBdxTimeout, kBdxPollInterval));
     }
 
+    mAwaitingPeerMessage = false;
     return TransferFacilitator::OnMessageReceived(ec, payloadHeader, std::move(payload));
 }
 
 bool BdxTransferDiagnosticLog::CanHandleOutput() const
 {
-    // Every BDX message except a StatusReport is sent with kExpectResponse, and an exchange can have only one unacknowledged
-    // outgoing message. Sending while the previous message (typically the last BlockAck) is still waiting for its ack fails with
-    // CHIP_ERROR_INCORRECT_STATE and would end the transfer without telling the peer, so hold the output back until the wait
-    // ends. The wait is bounded by MRP: it ends when the ack arrives or when MRP has exhausted its retransmissions of the
-    // message and dropped it.
-    const bool waitingForAck = mExchangeCtx != nullptr && mExchangeCtx->IsWaitingForAck();
-    if (waitingForAck && !mLoggedDeferral)
+    // An exchange is a strict ping-pong: after we send, nothing more goes out until the peer's next message, even once ours is
+    // acknowledged. Output that arises in between (an abort after our BlockAck) goes out as the reply to that message, or the
+    // transfer timeout ends the transfer.
+    if (mAwaitingPeerMessage && !mLoggedDeferral)
     {
-        // Log once per wait, not on every poll tick.
-        ChipLogDetail(BDX, "Deferring BDX output until the previous message is acknowledged");
+        ChipLogDetail(BDX, "Deferring BDX output until the peer's next message");
     }
-    mLoggedDeferral = waitingForAck;
-    return !waitingForAck;
+    mLoggedDeferral = mAwaitingPeerMessage;
+    return !mAwaitingPeerMessage;
 }
 
 CHIP_ERROR BdxTransferDiagnosticLog::OnMessageToSend(TransferSession::OutputEvent & event)
@@ -153,6 +150,7 @@ CHIP_ERROR BdxTransferDiagnosticLog::OnMessageToSend(TransferSession::OutputEven
 
     // If there's an error sending the message, close the exchange by calling Reset.
     auto err = mExchangeCtx->SendMessage(msgTypeData.ProtocolId, msgTypeData.MessageType, std::move(event.MsgData), sendFlags);
+    mAwaitingPeerMessage = (err == CHIP_NO_ERROR) && !isStatusReport;
     VerifyOrDo(CHIP_NO_ERROR == err, TEMPORARY_RETURN_IGNORED OnTransferSessionEnd(err));
 
     return err;
@@ -208,7 +206,8 @@ void BdxTransferDiagnosticLog::Reset()
     }
 
     mTransferProxy.Reset();
-    mLoggedDeferral = false;
+    mLoggedDeferral      = false;
+    mAwaitingPeerMessage = false;
 }
 
 void BdxTransferDiagnosticLog::OnExchangeClosing(Messaging::ExchangeContext * ec)

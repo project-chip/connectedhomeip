@@ -40,6 +40,7 @@ TransferFacilitator::~TransferFacilitator()
 void TransferFacilitator::ResetTransfer()
 {
     mTransfer.Reset();
+    mOutputHeldSince.reset();
     ChipLogProgress(BDX, "Stop polling for messages");
 
     VerifyOrReturn(mSystemLayer != nullptr);
@@ -92,15 +93,26 @@ void TransferFacilitator::PollForOutput()
     const System::Clock::Timestamp now = System::SystemClock().GetMonotonicTimestamp();
     if (CanHandleOutput())
     {
+        mOutputHeldSince.reset();
         mTransfer.PollOutput(outEvent, now);
         HandleTransferSessionOutput(outEvent);
     }
     else
     {
-        // Other output stays pending, but a transfer that has timed out still ends.
+        // Other output stays pending, but a transfer that has timed out still ends. The TransferSession stops timing the
+        // transfer once a StatusReport is pending, so the time the output has been held counts as well.
+        if (!mOutputHeldSince.has_value())
+        {
+            mOutputHeldSince = now;
+        }
         mTransfer.PollTimeout(outEvent, now);
+        if (outEvent.EventType == TransferSession::OutputEventType::kNone && now - *mOutputHeldSince >= mTimeout)
+        {
+            outEvent = TransferSession::OutputEvent(TransferSession::OutputEventType::kTransferTimeout);
+        }
         if (outEvent.EventType == TransferSession::OutputEventType::kTransferTimeout)
         {
+            mOutputHeldSince.reset();
             HandleTransferSessionOutput(outEvent);
         }
     }
@@ -121,6 +133,7 @@ CHIP_ERROR Responder::PrepareForTransfer(System::Layer * layer, TransferRole rol
     VerifyOrReturnError(layer != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
 
     mPollFreq    = pollFreq;
+    mTimeout     = timeout;
     mSystemLayer = layer;
 
     ReturnErrorOnFailure(mTransfer.WaitForTransfer(role, xferControlOpts, maxBlockSize, timeout));
@@ -135,6 +148,7 @@ CHIP_ERROR Initiator::InitiateTransfer(System::Layer * layer, TransferRole role,
     VerifyOrReturnError(layer != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
 
     mPollFreq    = pollFreq;
+    mTimeout     = timeout;
     mSystemLayer = layer;
 
     ReturnErrorOnFailure(mTransfer.StartTransfer(role, initData, timeout));

@@ -21,6 +21,7 @@
 #include <optional>
 #include <vector>
 
+#include <lib/support/CodeUtils.h>
 #include <lib/support/tests/ExtraPwTestMacros.h>
 #include <messaging/tests/MessagingContext.h>
 #include <protocols/bdx/BdxTransferDiagnosticLog.h>
@@ -128,11 +129,13 @@ public:
     {
         mTransfer = nullptr;
         mTransferEndCount++;
+        mLastEndError = error;
         return CHIP_NO_ERROR;
     }
 
     BDXTransferProxy * mTransfer = nullptr;
     int mTransferEndCount        = 0;
+    CHIP_ERROR mLastEndError     = CHIP_NO_ERROR;
     int mBlocksReceived          = 0;
     // The block that is rejected instead of acknowledged. Zero means none.
     int mRejectAtBlock = 0;
@@ -162,6 +165,11 @@ public:
         }
         if (mServerInitialized)
         {
+            // A transfer still in the server's pool keeps its poll timer, which would fire after the fixture is gone.
+            mServer.AbortTransfersForFabric(GetAliceFabricIndex());
+            mServer.AbortTransfersForFabric(GetBobFabricIndex());
+            // Runs the scheduled release of an aborted transfer.
+            GetIOContext().DriveIO();
             // Let MRP drain so nothing leaks into the next test.
             GetIOContext().DriveIOUntil(System::Clock::Seconds16(5), [&] {
                 return !GetLoopback().HasPendingMessages() &&
@@ -202,14 +210,17 @@ public:
             << "Abort did not complete within the wait";
     }
 
-    // Starts a transfer in which the receiver aborts as soon as the sender acknowledges the first block, and the sender
-    // loses its standalone MRP ack of the receiver's BlockAck. The receiver therefore aborts while its exchange still waits
-    // for that ack.
-    void RunAbortWhileBlockAckIsUnacknowledged()
+    // Starts a transfer in which the receiver aborts right after its first BlockAck, so the abort arises while the receiver's
+    // last message is the BlockAck. With dropSenderAck, the sender's standalone MRP ack of that BlockAck is lost, so the receiver
+    // also retransmits it. The sender then stays silent for longer than the receiver's MRP wait.
+    void RunAbortAfterBlockAckWithSilentSender(bool dropSenderAck)
     {
-        mSender.mOnBlockAck = [this] {
-            // The sender sends nothing after the BlockAck, so the next message on the wire is its standalone ack of it.
-            GetLoopback().mNumMessagesToDrop = 1;
+        mSender.mOnBlockAck = [this, dropSenderAck] {
+            if (dropSenderAck)
+            {
+                // The sender sends nothing after the BlockAck, so the next message on the wire is its standalone ack of it.
+                GetLoopback().mNumMessagesToDrop = 1;
+            }
             if (mReceiver.mTransfer == nullptr)
             {
                 ADD_FAILURE() << "No transfer in progress when the block was acknowledged";
@@ -217,7 +228,13 @@ public:
             }
             EXPECT_SUCCESS(mReceiver.mTransfer->Reject(CHIP_ERROR_INVALID_ARGUMENT));
         };
-        RunUntilAbortDelivered();
+
+        Messaging::ExchangeContext * exchange = NewExchangeToAlice(&mSender);
+        ASSERT_NE(exchange, nullptr);
+        ASSERT_SUCCESS(mSender.Start(exchange));
+
+        // Long enough for the BlockAck's MRP wait to end, so a receiver that sends once the wait ends is caught here.
+        GetIOContext().DriveIOUntil(System::Clock::Seconds16(5), [&] { return mSender.mStatusReceived.has_value(); });
     }
 
     LogReceiver mReceiver;
@@ -246,18 +263,84 @@ TEST_F(TestTransferDiagnosticLogExchange, DeliversAbortStatusReportWhenPeerPiggy
     EXPECT_EQ(mReceiver.mTransferEndCount, 1);
 }
 
-TEST_F(TestTransferDiagnosticLogExchange, DeliversAbortStatusReportSentWhileBlockAckIsUnacknowledged)
+// The receiver must not send its abort as a second message in a row on the exchange, even after its BlockAck is
+// acknowledged: the sender may already be sending its next block. The abort goes out as the reply to that block.
+TEST_F(TestTransferDiagnosticLogExchange, SendsAbortOnlyAsReplyToSendersNextBlock)
 {
-    RunAbortWhileBlockAckIsUnacknowledged();
+    RunAbortAfterBlockAckWithSilentSender(/* dropSenderAck = */ false);
+    ASSERT_FALSE(mSender.mStatusReceived.has_value()) << "Abort was sent while the sender had not sent its next message";
+    EXPECT_EQ(mReceiver.mTransferEndCount, 0);
 
-    // Exactly one message was dropped, and it was the sender's standalone ack (smaller than the BlockAck that preceded it),
-    // not a retransmission of the BlockAck.
+    ASSERT_SUCCESS(mSender.SendBlock());
+    GetIOContext().DriveIOUntil(System::Clock::Seconds16(5),
+                                [&] { return mSender.mStatusReceived.has_value() && mReceiver.mTransferEndCount > 0; });
+    EXPECT_EQ(mSender.mStatusReceived.value_or(StatusCode::kUnknown), StatusCode::kBadMessageContents);
+    EXPECT_EQ(mReceiver.mTransferEndCount, 1);
+}
+
+// Same, when the sender's ack of the BlockAck is lost and the receiver retransmits the BlockAck.
+TEST_F(TestTransferDiagnosticLogExchange, SendsAbortOnlyAsReplyToSendersNextBlockAfterBlockAckRetransmission)
+{
+    RunAbortAfterBlockAckWithSilentSender(/* dropSenderAck = */ true);
+    // The dropped message was the sender's standalone ack, smaller than the BlockAck before it.
     EXPECT_EQ(GetLoopback().mDroppedMessageCount, 1u);
     EXPECT_GT(mSizeBeforeDropped, 0u);
     EXPECT_LT(mDroppedSize, mSizeBeforeDropped);
-    EXPECT_TRUE(mSender.mStatusReceived.has_value());
+    ASSERT_FALSE(mSender.mStatusReceived.has_value()) << "Abort was sent while the sender had not sent its next message";
+    EXPECT_EQ(mReceiver.mTransferEndCount, 0);
+
+    ASSERT_SUCCESS(mSender.SendBlock());
+    GetIOContext().DriveIOUntil(System::Clock::Seconds16(5),
+                                [&] { return mSender.mStatusReceived.has_value() && mReceiver.mTransferEndCount > 0; });
     EXPECT_EQ(mSender.mStatusReceived.value_or(StatusCode::kUnknown), StatusCode::kBadMessageContents);
     EXPECT_EQ(mReceiver.mTransferEndCount, 1);
+}
+
+// The sender never sends again after the BlockAck, so the abort is held for a reply that never comes. The transfer timeout
+// ends the transfer without sending the abort.
+TEST_F(TestTransferDiagnosticLogExchange, EndsTransferWhenSenderStaysSilentAfterAbort)
+{
+    // kBdxTimeout in BdxTransferDiagnosticLog.cpp.
+    constexpr System::Clock::Milliseconds64 kTransferTimeout = System::Clock::Seconds16(5 * 60);
+
+    System::Clock::ClockBase & realClock = System::SystemClock();
+    System::Clock::Internal::MockClock mockClock;
+    mockClock.SetMonotonic(realClock.GetMonotonicMilliseconds64());
+    System::Clock::Internal::SetSystemClockForTesting(&mockClock);
+    auto restoreClock = ScopeExit([&realClock] { System::Clock::Internal::SetSystemClockForTesting(&realClock); });
+
+    auto advance = [&](System::Clock::Milliseconds64 duration, System::Clock::Milliseconds64 step) {
+        for (System::Clock::Milliseconds64 elapsed{ 0 }; elapsed < duration; elapsed += step)
+        {
+            mockClock.AdvanceMonotonic(step);
+            GetIOContext().DriveIO();
+        }
+    };
+
+    bool abortRequested = false;
+    mSender.mOnBlockAck = [this, &abortRequested] {
+        ASSERT_NE(mReceiver.mTransfer, nullptr);
+        EXPECT_SUCCESS(mReceiver.mTransfer->Reject(CHIP_ERROR_INVALID_ARGUMENT));
+        abortRequested = true;
+    };
+    Messaging::ExchangeContext * exchange = NewExchangeToAlice(&mSender);
+    ASSERT_NE(exchange, nullptr);
+    ASSERT_SUCCESS(mSender.Start(exchange));
+
+    // Runs the transfer up to the abort, including the MRP acks.
+    advance(System::Clock::Seconds16(1), System::Clock::Milliseconds64(10));
+    ASSERT_TRUE(abortRequested);
+
+    advance(kTransferTimeout - System::Clock::Seconds16(2), kTransferTimeout - System::Clock::Seconds16(2));
+    advance(System::Clock::Milliseconds64(100), System::Clock::Milliseconds64(10));
+    EXPECT_EQ(mReceiver.mTransferEndCount, 0) << "Transfer ended before the transfer timeout";
+
+    advance(System::Clock::Seconds16(3), System::Clock::Milliseconds64(50));
+    EXPECT_EQ(mReceiver.mTransferEndCount, 1) << "Transfer was not ended by the transfer timeout";
+    EXPECT_EQ(mReceiver.mLastEndError, CHIP_ERROR_TIMEOUT);
+    EXPECT_FALSE(mSender.mStatusReceived.has_value()) << "Abort was sent while the sender had not sent its next message";
+    // Only the sender's exchange is left. Closing the receiver's exchange releases its transfer from the server's pool.
+    EXPECT_EQ(GetExchangeManager().GetNumActiveExchanges(), 1u);
 }
 
 } // namespace

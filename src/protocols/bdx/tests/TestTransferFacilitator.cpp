@@ -144,6 +144,8 @@ public:
 
     bool CanHandleOutput() const override { return mCanHandleOutput; }
 
+    CHIP_ERROR AbortTransfer() { return mTransfer.AbortTransfer(StatusCode::kUnknown); }
+
     std::optional<TransferSessionOutputHandler> mTransferSessionOutputHandler{ std::nullopt };
     bool mCanHandleOutput = true;
 };
@@ -295,5 +297,44 @@ TEST_F(TestTransferFacilitator, TimesOutWhileOutputCannotBeHandled)
         gSystemLayerAndClock.AdvanceMonotonic(System::Clock::Milliseconds64(500));
     }
 
+    EXPECT_EQ(timeouts, 1);
+}
+
+TEST_F(TestTransferFacilitator, TimesOutWhileHeldStatusReportIsPending)
+{
+    TestInitiator initiator;
+
+    int timeouts                            = 0;
+    initiator.mTransferSessionOutputHandler = [&timeouts](TransferSession::OutputEvent & event) {
+        if (event.EventType == TransferSession::OutputEventType::kTransferTimeout)
+        {
+            timeouts++;
+        }
+    };
+
+    auto initData           = TransferSession::TransferInitData();
+    initData.MaxBlockSize   = 1024;
+    initData.FileDesignator = reinterpret_cast<const uint8_t *>("test_file.txt");
+    initData.FileDesLength  = static_cast<uint16_t>(strlen(reinterpret_cast<const char *>(initData.FileDesignator)));
+    EXPECT_EQ(initiator.InitiateTransfer(&gSystemLayerAndClock, TransferRole::kSender, initData, System::Clock::Seconds16(10),
+                                         System::Clock::Milliseconds32(500)),
+              CHIP_NO_ERROR);
+
+    // The first poll hands out the SendInit.
+    gSystemLayerAndClock.AdvanceMonotonic(System::Clock::Milliseconds64(500));
+
+    // The pending output is a StatusReport, which the TransferSession does not time, held back for a reply that never comes.
+    initiator.mCanHandleOutput = false;
+    EXPECT_EQ(initiator.AbortTransfer(), CHIP_NO_ERROR);
+    for (int i = 0; i < 19; i++)
+    {
+        gSystemLayerAndClock.AdvanceMonotonic(System::Clock::Milliseconds64(500));
+    }
+    EXPECT_EQ(timeouts, 0);
+
+    for (int i = 0; i < 4; i++)
+    {
+        gSystemLayerAndClock.AdvanceMonotonic(System::Clock::Milliseconds64(500));
+    }
     EXPECT_EQ(timeouts, 1);
 }

@@ -112,7 +112,9 @@ private:
 
     BDXTransferProxyDiagnosticLog mTransferProxy;
     bool mIsExchangeClosing = false;
-    // Whether the deferral of output has been logged for the current wait for an ack. Only used to log once per wait.
+    // Set after sending a message that expects a response, cleared when the peer's next message arrives.
+    bool mAwaitingPeerMessage = false;
+    // Whether the deferral of output has been logged for the current wait. Only used to log once per wait.
     mutable bool mLoggedDeferral = false;
 
     System::Layer * mSystemLayer;

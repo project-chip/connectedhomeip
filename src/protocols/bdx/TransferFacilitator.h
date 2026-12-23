@@ -28,6 +28,8 @@
 #include <protocols/bdx/BdxTransferSession.h>
 #include <system/SystemLayer.h>
 
+#include <optional>
+
 #pragma once
 
 namespace chip {
@@ -96,14 +98,13 @@ protected:
      * PollForOutput calls this on every poll tick, so an override must be cheap and must not change the transfer state (other than,
      * for example, a flag used only for logging).
      *
-     * While this returns false, PollForOutput only checks the transfer timeout and leaves all other TransferSession output
-     * pending. Nothing is lost: a StatusReport or Block received in the meantime stays queued in the TransferSession and is
-     * handled on the first poll after this returns true. A timeout is handed to HandleTransferSessionOutput as usual, so a
-     * transfer that times out while output is held back ends as it would otherwise.
+     * While this returns false, PollForOutput only checks for a timeout and leaves all other TransferSession output pending.
+     * Nothing is lost: a StatusReport or Block received in the meantime stays queued in the TransferSession and is handled on
+     * the first poll after this returns true.
      *
-     * An override should only return false for a condition that is bounded and that ends without PollForOutput running,
-     * for example the wait for an MRP ack. That wait ends when the ack arrives, or when MRP exhausts its retransmissions of
-     * the message and drops it, which clears the wait.
+     * The transfer times out when the TransferSession reports a timeout, or when output has been held back for the transfer
+     * timeout given to PrepareForTransfer or InitiateTransfer, even if the pending output is a StatusReport, which the
+     * TransferSession no longer times. The timeout is handed to HandleTransferSessionOutput, which must end the transfer.
      *
      * @return true if output can be handled (the default).
      */
@@ -118,6 +119,9 @@ protected:
     Messaging::ExchangeContext * mExchangeCtx = nullptr;
     System::Layer * mSystemLayer              = nullptr;
     System::Clock::Timeout mPollFreq;
+    System::Clock::Timeout mTimeout = System::Clock::kZero;
+    // When CanHandleOutput started returning false. Empty while output can be handled.
+    std::optional<System::Clock::Timestamp> mOutputHeldSince;
     static constexpr System::Clock::Timeout kDefaultPollFreq    = System::Clock::Milliseconds32(500);
     static constexpr System::Clock::Timeout kImmediatePollDelay = System::Clock::Milliseconds32(1);
 };
