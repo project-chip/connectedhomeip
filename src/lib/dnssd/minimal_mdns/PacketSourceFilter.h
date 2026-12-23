@@ -23,8 +23,7 @@
 #include <lib/core/CHIPError.h>
 
 #if CHIP_SYSTEM_CONFIG_USE_ZEPHYR_NET_IF
-#include <lib/support/CodeUtils.h>
-#include <zephyr/net/net_if.h>
+#include <lib/dnssd/minimal_mdns/PacketSourceFilterZephyr.h>
 #endif // CHIP_SYSTEM_CONFIG_USE_ZEPHYR_NET_IF
 
 namespace mdns {
@@ -96,35 +95,19 @@ bool IsFromAttachedSubnet(const chip::Inet::IPPacketInfo & info, AddressIterator
 /// IPv4 addresses and /128 for IPv6 addresses without an on-link prefix, so it cannot be used.
 inline bool IsFromZephyrOnLinkSubnet(const chip::Inet::IPPacketInfo & info)
 {
-    net_if * iface = nullptr;
-    if (info.Interface.IsPresent())
-    {
-        iface = net_if_get_by_index(info.Interface.GetPlatformInterface());
-        VerifyOrReturnValue(iface != nullptr, false);
-    }
+    const int interfaceIndex = info.Interface.IsPresent() ? info.Interface.GetPlatformInterface() : 0;
 
 #if INET_CONFIG_ENABLE_IPV4
     if (info.SrcAddress.IsIPv4())
     {
-        in_addr source = info.SrcAddress.ToIPv4();
-        if (iface != nullptr)
-        {
-            return net_if_ipv4_addr_mask_cmp(iface, &source);
-        }
-        for (int index = 1; (iface = net_if_get_by_index(index)) != nullptr; ++index)
-        {
-            if (net_if_ipv4_addr_mask_cmp(iface, &source))
-            {
-                return true;
-            }
-        }
-        return false;
+        const in_addr source = info.SrcAddress.ToIPv4();
+        return IsOnLinkForZephyrInterface(interfaceIndex,
+                                          chip::ByteSpan(reinterpret_cast<const uint8_t *>(&source), sizeof(source)));
     }
 #endif // INET_CONFIG_ENABLE_IPV4
 
-    // A null `iface` makes Zephyr check the on-link prefixes of every interface.
-    in6_addr source = info.SrcAddress.ToIPv6();
-    return net_if_ipv6_addr_onlink(&iface, &source);
+    const in6_addr source = info.SrcAddress.ToIPv6();
+    return IsOnLinkForZephyrInterface(interfaceIndex, chip::ByteSpan(reinterpret_cast<const uint8_t *>(&source), sizeof(source)));
 }
 #endif // CHIP_SYSTEM_CONFIG_USE_ZEPHYR_NET_IF
 
