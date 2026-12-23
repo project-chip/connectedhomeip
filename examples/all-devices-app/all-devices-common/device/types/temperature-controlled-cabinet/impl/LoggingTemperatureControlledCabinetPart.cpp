@@ -26,8 +26,7 @@ LoggingTemperatureControlledCabinetPart::LoggingTemperatureControlledCabinetPart
 
 LoggingTemperatureControlledCabinetPart::LoggingTemperatureControlledCabinetPart(TimerDelegate & timerDelegate, Config config,
                                                                                  const char * name) :
-    TemperatureControlledCabinetPart(timerDelegate, config, static_cast<Clusters::OperationalState::Delegate &>(*this),
-                                     static_cast<Clusters::IdentifyDelegate &>(*this)),
+    TemperatureControlledCabinetPart(config, static_cast<Clusters::OperationalState::Delegate &>(*this)),
     mName(name), mTimerDelegate(timerDelegate)
 {}
 
@@ -145,21 +144,6 @@ void LoggingTemperatureControlledCabinetPart::HandleStopStateCallback(Clusters::
     mCountdownTime.SetNull();
     LogErrorOnFailure(OperationalState().SetOperationalState(Clusters::OperationalState::OperationalStateEnum::kStopped));
     err.Set(to_underlying(Clusters::OperationalState::ErrorStateEnum::kNoError));
-}
-
-void LoggingTemperatureControlledCabinetPart::OnIdentifyStart(Clusters::IdentifyCluster & cluster)
-{
-    ChipLogProgress(DeviceLayer, "TempCabinet (%s): OnIdentifyStart", mName);
-}
-
-void LoggingTemperatureControlledCabinetPart::OnIdentifyStop(Clusters::IdentifyCluster & cluster)
-{
-    ChipLogProgress(DeviceLayer, "TempCabinet (%s): OnIdentifyStop", mName);
-}
-
-void LoggingTemperatureControlledCabinetPart::OnTriggerEffect(Clusters::IdentifyCluster & cluster)
-{
-    ChipLogProgress(DeviceLayer, "TempCabinet (%s): OnTriggerEffect", mName);
 }
 
 } // namespace chip::app
