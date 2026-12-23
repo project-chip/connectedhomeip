@@ -8764,10 +8764,9 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     } ];
 }
 
-// A new error for a path logs at error level. The same error again logs at detail level and is counted in the report
-// summary, unless something has ended the episode since: a data value for the path, a subscription boundary, or a purge
-// of a cached or expected value.
-- (void)test049g_RepeatedAttributeErrorLogsAtErrorLevelOncePerEpisode
+// The first error for a path logs at error level. Further errors for the path log at detail level and are counted in
+// the report summary until a data value for the path, or an error that purges a cached or expected value.
+- (void)test049g_RepeatedAttributeErrorLogsAtErrorLevelOnceUntilAValue
 {
     dispatch_queue_t queue = dispatch_get_main_queue();
 
@@ -8850,47 +8849,38 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     clearLines();
     inject([self _attributeErrorReportForPath:path code:MTRInteractionErrorCodeUnsupportedAttribute], YES);
     expectLevel(@"identical repeat", 0, 1);
-    XCTAssertEqual(count(otherLines, @"0 values, 1 errors, 0 same as read cache, 0 expected value still present, 0 no data, 1 unchanged errors"), 1);
+    XCTAssertEqual(count(otherLines, @"0 values, 1 errors, 0 same as read cache, 0 expected value still present, 0 no data, 1 repeated errors"), 1);
 
-    // A read shares the record with the subscription.
+    // A read shares the error state with the subscription.
     clearLines();
     inject([self _attributeErrorReportForPath:path code:MTRInteractionErrorCodeUnsupportedAttribute], NO);
     expectLevel(@"identical repeat from a read", 0, 1);
 
     clearLines();
     inject([self _attributeErrorReportForPath:otherPath code:MTRInteractionErrorCodeUnsupportedAttribute], YES);
-    XCTAssertEqual(count(errorLines, otherErrorLineTag), 1, @"another path keeps its own record");
+    XCTAssertEqual(count(errorLines, otherErrorLineTag), 1, @"another path has its own error state");
     XCTAssertEqual(count(errorLines, errorLineTag), 0);
 
+    // A different error while the path is in the error state is still a repeat.
     clearLines();
     inject([self _attributeErrorReportForPath:path code:MTRInteractionErrorCodeFailure], YES);
-    expectLevel(@"changed error code", 1, 0);
+    expectLevel(@"changed error code", 0, 1);
 
-    // The same code in another domain is a different error.
     clearLines();
     inject(@[ @{
         MTRAttributePathKey : path,
         MTRErrorKey : [NSError errorWithDomain:MTRErrorDomain code:MTRInteractionErrorCodeFailure userInfo:nil],
     } ],
         YES);
-    expectLevel(@"changed error domain", 1, 0);
+    expectLevel(@"changed error domain", 0, 1);
+    XCTAssertTrue([device unitTestIsAttributePathInErrorState:path], @"the path is in the error state before the data value");
 
-    // The record now holds the new domain, so the same error again is a repeat.
-    clearLines();
-    inject(@[ @{
-        MTRAttributePathKey : path,
-        MTRErrorKey : [NSError errorWithDomain:MTRErrorDomain code:MTRInteractionErrorCodeFailure userInfo:nil],
-    } ],
-        YES);
-    expectLevel(@"repeat after changed error domain", 0, 1);
-    XCTAssertTrue([device unitTestHasLastLoggedErrorForPath:path], @"the path has an error record before the data value");
-
-    // A data value ends the episode; check the record directly, since the value it caches makes the next error purge
-    // something and log at error level whether or not the record was cleared.
+    // Check the error state directly, since the value the data report caches makes the next error purge something and
+    // log at error level either way.
     inject([self _attributeValueReportForPath:path value:5], YES);
-    XCTAssertFalse([device unitTestHasLastLoggedErrorForPath:path], @"a data value clears the path's error record");
+    XCTAssertFalse([device unitTestIsAttributePathInErrorState:path], @"a data value takes the path out of the error state");
 
-    // A data value ends only its own path's episode.
+    // A data value changes only its own path's error state.
     clearLines();
     inject([self _attributeErrorReportForPath:otherPath code:MTRInteractionErrorCodeUnsupportedAttribute], YES);
     XCTAssertEqual(count(errorLines, otherErrorLineTag), 0, @"another path's repeat after a data value: error-level lines");
@@ -8900,7 +8890,7 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     inject([self _attributeErrorReportForPath:path code:MTRInteractionErrorCodeFailure], YES);
     expectLevel(@"after a data value", 1, 0);
 
-    // Repeat once more so the record holds this error, then make the next repeat purge an expected value.
+    // Repeat once more, then make the next repeat purge an expected value.
     inject([self _attributeErrorReportForPath:path code:MTRInteractionErrorCodeFailure], YES);
     uint64_t expectedValueID = 0;
     [device setExpectedValues:@[ @{
@@ -8914,108 +8904,11 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     inject([self _attributeErrorReportForPath:path code:MTRInteractionErrorCodeFailure], YES);
     XCTAssertEqual(count(errorLines, errorLineTag), 1, @"repeat that purges an expected value");
     XCTAssertEqual(count(otherLines, errorLineTag), 0, @"repeat that purges an expected value");
-
-    void (^expectErrorAfterBoundary)(NSString *, dispatch_block_t) = ^(NSString * step, dispatch_block_t boundary) {
-        inject([self _attributeErrorReportForPath:path code:MTRInteractionErrorCodeFailure], YES);
-        [sController syncRunOnWorkQueue:boundary error:nil];
-        [device unitTestSyncRunOnDeviceQueue:^ {}];
-        clearLines();
-        inject([self _attributeErrorReportForPath:path code:MTRInteractionErrorCodeFailure], YES);
-        expectLevel(step, 1, 0);
-    };
-    expectErrorAfterBoundary(@"after a resubscription", ^{
-        [device _handleResubscriptionNeededWithDelay:@(60000)];
-    });
-    expectErrorAfterBoundary(@"after a subscription error", ^{
-        [device _handleSubscriptionError:[NSError errorWithDomain:MTRErrorDomain code:MTRErrorCodeTimeout userInfo:nil]];
-    });
-    expectErrorAfterBoundary(@"after a subscription reset", ^{
-        // Already reattempting, so the reset schedules no retry of its own.
-        device.reattemptingSubscription = YES;
-        [device _handleSubscriptionReset:nil];
-    });
 }
 
-// A report that reached the device queue before a subscription boundary must not carry its error into the next episode.
-- (void)test049h_AttributeErrorQueuedBeforeBoundaryDoesNotSuppressNextEpisode
-{
-    dispatch_queue_t queue = dispatch_get_main_queue();
-
-    __auto_type * device = [MTRDevice deviceWithNodeID:@(kDeviceId1) controller:sController];
-    __auto_type * delegate = [[MTRDeviceTestDelegateWithSubscriptionSetupOverride alloc] init];
-    delegate.skipSetupSubscription = YES;
-    delegate.onReportEnd = ^{
-    };
-    [device setDelegate:delegate queue:queue];
-
-    __auto_type * path = [MTRAttributePath attributePathWithEndpointID:@(1) clusterID:@(MTRClusterIDTypeUnitTestingID) attributeID:@(0x4003)];
-    NSString * deviceTag = [NSString stringWithFormat:@"%p", device];
-    NSString * errorLineTag = [NSString stringWithFormat:@"report %@ error", path];
-
-    __block os_unfair_lock linesLock = OS_UNFAIR_LOCK_INIT;
-    NSMutableArray<NSString *> * errorLines = [NSMutableArray array];
-    MTRSetLogCallback(MTRLogTypeDetail, ^(MTRLogType type, NSString * moduleName, NSString * message) {
-        if (type != MTRLogTypeError || ![message containsString:deviceTag]) {
-            return;
-        }
-        os_unfair_lock_lock(&linesLock);
-        [errorLines addObject:message];
-        os_unfair_lock_unlock(&linesLock);
-    });
-    [self addTeardownBlock:^{
-        MTRSetLogCallback(MTRLogTypeError, nil);
-    }];
-    NSUInteger (^errorLineCount)(void) = ^{
-        os_unfair_lock_lock(&linesLock);
-        NSUInteger matching = [errorLines filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF CONTAINS %@", errorLineTag]].count;
-        os_unfair_lock_unlock(&linesLock);
-        return matching;
-    };
-
-    NSArray * report = [self _attributeErrorReportForPath:path code:MTRInteractionErrorCodeUnsupportedAttribute];
-
-    // Hold the device queue, queue an old-episode error report from the Matter queue the way a subscription report
-    // arrives, and cross the boundary before the device queue runs it.
-    dispatch_semaphore_t deviceQueueBlocker = dispatch_semaphore_create(0);
-    [self addTeardownBlock:^{
-        dispatch_semaphore_signal(deviceQueueBlocker);
-    }];
-    dispatch_async(device.queue, ^{
-        dispatch_semaphore_wait(deviceQueueBlocker, DISPATCH_TIME_FOREVER);
-    });
-    [sController syncRunOnWorkQueue:^{
-        [device _handleReportBegin];
-        dispatch_async(device.queue, ^{
-            [device _handleAttributeReport:report fromSubscription:YES];
-            [device _handleReportEnd];
-        });
-        [device _handleResubscriptionNeededWithDelay:@(60000)];
-    } error:nil];
-    // Report end reaches the delegate asynchronously on its queue, so wait for the old episode's
-    // report end before installing the next handler; otherwise it would fulfill the new expectation.
-    XCTestExpectation * oldEpisodeReportEnd = [self expectationWithDescription:@"old episode report end"];
-    delegate.onReportEnd = ^{
-        [oldEpisodeReportEnd fulfill];
-    };
-    dispatch_semaphore_signal(deviceQueueBlocker);
-    [device unitTestSyncRunOnDeviceQueue:^ {}];
-    [self waitForExpectations:@[ oldEpisodeReportEnd ] timeout:kTimeoutInSeconds];
-    XCTAssertEqual(errorLineCount(), 1, @"old-episode error");
-
-    XCTestExpectation * reportEnd = [self expectationWithDescription:@"new episode report end"];
-    delegate.onReportEnd = ^{
-        [reportEnd fulfill];
-    };
-    [device unitTestInjectAttributeReport:report fromSubscription:YES];
-    [self waitForExpectations:@[ reportEnd ] timeout:kTimeoutInSeconds];
-    delegate.onReportEnd = ^{
-    };
-    XCTAssertEqual(errorLineCount(), 2, @"first error of the new episode");
-}
-
-// An attribute error equal to the last one delivered for its path in this subscription episode is not delivered again;
-// a changed error, a data value and each subscription boundary let it through.
-- (void)test049i_RepeatedAttributeErrorIsDeliveredOncePerEpisode
+// After an attribute error is delivered for a path, further errors for it are not delivered until a data value for the
+// path is.
+- (void)test049i_RepeatedAttributeErrorIsDeliveredOnceUntilAValue
 {
     dispatch_queue_t queue = dispatch_get_main_queue();
 
@@ -9061,35 +8954,17 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
 
     expectDelivered(@"first error", unsupported, 1);
     expectDelivered(@"same error again", unsupported, 0);
-    expectDelivered(@"changed error", failure, 1);
+    expectDelivered(@"changed error", failure, 0);
     expectDelivered(@"changed error again", failure, 0);
 
     deliveredValues = 0;
     inject([self _attributeValueReportForPath:path value:5]);
     XCTAssertEqual(deliveredValues, 1, @"a data value is delivered");
     expectDelivered(@"same error after a data value", failure, 1);
-
-    void (^expectDeliveredAfterBoundary)(NSString *, dispatch_block_t) = ^(NSString * step, dispatch_block_t boundary) {
-        inject(failure);
-        [sController syncRunOnWorkQueue:boundary error:nil];
-        [device unitTestSyncRunOnDeviceQueue:^ {}];
-        expectDelivered(step, failure, 1);
-    };
-    expectDeliveredAfterBoundary(@"after a resubscription", ^{
-        [device _handleResubscriptionNeededWithDelay:@(60000)];
-    });
-    expectDeliveredAfterBoundary(@"after a subscription error", ^{
-        [device _handleSubscriptionError:[NSError errorWithDomain:MTRErrorDomain code:MTRErrorCodeTimeout userInfo:nil]];
-    });
-    expectDeliveredAfterBoundary(@"after a subscription reset", ^{
-        // Already reattempting, so the reset schedules no retry of its own.
-        device.reattemptingSubscription = YES;
-        [device _handleSubscriptionReset:nil];
-    });
 }
 
-// A delivered expected value starts a new episode, so after it expires with nothing in the read cache, the error it
-// replaced is delivered again.
+// A delivered expected value takes the path out of the error state, so after it expires with nothing in the read cache,
+// the error it replaced is delivered again.
 - (void)test049j_AttributeErrorIsDeliveredAgainAfterAnExpectedValueExpires
 {
     dispatch_queue_t queue = dispatch_get_main_queue();
