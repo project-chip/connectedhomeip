@@ -19,7 +19,6 @@
 
 #include <algorithm>
 #include <app-common/zap-generated/attributes/Accessors.h>
-#include <app/reporting/reporting.h>
 #include <lib/support/CodeUtils.h>
 #include <lib/support/TypeTraits.h>
 #include <platform/CHIPDeviceLayer.h>
@@ -179,7 +178,6 @@ uint32_t MessagesManager::GetFeatureMap(EndpointId endpoint)
     FeatureMap.Set(Feature::kMultiModalMessages);
 
     uint32_t featureMap = FeatureMap.Raw();
-    ChipLogProgress(Zcl, "GetFeatureMap featureMap=%d", featureMap);
     // forcing to all features since this implementation supports all
     // Attributes::FeatureMap::Get(endpoint, &featureMap);
     return featureMap;
@@ -194,8 +192,10 @@ void MessagesManager::NotifyMessagesChanged()
     // than reasoning about which one moved, and a subscriber that never hears about a change
     // is left holding a stale list.
     VerifyOrReturn(mEndpointId != kInvalidEndpointId);
-    MatterReportingAttributeChangeCallback(mEndpointId, Id, Attributes::Messages::Id);
-    MatterReportingAttributeChangeCallback(mEndpointId, Id, Attributes::ActiveMessageIDs::Id);
+    Clusters::MessagesCluster * cluster = FindClusterOnEndpoint(mEndpointId);
+    VerifyOrReturn(cluster != nullptr);
+    cluster->NotifyAttributeChanged(Attributes::Messages::Id);
+    cluster->NotifyAttributeChanged(Attributes::ActiveMessageIDs::Id);
 }
 
 std::list<CachedMessage>::iterator MessagesManager::FindCachedMessage(ByteSpan messageId)
