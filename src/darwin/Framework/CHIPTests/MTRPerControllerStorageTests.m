@@ -761,10 +761,13 @@ static void OnBrowse(DNSServiceRef serviceRef, DNSServiceFlags flags, uint32_t i
     XCTAssertFalse([controller isRunning]);
 }
 
-// A controller shutting down holds its own lock while it tells the factory, and a controller starting with the
-// same identity holds the factory's lock while it looks for a controller pending shutdown. Neither may wait for
-// the other.
-- (void)testShutdownWhileStartingControllerWithSameIdentityDoesNotDeadlock
+// Make sure that we don't deadlock due to different orderings of controllers taking
+// their own lock and the factory's lock during startup and shutdown.
+//
+// This runs a start and a shutdown on two threads, but the factory is still not safe to use
+// concurrently: this covers only this one lock ordering. The second controller uses the same
+// identity so that its start also depends on the first shutdown finishing.
+- (void)testShutdownWhileStartingControllerDoesNotDeadlock
 {
     __auto_type * rootKeys = [[MTRTestKeys alloc] init];
     XCTAssertNotNil(rootKeys);
@@ -835,8 +838,8 @@ static void OnBrowse(DNSServiceRef serviceRef, DNSServiceFlags flags, uint32_t i
     [secondController shutdown];
 }
 
-// A controller whose shutdown is pending because of a run assertion can be reused by one start with the same identity.
-// Two concurrent starts look it up without the factory's lock, so only one of them may claim it.
+// A controller whose shutdown is pending because of a run assertion is reused by a start with the same identity.
+// Two concurrent starts should not both be able to claim it.
 - (void)testPendingShutdownControllerIsClaimedOnce
 {
     __auto_type * rootKeys = [[MTRTestKeys alloc] init];
@@ -868,22 +871,24 @@ static void OnBrowse(DNSServiceRef serviceRef, DNSServiceFlags flags, uint32_t i
     [controller shutdown];
     XCTAssertTrue([controller isRunning]);
 
-    // The same certificates startControllerWithRootKeys: builds for this identity.
-    __auto_type * root = [MTRCertificates createRootCertificate:rootKeys issuerID:@(1) fabricID:nil error:&error];
-    XCTAssertNotNil(root);
-    __auto_type * operationalPublicKey = [operationalKeys copyPublicKey];
-    __auto_type * operational = [MTRCertificates createOperationalCertificate:rootKeys
-                                                           signingCertificate:root
-                                                         operationalPublicKey:operationalPublicKey
-                                                                     fabricID:fabricID
-                                                                       nodeID:nodeID
-                                                        caseAuthenticatedTags:nil
-                                                                        error:&error];
-    CFRelease(operationalPublicKey);
-    XCTAssertNotNil(operational);
+    MTRDeviceController * reused = [self startControllerWithRootKeys:rootKeys
+                                                     operationalKeys:operationalKeys
+                                                            fabricID:fabricID
+                                                              nodeID:nodeID
+                                                             storage:storageDelegate
+                                                               error:&error];
+    XCTAssertNil(error);
+    XCTAssertEqual(reused, controller);
 
-    XCTAssertTrue([controller claimPendingShutdownWithOperationalCertificate:operational andRootCertificate:root]);
-    XCTAssertFalse([controller claimPendingShutdownWithOperationalCertificate:operational andRootCertificate:root]);
+    // The pending shutdown was claimed, so this fails as in test002_TryStartingTwoControllersWithSameNodeID.
+    MTRDeviceController * other = [self startControllerWithRootKeys:rootKeys
+                                                    operationalKeys:operationalKeys
+                                                           fabricID:fabricID
+                                                             nodeID:nodeID
+                                                            storage:storageDelegate
+                                                              error:&error];
+    XCTAssertNil(other);
+    XCTAssertNotNil(error);
 
     [controller removeRunAssertion];
     XCTAssertTrue([controller isRunning]);

@@ -170,6 +170,9 @@ MTR_DIRECT_MEMBERS
     // C. Apart from item A, accesses on the Matter queue must be reads only and
     //    must lock.
     // D. Locking around reads not from the Matter queue is OK but not required.
+    // E. Never call into a controller, take another lock or dispatch_sync while
+    //    holding this lock: controllers call controllerShuttingDown: while
+    //    holding their own locks.
     os_unfair_lock _controllersLock;
     NSMutableArray<MTRDeviceController_Concrete *> * _controllers;
     MTRDeviceController_Concrete * _controllerBeingStarted;
@@ -1166,16 +1169,7 @@ MTR_DIRECT_MEMBERS
 
 - (nullable MTRDeviceController_Concrete *)_findPendingShutdownControllerWithOperationalCertificate:(nullable MTRCertificateDERBytes)operationalCertificate andRootCertificate:(nullable MTRCertificateDERBytes)rootCertificate
 {
-    // Check the controllers without holding _controllersLock: the check takes each controller's own lock, which a
-    // controller holds while it shuts down and calls controllerShuttingDown:, which takes _controllersLock.
-    NSArray<MTRDeviceController_Concrete *> * controllers;
-    {
-        std::lock_guard lock(_controllersLock);
-        controllers = [_controllers copy];
-    }
-    for (MTRDeviceController_Concrete * controller in controllers) {
-        // The controller checks and clears its pending shutdown under its own lock, so two concurrent lookups
-        // cannot both reuse it.
+    for (MTRDeviceController_Concrete * controller in [self getRunningControllers]) {
         if ([controller claimPendingShutdownWithOperationalCertificate:operationalCertificate andRootCertificate:rootCertificate]) {
             MTR_LOG("%@ Found existing controller %@ that is pending shutdown and matching parameters, re-using it", self, controller);
             return controller;

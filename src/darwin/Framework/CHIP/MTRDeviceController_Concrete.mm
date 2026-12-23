@@ -391,21 +391,19 @@ typedef void (^CommissionDeviceBlock)(MTRCommissioningParameters *);
 - (BOOL)claimPendingShutdownWithOperationalCertificate:(nullable MTRCertificateDERBytes)operationalCertificate andRootCertificate:(nullable MTRCertificateDERBytes)rootCertificate
 {
     if (!operationalCertificate || !rootCertificate) {
-        return FALSE;
+        return NO;
     }
     NSNumber * nodeID = [MTRDeviceControllerParameters nodeIDFromNOC:operationalCertificate];
     NSNumber * fabricID = [MTRDeviceControllerParameters fabricIDFromNOC:operationalCertificate];
     NSData * publicKey = [MTRDeviceControllerParameters publicKeyFromCertificate:rootCertificate];
     // MTREqualObjects treats two nils as equal, so an identity that failed to parse must not match.
-    if (!nodeID || !fabricID || !publicKey) {
-        return NO;
-    }
+    VerifyOrReturnValue(nodeID != nil && fabricID != nil && publicKey != nil, NO);
 
     std::lock_guard lock(_assertionLock);
 
-    if (!(_keepRunningAssertionCounter > 0 && _shutdownPending && MTREqualObjects(nodeID, self.nodeID) && MTREqualObjects(fabricID, self.fabricID) && MTREqualObjects(publicKey, self.rootPublicKey))) {
-        return NO;
-    }
+    VerifyOrReturnValue(_keepRunningAssertionCounter > 0 && _shutdownPending, NO);
+    // A run assertion can only be held once startup has finished, so our identity is only safe to read after this check.
+    VerifyOrReturnValue(MTREqualObjects(nodeID, self.nodeID) && MTREqualObjects(fabricID, self.fabricID) && MTREqualObjects(publicKey, self.rootPublicKey), NO);
     _shutdownPending = NO;
     return YES;
 }
