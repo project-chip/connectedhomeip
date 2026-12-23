@@ -20,6 +20,7 @@
 #include "tls-certificate-management-instance.h"
 #include "tls-client-management-instance.h"
 #include <app/clusters/push-av-stream-transport-server/CodegenIntegration.h>
+#include <app/server/Server.h>
 
 using namespace chip;
 using namespace chip::app;
@@ -307,7 +308,8 @@ void CameraApp::CreateAndInitializeCameraAVStreamMgmt()
 void CameraApp::InitCameraDeviceClusters()
 {
     // Initialize Cluster Servers
-    mWebRTCTransportProviderServer.Create(mEndpoint, mCameraDevice->GetWebRTCProviderDelegate());
+    mWebRTCTransportProviderServer.Create(mEndpoint, mCameraDevice->GetWebRTCProviderDelegate(),
+                                          Server::GetInstance().GetFabricTable());
     CHIP_ERROR err = CodegenDataModelProvider::Instance().Registry().Register(mWebRTCTransportProviderServer.Registration());
     if (err != CHIP_NO_ERROR)
     {
