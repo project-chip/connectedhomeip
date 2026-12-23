@@ -423,26 +423,20 @@ void CameraAVStreamManager::OnVideoStreamAllocated(const VideoStreamStruct & all
     switch (action)
     {
     case StreamAllocationAction::kNewAllocation:
-        ChipLogProgress(Camera, "Starting new video stream with ID: %u", allocatedStream.videoStreamID);
-        mCameraDeviceHAL->GetCameraHALInterface().StartVideoStream(allocatedStream);
-
-        // Set the current frame rate attribute from HAL once stream has started
-        SyncCurrentFrameRateFromHAL();
+        ChipLogProgress(Camera, "Video stream with ID: %u allocated", allocatedStream.videoStreamID);
         break;
 
     case StreamAllocationAction::kModification:
-        // Find the stream and restart it with new parameters
-        for (VideoStream & stream : mCameraDeviceHAL->GetCameraHALInterface().GetAvailableVideoStreams())
+        if (allocatedStream.referenceCount > 0)
         {
-            if (stream.videoStreamParams.videoStreamID == allocatedStream.videoStreamID && stream.isAllocated)
+            ChipLogProgress(Camera, "Restarting video stream with ID: %u due to modifications", allocatedStream.videoStreamID);
+            mCameraDeviceHAL->GetCameraHALInterface().StopVideoStream(allocatedStream.videoStreamID);
+            if (mCameraDeviceHAL->GetCameraHALInterface().StartVideoStream(allocatedStream) != CameraError::SUCCESS)
             {
-                // For modifications, we always stop and restart the stream to ensure new parameters are applied
-                ChipLogProgress(Camera, "Restarting video stream with ID: %u due to modifications", allocatedStream.videoStreamID);
-                mCameraDeviceHAL->GetCameraHALInterface().StopVideoStream(allocatedStream.videoStreamID);
-                mCameraDeviceHAL->GetCameraHALInterface().StartVideoStream(allocatedStream);
-                SyncCurrentFrameRateFromHAL();
-                break;
+                ChipLogError(Camera, "Failed to restart HAL Video Stream for ID %u after modification.",
+                             allocatedStream.videoStreamID);
             }
+            SyncCurrentFrameRateFromHAL();
         }
         break;
 
@@ -451,12 +445,19 @@ void CameraAVStreamManager::OnVideoStreamAllocated(const VideoStreamStruct & all
         {
             if (stream.videoStreamParams.videoStreamID == allocatedStream.videoStreamID && stream.isAllocated)
             {
-                if (stream.videoContext == nullptr)
+                if (allocatedStream.referenceCount > 0 && stream.videoContext == nullptr)
                 {
                     ChipLogProgress(Camera, "Restarting inactive allocated video stream with ID: %u on reuse",
                                     allocatedStream.videoStreamID);
-                    mCameraDeviceHAL->GetCameraHALInterface().StartVideoStream(allocatedStream);
-                    SyncCurrentFrameRateFromHAL();
+                    if (mCameraDeviceHAL->GetCameraHALInterface().StartVideoStream(allocatedStream) != CameraError::SUCCESS)
+                    {
+                        ChipLogError(Camera, "Failed to restart HAL Video Stream for ID %u on reuse.",
+                                     allocatedStream.videoStreamID);
+                    }
+                    else
+                    {
+                        SyncCurrentFrameRateFromHAL();
+                    }
                 }
                 else
                 {
@@ -533,10 +534,6 @@ Protocols::InteractionModel::Status CameraAVStreamManager::AudioStreamAllocate(c
             if (!stream.isAllocated)
             {
                 stream.isAllocated = true;
-
-                // Start the audio stream from HAL for serving.
-                mCameraDeviceHAL->GetCameraHALInterface().StartAudioStream(outStreamID);
-
                 return Status::Success;
             }
             else
@@ -870,9 +867,6 @@ CameraAVStreamManager::AllocatedVideoStreamsLoaded()
             halStream.isAllocated = true;
             ChipLogProgress(Camera, "HAL Video Stream ID %u marked as allocated from persisted state.",
                             halStream.videoStreamParams.videoStreamID);
-
-            // Signal for starting the video stream
-            OnVideoStreamAllocated(*it, StreamAllocationAction::kNewAllocation);
         }
     }
 
@@ -897,14 +891,6 @@ CameraAVStreamManager::AllocatedAudioStreamsLoaded()
             halStream.isAllocated = true;
             ChipLogProgress(Camera, "HAL Audio Stream ID %u marked as allocated from persisted state.",
                             halStream.audioStreamParams.audioStreamID);
-
-            // Start the audio stream from HAL for serving.
-            if (mCameraDeviceHAL->GetCameraHALInterface().StartAudioStream(halStream.audioStreamParams.audioStreamID) !=
-                CameraError::SUCCESS)
-            {
-                ChipLogError(Camera, "Failed to start HAL Audio Stream for persisted ID %u.",
-                             halStream.audioStreamParams.audioStreamID);
-            }
         }
     }
 
@@ -1064,75 +1050,83 @@ CHIP_ERROR
 CameraAVStreamManager::OnTransportAcquireAudioVideoStreams(const std::vector<uint16_t> & audioStreams,
                                                            const std::vector<uint16_t> & videoStreams)
 {
-    // Update the available audio streams in the HAL
+    auto * cluster = GetCameraAVStreamManagementCluster();
+    VerifyOrReturnError(cluster != nullptr, CHIP_ERROR_INTERNAL);
+
+    std::vector<uint16_t> acquiredAudio;
+    std::vector<uint16_t> acquiredVideo;
+    auto rollback = [this, &acquiredAudio, &acquiredVideo]() {
+        LogErrorOnFailure(OnTransportReleaseAudioVideoStreams(acquiredAudio, acquiredVideo));
+    };
+
+    auto & hal = mCameraDeviceHAL->GetCameraHALInterface();
+
     for (uint16_t audioStreamID : audioStreams)
     {
-        for (AudioStream & stream : mCameraDeviceHAL->GetCameraHALInterface().GetAvailableAudioStreams())
+        CHIP_ERROR err = cluster->UpdateAudioStreamRefCount(audioStreamID, /* shouldIncrement = */ true);
+        if (err != CHIP_NO_ERROR)
+        {
+            ChipLogError(Camera, "Failed to increment audio stream %u ref count in SDK: %" CHIP_ERROR_FORMAT, audioStreamID,
+                         err.Format());
+            rollback();
+            return err;
+        }
+        acquiredAudio.push_back(audioStreamID);
+
+        for (AudioStream & stream : hal.GetAvailableAudioStreams())
         {
             if (stream.audioStreamParams.audioStreamID == audioStreamID && stream.isAllocated)
             {
-                if (stream.audioStreamParams.referenceCount < UINT8_MAX)
+                if (stream.audioContext == nullptr)
                 {
-                    stream.audioStreamParams.referenceCount++;
-                }
-                else
-                {
-                    ChipLogError(Camera, "Attempted to increment audio stream %u ref count beyond max limit", audioStreamID);
+                    ChipLogProgress(Camera, "Starting audio stream with ID: %u", audioStreamID);
+                    if (hal.StartAudioStream(audioStreamID) != CameraError::SUCCESS)
+                    {
+                        ChipLogError(Camera, "Failed to start HAL Audio Stream for ID %u on acquire.", audioStreamID);
+                    }
                 }
                 break;
             }
         }
-
-        // Update the counts in the SDK allocated stream attributes
-        if (GetCameraAVStreamManagementCluster()->UpdateAudioStreamRefCount(audioStreamID, /* shouldIncrement = */ true) !=
-            CHIP_NO_ERROR)
-        {
-            ChipLogError(Camera, "Failed to increment audio stream %u ref count in SDK", audioStreamID);
-        }
     }
 
-    // Update the available video streams in the HAL
     for (uint16_t videoStreamID : videoStreams)
     {
-        for (VideoStream & stream : mCameraDeviceHAL->GetCameraHALInterface().GetAvailableVideoStreams())
+        CHIP_ERROR err = cluster->UpdateVideoStreamRefCount(videoStreamID, /* shouldIncrement = */ true);
+        if (err != CHIP_NO_ERROR)
+        {
+            ChipLogError(Camera, "Failed to increment video stream %u ref count in SDK: %" CHIP_ERROR_FORMAT, videoStreamID,
+                         err.Format());
+            rollback();
+            return err;
+        }
+        acquiredVideo.push_back(videoStreamID);
+
+        for (VideoStream & stream : hal.GetAvailableVideoStreams())
         {
             if (stream.videoStreamParams.videoStreamID == videoStreamID && stream.isAllocated)
             {
                 if (stream.videoContext == nullptr)
                 {
-                    const VideoStreamStruct * restartParams = &stream.videoStreamParams;
-                    if (GetCameraAVStreamManagementCluster() != nullptr)
+                    const auto & allocatedStreams = cluster->GetAllocatedVideoStreams();
+                    auto allocIt                  = std::find_if(
+                        allocatedStreams.begin(), allocatedStreams.end(),
+                        [videoStreamID](const VideoStreamStruct & allocated) { return allocated.videoStreamID == videoStreamID; });
+                    if (allocIt != allocatedStreams.end())
                     {
-                        const auto & allocatedStreams = GetCameraAVStreamManagementCluster()->GetAllocatedVideoStreams();
-                        auto allocIt =
-                            std::find_if(allocatedStreams.begin(), allocatedStreams.end(),
-                                         [videoStreamID](const VideoStreamStruct & s) { return s.videoStreamID == videoStreamID; });
-                        if (allocIt != allocatedStreams.end())
+                        ChipLogProgress(Camera, "Starting video stream with ID: %u", videoStreamID);
+                        if (hal.StartVideoStream(*allocIt) != CameraError::SUCCESS)
                         {
-                            restartParams = &(*allocIt);
+                            ChipLogError(Camera, "Failed to start HAL Video Stream for ID %u on acquire.", videoStreamID);
+                        }
+                        else
+                        {
+                            SyncCurrentFrameRateFromHAL();
                         }
                     }
-                    ChipLogProgress(Camera, "Restarting inactive allocated video stream %u on transport acquire", videoStreamID);
-                    mCameraDeviceHAL->GetCameraHALInterface().StartVideoStream(*restartParams);
-                    SyncCurrentFrameRateFromHAL();
-                }
-                if (stream.videoStreamParams.referenceCount < UINT8_MAX)
-                {
-                    stream.videoStreamParams.referenceCount++;
-                }
-                else
-                {
-                    ChipLogError(Camera, "Attempted to increment video stream %u ref count beyond max limit", videoStreamID);
                 }
                 break;
             }
-        }
-
-        // Update the counts in the SDK allocated stream attributes
-        if (GetCameraAVStreamManagementCluster()->UpdateVideoStreamRefCount(videoStreamID, /* shouldIncrement = */ true) !=
-            CHIP_NO_ERROR)
-        {
-            ChipLogError(Camera, "Failed to increment video stream %u ref count in SDK", videoStreamID);
         }
     }
 
@@ -1143,57 +1137,53 @@ CHIP_ERROR
 CameraAVStreamManager::OnTransportReleaseAudioVideoStreams(const std::vector<uint16_t> & audioStreams,
                                                            const std::vector<uint16_t> & videoStreams)
 {
-    // Update the available audio streams in the HAL
+    auto * cluster = GetCameraAVStreamManagementCluster();
+    VerifyOrReturnError(cluster != nullptr, CHIP_ERROR_INTERNAL);
+
+    auto & hal = mCameraDeviceHAL->GetCameraHALInterface();
+
     for (uint16_t audioStreamID : audioStreams)
     {
-        for (AudioStream & stream : mCameraDeviceHAL->GetCameraHALInterface().GetAvailableAudioStreams())
-        {
-            if (stream.audioStreamParams.audioStreamID == audioStreamID && stream.isAllocated)
-            {
-                if (stream.audioStreamParams.referenceCount > 0)
-                {
-                    stream.audioStreamParams.referenceCount--;
-                }
-                else
-                {
-                    ChipLogError(Camera, "Attempted to decrement audio stream %u ref count when it was already 0", audioStreamID);
-                }
-                break;
-            }
-        }
-
-        // Update the counts in the SDK allocated stream attributes
-        if (GetCameraAVStreamManagementCluster()->UpdateAudioStreamRefCount(audioStreamID, /* shouldIncrement = */ false) !=
-            CHIP_NO_ERROR)
+        if (cluster->UpdateAudioStreamRefCount(audioStreamID, /* shouldIncrement = */ false) != CHIP_NO_ERROR)
         {
             ChipLogError(Camera, "Failed to decrement audio stream %u ref count in SDK", audioStreamID);
+            continue;
+        }
+
+        const auto & allocatedStreams = cluster->GetAllocatedAudioStreams();
+        auto allocIt =
+            std::find_if(allocatedStreams.begin(), allocatedStreams.end(),
+                         [audioStreamID](const AudioStreamStruct & allocated) { return allocated.audioStreamID == audioStreamID; });
+        if (allocIt != allocatedStreams.end() && allocIt->referenceCount == 0)
+        {
+            ChipLogProgress(Camera, "Stopping audio stream with ID: %u on last release", audioStreamID);
+            if (hal.StopAudioStream(audioStreamID) != CameraError::SUCCESS)
+            {
+                ChipLogError(Camera, "Failed to stop HAL Audio Stream for ID %u on release.", audioStreamID);
+            }
         }
     }
 
-    // Update the available video streams in the HAL
     for (uint16_t videoStreamID : videoStreams)
     {
-        for (VideoStream & stream : mCameraDeviceHAL->GetCameraHALInterface().GetAvailableVideoStreams())
-        {
-            if (stream.videoStreamParams.videoStreamID == videoStreamID && stream.isAllocated)
-            {
-                if (stream.videoStreamParams.referenceCount > 0)
-                {
-                    stream.videoStreamParams.referenceCount--;
-                }
-                else
-                {
-                    ChipLogError(Camera, "Attempted to decrement video stream %u ref count when it was already 0", videoStreamID);
-                }
-                break;
-            }
-        }
-
-        // Update the counts in the SDK allocated stream attributes
-        if (GetCameraAVStreamManagementCluster()->UpdateVideoStreamRefCount(videoStreamID, /* shouldIncrement = */ false) !=
-            CHIP_NO_ERROR)
+        if (cluster->UpdateVideoStreamRefCount(videoStreamID, /* shouldIncrement = */ false) != CHIP_NO_ERROR)
         {
             ChipLogError(Camera, "Failed to decrement video stream %u ref count in SDK", videoStreamID);
+            continue;
+        }
+
+        const auto & allocatedStreams = cluster->GetAllocatedVideoStreams();
+        auto allocIt =
+            std::find_if(allocatedStreams.begin(), allocatedStreams.end(),
+                         [videoStreamID](const VideoStreamStruct & allocated) { return allocated.videoStreamID == videoStreamID; });
+        if (allocIt != allocatedStreams.end() && allocIt->referenceCount == 0)
+        {
+            ChipLogProgress(Camera, "Stopping video stream with ID: %u on last release", videoStreamID);
+            if (hal.StopVideoStream(videoStreamID) != CameraError::SUCCESS)
+            {
+                ChipLogError(Camera, "Failed to stop HAL Video Stream for ID %u on release.", videoStreamID);
+            }
+            SyncCurrentFrameRateFromHAL();
         }
     }
 

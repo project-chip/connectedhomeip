@@ -51,6 +51,27 @@ from matter.testing.runner import default_matter_test_main
 
 log = logging.getLogger(__name__)
 
+# Minimal valid SDP offer to establish a WebRTC session that acquires an allocated video stream.
+kOfferSdp = (
+    "v=0\n"
+    "o=rtc 2281582238 0 IN IP4 127.0.0.1\n"
+    "s=-\n"
+    "t=0 0\n"
+    "a=group:BUNDLE 0\n"
+    "a=msid-semantic:WMS *\n"
+    "a=ice-options:ice2,trickle\n"
+    "a=fingerprint:sha-256 8F:BF:9A:B9:FA:59:EC:F6:08:EA:47:D3:F4:AC:FA:AC:E9:27:FA:28:D3:00:1D:9B:EF:62:3F:B8:C6:09:FB:B9\n"
+    "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\n"
+    "c=IN IP4 0.0.0.0\n"
+    "a=mid:0\n"
+    "a=sendrecv\n"
+    "a=sctp-port:5000\n"
+    "a=max-message-size:262144\n"
+    "a=setup:actpass\n"
+    "a=ice-ufrag:ytRw\n"
+    "a=ice-pwd:blrzPJtaV9Y1BNgbC1bXpi"
+)
+
 
 class TC_AVSM_Snapshot_Simple(MatterTestCommissionedDevice):
     disable_wildcard_subscription = True
@@ -240,8 +261,21 @@ class TC_AVSM_Snapshot_Simple(MatterTestCommissionedDevice):
                     except InteractionModelError as e:
                         log.error("Failed to deallocate snapshot stream %s: %s", range_stream_id, e)
 
-        # Verify concurrent Video and Snapshot stream execution in both allocation and deallocation orders
+        # Verify concurrent Video and Snapshot stream execution in both start and stop orders
         if feature_map & cluster.Bitmaps.Feature.kVideo:
+            webrtcp = Clusters.WebRTCTransportProvider
+            server_list = await self.read_single_attribute_check_success(
+                endpoint=endpoint,
+                cluster=Clusters.Descriptor,
+                attribute=Clusters.Descriptor.Attributes.ServerList,
+            )
+            if webrtcp.id not in server_list:
+                log.info(
+                    "WebRTCTransportProvider cluster not present on endpoint %d; skipping concurrent video/snapshot test",
+                    endpoint,
+                )
+                return
+
             stream_usages = await self.read_single_attribute_check_success(
                 endpoint=endpoint, cluster=cluster, attribute=attr.StreamUsagePriorities
             )
@@ -288,6 +322,26 @@ class TC_AVSM_Snapshot_Simple(MatterTestCommissionedDevice):
                 if osd_supported:
                     s_args["OSDEnabled"] = False
                 return commands.SnapshotStreamAllocate(**s_args)
+
+            async def start_video_transport(video_stream_id: int) -> int:
+                offer_resp = await self.send_single_cmd(
+                    endpoint=endpoint,
+                    cmd=webrtcp.Commands.ProvideOffer(
+                        webRTCSessionID=NullValue,
+                        sdp=kOfferSdp,
+                        streamUsage=stream_usages[0],
+                        originatingEndpointID=endpoint,
+                        videoStreams=[video_stream_id],
+                    ),
+                    payloadCapability=ChipDeviceCtrl.TransportPayloadCapability.LARGE_PAYLOAD,
+                )
+                return offer_resp.webRTCSessionID
+
+            async def stop_video_transport(session_id: int):
+                await self.send_single_cmd(
+                    endpoint=endpoint,
+                    cmd=webrtcp.Commands.EndSession(webRTCSessionID=session_id),
+                )
 
             async def dealloc_quietly(cmd, cleanup_errors):
                 try:
@@ -342,8 +396,9 @@ class TC_AVSM_Snapshot_Simple(MatterTestCommissionedDevice):
                     asserts.assert_equal(jpeg_width, cap_entry.resolution.width, "Encoded JPEG width mismatch")
                     asserts.assert_equal(jpeg_height, cap_entry.resolution.height, "Encoded JPEG height mismatch")
 
-            # Case 1: Allocate lower-res Video stream first, then higher-res Snapshot stream second; deallocate Video first, then Snapshot
+            # Case 1: Start lower-res Video stream first, then higher-res Snapshot stream second; stop Video first, then Snapshot
             video_id = None
+            session_id = None
             snap_id = None
             cleanup_errors = []
             try:
@@ -352,7 +407,15 @@ class TC_AVSM_Snapshot_Simple(MatterTestCommissionedDevice):
                 current_fps = await self.read_single_attribute_check_success(
                     endpoint=endpoint, cluster=cluster, attribute=attr.CurrentFrameRate
                 )
-                asserts.assert_equal(current_fps, 30, "Video stream failed to start (CurrentFrameRate != 30)")
+                asserts.assert_equal(current_fps, 0, "Video stream should remain stopped until acquired by a transport")
+
+                session_id = await start_video_transport(video_id)
+                current_fps = await self.read_single_attribute_check_success(
+                    endpoint=endpoint, cluster=cluster, attribute=attr.CurrentFrameRate
+                )
+                asserts.assert_equal(
+                    current_fps, 30, "Video stream failed to start on transport acquire (CurrentFrameRate != 30)"
+                )
 
                 snap_resp = await self.send_single_cmd(endpoint=endpoint, cmd=make_snapshot_alloc_cmd(selected_cap))
                 snap_id = snap_resp.snapshotStreamID
@@ -365,14 +428,17 @@ class TC_AVSM_Snapshot_Simple(MatterTestCommissionedDevice):
                 asserts.assert_equal(current_fps, 30, "Video stream stopped unexpectedly during concurrent snapshot capture")
 
                 # Stop Video stream while Snapshot stream stays active, and verify CaptureSnapshot still succeeds
+                await stop_video_transport(session_id)
+                session_id = None
+                current_fps = await self.read_single_attribute_check_success(
+                    endpoint=endpoint, cluster=cluster, attribute=attr.CurrentFrameRate
+                )
+                asserts.assert_equal(current_fps, 0, "CurrentFrameRate did not return to 0 after last transport release")
+
                 await self.send_single_cmd(
                     endpoint=endpoint, cmd=commands.VideoStreamDeallocate(videoStreamID=video_id)
                 )
                 video_id = None
-                current_fps = await self.read_single_attribute_check_success(
-                    endpoint=endpoint, cluster=cluster, attribute=attr.CurrentFrameRate
-                )
-                asserts.assert_equal(current_fps, 0, "CurrentFrameRate did not return to 0 after video stream deallocation")
 
                 await assert_valid_snapshot_capture(snap_id, selected_cap)
                 await self.send_single_cmd(
@@ -381,6 +447,8 @@ class TC_AVSM_Snapshot_Simple(MatterTestCommissionedDevice):
                 snap_id = None
             finally:
                 has_active_exc = sys.exc_info()[0] is not None
+                if session_id is not None:
+                    await dealloc_quietly(webrtcp.Commands.EndSession(webRTCSessionID=session_id), cleanup_errors)
                 if video_id is not None:
                     await dealloc_quietly(commands.VideoStreamDeallocate(videoStreamID=video_id), cleanup_errors)
                 if snap_id is not None:
@@ -388,9 +456,10 @@ class TC_AVSM_Snapshot_Simple(MatterTestCommissionedDevice):
                 if not has_active_exc and cleanup_errors:
                     asserts.fail(f"Case 1 stream cleanup failed: {cleanup_errors}")
 
-            # Case 2: Allocate lower-res Snapshot stream first, then higher-fps Video stream second, then higher-res Snapshot stream;
-            # deallocate Snapshot streams first, then Video
+            # Case 2: Start lower-res Snapshot stream first, then higher-fps Video stream second, then higher-res Snapshot stream;
+            # stop Snapshot streams first, then Video
             video_id = None
+            session_id = None
             snap_id = None
             snap_hd_id = None
             cleanup_errors = []
@@ -405,10 +474,16 @@ class TC_AVSM_Snapshot_Simple(MatterTestCommissionedDevice):
                 current_fps = await self.read_single_attribute_check_success(
                     endpoint=endpoint, cluster=cluster, attribute=attr.CurrentFrameRate
                 )
+                asserts.assert_equal(current_fps, 0, "Video stream should remain stopped until acquired by a transport")
+
+                session_id = await start_video_transport(video_id)
+                current_fps = await self.read_single_attribute_check_success(
+                    endpoint=endpoint, cluster=cluster, attribute=attr.CurrentFrameRate
+                )
                 asserts.assert_equal(
                     current_fps,
                     target_fps,
-                    "Video stream failed to start while snapshot stream was active",
+                    "Video stream failed to start on transport acquire while snapshot stream was active",
                 )
 
                 if selected_cap.resolution != caps[0].resolution:
@@ -447,6 +522,13 @@ class TC_AVSM_Snapshot_Simple(MatterTestCommissionedDevice):
                     endpoint=endpoint, cmd=commands.SnapshotStreamDeallocate(snapshotStreamID=snap_id)
                 )
                 snap_id = None
+                await stop_video_transport(session_id)
+                session_id = None
+                current_fps = await self.read_single_attribute_check_success(
+                    endpoint=endpoint, cluster=cluster, attribute=attr.CurrentFrameRate
+                )
+                asserts.assert_equal(current_fps, 0, "CurrentFrameRate did not return to 0 after last transport release")
+
                 await self.send_single_cmd(
                     endpoint=endpoint, cmd=commands.VideoStreamDeallocate(videoStreamID=video_id)
                 )
@@ -457,6 +539,8 @@ class TC_AVSM_Snapshot_Simple(MatterTestCommissionedDevice):
                     await dealloc_quietly(commands.SnapshotStreamDeallocate(snapshotStreamID=snap_hd_id), cleanup_errors)
                 if snap_id is not None:
                     await dealloc_quietly(commands.SnapshotStreamDeallocate(snapshotStreamID=snap_id), cleanup_errors)
+                if session_id is not None:
+                    await dealloc_quietly(webrtcp.Commands.EndSession(webRTCSessionID=session_id), cleanup_errors)
                 if video_id is not None:
                     await dealloc_quietly(commands.VideoStreamDeallocate(videoStreamID=video_id), cleanup_errors)
                 if not has_active_exc and cleanup_errors:
