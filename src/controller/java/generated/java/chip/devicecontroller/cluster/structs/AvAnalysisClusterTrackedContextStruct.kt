@@ -23,7 +23,7 @@ import matter.tlv.Tag
 import matter.tlv.TlvReader
 import matter.tlv.TlvWriter
 
-class AvAnalysisClusterTrackedContext(
+class AvAnalysisClusterTrackedContextStruct(
   val identifiedContextID: UInt,
   val identifiedContext: AvAnalysisClusterSemanticTagStruct,
   val previousZone: Optional<UInt>?,
@@ -32,7 +32,7 @@ class AvAnalysisClusterTrackedContext(
   val endTime: ULong?,
 ) {
   override fun toString(): String = buildString {
-    append("AvAnalysisClusterTrackedContext {\n")
+    append("AvAnalysisClusterTrackedContextStruct {\n")
     append("\tidentifiedContextID : $identifiedContextID\n")
     append("\tidentifiedContext : $identifiedContext\n")
     append("\tpreviousZone : $previousZone\n")
@@ -81,7 +81,7 @@ class AvAnalysisClusterTrackedContext(
     private const val TAG_START_TIME = 4
     private const val TAG_END_TIME = 5
 
-    fun fromTlv(tlvTag: Tag, tlvReader: TlvReader): AvAnalysisClusterTrackedContext {
+    fun fromTlv(tlvTag: Tag, tlvReader: TlvReader): AvAnalysisClusterTrackedContextStruct {
       tlvReader.enterStructure(tlvTag)
       val identifiedContextID = tlvReader.getUInt(ContextSpecificTag(TAG_IDENTIFIED_CONTEXT_ID))
       val identifiedContext =
@@ -122,7 +122,7 @@ class AvAnalysisClusterTrackedContext(
 
       tlvReader.exitContainer()
 
-      return AvAnalysisClusterTrackedContext(
+      return AvAnalysisClusterTrackedContextStruct(
         identifiedContextID,
         identifiedContext,
         previousZone,

@@ -757,7 +757,6 @@ CommandSender::RollbackInvokeRequest::RollbackInvokeRequest(CommandSender & aCom
 CommandSender::RollbackInvokeRequest::~RollbackInvokeRequest()
 {
     VerifyOrReturn(mRollbackInDestructor);
-    VerifyOrReturn(mCommandSender.mState == State::AddingCommand);
     ChipLogDetail(DataManagement, "Rolling back response");
     // TODO(#30453): Rollback of mInvokeRequestBuilder should handle resetting
     // InvokeRequests.

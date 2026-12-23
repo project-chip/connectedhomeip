@@ -77,7 +77,7 @@ public:
     static constexpr ClusterId GetClusterId() { return Clusters::DynamicLighting::Id; }
 
     uint16_t effectID = static_cast<uint16_t>(0);
-    uint16_t speed    = static_cast<uint16_t>(0);
+    DataModel::Nullable<uint16_t> speed;
     DataModel::Nullable<EffectColorModeEnum> colorMode;
     DataModel::Nullable<DataModel::List<const Structs::EffectColorStruct::Type>> colorPalette;
 
@@ -96,7 +96,7 @@ public:
     static constexpr bool kIsFabricScoped = false;
 
     uint16_t effectID = static_cast<uint16_t>(0);
-    uint16_t speed    = static_cast<uint16_t>(0);
+    DataModel::Nullable<uint16_t> speed;
     DataModel::Nullable<EffectColorModeEnum> colorMode;
     DataModel::Nullable<DataModel::DecodableList<Structs::EffectColorStruct::DecodableType>> colorPalette;
 

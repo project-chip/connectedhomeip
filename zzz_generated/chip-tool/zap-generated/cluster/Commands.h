@@ -8351,7 +8351,6 @@ private:
 | Cluster ElectricalProtectionAlarm                                   | 0x00A3 |
 |------------------------------------------------------------------------------|
 | Commands:                                                           |        |
-| * ModifyEnabledAlarms                                               |   0x01 |
 |------------------------------------------------------------------------------|
 | Attributes:                                                         |        |
 | * Mask                                                              | 0x0000 |
@@ -8373,44 +8372,6 @@ private:
 | Events:                                                             |        |
 | * Notify                                                            | 0x0000 |
 \*----------------------------------------------------------------------------*/
-
-/*
- * Command ModifyEnabledAlarms
- */
-class ElectricalProtectionAlarmModifyEnabledAlarms : public ClusterCommand
-{
-public:
-    ElectricalProtectionAlarmModifyEnabledAlarms(CredentialIssuerCommands * credsIssuerConfig) :
-        ClusterCommand("modify-enabled-alarms", credsIssuerConfig)
-    {
-        AddArgument("Mask", 0, UINT32_MAX, &mRequest.mask);
-        ClusterCommand::AddArguments();
-    }
-
-    CHIP_ERROR SendCommand(chip::DeviceProxy * device, std::vector<chip::EndpointId> endpointIds) override
-    {
-        constexpr chip::ClusterId clusterId = chip::app::Clusters::ElectricalProtectionAlarm::Id;
-        constexpr chip::CommandId commandId = chip::app::Clusters::ElectricalProtectionAlarm::Commands::ModifyEnabledAlarms::Id;
-
-        ChipLogProgress(chipTool, "Sending cluster (0x%08" PRIX32 ") command (0x%08" PRIX32 ") on endpoint %u", clusterId,
-                        commandId, endpointIds.at(0));
-        return ClusterCommand::SendCommand(device, endpointIds.at(0), clusterId, commandId, mRequest);
-    }
-
-    CHIP_ERROR SendGroupCommand(chip::GroupId groupId, chip::FabricIndex fabricIndex) override
-    {
-        constexpr chip::ClusterId clusterId = chip::app::Clusters::ElectricalProtectionAlarm::Id;
-        constexpr chip::CommandId commandId = chip::app::Clusters::ElectricalProtectionAlarm::Commands::ModifyEnabledAlarms::Id;
-
-        ChipLogProgress(chipTool, "Sending cluster (0x%08" PRIX32 ") command (0x%08" PRIX32 ") on Group %u", clusterId, commandId,
-                        groupId);
-
-        return ClusterCommand::SendGroupCommand(groupId, fabricIndex, clusterId, commandId, mRequest);
-    }
-
-private:
-    chip::app::Clusters::ElectricalProtectionAlarm::Commands::ModifyEnabledAlarms::Type mRequest;
-};
 
 /*----------------------------------------------------------------------------*\
 | Cluster DoorLock                                                    | 0x0101 |
@@ -14504,7 +14465,7 @@ public:
         AddArgument("ContentHeaders", &mComplex_ContentHeaders, "", Argument::kOptional);
         AddArgument("OffsetMillisecs", 0, UINT32_MAX, &mRequest.offsetMillisecs);
         AddArgument("QueueType", 0, UINT8_MAX, &mRequest.queueType);
-        AddArgument("NextUrl", &mRequest.nextUrl);
+        AddArgument("NextURL", &mRequest.nextURL);
         ClusterCommand::AddArguments();
     }
 
@@ -28331,8 +28292,7 @@ void registerClusterElectricalProtectionAlarm(Commands & commands, CredentialIss
         //
         // Commands
         //
-        make_unique<ClusterCommand>(Id, credsIssuerConfig),                           //
-        make_unique<ElectricalProtectionAlarmModifyEnabledAlarms>(credsIssuerConfig), //
+        make_unique<ClusterCommand>(Id, credsIssuerConfig), //
         //
         // Attributes
         //
