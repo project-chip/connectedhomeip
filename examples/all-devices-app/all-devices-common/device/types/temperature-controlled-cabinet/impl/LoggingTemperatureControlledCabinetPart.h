@@ -22,10 +22,16 @@
 
 namespace chip::app {
 
+<<<<<<< HEAD
 class LoggingTemperatureControlledCabinetPart : public TemperatureControlledCabinetPart,
                                                 public Clusters::OperationalState::Delegate,
                                                 public Clusters::IdentifyDelegate,
                                                 public TimerContext
+=======
+class LoggingTemperatureControlledCabinetPart : public Clusters::OperationalState::Delegate,
+                                                public TimerContext,
+                                                public TemperatureControlledCabinetPart
+>>>>>>> 910130d ([all-devices-app] Remove Identify cluster from TemperatureControlledCabinetPart (#76175))
 {
 public:
     LoggingTemperatureControlledCabinetPart(TimerDelegate & timerDelegate, const char * name);
@@ -46,12 +52,6 @@ public:
     void HandleResumeStateCallback(Clusters::OperationalState::GenericOperationalError & err) override;
     void HandleStartStateCallback(Clusters::OperationalState::GenericOperationalError & err) override;
     void HandleStopStateCallback(Clusters::OperationalState::GenericOperationalError & err) override;
-
-    // IdentifyDelegate Interface
-    void OnIdentifyStart(Clusters::IdentifyCluster & cluster) override;
-    void OnIdentifyStop(Clusters::IdentifyCluster & cluster) override;
-    void OnTriggerEffect(Clusters::IdentifyCluster & cluster) override;
-    bool IsTriggerEffectEnabled() const override { return true; }
 
 private:
     static constexpr uint32_t kEmulatedOperationDurationSec = 30;
