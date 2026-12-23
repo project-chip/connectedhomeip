@@ -294,16 +294,21 @@ TEST_F(TestOperationalSessionSetupRetry, NoRouteForSigma1FailsWhenNoAttemptsRema
     EXPECT_EQ(mConnectedCount, 0);
 }
 
-TEST_F(TestOperationalSessionSetupRetry, OtherSigma1SendErrorFailsWithoutRetry)
+// A Sigma1 that fails to send never reached the peer, so any send error is retried while attempts remain.
+TEST_F(TestOperationalSessionSetupRetry, OtherSigma1SendErrorSchedulesRetryWhenAttemptsRemain)
 {
-    ASSERT_FALSE(CHIP_CONFIG_IsPlatformErrorNonCritical(CHIP_ERROR_NO_MEMORY));
     FailSendsWith(CHIP_ERROR_NO_MEMORY);
-    Connect(3);
-    DriveUntilDone();
+    Connect(2);
 
+    DriveUntil(5_s, [this] { return mRetryCount > 0 || mFailureCount > 0; });
+    EXPECT_EQ(mRetryCount, 1);
+    EXPECT_EQ(mRetryError, CHIP_ERROR_NO_MEMORY);
+    EXPECT_EQ(mFailureCount, 0);
+
+    DriveUntilDone();
+    EXPECT_EQ(mRetryCount, 1);
     EXPECT_EQ(mFailureCount, 1);
     EXPECT_EQ(mFailureError, CHIP_ERROR_NO_MEMORY);
-    EXPECT_EQ(mRetryCount, 0);
     EXPECT_EQ(mConnectedCount, 0);
 }
 

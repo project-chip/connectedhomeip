@@ -37,11 +37,8 @@
 #include <lib/support/CodeUtils.h>
 #include <lib/support/logging/CHIPLogging.h>
 #include <system/SystemClock.h>
-#include <system/SystemError.h>
 #include <system/SystemLayer.h>
 #include <tracing/metric_event.h>
-
-#include <errno.h>
 
 using namespace chip::Callback;
 using chip::AddressResolve::NodeLookupRequest;
@@ -50,19 +47,6 @@ using chip::AddressResolve::ResolveResult;
 using namespace chip::Tracing;
 
 namespace chip {
-
-#if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
-namespace {
-
-// On a platform with neither sockets nor LwIP the macro is a constant false; behind a call it does not make the
-// retry branch unreachable code.
-bool IsNonCriticalSendError([[maybe_unused]] CHIP_ERROR err)
-{
-    return CHIP_CONFIG_IsPlatformErrorNonCritical(err);
-}
-
-} // namespace
-#endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
 
 void OperationalSessionSetup::MoveToState(State aTargetState)
 {
@@ -284,44 +268,18 @@ void OperationalSessionSetup::UpdateDeviceData(const ResolveResult & result)
         return;
     }
 
-    // Move to the ResolvingAddress state, in case we have more results,
-    // since we expect to receive results in that state.  Pretend like we moved
-    // on directly to this address from whatever triggered us to try this result
-    // (so restore mTryingNextResultDueToSessionEstablishmentError to the value
-    // it had at the start of this function).
-    MoveToState(State::ResolvingAddress);
+    // Pretend we moved on directly to the next address from whatever made us try this one, so pass the value
+    // mTryingNextResultDueToSessionEstablishmentError had at the start of this function.
+    if (TryNextResultOrScheduleReattempt(err
 #if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
-    mTryingNextResultDueToSessionEstablishmentError = tryingNextResultDueToSessionEstablishmentError;
+                                         ,
+                                         config, tryingNextResultDueToSessionEstablishmentError
 #endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
-    if (CHIP_NO_ERROR == Resolver::Instance().TryNextResult(mAddressLookupHandle))
+                                         ))
     {
-        // No need to NotifyRetryHandlers, since we never actually spent any
-        // time trying the previous result.  Whatever work we need to do has
-        // been handled by our recursive OnNodeAddressResolved callback.  Make
-        // sure not to touch `this` under here, because it might have been
-        // deleted by OnNodeAddressResolved.
+        // Do not touch `this`: it may have been deleted by a recursive OnNodeAddressResolved.
         return;
     }
-
-#if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
-    // A route to the peer that is not up yet can come up before the next attempt.
-    if (IsNonCriticalSendError(err) && mRemainingAttempts > 0)
-    {
-        mTryingNextResultDueToSessionEstablishmentError = false;
-        MoveToState(State::NeedsAddress);
-
-        System::Clock::Seconds16 reattemptDelay;
-        if (ScheduleSessionSetupReattempt(reattemptDelay) == CHIP_NO_ERROR)
-        {
-            MoveToState(State::WaitingForRetry);
-            NotifyRetryHandlers(err, config, reattemptDelay);
-            return;
-        }
-    }
-#endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
-
-    // No need to reset mTryingNextResultDueToSessionEstablishmentError here,
-    // because we're about to delete ourselves.
 
     DequeueConnectionCallbacks(err);
     // Do not touch `this` instance anymore; it has been destroyed in DequeueConnectionCallbacks.
@@ -484,6 +442,45 @@ void OperationalSessionSetup::NotifyConnectionCallbacks(SuccessFailureCallbackLi
     }
 }
 
+bool OperationalSessionSetup::TryNextResultOrScheduleReattempt([[maybe_unused]] CHIP_ERROR error
+#if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
+                                                               ,
+                                                               const ReliableMessageProtocolConfig & remoteMrpConfig,
+                                                               bool tryingNextResultDueToSessionEstablishmentError
+#endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
+)
+{
+    // Results arrive in the ResolvingAddress state.
+    MoveToState(State::ResolvingAddress);
+#if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
+    mTryingNextResultDueToSessionEstablishmentError = tryingNextResultDueToSessionEstablishmentError;
+#endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
+    if (CHIP_NO_ERROR == Resolver::Instance().TryNextResult(mAddressLookupHandle))
+    {
+        return true;
+    }
+#if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
+    mTryingNextResultDueToSessionEstablishmentError = false;
+#endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
+
+    // There is no mCASEClient, so Connecting would be wrong: NeedsAddress is where this setup is.
+    MoveToState(State::NeedsAddress);
+
+#if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
+    if (mRemainingAttempts > 0)
+    {
+        System::Clock::Seconds16 reattemptDelay;
+        if (ScheduleSessionSetupReattempt(reattemptDelay) == CHIP_NO_ERROR)
+        {
+            MoveToState(State::WaitingForRetry);
+            NotifyRetryHandlers(error, remoteMrpConfig, reattemptDelay);
+            return true;
+        }
+    }
+#endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
+    return false;
+}
+
 void OperationalSessionSetup::OnSessionEstablishmentError(CHIP_ERROR error, SessionEstablishmentStage stage)
 {
     VerifyOrReturn(mState == State::Connecting,
@@ -500,43 +497,16 @@ void OperationalSessionSetup::OnSessionEstablishmentError(CHIP_ERROR error, Sess
         // mCaseClient is about to go away once we change state.
         ReliableMessageProtocolConfig remoteMprConfig = mCASEClient->GetRemoteMRPIntervals();
 #endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
-
-        // Move to the ResolvingAddress state, in case we have more results,
-        // since we expect to receive results in that state.
-        MoveToState(State::ResolvingAddress);
+        if (TryNextResultOrScheduleReattempt(error
 #if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
-        mTryingNextResultDueToSessionEstablishmentError = true;
+                                             ,
+                                             remoteMprConfig, true
 #endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
-        if (CHIP_NO_ERROR == Resolver::Instance().TryNextResult(mAddressLookupHandle))
+                                             ))
         {
-            // Whatever work we needed to do has been handled by our
-            // OnNodeAddressResolved callback.  Make sure not to touch `this`
-            // under here, because it might have been deleted by
-            // OnNodeAddressResolved.
+            // Do not touch `this`: it may have been deleted by OnNodeAddressResolved.
             return;
         }
-#if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
-        mTryingNextResultDueToSessionEstablishmentError = false;
-#endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
-
-        // Moving back to the Connecting state would be a bit of a lie, since we
-        // don't have an mCASEClient.  Just go back to NeedsAddress, since
-        // that's really where we are now.
-        MoveToState(State::NeedsAddress);
-
-#if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
-        if (mRemainingAttempts > 0)
-        {
-            System::Clock::Seconds16 reattemptDelay;
-            CHIP_ERROR err = ScheduleSessionSetupReattempt(reattemptDelay);
-            if (err == CHIP_NO_ERROR)
-            {
-                MoveToState(State::WaitingForRetry);
-                NotifyRetryHandlers(error, remoteMprConfig, reattemptDelay);
-                return;
-            }
-        }
-#endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
     }
 
     // Session failed to be established. This is when discovery is also stopped
