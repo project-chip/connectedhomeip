@@ -28,6 +28,7 @@
 #include <lib/dnssd/Types.h>
 #include <lib/support/CodeUtils.h>
 #include <system/SystemClock.h>
+#include <system/SystemLayerImpl.h>
 #include <transport/raw/PeerAddress.h>
 
 #include <cstdint>
@@ -113,6 +114,7 @@ public:
 
 protected:
     PairerAccess & Access() { return *mAccess; }
+    SetUpCodePairer & Pairer() { return *mPairer; }
     DeviceCommissioner & Commissioner() { return *mCommissioner; }
 
 private:
@@ -345,6 +347,41 @@ TEST_F(TestSetUpCodePairer, NotifyDiscovered_CoalescesAcrossCallbacks)
     // Different address -> new entry.
     Access().NotifyCommissionableDeviceDiscovered(MakeResolutionData(ParseIP("2001:db8::2"), MakeInterfaceId(1)), kDiscriminatorA);
     EXPECT_EQ(Access().GetDiscoveredParametersCount(), 2u);
+}
+
+// PairDevice needs a system layer, but its resolution-data path starts no timers.
+class NoTimerSystemLayer : public System::LayerImpl
+{
+public:
+    // NOLINTNEXTLINE(bugprone-derived-method-shadowing-base-method)
+    void CancelTimer(System::TimerCompleteCallback, void *) override {}
+};
+
+// The commissioner here is not initialized, so the one discovered candidate fails to start PASE and nothing is in flight.
+TEST_F(TestSetUpCodePairer, PairDeviceWithResolutionData_ReturnsErrorWhenPASECannotStart)
+{
+    NoTimerSystemLayer systemLayer;
+    Pairer().SetSystemLayer(&systemLayer);
+
+    CHIP_ERROR err =
+        Pairer().PairDevice(1, "MT:-24J0AFN00KA0648G00", SetupCodePairerBehaviour::kPaseOnly, DiscoveryType::kDiscoveryNetworkOnly,
+                            MakeOptional(MakeResolutionData(ParseIP("::1"), Inet::InterfaceId::Null())));
+    EXPECT_EQ(err, CHIP_ERROR_INCORRECT_STATE);
+    EXPECT_FALSE(Access().GetWaitingForPASE());
+}
+
+// Resolution data with no addresses gives the pairer nothing to try, so no PASE attempt is in flight.
+TEST_F(TestSetUpCodePairer, PairDeviceWithResolutionData_ReturnsErrorForNoAddresses)
+{
+    NoTimerSystemLayer systemLayer;
+    Pairer().SetSystemLayer(&systemLayer);
+
+    auto data      = MakeResolutionData(ParseIP("::1"), Inet::InterfaceId::Null());
+    data.numIPs    = 0;
+    CHIP_ERROR err = Pairer().PairDevice(1, "MT:-24J0AFN00KA0648G00", SetupCodePairerBehaviour::kPaseOnly,
+                                         DiscoveryType::kDiscoveryNetworkOnly, MakeOptional(data));
+    EXPECT_NE(err, CHIP_NO_ERROR);
+    EXPECT_FALSE(Access().GetWaitingForPASE());
 }
 
 } // namespace

@@ -2101,6 +2101,51 @@ typedef void (^ActivityCompletionHandler)(NSError * _Nullable error, NSNumber * 
     [self assertOneActivitySessionIn:observer outcome:MTRCommissioningActivityOutcomeCancelled];
 }
 
+- (void)test043_CommissioningActivityNoBeginForRepeatSetupWhilePASEPending
+{
+    [self startServerAppWithPayload:kOnboardingPayload2];
+    __auto_type * observer = [self installActivityObserver];
+    __auto_type * payload = [MTRSetupPayload setupPayloadWithOnboardingPayload:kOnboardingPayload2 error:nil];
+    __auto_type * discoveredDevice = [self discoverServerAppWithPayload:payload interfaceCount:1];
+
+    XCTestExpectation * paseDone = [self expectationWithDescription:@"PASE done"];
+    __auto_type * delegate = [[MTRPairingTestActivityControllerDelegate alloc] init];
+    delegate.paseHandler = ^(MTRDeviceController * controller, NSError * _Nullable error) {
+        XCTAssertNil(error);
+        [paseDone fulfill];
+    };
+    [sController setDeviceControllerDelegate:delegate queue:dispatch_queue_create("com.chip.pairing", DISPATCH_QUEUE_SERIAL)];
+
+    __auto_type * nodeB = @(++sDeviceId);
+    NSError * error;
+    XCTAssertTrue([sController setupCommissioningSessionWithDiscoveredDevice:discoveredDevice payload:payload newNodeID:nodeB error:&error], @"%@", error);
+    [self addTeardownBlock:^{
+        [sController cancelCommissioningForNodeID:nodeB error:nil];
+    }];
+    [self waitForExpectations:@[ paseDone ] timeout:kPairingTimeoutInSeconds];
+    delegate.paseHandler = nil;
+
+    // Nothing listens on this port, so node A's PASE stays pending until it is cancelled.
+    const uint16_t kUnansweredPort = 9;
+    __auto_type nodeA = ++sDeviceId;
+    XCTAssertTrue([sController pairDevice:nodeA address:@"::1" port:kUnansweredPort setupPINCode:payload.setupPasscode.unsignedIntValue error:&error], @"%@", error);
+    [self addTeardownBlock:^{
+        [sController cancelCommissioningForNodeID:@(nodeA) error:nil];
+    }];
+
+    // B's earlier PASE session still exists, so only the pairer can tell that this call started nothing.
+    XCTAssertFalse([sController setupCommissioningSessionWithDiscoveredDevice:discoveredDevice payload:payload newNodeID:nodeB error:&error]);
+    XCTAssertNotNil(error);
+
+    XCTAssertTrue([sController cancelCommissioningForNodeID:@(nodeA) error:&error], @"%@", error);
+    XCTAssertTrue([sController cancelCommissioningForNodeID:nodeB error:&error], @"%@", error);
+    [self settleActivity];
+
+    __auto_type * events = observer.events;
+    XCTAssertEqual(observer.begins.count, 2, @"events: %@", events);
+    XCTAssertEqual(observer.ends.count, 2, @"events: %@", events);
+}
+
 #endif // DEBUG
 
 @end

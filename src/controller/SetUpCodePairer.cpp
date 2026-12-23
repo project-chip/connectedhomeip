@@ -70,6 +70,7 @@ CHIP_ERROR SetUpCodePairer::PairDevice(NodeId remoteId, const char * setUpCode, 
         {
             // Not passing a discriminator is ok, since we have only one payload.
             NotifyCommissionableDeviceDiscovered(resolutionData.Value(), /* matchedLongDiscriminator = */ std::nullopt);
+            VerifyOrReturnError(mWaitingForPASE || DiscoveryInProgress(), NoPASEInFlightError());
             return CHIP_NO_ERROR;
         }
     }
@@ -86,6 +87,7 @@ CHIP_ERROR SetUpCodePairer::PairDevice(NodeId remoteId, const char * setUpCode, 
         // No need to pass in a discriminator if we have only one payload, which
         // is good because we don't have a full discriminator here anyway.
         NotifyCommissionableDeviceDiscovered(resolutionData.Value(), /* matchedLongDiscriminator = */ std::nullopt);
+        VerifyOrReturnError(mWaitingForPASE, NoPASEInFlightError());
         return CHIP_NO_ERROR;
     }
 
@@ -555,6 +557,7 @@ bool SetUpCodePairer::ConnectToDiscoveredDevice()
         }
 
         // Failed to start establishing PASE.  Move on to the next item.
+        mLastPASEStartError = err;
         mCurrentPASEParameters.ClearValue();
         mCurrentPASEPayload.reset();
         PASEEstablishmentComplete();
@@ -875,11 +878,25 @@ void SetUpCodePairer::ResetDiscoveryState()
 
     mDiscoveredParameters.clear();
     mCurrentPASEParameters.ClearValue();
-    mLastPASEError = CHIP_NO_ERROR;
+    mLastPASEError      = CHIP_NO_ERROR;
+    mLastPASEStartError = CHIP_NO_ERROR;
 
     mSetupPayloads.clear();
 
     mSystemLayer->CancelTimer(OnDeviceDiscoveredTimeoutCallback, this);
+}
+
+CHIP_ERROR SetUpCodePairer::NoPASEInFlightError() const
+{
+    if (mLastPASEError != CHIP_NO_ERROR)
+    {
+        return mLastPASEError;
+    }
+    if (mLastPASEStartError != CHIP_NO_ERROR)
+    {
+        return mLastPASEStartError;
+    }
+    return CHIP_ERROR_INCORRECT_STATE;
 }
 
 void SetUpCodePairer::ExpectPASEEstablishment()
