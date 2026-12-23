@@ -31,7 +31,7 @@ No graphics library or hardware driver headers are exposed outside the
 │  - ShowRestartingMessage()                             │
 │  - InitDisplayDataModelListener()                      │
 └───────────────────────────┬────────────────────────────┘
-                            │ (ESP32-S3, ESP32-S31)
+                            │ (ESP32, ESP32-S3, ESP32-S31)
                             ▼
                  ┌──────────────────────────┐
                  │      lvgl/ Renderer      │
@@ -40,13 +40,13 @@ No graphics library or hardware driver headers are exposed outside the
                  │  - board/DisplayBoard.h  │
                  └────────────┬─────────────┘
                               │ one backend per board
-                                   ┌───────────┴───────────┐
-                                   ▼                       ▼
-                        ┌────────────────────┐ ┌────────────────────┐
-                        │ CoreS3DisplayBoard │ │ MosaicoDisplayBoard│
-                        │ m5stack_core_s3 BSP│ │ esp-mosaico-bsp    │
-                        │ esp_lvgl_port      │ │ esp_lvgl_adapter   │
-                        └────────────────────┘ └────────────────────┘
+                  ┌───────────────────┼────────────────────┐
+                  ▼                   ▼                    ▼
+       ┌────────────────────┐┌────────────────────┐┌────────────────────┐
+       │ Core2DisplayBoard  ││ CoreS3DisplayBoard ││ MosaicoDisplayBoard│
+       │ m5stack_core_2 BSP ││ m5stack_core_s3 BSP││ esp-mosaico-bsp    │
+       │ esp_lvgl_port      ││ esp_lvgl_port      ││ esp_lvgl_adapter   │
+       └────────────────────┘└────────────────────┘└────────────────────┘
 ```
 
 ---
@@ -58,7 +58,7 @@ display/
 ├── DeviceDisplay.h                 # Public interface (InitDeviceDisplay, ShowRestartingMessage, InitDisplayDataModelListener)
 ├── README.md                       # This document
 │
-└── lvgl/                           # Touch-driven renderer (M5Stack CoreS3, ESP-Mosaico)
+└── lvgl/                           # Touch-driven renderer (M5Stack Core2, CoreS3, ESP-Mosaico)
     ├── DeviceDisplay.cpp           # Display bring-up, lifecycle, and sleep
     ├── Ui.h/.cpp                   # Palette, fonts, size metrics and shared builders (tiles, badges, pills, animations)
     ├── Theme.h/.cpp                # LVGL theme built on the default one: cards, buttons, sliders, dialogs, tables
@@ -66,6 +66,7 @@ display/
     ├── CommissioningMonitor.h/.cpp # Platform events -> stage text on the QR screen, Home on success
     ├── board/                      # Board support package bindings, one backend compiled per board
     │   ├── DisplayBoard.h              # Start, Lock, Unlock, SetBrightness, BoardName, EdgeInset
+    │   ├── Core2DisplayBoard.cpp       # M5Stack Core2: espressif/m5stack_core_2 + esp_lvgl_port
     │   ├── CoreS3DisplayBoard.cpp      # M5Stack CoreS3: espressif/m5stack_core_s3 + esp_lvgl_port
     │   └── MosaicoDisplayBoard.cpp     # ESP-Mosaico: esp-mosaico-bsp + esp_lvgl_adapter
     ├── DisplayNotificationHub.h/.cpp # Bridges Matter DataModel changes to LVGL widgets
@@ -129,6 +130,7 @@ cannot be opened.
 
 | Board                   | Framework & Dependencies                            |
 | :---------------------- | :-------------------------------------------------- |
+| M5Stack Core2 (ESP32)   | LVGL 9 + `espressif/m5stack_core_2` BSP             |
 | M5Stack CoreS3          | LVGL 9 + `espressif/m5stack_core_s3` BSP            |
 | ESP-Mosaico (ESP32-S31) | LVGL 9 + `esp-mosaico-bsp` (`ESP_MOSAICO_BSP_PATH`) |
 
@@ -137,7 +139,7 @@ the board (start the panel and LVGL task, take and release the LVGL lock, blank
 and restore the light output) goes through `display/lvgl/board/DisplayBoard.h`,
 and `main/CMakeLists.txt` compiles exactly one backend from
 `display/lvgl/board/` for the selected `CONFIG_DEVICE_TYPE_*`. Each backend
-wraps the LVGL port of its BSP: `esp_lvgl_port` on the CoreS3,
+wraps the LVGL port of its BSP: `esp_lvgl_port` on the Core2 and the CoreS3,
 `esp_lvgl_adapter` on the Mosaico.
 
 Boards without an LVGL `DisplayBoard` backend build without a display.

@@ -152,13 +152,12 @@ def DefaultsFileName(board: Esp32Board, app: Esp32App, enable_rpcs: bool):
         return 'sdkconfig_qemu.defaults'
 
     rpc = "_rpc" if enable_rpcs and (app in rpc_enabled_apps) else ""
-    if board == Esp32Board.DevKitC or board == Esp32Board.C3DevKit or board == Esp32Board.P4FunctionEV:
+    # No app ships an M5Stack Basic/Gray specific configuration; it builds like the DevKitC.
+    if board in (Esp32Board.DevKitC, Esp32Board.C3DevKit, Esp32Board.P4FunctionEV, Esp32Board.M5Stack):
         return f'sdkconfig{rpc}.defaults'
     if board == Esp32Board.M5StackCoreS3:
         # CoreS3 only builds ALL_DEVICES, which has no RPC variant.
         return 'sdkconfig_m5stack_cores3.defaults'
-    if board == Esp32Board.M5Stack:
-        return f'sdkconfig{rpc}.defaults'
     raise Exception('Unknown board type')
 
 
