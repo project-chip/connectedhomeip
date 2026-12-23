@@ -3,17 +3,17 @@
 `ContentLaunchCluster` is a code-driven server cluster. It forwards all
 application-specific behavior to a `ContentLauncher::Delegate`:
 
-| Request                            | Delegate method                           |
-| ---------------------------------- | ----------------------------------------- |
-| Read AcceptHeader                  | `HandleGetAcceptHeaderList(encoder)`      |
-| Read SupportedStreamingProtocols   | `HandleGetSupportedStreamingProtocols()`  |
-| Read Movable                       | `HandleGetMovable()`                      |
-| Read Presets                       | `HandleGetPresets(encoder)`               |
-| Read FeatureMap                    | `GetFeatureMap(endpoint)`                 |
-| LaunchContent command              | `HandleLaunchContent(helper, ...)`        |
-| LaunchURL command                  | `HandleLaunchUrlRequest(helper, request)` |
-| ContentReplicationRequest command  | `HandleContentReplicationRequest(helper)` |
-| PlayPreset command                 | `HandlePlayPreset(handler, path, id)`     |
+| Request                           | Delegate method                           |
+| --------------------------------- | ----------------------------------------- |
+| Read AcceptHeader                 | `HandleGetAcceptHeaderList(encoder)`      |
+| Read SupportedStreamingProtocols  | `HandleGetSupportedStreamingProtocols()`  |
+| Read Movable                      | `HandleGetMovable()`                      |
+| Read Presets                      | `HandleGetPresets(encoder)`               |
+| Read FeatureMap                   | `GetFeatureMap(endpoint)`                 |
+| LaunchContent command             | `HandleLaunchContent(helper, ...)`        |
+| LaunchURL command                 | `HandleLaunchUrlRequest(helper, request)` |
+| ContentReplicationRequest command | `HandleContentReplicationRequest(helper)` |
+| PlayPreset command                | `HandlePlayPreset(handler, path, id)`     |
 
 The cluster has no attribute storage. `ClusterRevision` is a constant.
 
@@ -23,12 +23,12 @@ The cluster has no attribute storage. `ClusterRevision` is a constant.
 value is read on every FeatureMap read and on every attribute-list and
 command-list query, so it must stay constant while the cluster exists.
 
-| Feature              | Attributes                                | Commands                    |
-| -------------------- | ----------------------------------------- | --------------------------- |
-| `URLPlayback`        | AcceptHeader, SupportedStreamingProtocols | LaunchURL                   |
-| `ContentSearch`      |                                           | LaunchContent               |
-| `ContentReplication` | Movable                                   | ContentReplicationRequest   |
-| `Presets`            | Presets                                   | PlayPreset                  |
+| Feature              | Attributes                                | Commands                  |
+| -------------------- | ----------------------------------------- | ------------------------- |
+| `URLPlayback`        | AcceptHeader, SupportedStreamingProtocols | LaunchURL                 |
+| `ContentSearch`      |                                           | LaunchContent             |
+| `ContentReplication` | Movable                                   | ContentReplicationRequest |
+| `Presets`            | Presets                                   | PlayPreset                |
 
 Attributes and commands enabled in ZAP but not covered by the feature map are
 not exposed. Commands of a disabled feature are rejected by the data model with
@@ -89,8 +89,8 @@ is set. Without a delegate, `FeatureMap` reports the value configured in ZAP,
 list attributes are empty, `SupportedStreamingProtocols` is 0, `Movable` is
 false and every command returns a `Failure` status.
 
-Use `FindClusterOnEndpoint()` to reach the cluster instance, for example to
-call `NotifyMovableChanged()`.
+Use `FindClusterOnEndpoint()` to reach the cluster instance, for example to call
+`NotifyMovableChanged()`.
 
 ### Migrating from the Ember implementation
 
@@ -102,8 +102,8 @@ call `NotifyMovableChanged()`.
     revision (`ContentLauncher::kRevision`).
 -   Report attribute changes with the `Notify*Changed()` methods of the cluster
     returned by `FindClusterOnEndpoint(endpoint)` instead of
-    `MatterReportingAttributeChangeCallback`,
-    which does not increase the data version of a code-driven cluster.
+    `MatterReportingAttributeChangeCallback`, which does not increase the data
+    version of a code-driven cluster.
 -   The attribute and command lists follow the delegate feature map; the
     per-attribute and per-command enablement in the `.zap` file is not
     consulted.

@@ -98,11 +98,12 @@ class ChefDelegate : public Delegate
 public:
     ChefDelegate(const chip::EndpointId endpointId, const uint32_t featureMap, const uint32_t supportedStreamingProtocols,
                  const chip::Span<const chip::CharSpan> acceptHeaderList, const chip::Span<const ContentEntry> launchableContent) :
-        mEndpointId(endpointId), mFeaturemap(featureMap), mSupportedStreamingProtocols(supportedStreamingProtocols),
-        mAcceptHeaderList(acceptHeaderList), mLaunchableContent(launchableContent) {};
+        mEndpointId(endpointId),
+        mFeaturemap(featureMap), mSupportedStreamingProtocols(supportedStreamingProtocols), mAcceptHeaderList(acceptHeaderList),
+        mLaunchableContent(launchableContent){};
     ChefDelegate(chip::EndpointId endpointId) :
         ChefDelegate(endpointId, kEndpointFeatureMap, kSupportedStreamingProtocols,
-                     chip::Span<const chip::CharSpan>(kAcceptHeaderList), chip::Span<const ContentEntry>(kLaunchableContent)) {};
+                     chip::Span<const chip::CharSpan>(kAcceptHeaderList), chip::Span<const ContentEntry>(kLaunchableContent)){};
     ~ChefDelegate() = default;
 
     void HandleLaunchContent(
