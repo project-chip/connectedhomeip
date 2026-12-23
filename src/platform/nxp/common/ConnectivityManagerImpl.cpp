@@ -49,7 +49,6 @@
 
 #if CHIP_DEVICE_CONFIG_ENABLE_WPA
 #include "NetworkCommissioningDriver.h"
-#include <lib/core/CHIPSafeCasts.h>
 extern "C" {
 #include "wlan.h"
 #include "wm_net.h"
@@ -497,8 +496,8 @@ void ConnectivityManagerImpl::ProcessWlanEvent(enum wlan_event_reason wlanEvent)
 
     case WLAN_REASON_USER_DISCONNECT:
         ChipLogProgress(DeviceLayer, "Disconnected from WLAN network");
-        /* A disconnect while a join is in flight ends that join. Answer it before RevertConfiguration below can start the
-         * saved network's join, so that join keeps its own record.
+        /* A disconnect while a join is in flight ends that join. Answer the ConnectNetwork waiting on it before
+         * RevertConfiguration below can start the saved network's join.
          */
         if ((mWiFiStationState == kWiFiStationState_Connecting) || (mWiFiStationState == kWiFiStationState_Connecting_Failed))
         {
@@ -724,10 +723,7 @@ CHIP_ERROR ConnectivityManagerImpl::ProvisionWiFiNetwork(const char * ssid, uint
 
     VerifyOrExit(pNetworkData != NULL, ret = CHIP_ERROR_NO_MEMORY);
     VerifyOrExit(ssidLen <= IEEEtypes_SSID_SIZE, ret = CHIP_ERROR_INVALID_ARGUMENT);
-    ret = NetworkCommissioning::NXPWiFiDriver::GetInstance().GetInFlightJoin().CheckJoinRequest(
-        ByteSpan(Uint8::from_const_char(ssid), ssidLen), ByteSpan(Uint8::from_const_char(key), keyLen),
-        mWiFiStationState == kWiFiStationState_Connecting);
-    SuccessOrExit(ret);
+    VerifyOrExit(mWiFiStationState != kWiFiStationState_Connecting, ret = CHIP_ERROR_BUSY);
 
     // Need to enable the WIFI interface here when Thread is enabled as a secondary network interface. We don't want to enable
     // WIFI from the init phase anymore and we will only do it in case the commissioner is provisioning the device with
@@ -775,8 +771,6 @@ CHIP_ERROR ConnectivityManagerImpl::ProvisionWiFiNetwork(const char * ssid, uint
     }
 
     mWifiIsProvisioned = true;
-    NetworkCommissioning::NXPWiFiDriver::GetInstance().GetInFlightJoin().OnJoinStarted(
-        ByteSpan(Uint8::from_const_char(ssid), ssidLen), ByteSpan(Uint8::from_const_char(key), keyLen));
     ConnectNetworkTimerHandler(NULL, (void *) pNetworkData);
 
 exit:

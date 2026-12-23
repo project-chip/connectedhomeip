@@ -20,8 +20,6 @@
 #include <platform/NetworkCommissioning.h>
 #include <system/SystemLayer.h>
 
-#include "InFlightWiFiJoin.h"
-
 namespace chip {
 namespace DeviceLayer {
 namespace NetworkCommissioning {
@@ -97,7 +95,6 @@ public:
 
     CHIP_ERROR ConnectWiFiNetwork(const char * ssid, uint8_t ssidLen, const char * key, uint8_t keyLen);
     void OnConnectWiFiNetwork(Status commissioningError, CharSpan debugText, int32_t connectStatus);
-    InFlightWiFiJoin & GetInFlightJoin() { return mInFlightJoin; }
     int ScanWiFINetworkDoneFromMatterTaskContext(unsigned int count);
     static int _OnScanWiFiNetworkDoneCallBack(unsigned int count);
     static NXPWiFiDriver & GetInstance()
@@ -110,13 +107,13 @@ private:
     bool NetworkMatch(const WiFiNetwork & network, ByteSpan networkId);
     CHIP_ERROR StartScanWiFiNetworks(ByteSpan ssid);
     CHIP_ERROR GetConnectedNetwork(Network & network);
-    static void OnInFlightJoinTimeout(System::Layer * aLayer, void * aAppState);
+    static void OnConnectNetworkTimeout(System::Layer * aLayer, void * aAppState);
 
     WiFiNetworkIterator mWiFiIterator = WiFiNetworkIterator(this);
     WiFiNetwork mSavedNetwork;
     WiFiNetwork mStagingNetwork;
     ScanCallback * mpScanCallback;
-    InFlightWiFiJoin mInFlightJoin;
+    ConnectCallback * mpConnectCallback;
     NetworkStatusChangeCallback * mpStatusChangeCallback = nullptr;
 };
 #endif // CHIP_DEVICE_CONFIG_ENABLE_WPA

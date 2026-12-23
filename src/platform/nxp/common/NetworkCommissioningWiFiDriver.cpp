@@ -94,8 +94,8 @@ CHIP_ERROR NXPWiFiDriver::Init(NetworkStatusChangeCallback * networkStatusChange
 
     mStagingNetwork        = mSavedNetwork;
     mpScanCallback         = nullptr;
+    mpConnectCallback      = nullptr;
     mpStatusChangeCallback = networkStatusChangeCallback;
-    mInFlightJoin.CancelPendingConnect();
 
     // Connect to saved network
     err = ConnectWiFiNetwork(mSavedNetwork.ssid, ssidLen, mSavedNetwork.credentials, credentialsLen);
@@ -114,10 +114,10 @@ CHIP_ERROR NXPWiFiDriver::ConnectWiFiStagedNetwork()
 
 void NXPWiFiDriver::Shutdown()
 {
-    // The cluster that owns a waiting ConnectNetwork callback is going away, so neither the timer nor a
+    // The cluster that owns a pending ConnectNetwork callback is going away, so neither the timer nor a
     // join outcome may answer it.
-    DeviceLayer::SystemLayer().CancelTimer(OnInFlightJoinTimeout, nullptr);
-    mInFlightJoin.CancelPendingConnect();
+    DeviceLayer::SystemLayer().CancelTimer(OnConnectNetworkTimeout, nullptr);
+    mpConnectCallback      = nullptr;
     mpStatusChangeCallback = nullptr;
 }
 
@@ -136,9 +136,9 @@ CHIP_ERROR NXPWiFiDriver::RevertConfiguration()
     struct wlan_network searchedNetwork = { 0 };
 
     // On fail-safe expiry the cluster releases the ConnectNetwork command after this returns, so a
-    // ConnectNetwork still waiting for a join outcome is dropped here rather than answered later.
-    DeviceLayer::SystemLayer().CancelTimer(OnInFlightJoinTimeout, nullptr);
-    mInFlightJoin.CancelPendingConnect();
+    // ConnectNetwork still waiting for its join's outcome is dropped here rather than answered later.
+    DeviceLayer::SystemLayer().CancelTimer(OnConnectNetworkTimeout, nullptr);
+    mpConnectCallback = nullptr;
 
     /* If network was added we have to remove it (only if device is not connected to a wifi network) from wifi driver to be able
     to connect to another network next commissioning.
@@ -239,16 +239,16 @@ CHIP_ERROR NXPWiFiDriver::ConnectWiFiNetwork(const char * ssid, uint8_t ssidLen,
     return ConnectivityMgrImpl().ProvisionWiFiNetwork(ssid, ssidLen, key, keyLen);
 }
 
-void NXPWiFiDriver::OnInFlightJoinTimeout(System::Layer * aLayer, void * aAppState)
+void NXPWiFiDriver::OnConnectNetworkTimeout(System::Layer * aLayer, void * aAppState)
 {
-    ChipLogError(NetworkProvisioning, "WiFi join in flight reported no outcome within %u s",
+    ChipLogError(NetworkProvisioning, "WiFi join reported no outcome within %u s",
                  static_cast<unsigned>(kWiFiConnectNetworkTimeoutSeconds));
     GetInstance().OnConnectWiFiNetwork(Status::kOtherConnectionFailure, CharSpan(), 0);
 }
 
 void NXPWiFiDriver::OnConnectWiFiNetwork(Status commissioningError, CharSpan debugText, int32_t connectStatus)
 {
-    DeviceLayer::SystemLayer().CancelTimer(OnInFlightJoinTimeout, nullptr);
+    DeviceLayer::SystemLayer().CancelTimer(OnConnectNetworkTimeout, nullptr);
 
     /* Commit wifi network credentials in flash only if the connection succeeded */
     if (commissioningError == NetworkCommissioning::Status::kSuccess)
@@ -256,7 +256,11 @@ void NXPWiFiDriver::OnConnectWiFiNetwork(Status commissioningError, CharSpan deb
         TEMPORARY_RETURN_IGNORED CommitConfiguration();
     }
 
-    mInFlightJoin.OnJoinFinished(commissioningError, debugText, connectStatus);
+    if (mpConnectCallback != nullptr)
+    {
+        mpConnectCallback->OnResult(commissioningError, debugText, connectStatus);
+        mpConnectCallback = nullptr;
+    }
 }
 
 void NXPWiFiDriver::OnNetworkStatusChange()
@@ -293,34 +297,37 @@ void NXPWiFiDriver::ConnectNetwork(ByteSpan networkId, ConnectCallback * callbac
     ChipLogProgress(NetworkProvisioning, "Connecting to WiFi network: SSID: %s", NullTerminated(networkId).c_str());
 
     VerifyOrExit(NetworkMatch(mStagingNetwork, networkId), networkingStatus = Status::kNetworkIDNotFound);
-    VerifyOrExit(!mInFlightJoin.HasPendingConnect(), networkingStatus = Status::kUnknownError);
+    VerifyOrExit(mpConnectCallback == nullptr, networkingStatus = Status::kUnknownError);
 
-    err = ConnectWiFiNetwork(reinterpret_cast<const char *>(mStagingNetwork.ssid), mStagingNetwork.ssidLen,
-                             reinterpret_cast<const char *>(mStagingNetwork.credentials), mStagingNetwork.credentialsLen);
-    if (err == CHIP_ERROR_IN_PROGRESS)
+    mpConnectCallback = callback;
+    err               = ConnectWiFiNetwork(reinterpret_cast<const char *>(mStagingNetwork.ssid), mStagingNetwork.ssidLen,
+                                           reinterpret_cast<const char *>(mStagingNetwork.credentials), mStagingNetwork.credentialsLen);
+    if (err == CHIP_NO_ERROR)
     {
-        /* The station is already joining this network with these credentials, for instance after they were
-         * delivered out of band. The command waits for that join's outcome. Not every WLAN outcome reports
-         * one, so a timer bounds the wait; without the timer, the command is answered now.
-         */
-        err = DeviceLayer::SystemLayer().StartTimer(System::Clock::Seconds16(kWiFiConnectNetworkTimeoutSeconds),
-                                                    OnInFlightJoinTimeout, nullptr);
-        if (err == CHIP_NO_ERROR)
+        /* Not every WLAN outcome reports back, so a timer bounds how long the command waits for the join's outcome. */
+        CHIP_ERROR timerErr = DeviceLayer::SystemLayer().StartTimer(System::Clock::Seconds16(kWiFiConnectNetworkTimeoutSeconds),
+                                                                    OnConnectNetworkTimeout, nullptr);
+        if (timerErr != CHIP_NO_ERROR)
         {
-            ChipLogProgress(NetworkProvisioning, "Waiting for the WiFi join in flight: SSID: %s",
-                            NullTerminated(networkId).c_str());
-            err = CHIP_ERROR_IN_PROGRESS;
+            ChipLogError(NetworkProvisioning, "Failed to bound the WiFi join: %" CHIP_ERROR_FORMAT, timerErr.Format());
         }
     }
-    if ((err != CHIP_NO_ERROR) && (err != CHIP_ERROR_IN_PROGRESS))
-    {
-        ChipLogError(NetworkProvisioning, "Failed to start connecting to WiFi network: %" CHIP_ERROR_FORMAT, err.Format());
-    }
-    mInFlightJoin.OnConnectRequested(callback, err);
-    return;
 
 exit:
-    ChipLogError(NetworkProvisioning, "Failed to start connecting to WiFi network: %" CHIP_ERROR_FORMAT, err.Format());
+    if (err != CHIP_NO_ERROR)
+    {
+        networkingStatus = Status::kUnknownError;
+    }
+
+    if (networkingStatus != Status::kSuccess)
+    {
+        ChipLogError(NetworkProvisioning, "Failed to start connecting to WiFi network: %" CHIP_ERROR_FORMAT, err.Format());
+        mpConnectCallback = nullptr;
+    }
+
+    /* Always inform the cluster of the network status so that in case of success,
+     * we have time send the response to the controller before switching to a new network.
+     */
     if (callback != nullptr)
     {
         callback->OnResult(networkingStatus, CharSpan(), 0);

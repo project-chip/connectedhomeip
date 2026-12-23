@@ -132,7 +132,6 @@ static_library("nxp_platform") {
 
   if (chip_enable_wifi) {
     sources += [
-      "../../common/InFlightWiFiJoin.h",
       "../../common/NetworkCommissioningDriver.h",
       "../../common/NetworkCommissioningWiFiDriver.cpp",
     ]
