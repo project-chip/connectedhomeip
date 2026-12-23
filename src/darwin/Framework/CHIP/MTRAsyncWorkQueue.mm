@@ -287,6 +287,11 @@ struct ContextSnapshot {
     [_items removeAllObjects];
 }
 
+- (BOOL)cancelWorkItemIfUnsent:(MTRAsyncWorkItem *)workItem
+{
+    return NO;
+}
+
 - (void)_postProcessWorkItem:(MTRAsyncWorkItem *)workItem
                      context:(ContextSnapshot const &)context
                        retry:(BOOL)retry
