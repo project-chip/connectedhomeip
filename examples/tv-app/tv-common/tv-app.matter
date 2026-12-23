@@ -487,7 +487,7 @@ cluster OnOff = 6 {
 
 /** Attributes and commands for controlling devices that can be set to a level between fully 'On' and fully 'Off.' */
 cluster LevelControl = 8 {
-  revision 8;
+  revision 7;
 
   enum MoveModeEnum : enum8 {
     kUp = 0;
@@ -777,7 +777,7 @@ cluster AccessControl = 31 {
     fabric_idx fabricIndex = 254;
   }
 
-  provisional fabric_sensitive info event access(read: administer) AuxiliaryAccessUpdated = 3 {
+  fabric_sensitive info event access(read: administer) AuxiliaryAccessUpdated = 3 {
     nullable node_id adminNodeID = 0;
     fabric_idx fabricIndex = 254;
   }
@@ -789,7 +789,7 @@ cluster AccessControl = 31 {
   readonly fixed attribute int16u accessControlEntriesPerFabric = 4;
   readonly fixed attribute optional CommissioningAccessRestrictionEntryStruct commissioningARL[] = 5;
   readonly attribute optional AccessRestrictionEntryStruct arl[] = 6;
-  provisional readonly changes_omitted attribute access(read: administer) optional AccessControlEntryStruct auxiliaryACL[] = 7;
+  readonly changes_omitted attribute access(read: administer) optional AccessControlEntryStruct auxiliaryACL[] = 7;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -1062,7 +1062,7 @@ cluster UnitLocalization = 45 {
   }
 
   attribute access(write: manage) optional TempUnitEnum temperatureUnit = 0;
-  provisional readonly fixed attribute optional TempUnitEnum supportedTemperatureUnits[] = 1;
+  readonly fixed attribute optional TempUnitEnum supportedTemperatureUnits[] = 1;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -1274,7 +1274,7 @@ cluster GeneralCommissioning = 48 {
 
 /** Functionality to configure, enable, disable network credentials and access on a Matter device. */
 cluster NetworkCommissioning = 49 {
-  revision 3;
+  revision 2;
 
   enum NetworkCommissioningStatusEnum : enum8 {
     kSuccess = 0;
@@ -1453,7 +1453,7 @@ cluster NetworkCommissioning = 49 {
 
 /** Functionality to configure, enable, disable network credentials and access on a Matter device. */
 cluster NetworkCommissioning = 49 {
-  revision 3;
+  revision 2;
 
   enum NetworkCommissioningStatusEnum : enum8 {
     kSuccess = 0;
@@ -2014,7 +2014,7 @@ cluster ThreadNetworkDiagnostics = 53 {
   readonly attribute bitmap32 featureMap = 65532;
   readonly attribute int16u clusterRevision = 65533;
 
-  /** Reception of this command SHALL reset the following attributes to 0: */
+  /** This command is used to reset the count attributes. */
   command access(invoke: manage) ResetCounts(): DefaultSuccess = 0;
 }
 
@@ -2257,7 +2257,7 @@ cluster OperationalCredentials = 62 {
   readonly attribute int8u commissionedFabrics = 3;
   readonly changes_omitted attribute octet_string trustedRootCertificates[] = 4;
   readonly attribute int8u currentFabricIndex = 5;
-  provisional readonly changes_omitted attribute optional PQCDeviceAttestationProfileStruct PQCDeviceAttestationProfile = 6;
+  readonly changes_omitted attribute optional PQCDeviceAttestationProfileStruct PQCDeviceAttestationProfile = 6;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -2439,7 +2439,7 @@ cluster OperationalCredentials = 62 {
   readonly attribute int8u commissionedFabrics = 3;
   readonly changes_omitted attribute octet_string trustedRootCertificates[] = 4;
   readonly attribute int8u currentFabricIndex = 5;
-  provisional readonly changes_omitted attribute optional PQCDeviceAttestationProfileStruct PQCDeviceAttestationProfile = 6;
+  readonly changes_omitted attribute optional PQCDeviceAttestationProfileStruct PQCDeviceAttestationProfile = 6;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -2630,7 +2630,7 @@ cluster GroupKeyManagement = 63 {
 cluster UserLabel = 65 {
   revision 1;
 
-  shared struct LabelStruct {
+  struct LabelStruct {
     char_string<16> label = 0;
     char_string<16> value = 1;
   }
@@ -2714,7 +2714,7 @@ cluster Messages = 151 {
     nullable FutureMessagePreferenceEnum futureMessagesPreference = 3;
   }
 
-  provisional fabric_sensitive info event MessageNotPresented = 3 {
+  fabric_sensitive info event MessageNotPresented = 3 {
     octet_string messageID = 0;
     boolean removedFromQueue = 1;
     fabric_idx fabricIndex = 254;
@@ -2722,8 +2722,8 @@ cluster Messages = 151 {
 
   readonly attribute MessageStruct messages[] = 0;
   readonly attribute octet_string activeMessageIDs[] = 1;
-  provisional readonly attribute optional char_string supportedLanguageCodes[] = 2;
-  provisional readonly attribute optional char_string supportedMimeTypes[] = 3;
+  readonly attribute optional char_string supportedLanguageCodes[] = 2;
+  readonly attribute optional char_string supportedMimeTypes[] = 3;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3074,6 +3074,7 @@ cluster MediaPlayback = 1286 {
     optional nullable char_string<64> artist = 6;
     optional nullable char_string<64> album = 7;
     optional nullable char_string<64> track = 8;
+    optional long_char_string<8192> imageURL = 9;
   }
 
   struct PlaybackPositionStruct {
@@ -3104,8 +3105,8 @@ cluster MediaPlayback = 1286 {
   readonly attribute optional nullable TrackStruct availableAudioTracks[] = 8;
   readonly attribute optional nullable TrackStruct activeTextTrack = 9;
   readonly attribute optional nullable TrackStruct availableTextTracks[] = 10;
-  provisional readonly attribute nullable int32u availableCommands[] = 11;
-  provisional readonly attribute nullable ContentInfoStruct contentInfo = 12;
+  readonly attribute nullable int32u availableCommands[] = 11;
+  readonly attribute nullable ContentInfoStruct contentInfo = 12;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3462,25 +3463,25 @@ cluster ContentLauncher = 1290 {
     MetricTypeEnum metric = 2;
   }
 
-  struct ContentAppInfo {
+  struct ContentAppInfoStruct {
     int16u contentAppVendorID = 0;
     int16u contentAppProductID = 1;
     long_char_string<1024> data = 2;
   }
 
-  struct LaunchUrlInfo {
+  struct LaunchURLInfoStruct {
     long_char_string<8192> url = 0;
     optional nullable long_char_string<1024> data = 1;
     optional nullable long_char_string<256> contentType = 2;
     optional nullable char_string contentHeaders[] = 3;
     optional nullable int32u offsetMillisecs = 4;
     optional nullable QueueTypeEnum queueType = 5;
-    optional nullable long_char_string<8192> nextUrl = 6;
+    optional nullable long_char_string<8192> nextURL = 6;
   }
 
-  struct ReplicationInfo {
-    optional nullable LaunchUrlInfo launchUrlInfo = 0;
-    optional nullable ContentAppInfo contentAppInfo = 1;
+  struct ReplicationInfoStruct {
+    optional nullable LaunchURLInfoStruct launchURLInfo = 0;
+    optional nullable ContentAppInfoStruct contentAppInfo = 1;
   }
 
   struct TrackPreferenceStruct {
@@ -3530,14 +3531,14 @@ cluster ContentLauncher = 1290 {
     char_string<48> presetName = 1;
   }
 
-  provisional info event ContentReplication = 0 {
+  info event ContentReplication = 0 {
     StatusEnum status = 0;
   }
 
   readonly attribute optional char_string acceptHeader[] = 0;
   readonly attribute optional SupportedProtocolsBitmap supportedStreamingProtocols = 1;
-  provisional readonly attribute optional boolean movable = 2;
-  provisional readonly attribute optional ContentPresetStruct presets[] = 3;
+  readonly attribute optional boolean movable = 2;
+  readonly attribute optional ContentPresetStruct presets[] = 3;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3547,7 +3548,7 @@ cluster ContentLauncher = 1290 {
   request struct LaunchContentRequest {
     ContentSearchStruct search = 0;
     boolean autoPlay = 1;
-    optional char_string data = 2;
+    optional long_char_string<1024> data = 2;
     optional PlaybackPreferencesStruct playbackPreferences = 3;
     optional boolean useCurrentContext = 4;
     optional nullable int16u contentAppVendorID = 5;
@@ -3563,7 +3564,7 @@ cluster ContentLauncher = 1290 {
     optional nullable char_string contentHeaders[] = 5;
     optional nullable int32u offsetMillisecs = 6;
     optional nullable QueueTypeEnum queueType = 7;
-    optional nullable long_char_string<8192> nextUrl = 8;
+    optional nullable long_char_string<8192> nextURL = 8;
   }
 
   response struct LauncherResponse = 2 {
@@ -3573,7 +3574,7 @@ cluster ContentLauncher = 1290 {
 
   response struct ContentReplicationResponse = 4 {
     StatusEnum status = 0;
-    optional nullable ReplicationInfo replicationInfo = 1;
+    optional nullable ReplicationInfoStruct replicationInfo = 1;
   }
 
   request struct PlayPresetRequest {
@@ -3741,7 +3742,7 @@ cluster AccountLogin = 1294 {
     fabric_idx fabricIndex = 254;
   }
 
-  provisional readonly attribute optional boolean OAuthLoggedIn = 0;
+  readonly attribute optional boolean OAuthLoggedIn = 0;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3780,7 +3781,7 @@ cluster AccountLogin = 1294 {
   fabric timed command access(invoke: administer) Login(LoginRequest): DefaultSuccess = 2;
   /** The purpose of this command is to instruct the Content App to clear the current user account. */
   fabric timed command Logout(LogoutRequest): DefaultSuccess = 3;
-  /** This command initiates OAuth 2.0 Device Authorization Grant flow in a Content App. */
+  /** This command initiates the OAuth 2.0 Device Authorization Grant Rfc8628 flow in a Content App. */
   fabric timed command access(invoke: administer) GetDeviceAuthURI(): GetDeviceAuthURIResponse = 4;
 }
 
@@ -3990,7 +3991,7 @@ cluster ContentAppObserver = 1296 {
 }
 
 /** This cluster provides an interface for managing and sharing media files on devices such as Streaming Speakers, Smart TVs, or other media playback devices. */
-provisional cluster MediaFileManagement = 1297 {
+cluster MediaFileManagement = 1297 {
   revision 1;
 
   enum FileStatusEnum : enum8 {
@@ -4015,15 +4016,15 @@ provisional cluster MediaFileManagement = 1297 {
     long_char_string<256> imageURI = 4;
   }
 
-  provisional info event SharedFilesAdded = 0 {
+  info event SharedFilesAdded = 0 {
     int16u requestID = 0;
     int16u responseID = 1;
   }
 
-  provisional readonly fixed attribute access(read: manage) int64u totalStorage = 0;
-  provisional readonly attribute access(read: manage) int64u availableStorage = 1;
-  provisional readonly attribute access(read: manage) FileDescriptionStruct availableFiles[] = 2;
-  provisional readonly fixed attribute char_string supportedMimeTypes[] = 3;
+  readonly fixed attribute access(read: manage) int64u totalStorage = 0;
+  readonly attribute access(read: manage) int64u availableStorage = 1;
+  readonly attribute access(read: manage) FileDescriptionStruct availableFiles[] = 2;
+  readonly fixed attribute char_string supportedMimeTypes[] = 3;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -4448,8 +4449,8 @@ endpoint 1 {
     callback attribute generatedCommandList;
     callback attribute acceptedCommandList;
     callback attribute attributeList;
-    ram      attribute featureMap default = 0;
-    ram      attribute clusterRevision default = 0x0004;
+    callback attribute featureMap default = 0;
+    callback attribute clusterRevision;
 
     handle command PresentMessagesRequest;
     handle command CancelMessagesRequest;
@@ -4479,9 +4480,9 @@ endpoint 1 {
   server cluster TargetNavigator {
     emits event TargetUpdated;
     callback attribute targetList;
-    ram      attribute currentTarget default = 0;
-    ram      attribute featureMap default = 0;
-    ram      attribute clusterRevision default = 2;
+    callback attribute currentTarget default = 0;
+    callback attribute featureMap;
+    callback attribute clusterRevision;
 
     handle command NavigateTarget;
   }
@@ -4710,7 +4711,7 @@ endpoint 3 {
     callback attribute generatedCommandList;
     callback attribute acceptedCommandList;
     callback attribute attributeList;
-    callback attribute featureMap default = 0;
+    callback attribute featureMap default = 0x000F;
     callback attribute clusterRevision;
 
     handle command ChangeChannel;
@@ -4726,8 +4727,8 @@ endpoint 3 {
     callback attribute generatedCommandList;
     callback attribute acceptedCommandList;
     callback attribute attributeList;
-    ram      attribute featureMap default = 0;
-    ram      attribute clusterRevision default = 1;
+    callback attribute featureMap;
+    callback attribute clusterRevision;
 
     handle command NavigateTarget;
   }
@@ -4804,19 +4805,19 @@ endpoint 3 {
   }
 
   server cluster ApplicationBasic {
-    ram      attribute vendorName;
-    ram      attribute vendorID;
-    ram      attribute applicationName;
-    ram      attribute productID default = 0x00;
+    callback attribute vendorName;
+    callback attribute vendorID;
+    callback attribute applicationName;
+    callback attribute productID default = 0x00;
     callback attribute application;
-    ram      attribute status;
-    ram      attribute applicationVersion;
+    callback attribute status;
+    callback attribute applicationVersion;
     callback attribute allowedVendorList;
     callback attribute generatedCommandList;
     callback attribute acceptedCommandList;
     callback attribute attributeList;
-    ram      attribute featureMap default = 0;
-    ram      attribute clusterRevision default = 1;
+    callback attribute featureMap;
+    callback attribute clusterRevision;
   }
 
   server cluster AccountLogin {

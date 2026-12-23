@@ -211,7 +211,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy) NSArray * _Nullable contentHeaders;
 @property (nonatomic, copy) NSNumber * _Nullable offsetMillisecs;
 @property (nonatomic, copy) NSNumber * _Nullable queueType;
-@property (nonatomic, copy) NSString * _Nullable nextUrl;
+@property (nonatomic, copy) NSString * _Nullable nextURL;
 @end
 
 @interface MCContentLauncherClusterLauncherResponseParams : MCAbstractPayload
@@ -224,7 +224,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface MCContentLauncherClusterContentReplicationResponseParams : MCAbstractPayload
 @property (nonatomic, copy) NSNumber * _Nonnull status;
-@property (nonatomic, copy) MCContentLauncherClusterReplicationInfo * _Nullable replicationInfo;
+@property (nonatomic, copy) MCContentLauncherClusterReplicationInfoStruct * _Nullable replicationInfo;
 @end
 
 @interface MCContentLauncherClusterPlayPresetParams : MCAbstractPayload
