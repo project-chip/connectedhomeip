@@ -109,6 +109,9 @@
         if (![self takeWrite]) {
             return NO;
         }
+        if (self.shouldFailRemove && self.shouldFailRemove(key)) {
+            return NO;
+        }
         self.storage[key] = nil;
         return YES;
     }
@@ -209,6 +212,10 @@
             return NO;
         }
         if (self.shouldFailStore && self.shouldFailStore(keys)) {
+            NSSet<NSString *> * storedKeys = self.keysStoredByFailedBulkStore ? self.keysStoredByFailedBulkStore(keys) : nil;
+            for (NSString * key in storedKeys) {
+                [self archiveValue:values[key] forKey:key];
+            }
             return NO;
         }
         for (NSString * key in values) {

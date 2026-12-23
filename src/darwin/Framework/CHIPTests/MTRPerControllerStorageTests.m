@@ -2508,15 +2508,12 @@ static NSString * const kResumptionNodeListTestKey = @"caseResumptionNodeList";
 
     __block BOOL failNodeListStore = YES;
     storageDelegate.shouldFailStore = ^BOOL(NSSet<NSString *> * keys) {
-        BOOL fail = failNodeListStore && [keys containsObject:kResumptionNodeListTestKey];
-        if (fail) {
-            failNodeListStore = NO;
-        }
-        return fail;
+        return failNodeListStore && [keys containsObject:kResumptionNodeListTestKey];
     };
 
     [dataStore storeResumptionInfo:[self resumptionInfoForNodeID:nodeID resumptionIDByte:0x01]];
     XCTAssertNil([self storedValueForKey:kResumptionNodeListTestKey storage:storageDelegate controller:controller]);
+    failNodeListStore = NO;
     [dataStore storeResumptionInfo:[self resumptionInfoForNodeID:nodeID resumptionIDByte:0x02]];
     XCTAssertEqualObjects([self storedValueForKey:kResumptionNodeListTestKey storage:storageDelegate controller:controller], @[ nodeID ]);
 
@@ -2524,6 +2521,7 @@ static NSString * const kResumptionNodeListTestKey = @"caseResumptionNodeList";
     failNodeListStore = YES;
     [controller forgetDeviceWithNodeID:nodeID];
     XCTAssertEqualObjects([self storedValueForKey:kResumptionNodeListTestKey storage:storageDelegate controller:controller], (@[ nodeID, otherNodeID ]));
+    failNodeListStore = NO;
     [dataStore storeResumptionInfo:[self resumptionInfoForNodeID:otherNodeID resumptionIDByte:0x04]];
     XCTAssertEqualObjects([self storedValueForKey:kResumptionNodeListTestKey storage:storageDelegate controller:controller], @[ otherNodeID ]);
 
@@ -2537,15 +2535,43 @@ static NSString * const kResumptionNodeListTestKey = @"caseResumptionNodeList";
         values = [storageDelegate valuesForController:controller securityLevel:MTRStorageSecurityLevelSecure sharingType:MTRStorageSharingTypeNotShared];
     });
 
-    NSMutableSet<NSNumber *> * nodesWithKeys = [NSMutableSet set];
+    NSCountedSet<NSNumber *> * nodesWithNodeIDKey = [NSCountedSet set];
+    NSCountedSet<NSNumber *> * nodesWithResumptionIDKey = [NSCountedSet set];
     for (NSString * key in values) {
-        if ([key hasPrefix:@"caseResumptionByNodeID/"] || [key hasPrefix:@"caseResumptionByResumptionID/"]) {
-            [nodesWithKeys addObject:[values[key] valueForKey:@"nodeID"]];
+        if ([key hasPrefix:@"caseResumptionByNodeID/"]) {
+            [nodesWithNodeIDKey addObject:[values[key] valueForKey:@"nodeID"]];
+        } else if ([key hasPrefix:@"caseResumptionByResumptionID/"]) {
+            [nodesWithResumptionIDKey addObject:[values[key] valueForKey:@"nodeID"]];
         }
     }
     NSArray<NSNumber *> * nodeList = values[kResumptionNodeListTestKey] ?: @[];
-    XCTAssertEqualObjects([NSSet setWithArray:nodeList], nodesWithKeys);
     XCTAssertEqual(nodeList.count, [NSSet setWithArray:nodeList].count);
+    XCTAssertEqualObjects([NSSet setWithArray:nodeList], [NSSet setWithArray:nodesWithNodeIDKey.allObjects]);
+    XCTAssertEqualObjects([NSSet setWithArray:nodeList], [NSSet setWithArray:nodesWithResumptionIDKey.allObjects]);
+    for (NSNumber * nodeID in nodeList) {
+        XCTAssertEqual([nodesWithNodeIDKey countForObject:nodeID], 1);
+        XCTAssertEqual([nodesWithResumptionIDKey countForObject:nodeID], 1);
+    }
+}
+
+// A store that stops partway can leave a node with its node ID record but not its resumption ID record, so after a
+// termination only the node ID records have to match the node list.
+- (void)checkResumptionNodeListMatchesNodeIDKeys:(MTRTestPerControllerStorage *)storageDelegate controller:(MTRDeviceController *)controller
+{
+    __block NSDictionary<NSString *, id> * values;
+    dispatch_sync(_storageQueue, ^{
+        values = [storageDelegate valuesForController:controller securityLevel:MTRStorageSecurityLevelSecure sharingType:MTRStorageSharingTypeNotShared];
+    });
+
+    NSMutableSet<NSNumber *> * nodesWithNodeIDKey = [NSMutableSet set];
+    for (NSString * key in values) {
+        if ([key hasPrefix:@"caseResumptionByNodeID/"]) {
+            [nodesWithNodeIDKey addObject:[values[key] valueForKey:@"nodeID"]];
+        }
+    }
+    NSArray<NSNumber *> * nodeList = values[kResumptionNodeListTestKey] ?: @[];
+    XCTAssertEqual(nodeList.count, [NSSet setWithArray:nodeList].count);
+    XCTAssertEqualObjects([NSSet setWithArray:nodeList], nodesWithNodeIDKey);
 }
 
 - (void)testResumptionNodeListMatchesStoredKeysAfterStoreAndClear
@@ -2604,12 +2630,15 @@ static NSString * const kResumptionNodeListTestKey = @"caseResumptionNodeList";
     __auto_type * dataStore = controller.controllerDataStore;
     NSNumber * nodeID = @(0x55);
 
-    [self failNextResumptionNodeListStore:storageDelegate];
+    storageDelegate.shouldFailStore = ^BOOL(NSSet<NSString *> * keys) {
+        return [keys containsObject:kResumptionNodeListTestKey];
+    };
     [dataStore storeResumptionInfo:[self resumptionInfoForNodeID:nodeID resumptionIDByte:0x01]];
     XCTAssertNil([self storedValueForKey:kResumptionNodeListTestKey storage:storageDelegate controller:controller]);
 
     XCTAssertEqualObjects(controller.nodesWithStoredData, @[]);
 
+    storageDelegate.shouldFailStore = nil;
     [dataStore clearResumptionInfoForNodeID:@(0x77)];
     XCTAssertEqualObjects([self storedValueForKey:kResumptionNodeListTestKey storage:storageDelegate controller:controller], @[]);
     [self checkResumptionNodeListMatchesStoredKeys:storageDelegate controller:controller];
@@ -2650,6 +2679,73 @@ static NSString * const kResumptionNodeListTestKey = @"caseResumptionNodeList";
     XCTAssertEqualObjects([self storedValueForKey:kResumptionNodeListTestKey storage:storageDelegate controller:controller], @[]);
 
     [controller shutdown];
+}
+
+- (void)testPartlyStoredFailedResumptionStoreLeavesNoNodeListedAcrossControllerRestart
+{
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    __auto_type * operationalKeys = [[MTRTestKeys alloc] init];
+    __auto_type * storageDelegate = [[MTRTestPerControllerStorageWithBulkReadWrite alloc] initWithControllerID:[NSUUID UUID]];
+    NSNumber * nodeID = @(0x55);
+
+    MTRDeviceController * controller = [self startControllerWithRootKeys:rootKeys operationalKeys:operationalKeys nodeID:@(123) storage:storageDelegate];
+    storageDelegate.shouldFailStore = ^BOOL(NSSet<NSString *> * keys) {
+        return [keys containsObject:ResumptionByNodeIDTestKey(nodeID)];
+    };
+    storageDelegate.keysStoredByFailedBulkStore = ^(NSSet<NSString *> * keys) {
+        return [NSSet setWithObject:kResumptionNodeListTestKey];
+    };
+    [controller.controllerDataStore storeResumptionInfo:[self resumptionInfoForNodeID:nodeID resumptionIDByte:0x01]];
+    storageDelegate.shouldFailStore = nil;
+    storageDelegate.keysStoredByFailedBulkStore = nil;
+    XCTAssertEqualObjects(controller.nodesWithStoredData, @[]);
+    [self checkResumptionNodeListMatchesStoredKeys:storageDelegate controller:controller];
+    [controller shutdown];
+
+    controller = [self startControllerWithRootKeys:rootKeys operationalKeys:operationalKeys nodeID:@(123) storage:storageDelegate];
+    XCTAssertEqualObjects(controller.nodesWithStoredData, @[]);
+    [controller shutdown];
+}
+
+- (void)doFailedResumptionRemovalTestWithFailingKey:(NSString * (^)(NSNumber * nodeID, NSData * resumptionID))failingKey
+{
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    __auto_type * operationalKeys = [[MTRTestKeys alloc] init];
+    __auto_type * storageDelegate = [[MTRTestPerControllerStorageWithBulkReadWrite alloc] initWithControllerID:[NSUUID UUID]];
+    NSNumber * nodeID = @(0x55);
+    id resumptionInfo = [self resumptionInfoForNodeID:nodeID resumptionIDByte:0x01];
+    NSString * keyToFail = failingKey(nodeID, [resumptionInfo valueForKey:@"resumptionID"]);
+
+    MTRDeviceController * controller = [self startControllerWithRootKeys:rootKeys operationalKeys:operationalKeys nodeID:@(123) storage:storageDelegate];
+    [controller.controllerDataStore storeResumptionInfo:resumptionInfo];
+    storageDelegate.shouldFailRemove = ^BOOL(NSString * key) {
+        return [key isEqualToString:keyToFail];
+    };
+    [controller.controllerDataStore clearResumptionInfoForNodeID:nodeID];
+    storageDelegate.shouldFailRemove = nil;
+    XCTAssertEqualObjects([self storedValueForKey:kResumptionNodeListTestKey storage:storageDelegate controller:controller], @[ nodeID ]);
+    [controller shutdown];
+
+    controller = [self startControllerWithRootKeys:rootKeys operationalKeys:operationalKeys nodeID:@(123) storage:storageDelegate];
+    [controller.controllerDataStore clearAllResumptionInfo];
+    XCTAssertNil([self storedValueForKey:ResumptionByNodeIDTestKey(nodeID) storage:storageDelegate controller:controller]);
+    XCTAssertNil([self storedValueForKey:keyToFail storage:storageDelegate controller:controller]);
+    [self checkResumptionNodeListMatchesStoredKeys:storageDelegate controller:controller];
+    [controller shutdown];
+}
+
+- (void)testFailedNodeIDRemovalLeavesResumptionInfoClearableAcrossControllerRestart
+{
+    [self doFailedResumptionRemovalTestWithFailingKey:^NSString *(NSNumber * nodeID, NSData * resumptionID) {
+        return ResumptionByNodeIDTestKey(nodeID);
+    }];
+}
+
+- (void)testFailedResumptionIDRemovalLeavesResumptionInfoClearableAcrossControllerRestart
+{
+    [self doFailedResumptionRemovalTestWithFailingKey:^NSString *(NSNumber * nodeID, NSData * resumptionID) {
+        return ResumptionByResumptionIDTestKey(resumptionID);
+    }];
 }
 
 - (MTRDeviceController *)startControllerWithRootKeys:(MTRTestKeys *)rootKeys operationalKeys:(MTRTestKeys *)operationalKeys persistingImmediatelyToStorage:(MTRTestPerControllerStorage *)storageDelegate
@@ -2811,7 +2907,7 @@ static NSString * const kResumptionNodeListTestKey = @"caseResumptionNodeList";
 
         controller = [self startControllerWithRootKeys:rootKeys operationalKeys:operationalKeys nodeID:@(123) storage:storageDelegate];
         dataStore = controller.controllerDataStore;
-        [self checkResumptionNodeListMatchesStoredKeys:storageDelegate controller:controller];
+        [self checkResumptionNodeListMatchesNodeIDKeys:storageDelegate controller:controller];
         XCTAssertNotNil([dataStore findResumptionInfoByNodeID:storedNodeID], @"terminated after %lu writes", (unsigned long) writeCount);
 
         [dataStore clearAllResumptionInfo];

@@ -276,8 +276,16 @@ static bool IsValidCATNumber(id _Nullable value)
                        removeValueForKey:ResumptionByResumptionIDKey(resumptionInfo.resumptionID)
                            securityLevel:MTRStorageSecurityLevelSecure
                              sharingType:MTRStorageSharingTypeNotShared];
-            std::lock_guard lock(self->_nodeArrayLock);
-            [_nodesWithResumptionInfo removeObject:resumptionInfo.nodeID];
+            NSArray<NSNumber *> * correctedNodeList;
+            {
+                std::lock_guard lock(self->_nodeArrayLock);
+                [_nodesWithResumptionInfo removeObject:resumptionInfo.nodeID];
+                correctedNodeList = [_nodesWithResumptionInfo copy];
+            }
+            // A failed bulk store may still have stored the node list that names this node.
+            if (bulkStore && nodeListToStore) {
+                [self _storeResumptionNodeList:correctedNodeList controller:controller];
+            }
         } else if (nodeListToStore) {
             if (bulkStore) {
                 [self _resumptionNodeListStored:stored];
@@ -319,17 +327,21 @@ static bool IsValidCATNumber(id _Nullable value)
             nodesToClear = [self->_nodesWithResumptionInfo copy];
         }
 
+        NSMutableArray<NSNumber *> * clearedNodes = [NSMutableArray arrayWithCapacity:nodesToClear.count];
         for (NSNumber * nodeID in nodesToClear) {
             auto * oldInfo = [self _fetchResumptionInfoWithKey:ResumptionByNodeIDKey(nodeID) controller:controller];
-            if (oldInfo != nil) {
-                [self->_storageDelegate controller:controller
-                                 removeValueForKey:ResumptionByResumptionIDKey(oldInfo.resumptionID)
-                                     securityLevel:MTRStorageSecurityLevelSecure
-                                       sharingType:MTRStorageSharingTypeNotShared];
-                [self->_storageDelegate controller:controller
-                                 removeValueForKey:ResumptionByNodeIDKey(oldInfo.nodeID)
-                                     securityLevel:MTRStorageSecurityLevelSecure
-                                       sharingType:MTRStorageSharingTypeNotShared];
+            // The node ID record is the only way to find the resumption ID record, so it is removed second, and a
+            // node whose records are not both removed stays in the node list for a later clear.
+            if (oldInfo == nil
+                || ([self->_storageDelegate controller:controller
+                                     removeValueForKey:ResumptionByResumptionIDKey(oldInfo.resumptionID)
+                                         securityLevel:MTRStorageSecurityLevelSecure
+                                           sharingType:MTRStorageSharingTypeNotShared]
+                    && [self->_storageDelegate controller:controller
+                                        removeValueForKey:ResumptionByNodeIDKey(oldInfo.nodeID)
+                                            securityLevel:MTRStorageSecurityLevelSecure
+                                              sharingType:MTRStorageSharingTypeNotShared])) {
+                [clearedNodes addObject:nodeID];
             }
         }
 
@@ -337,7 +349,7 @@ static bool IsValidCATNumber(id _Nullable value)
         {
             std::lock_guard lock(self->_nodeArrayLock);
             NSUInteger nodeCount = self->_nodesWithResumptionInfo.count;
-            [self->_nodesWithResumptionInfo removeObjectsInArray:nodesToClear];
+            [self->_nodesWithResumptionInfo removeObjectsInArray:clearedNodes];
             if (self->_nodesWithResumptionInfo.count != nodeCount || self->_resumptionNodeListNeedsStore) {
                 nodeListToStore = [self->_nodesWithResumptionInfo copy];
             }
