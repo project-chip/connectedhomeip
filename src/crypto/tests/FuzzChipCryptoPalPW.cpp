@@ -62,6 +62,7 @@
 #include <algorithm>
 #include <tuple>
 
+#include <credentials/attestation_verifier/TestPAAStore.h>
 #include <crypto/tests/MlDsaAttestationChain_test_vectors.h>
 #include <lib/support/Base64.h>
 #endif
