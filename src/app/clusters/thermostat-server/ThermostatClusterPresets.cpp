@@ -84,6 +84,20 @@ bool PresetHandlesExistAndMatch(const PresetStructWithOwnedMembers & preset, con
 }
 
 /**
+ * @brief Checks if two presets have the same name. An omitted name has the default value, null.
+ */
+bool PresetNamesMatch(const PresetStructWithOwnedMembers & preset, const PresetStructWithOwnedMembers & presetToMatch)
+{
+    const DataModel::Nullable<CharSpan> name        = preset.GetName().ValueOr(DataModel::NullNullable);
+    const DataModel::Nullable<CharSpan> nameToMatch = presetToMatch.GetName().ValueOr(DataModel::NullNullable);
+    if (name.IsNull() || nameToMatch.IsNull())
+    {
+        return name.IsNull() && nameToMatch.IsNull();
+    }
+    return name.Value().data_equal(nameToMatch.Value());
+}
+
+/**
  * @brief Finds an entry in the pending presets list that matches a preset.
  *        The presetHandle of the two presets must match.
  *
@@ -631,6 +645,7 @@ CHIP_ERROR ThermostatPresets::AppendPendingPreset(const PresetStruct::Type & new
     // We're going to append this preset, so let's assume a count as though it had already been inserted
     size_t presetCount         = 1;
     size_t presetScenarioCount = 1;
+    bool hasDuplicateName      = false;
     for (uint8_t i = 0; true; i++)
     {
         PresetStructWithOwnedMembers otherPreset;
@@ -648,6 +663,7 @@ CHIP_ERROR ThermostatPresets::AppendPendingPreset(const PresetStruct::Type & new
         if (preset.GetPresetScenario() == otherPreset.GetPresetScenario())
         {
             presetScenarioCount++;
+            hasDuplicateName = hasDuplicateName || PresetNamesMatch(preset, otherPreset);
         }
     }
 
@@ -663,6 +679,13 @@ CHIP_ERROR ThermostatPresets::AppendPendingPreset(const PresetStruct::Type & new
         ChipLogError(Zcl, "Preset scenario count exceeded %u: %u ", static_cast<unsigned>(maximumPresetScenarioCount),
                      static_cast<unsigned>(presetScenarioCount));
         return CHIP_IM_GLOBAL_STATUS(ResourceExhausted);
+    }
+
+    // Per spec, presets that share a PresetScenario must have different names, and null counts as a name.
+    if (hasDuplicateName)
+    {
+        ChipLogError(Zcl, "Another preset with the same scenario has the same name");
+        return CHIP_IM_GLOBAL_STATUS(ConstraintError);
     }
 
     return mDelegate.AppendToPendingPresetList(preset);

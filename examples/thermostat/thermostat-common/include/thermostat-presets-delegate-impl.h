@@ -76,6 +76,10 @@ private:
     uint8_t mNextFreeIndexInPendingPresetsList;
     uint8_t mNextFreeIndexInPresetsList;
 
+    // Handle for the next preset added by a client. The spec forbids reusing the handle of a deleted preset.
+    // The 4-byte encoding cannot match the 1-byte handles of the built-in presets.
+    uint32_t mNextPresetHandle = 0;
+
     uint8_t mActivePresetHandleData[kPresetHandleSize];
     size_t mActivePresetHandleDataSize;
     bool mActivePresetHandleIsNull = true;

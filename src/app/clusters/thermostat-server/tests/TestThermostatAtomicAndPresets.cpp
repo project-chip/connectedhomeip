@@ -225,6 +225,74 @@ TEST_F(ThermostatTestFixture, TestAtomicWriteSessionFullLifecycle)
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
 
+TEST_F(ThermostatTestFixture, TestPresetNamesUniqueWithinScenario)
+{
+    BitFlags<Feature> features(Feature::kHeating, Feature::kCooling, Feature::kPresets);
+
+    for (auto scenario : { PresetScenarioEnum::kSleep, PresetScenarioEnum::kWake })
+    {
+        Structs::PresetTypeStruct::Type presetType;
+        presetType.presetScenario     = scenario;
+        presetType.numberOfPresets    = 3;
+        presetType.presetTypeFeatures = PresetTypeFeaturesBitmap::kSupportsNames;
+        mPresetsDelegate.mPresetTypes.push_back(presetType);
+    }
+
+    ThermostatCluster cluster(kTestEndpointId, features, MakeConfig(), mThermostatDelegate, mHeatingDelegate, mCoolingDelegate,
+                              mPresetsDelegate);
+    ClusterTester tester(cluster);
+    SetupTesterSubject(tester);
+    ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+
+    Commands::AtomicRequest::Type beginRequest;
+    beginRequest.requestType         = AtomicRequestTypeEnum::kBeginWrite;
+    const AttributeId attributeIds[] = { Presets::Id };
+    beginRequest.attributeRequests   = DataModel::List<const AttributeId>(attributeIds);
+    beginRequest.timeout             = MakeOptional<uint16_t>(static_cast<uint16_t>(5000));
+    ASSERT_TRUE(tester.Invoke(beginRequest).IsSuccess());
+
+    using PresetName = Optional<DataModel::Nullable<CharSpan>>;
+    const PresetName omitted;
+    const PresetName null  = MakeOptional(DataModel::Nullable<CharSpan>());
+    const PresetName early = MakeOptional(DataModel::MakeNullable("Early"_span));
+    const PresetName late  = MakeOptional(DataModel::MakeNullable("Late"_span));
+
+    const auto writePresets = [&](PresetScenarioEnum firstScenario, const PresetName & firstName, PresetScenarioEnum secondScenario,
+                                  const PresetName & secondName) {
+        Structs::PresetStruct::Type presets[2];
+        presets[0].presetScenario = firstScenario;
+        presets[0].name           = firstName;
+        presets[1].presetScenario = secondScenario;
+        presets[1].name           = secondName;
+        for (auto & preset : presets)
+        {
+            preset.heatingSetpoint = MakeOptional(static_cast<int16_t>(2000));
+            preset.coolingSetpoint = MakeOptional(static_cast<int16_t>(2600));
+        }
+        return tester.WriteAttribute(Presets::Id, DataModel::List<const Structs::PresetStruct::Type>(presets),
+                                     ListWritingPattern::ReplaceAll);
+    };
+
+    constexpr auto kSleep = PresetScenarioEnum::kSleep;
+    constexpr auto kWake  = PresetScenarioEnum::kWake;
+
+    EXPECT_EQ(writePresets(kSleep, early, kSleep, early), Status::ConstraintError);
+    EXPECT_EQ(writePresets(kSleep, null, kSleep, null), Status::ConstraintError);
+    EXPECT_EQ(writePresets(kSleep, omitted, kSleep, omitted), Status::ConstraintError);
+    EXPECT_EQ(writePresets(kSleep, omitted, kSleep, null), Status::ConstraintError);
+
+    EXPECT_EQ(writePresets(kSleep, early, kSleep, late), Status::Success);
+    EXPECT_EQ(writePresets(kSleep, early, kSleep, null), Status::Success);
+    EXPECT_EQ(writePresets(kSleep, early, kWake, early), Status::Success);
+    EXPECT_EQ(writePresets(kSleep, omitted, kWake, omitted), Status::Success);
+
+    // Exceeding the preset count of a scenario is reported as ResourceExhausted, even if the name is also a duplicate.
+    mPresetsDelegate.mPresetTypes[0].numberOfPresets = 1;
+    EXPECT_EQ(writePresets(kSleep, early, kSleep, early), Status::ResourceExhausted);
+
+    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
 TEST_F(ThermostatTestFixture, TestAtomicWriteRollback)
 {
     BitFlags<Feature> features(Feature::kHeating, Feature::kCooling, Feature::kPresets);

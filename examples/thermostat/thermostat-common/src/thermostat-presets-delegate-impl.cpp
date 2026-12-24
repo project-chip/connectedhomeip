@@ -20,6 +20,7 @@
 
 #include <app-common/zap-generated/attributes/Accessors.h>
 #include <app/reporting/reporting.h>
+#include <lib/core/CHIPEncoding.h>
 #include <lib/support/Span.h>
 #include <lib/support/logging/CHIPLogging.h>
 
@@ -191,12 +192,11 @@ CHIP_ERROR ThermostatPresetsDelegate::AppendToPendingPresetList(const PresetStru
         mPendingPresets[mNextFreeIndexInPendingPresetsList] = preset;
         if (preset.GetPresetHandle().IsNull())
         {
-            // TODO: #34556 Since we support only one preset of each type, using the octet string containing the preset scenario
-            // suffices as the unique preset handle. Need to fix this to actually provide unique handles once multiple presets of
-            // each type are supported.
-            const uint8_t handle[] = { static_cast<uint8_t>(preset.GetPresetScenario()) };
-            TEMPORARY_RETURN_IGNORED mPendingPresets[mNextFreeIndexInPendingPresetsList].SetPresetHandle(
-                DataModel::MakeNullable(ByteSpan(handle)));
+            uint8_t handle[sizeof(mNextPresetHandle)];
+            Encoding::BigEndian::Put32(handle, mNextPresetHandle);
+            ReturnErrorOnFailure(
+                mPendingPresets[mNextFreeIndexInPendingPresetsList].SetPresetHandle(DataModel::MakeNullable(ByteSpan(handle))));
+            mNextPresetHandle++;
         }
         mNextFreeIndexInPendingPresetsList++;
         return CHIP_NO_ERROR;
