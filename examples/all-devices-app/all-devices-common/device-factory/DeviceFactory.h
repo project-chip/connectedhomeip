@@ -1128,7 +1128,12 @@ private:
                     .groupDataProvider   = mContext->groupDataProvider,
                     .timerDelegate       = mContext->timerDelegate,
                     .includeOnOffCluster = true,
-                    .fanControl          = FanLoad::FanControlConfig::Defaults(),
+                    .fanControl =
+                        FanLoad::FanControlConfig{
+                            .fanModeSequence = Clusters::FanControl::FanModeSequenceEnum::kOffLowHigh,
+                            .speedMax        = 10,
+                            .step            = true,
+                        },
                 });
             });
         }
