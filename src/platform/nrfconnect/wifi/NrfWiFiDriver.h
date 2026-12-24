@@ -25,8 +25,10 @@ namespace chip {
 namespace DeviceLayer {
 namespace NetworkCommissioning {
 
+// kWiFiConnectRequestTimeoutSeconds leaves margin for the scan before connecting and the supplicant timeout delay.
 inline constexpr uint8_t kMaxWiFiNetworks                  = 1;
 inline constexpr uint8_t kWiFiScanNetworksTimeOutSeconds   = 10;
+inline constexpr uint8_t kWiFiConnectRequestTimeoutSeconds = 20;
 inline constexpr uint8_t kWiFiConnectNetworkTimeoutSeconds = 35;
 
 class NrfWiFiScanResponseIterator : public Iterator<WiFiScanResponse>
