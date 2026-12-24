@@ -103,6 +103,19 @@ TEST_F(TestCooktop, CooktopEndpointHasOffOnlyOnOff)
     cooktop.Unregister(mProvider);
 }
 
+TEST_F(TestCooktop, CookSurfaceEndpointsExcludeIdentify)
+{
+    LoggingCooktop cooktop(mTimerDelegate);
+    ConsecutiveEndpointIdAllocator allocator;
+    ASSERT_SUCCESS(cooktop.Register(allocator, mProvider));
+
+    const std::vector<ClusterId> expectedClusters{ OnOff::Id, Descriptor::Id };
+    EXPECT_EQ(GetServerClusters(mProvider, cooktop.Surface1().GetEndpointId()), expectedClusters);
+    EXPECT_EQ(GetServerClusters(mProvider, cooktop.Surface2().GetEndpointId()), expectedClusters);
+
+    cooktop.Unregister(mProvider);
+}
+
 TEST_F(TestCooktop, CanRegisterAgainAfterUnregister)
 {
     LoggingCooktop cooktop(mTimerDelegate);
