@@ -7029,6 +7029,60 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     XCTAssertEqual(sController.concurrentSubscriptionPool.itemCount, baselinePoolItemCount);
 }
 
+- (void)test048u_MTRDeviceSubscriptionSetupDoesNotRunAfterInvalidate
+{
+    // The device is invalidated after its initial subscription work got its pool slot and queued the
+    // subscription setup on the Matter queue, but before that setup runs.
+    __auto_type * device = [MTRDevice deviceWithNodeID:kDeviceId1 deviceController:sController];
+    dispatch_queue_t queue = dispatch_queue_create("subscription-pool-queue", DISPATCH_QUEUE_SERIAL);
+
+    NSUInteger baselinePoolItemCount = sController.concurrentSubscriptionPool.itemCount;
+
+    // Hold the Matter queue, so the setup that the pool work queues waits behind it.
+    dispatch_semaphore_t matterQueueBlocker = dispatch_semaphore_create(0);
+    [self addTeardownBlock:^{
+        dispatch_semaphore_signal(matterQueueBlocker);
+    }];
+    [sController asyncDispatchToMatterQueue:^{
+        dispatch_semaphore_wait(matterQueueBlocker, DISPATCH_TIME_FOREVER);
+    } errorHandler:nil];
+
+    __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
+    delegate.pretendThreadEnabled = YES;
+    XCTestExpectation * poolSlotGranted = [self expectationWithDescription:@"Pool work got its slot"];
+    delegate.onSubscriptionPoolDequeue = ^{
+        [poolSlotGranted fulfill];
+    };
+    [device setDelegate:delegate queue:queue];
+    [self waitForExpectations:@[ poolSlotGranted ] timeout:kTimeoutInSeconds];
+
+    // The ready handler has queued the setup once the device queue drains. Queue a probe right after
+    // it, so the probe reads the state the setup left before anything that the invalidate queues.
+    [device unitTestSyncRunOnDeviceQueue:^{
+        ;
+    }];
+    __block MTRInternalDeviceState stateAfterSetup = MTRInternalDeviceStateUnsubscribed;
+    XCTestExpectation * setupRan = [self expectationWithDescription:@"Queued setup ran"];
+    [sController asyncDispatchToMatterQueue:^{
+        stateAfterSetup = [device _getInternalState];
+        [setupRan fulfill];
+    } errorHandler:nil];
+
+    // removeDevice invalidates the device. Our own reference keeps it alive, because deallocating it
+    // would also drop the queued setup.
+    [sController removeDevice:device];
+
+    dispatch_semaphore_signal(matterQueueBlocker);
+    [self waitForExpectations:@[ setupRan ] timeout:kTimeoutInSeconds];
+    [sController syncRunOnWorkQueue:^{
+        ;
+    } error:nil];
+
+    XCTAssertEqual(stateAfterSetup, MTRInternalDeviceStateUnsubscribed);
+    XCTAssertEqual([device _getInternalState], MTRInternalDeviceStateUnsubscribed);
+    XCTAssertEqual(sController.concurrentSubscriptionPool.itemCount, baselinePoolItemCount);
+}
+
 - (void)test048d_MTRDeviceSubscriptionPoolSlotKeptWhenResubscribeTriggerRunsWhileReadClientResubscribes
 {
     // The advertisement finds the ReadClient already resubscribing. It must not release the slot,
