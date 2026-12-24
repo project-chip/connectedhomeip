@@ -110,10 +110,10 @@ class TC_TSTAT_2_2(MatterBaseTest):
         AbsMinCoolSetpointLimitValue = 1600
         AbsMinHeatSetpointLimitValue = 700
         MinSetpointDeadBandValue = 250
-        MaxCoolSetpointLimitValue = AbsMaxCoolSetpointLimitValue
-        MaxHeatSetpointLimitValue = AbsMaxHeatSetpointLimitValue
-        MinCoolSetpointLimitValue = AbsMinCoolSetpointLimitValue
-        MinHeatSetpointLimitValue = AbsMinHeatSetpointLimitValue
+        MaxCoolSetpointLimitValue = None
+        MaxHeatSetpointLimitValue = None
+        MinCoolSetpointLimitValue = None
+        MinHeatSetpointLimitValue = None
 
         # Supports a System Mode of Auto
         hasAutoModeFeature = self.check_pics("TSTAT.S.F05")
@@ -211,6 +211,16 @@ class TC_TSTAT_2_2(MatterBaseTest):
         if self.pics_guard(hasAbsMaxCoolSetpointLimitAttribute):
             # Saving value for comparision in step9a read attribute AbsMaxCoolSetpointLimit
             AbsMaxCoolSetpointLimitValue = await self.read_single_attribute_check_success(endpoint=endpoint, cluster=cluster, attribute=cluster.Attributes.AbsMaxCoolSetpointLimit)
+
+        # If no user-configured versions, default to the DUTs Abs min/max values
+        if MinHeatSetpointLimitValue is None:
+            MinHeatSetpointLimitValue = AbsMinHeatSetpointLimitValue
+        if MaxHeatSetpointLimitValue is None:
+            MaxHeatSetpointLimitValue = AbsMaxHeatSetpointLimitValue
+        if MinCoolSetpointLimitValue is None:
+            MinCoolSetpointLimitValue = AbsMinCoolSetpointLimitValue
+        if MaxCoolSetpointLimitValue is None:
+            MaxCoolSetpointLimitValue = AbsMaxCoolSetpointLimitValue
 
         self.step("2a")
 
