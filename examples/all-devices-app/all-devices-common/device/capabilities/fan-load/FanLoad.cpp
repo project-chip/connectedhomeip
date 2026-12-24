@@ -45,34 +45,38 @@ CHIP_ERROR FanLoad::Register(chip::EndpointId endpoint, CodeDrivenDataModelProvi
     mIdentifyCluster.Create(IdentifyCluster::Config(endpoint, mTimerDelegate));
     ReturnErrorOnFailure(provider.AddCluster(mIdentifyCluster.Registration()));
 
-    // ScenesManagement
-    mScenesTableProvider.SetEndpoint(endpoint);
-    mScenesManagementCluster.Create(endpoint,
-                                    ScenesManagementCluster::Context{
-                                        .groupDataProvider  = &mContext.groupDataProvider,
-                                        .fabricTable        = &mContext.fabricTable,
-                                        .features           = {},
-                                        .sceneTableProvider = mScenesTableProvider,
-                                        .supportsCopyScene  = true,
-                                    });
-    ReturnErrorOnFailure(provider.AddCluster(mScenesManagementCluster.Registration()));
-
     // Groups
     mGroupsCluster.Create(endpoint,
                           GroupsCluster::Context{
                               .groupDataProvider   = mContext.groupDataProvider,
-                              .scenesIntegration   = &mScenesManagementCluster.Cluster(),
+                              .scenesIntegration   = nullptr,
                               .identifyIntegration = &mIdentifyCluster.Cluster(),
                           });
     ReturnErrorOnFailure(provider.AddCluster(mGroupsCluster.Registration()));
 
     // Fan
     FanControlCluster::Config fanConfig(endpoint, mFanDelegate);
-    fanConfig.WithSpeedMax(10)
-        .WithStep()
-        .WithWindSupport(BitMask<FanControl::WindBitmap>(FanControl::WindBitmap::kSleepWind, FanControl::WindBitmap::kNaturalWind))
-        .WithRockSupport(BitMask<FanControl::RockBitmap>(FanControl::RockBitmap::kRockLeftRight))
-        .WithAirflowDirection();
+    fanConfig.WithFanModeSequence(mContext.fanControl.fanModeSequence);
+    if (mContext.fanControl.speedMax.has_value())
+    {
+        fanConfig.WithSpeedMax(mContext.fanControl.speedMax.value());
+    }
+    if (mContext.fanControl.step)
+    {
+        fanConfig.WithStep();
+    }
+    if (mContext.fanControl.windSupport.HasAny())
+    {
+        fanConfig.WithWindSupport(mContext.fanControl.windSupport);
+    }
+    if (mContext.fanControl.rockSupport.HasAny())
+    {
+        fanConfig.WithRockSupport(mContext.fanControl.rockSupport);
+    }
+    if (mContext.fanControl.airflowDirection)
+    {
+        fanConfig.WithAirflowDirection();
+    }
     mFanControlCluster.Create(fanConfig);
     ReturnErrorOnFailure(provider.AddCluster(mFanControlCluster.Registration()));
 
@@ -84,11 +88,6 @@ CHIP_ERROR FanLoad::Register(chip::EndpointId endpoint, CodeDrivenDataModelProvi
         mOnOffCluster.Create(endpoint, onOffContext);
         mOnOffCluster.Cluster().AddDelegate(mOnOffDelegate);
         ReturnErrorOnFailure(provider.AddCluster(mOnOffCluster.Registration()));
-
-        {
-            ScopedSceneTable table(mScenesTableProvider);
-            table->RegisterHandler(&mOnOffCluster.Cluster());
-        }
     }
 
     ReturnErrorOnFailure(provider.AddEndpoint(mEndpointRegistration));
@@ -108,12 +107,6 @@ void FanLoad::Unregister(CodeDrivenDataModelProvider & provider)
 
     if (mOnOffCluster.IsConstructed())
     {
-        if (mOnOffCluster.Cluster().IsInList())
-        {
-            ScopedSceneTable table(mScenesTableProvider);
-            table->UnregisterHandler(&mOnOffCluster.Cluster());
-        }
-
         mOnOffCluster.Cluster().RemoveDelegate(mOnOffDelegate);
         LogErrorOnFailure(provider.RemoveCluster(&mOnOffCluster.Cluster()));
         mOnOffCluster.Destroy();
@@ -123,12 +116,6 @@ void FanLoad::Unregister(CodeDrivenDataModelProvider & provider)
     {
         LogErrorOnFailure(provider.RemoveCluster(&mGroupsCluster.Cluster()));
         mGroupsCluster.Destroy();
-    }
-
-    if (mScenesManagementCluster.IsConstructed())
-    {
-        LogErrorOnFailure(provider.RemoveCluster(&mScenesManagementCluster.Cluster()));
-        mScenesManagementCluster.Destroy();
     }
 
     if (mIdentifyCluster.IsConstructed())

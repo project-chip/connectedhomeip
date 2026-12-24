@@ -60,7 +60,7 @@ _EXPECTED_BY_MARKER: dict[type, list[str]] = {
         "test_testing/TestMatterDeviceGraph.py",
         "test_testing/TestDecorators.py",
         # Controller-lifecycle unit test: creates and shuts down fabric admins locally and
-        # never performs DUT I/O. test_metadata.yaml and CI both run it with no app.
+        # never performs DUT I/O. CI runs it with no app.
         "test_testing/TestCreateNewController.py",
         "test_testing/TestAttributeSubscriptionLiveness.py",
     ],

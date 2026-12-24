@@ -239,6 +239,28 @@ enum RelativePositionTag : enum8 {
   kBehind = 6;
 }
 
+enum SemanticTagNamespaceID : enum8 {
+  kCompassDirection = 2;
+  kCompassLocation = 3;
+  kDirection = 4;
+  kLevel = 5;
+  kLocation = 6;
+  kNumber = 7;
+  kPosition = 8;
+  kElectricalMeasurement = 10;
+  kCommodityTariffChronology = 11;
+  kCommodityTariffCommodity = 13;
+  kLaundry = 14;
+  kPowerSource = 15;
+  kCommonArea = 16;
+  kCommonLandmark = 17;
+  kRelativePosition = 18;
+  kClosure = 68;
+  kClosurePanel = 69;
+  kClosureWindow = 71;
+  kClosureCabinet = 72;
+}
+
 enum SoftwareVersionCertificationStatusEnum : enum8 {
   kDevTest = 0;
   kProvisional = 1;
@@ -465,7 +487,7 @@ cluster OnOff = 6 {
 
 /** Attributes and commands for controlling devices that can be set to a level between fully 'On' and fully 'Off.' */
 cluster LevelControl = 8 {
-  revision 8;
+  revision 7;
 
   enum MoveModeEnum : enum8 {
     kUp = 0;
@@ -755,7 +777,7 @@ cluster AccessControl = 31 {
     fabric_idx fabricIndex = 254;
   }
 
-  provisional fabric_sensitive info event access(read: administer) AuxiliaryAccessUpdated = 3 {
+  fabric_sensitive info event access(read: administer) AuxiliaryAccessUpdated = 3 {
     nullable node_id adminNodeID = 0;
     fabric_idx fabricIndex = 254;
   }
@@ -767,7 +789,7 @@ cluster AccessControl = 31 {
   readonly fixed attribute int16u accessControlEntriesPerFabric = 4;
   readonly fixed attribute optional CommissioningAccessRestrictionEntryStruct commissioningARL[] = 5;
   readonly attribute optional AccessRestrictionEntryStruct arl[] = 6;
-  provisional readonly changes_omitted attribute access(read: administer) optional AccessControlEntryStruct auxiliaryACL[] = 7;
+  readonly changes_omitted attribute access(read: administer) optional AccessControlEntryStruct auxiliaryACL[] = 7;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -1040,7 +1062,7 @@ cluster UnitLocalization = 45 {
   }
 
   attribute access(write: manage) optional TempUnitEnum temperatureUnit = 0;
-  provisional readonly fixed attribute optional TempUnitEnum supportedTemperatureUnits[] = 1;
+  readonly fixed attribute optional TempUnitEnum supportedTemperatureUnits[] = 1;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -1252,7 +1274,7 @@ cluster GeneralCommissioning = 48 {
 
 /** Functionality to configure, enable, disable network credentials and access on a Matter device. */
 cluster NetworkCommissioning = 49 {
-  revision 3;
+  revision 2;
 
   enum NetworkCommissioningStatusEnum : enum8 {
     kSuccess = 0;
@@ -1300,7 +1322,7 @@ cluster NetworkCommissioning = 49 {
     kWPAPersonal = 0x4 [spec_name = "WPA-PERSONAL"];
     kWPA2Personal = 0x8 [spec_name = "WPA2-PERSONAL"];
     kWPA3Personal = 0x10 [spec_name = "WPA3-PERSONAL"];
-    kWPA3MatterPDC = 0x20 [spec_name = "WPA3-Matter-PDC"];
+    kIEEE8021X = 0x20 [spec_name = "IEEE8021X"];
   }
 
   struct NetworkInfoStruct {
@@ -1431,7 +1453,7 @@ cluster NetworkCommissioning = 49 {
 
 /** Functionality to configure, enable, disable network credentials and access on a Matter device. */
 cluster NetworkCommissioning = 49 {
-  revision 3;
+  revision 2;
 
   enum NetworkCommissioningStatusEnum : enum8 {
     kSuccess = 0;
@@ -1479,7 +1501,7 @@ cluster NetworkCommissioning = 49 {
     kWPAPersonal = 0x4 [spec_name = "WPA-PERSONAL"];
     kWPA2Personal = 0x8 [spec_name = "WPA2-PERSONAL"];
     kWPA3Personal = 0x10 [spec_name = "WPA3-PERSONAL"];
-    kWPA3MatterPDC = 0x20 [spec_name = "WPA3-Matter-PDC"];
+    kIEEE8021X = 0x20 [spec_name = "IEEE8021X"];
   }
 
   struct NetworkInfoStruct {
@@ -1992,7 +2014,7 @@ cluster ThreadNetworkDiagnostics = 53 {
   readonly attribute bitmap32 featureMap = 65532;
   readonly attribute int16u clusterRevision = 65533;
 
-  /** Reception of this command SHALL reset the following attributes to 0: */
+  /** This command is used to reset the count attributes. */
   command access(invoke: manage) ResetCounts(): DefaultSuccess = 0;
 }
 
@@ -2235,7 +2257,7 @@ cluster OperationalCredentials = 62 {
   readonly attribute int8u commissionedFabrics = 3;
   readonly changes_omitted attribute octet_string trustedRootCertificates[] = 4;
   readonly attribute int8u currentFabricIndex = 5;
-  provisional readonly changes_omitted attribute optional PQCDeviceAttestationProfileStruct PQCDeviceAttestationProfile = 6;
+  readonly changes_omitted attribute optional PQCDeviceAttestationProfileStruct PQCDeviceAttestationProfile = 6;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -2417,7 +2439,7 @@ cluster OperationalCredentials = 62 {
   readonly attribute int8u commissionedFabrics = 3;
   readonly changes_omitted attribute octet_string trustedRootCertificates[] = 4;
   readonly attribute int8u currentFabricIndex = 5;
-  provisional readonly changes_omitted attribute optional PQCDeviceAttestationProfileStruct PQCDeviceAttestationProfile = 6;
+  readonly changes_omitted attribute optional PQCDeviceAttestationProfileStruct PQCDeviceAttestationProfile = 6;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -2608,7 +2630,7 @@ cluster GroupKeyManagement = 63 {
 cluster UserLabel = 65 {
   revision 1;
 
-  shared struct LabelStruct {
+  struct LabelStruct {
     char_string<16> label = 0;
     char_string<16> value = 1;
   }
@@ -2673,8 +2695,8 @@ cluster Messages = 151 {
     nullable int64u duration = 4;
     long_char_string<256> messageText = 5;
     optional MessageResponseOptionStruct responses[] = 6;
-    optional fabric_sensitive char_string<32> languageCode = 7;
-    optional fabric_sensitive long_char_string<256> messageURI = 8;
+    optional char_string<32> languageCode = 7;
+    optional long_char_string<256> messageURI = 8;
   }
 
   info event MessageQueued = 0 {
@@ -2692,7 +2714,7 @@ cluster Messages = 151 {
     nullable FutureMessagePreferenceEnum futureMessagesPreference = 3;
   }
 
-  provisional fabric_sensitive info event MessageNotPresented = 3 {
+  fabric_sensitive info event MessageNotPresented = 3 {
     octet_string messageID = 0;
     boolean removedFromQueue = 1;
     fabric_idx fabricIndex = 254;
@@ -2700,8 +2722,8 @@ cluster Messages = 151 {
 
   readonly attribute MessageStruct messages[] = 0;
   readonly attribute octet_string activeMessageIDs[] = 1;
-  provisional readonly attribute optional char_string supportedLanguageCodes[] = 2;
-  provisional readonly attribute optional char_string supportedMimeTypes[] = 3;
+  readonly attribute optional char_string supportedLanguageCodes[] = 2;
+  readonly attribute optional char_string supportedMimeTypes[] = 3;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -2732,12 +2754,12 @@ cluster Messages = 151 {
 
 /** Attributes and commands for configuring the measurement of relative humidity, and reporting relative humidity measurements. */
 cluster RelativeHumidityMeasurement = 1029 {
-  revision 3;
+  revision 5;
 
   readonly attribute nullable int16u measuredValue = 0;
-  readonly attribute nullable int16u minMeasuredValue = 1;
-  readonly attribute nullable int16u maxMeasuredValue = 2;
-  readonly attribute optional int16u tolerance = 3;
+  readonly fixed attribute nullable int16u minMeasuredValue = 1;
+  readonly fixed attribute nullable int16u maxMeasuredValue = 2;
+  readonly fixed attribute optional int16u tolerance = 3;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -2793,18 +2815,18 @@ cluster Channel = 1284 {
   }
 
   struct ProgramCastStruct {
-    char_string name = 0;
-    char_string role = 1;
+    long_char_string<256> name = 0;
+    long_char_string<256> role = 1;
   }
 
   struct ProgramCategoryStruct {
-    char_string category = 0;
-    optional char_string subCategory = 1;
+    long_char_string<256> category = 0;
+    optional long_char_string<256> subCategory = 1;
   }
 
   struct SeriesInfoStruct {
-    char_string season = 0;
-    char_string episode = 1;
+    long_char_string<256> season = 0;
+    long_char_string<256> episode = 1;
   }
 
   struct ChannelInfoStruct {
@@ -2818,20 +2840,20 @@ cluster Channel = 1284 {
   }
 
   struct ProgramStruct {
-    char_string identifier = 0;
+    char_string<255> identifier = 0;
     ChannelInfoStruct channel = 1;
     epoch_s startTime = 2;
     epoch_s endTime = 3;
-    char_string title = 4;
-    optional char_string subtitle = 5;
-    optional char_string description = 6;
+    char_string<255> title = 4;
+    optional char_string<255> subtitle = 5;
+    optional long_char_string<8192> description = 6;
     optional char_string audioLanguages[] = 7;
     optional char_string ratings[] = 8;
-    optional char_string thumbnailUrl = 9;
-    optional char_string posterArtUrl = 10;
-    optional char_string dvbiUrl = 11;
-    optional char_string releaseDate = 12;
-    optional char_string parentalGuidanceText = 13;
+    optional long_char_string<8192> thumbnailUrl = 9;
+    optional long_char_string<8192> posterArtUrl = 10;
+    optional long_char_string<8192> dvbiUrl = 11;
+    optional char_string<30> releaseDate = 12;
+    optional char_string<255> parentalGuidanceText = 13;
     optional RecordingFlagBitmap recordingFlag = 14;
     optional nullable SeriesInfoStruct seriesInfo = 15;
     optional ProgramCategoryStruct categoryList[] = 16;
@@ -2841,8 +2863,8 @@ cluster Channel = 1284 {
 
   struct PageTokenStruct {
     optional int16u limit = 0;
-    optional char_string after = 1;
-    optional char_string before = 2;
+    optional long_char_string<8192> after = 1;
+    optional long_char_string<8192> before = 2;
   }
 
   struct ChannelPagingStruct {
@@ -2896,7 +2918,7 @@ cluster Channel = 1284 {
     optional PageTokenStruct pageToken = 3;
     optional RecordingFlagBitmap recordingFlag = 4;
     optional AdditionalInfoStruct externalIDList[] = 5;
-    optional octet_string data = 6;
+    optional long_octet_string<8092> data = 6;
   }
 
   response struct ProgramGuideResponse = 5 {
@@ -2905,28 +2927,28 @@ cluster Channel = 1284 {
   }
 
   request struct RecordProgramRequest {
-    char_string programIdentifier = 0;
+    char_string<255> programIdentifier = 0;
     boolean shouldRecordSeries = 1;
     AdditionalInfoStruct externalIDList[] = 2;
-    octet_string data = 3;
+    long_octet_string<8092> data = 3;
   }
 
   request struct CancelRecordProgramRequest {
-    char_string programIdentifier = 0;
+    char_string<255> programIdentifier = 0;
     boolean shouldRecordSeries = 1;
     AdditionalInfoStruct externalIDList[] = 2;
-    octet_string data = 3;
+    long_octet_string<8092> data = 3;
   }
 
-  /** Change the channel on the media player to the channel case-insensitive exact matching the value passed as an argument. */
+  /** Change the channel to the channel case-insensitive exact matching the value passed as an argument. */
   command ChangeChannel(ChangeChannelRequest): ChangeChannelResponse = 0;
-  /** Change the channel on the media plaeyer to the channel with the given Number in the ChannelList attribute. */
+  /** Change the channel to the channel with the given Number in the ChannelList attribute. */
   command ChangeChannelByNumber(ChangeChannelByNumberRequest): DefaultSuccess = 2;
-  /** This command provides channel up and channel down functionality, but allows channel index jumps of size Count. When the value of the increase or decrease is larger than the number of channels remaining in the given direction, then the behavior SHALL be to return to the beginning (or end) of the channel list and continue. For example, if the current channel is at index 0 and count value of -1 is given, then the current channel should change to the last channel. */
+  /** This command provides channel up and channel down functionality, but allows channel index jumps of size Count. */
   command SkipChannel(SkipChannelRequest): DefaultSuccess = 3;
-  /** This command retrieves the program guide. It accepts several filter parameters to return specific schedule and program information from a content app. The command shall receive in response a ProgramGuideResponse. */
+  /** This command retrieves the program guide. */
   command GetProgramGuide(GetProgramGuideRequest): ProgramGuideResponse = 4;
-  /** Record a specific program or series when it goes live. This functionality enables DVR recording features. */
+  /** Record a specific program or series when it goes live. */
   command RecordProgram(RecordProgramRequest): DefaultSuccess = 6;
   /** Cancel recording for a specific program or series. */
   command CancelRecordProgram(CancelRecordProgramRequest): DefaultSuccess = 7;
@@ -3052,6 +3074,7 @@ cluster MediaPlayback = 1286 {
     optional nullable char_string<64> artist = 6;
     optional nullable char_string<64> album = 7;
     optional nullable char_string<64> track = 8;
+    optional long_char_string<8192> imageURL = 9;
   }
 
   struct PlaybackPositionStruct {
@@ -3082,8 +3105,8 @@ cluster MediaPlayback = 1286 {
   readonly attribute optional nullable TrackStruct availableAudioTracks[] = 8;
   readonly attribute optional nullable TrackStruct activeTextTrack = 9;
   readonly attribute optional nullable TrackStruct availableTextTracks[] = 10;
-  provisional readonly attribute nullable int32u availableCommands[] = 11;
-  provisional readonly attribute nullable ContentInfoStruct contentInfo = 12;
+  readonly attribute nullable int32u availableCommands[] = 11;
+  readonly attribute nullable ContentInfoStruct contentInfo = 12;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3440,25 +3463,25 @@ cluster ContentLauncher = 1290 {
     MetricTypeEnum metric = 2;
   }
 
-  struct ContentAppInfo {
+  struct ContentAppInfoStruct {
     int16u contentAppVendorID = 0;
     int16u contentAppProductID = 1;
     long_char_string<1024> data = 2;
   }
 
-  struct LaunchUrlInfo {
+  struct LaunchURLInfoStruct {
     long_char_string<8192> url = 0;
     optional nullable long_char_string<1024> data = 1;
     optional nullable long_char_string<256> contentType = 2;
     optional nullable char_string contentHeaders[] = 3;
     optional nullable int32u offsetMillisecs = 4;
     optional nullable QueueTypeEnum queueType = 5;
-    optional nullable long_char_string<8192> nextUrl = 6;
+    optional nullable long_char_string<8192> nextURL = 6;
   }
 
-  struct ReplicationInfo {
-    optional nullable LaunchUrlInfo launchUrlInfo = 0;
-    optional nullable ContentAppInfo contentAppInfo = 1;
+  struct ReplicationInfoStruct {
+    optional nullable LaunchURLInfoStruct launchURLInfo = 0;
+    optional nullable ContentAppInfoStruct contentAppInfo = 1;
   }
 
   struct TrackPreferenceStruct {
@@ -3508,14 +3531,14 @@ cluster ContentLauncher = 1290 {
     char_string<48> presetName = 1;
   }
 
-  provisional info event ContentReplication = 0 {
+  info event ContentReplication = 0 {
     StatusEnum status = 0;
   }
 
   readonly attribute optional char_string acceptHeader[] = 0;
   readonly attribute optional SupportedProtocolsBitmap supportedStreamingProtocols = 1;
-  provisional readonly attribute optional boolean movable = 2;
-  provisional readonly attribute optional ContentPresetStruct presets[] = 3;
+  readonly attribute optional boolean movable = 2;
+  readonly attribute optional ContentPresetStruct presets[] = 3;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3525,7 +3548,7 @@ cluster ContentLauncher = 1290 {
   request struct LaunchContentRequest {
     ContentSearchStruct search = 0;
     boolean autoPlay = 1;
-    optional char_string data = 2;
+    optional long_char_string<1024> data = 2;
     optional PlaybackPreferencesStruct playbackPreferences = 3;
     optional boolean useCurrentContext = 4;
     optional nullable int16u contentAppVendorID = 5;
@@ -3541,7 +3564,7 @@ cluster ContentLauncher = 1290 {
     optional nullable char_string contentHeaders[] = 5;
     optional nullable int32u offsetMillisecs = 6;
     optional nullable QueueTypeEnum queueType = 7;
-    optional nullable long_char_string<8192> nextUrl = 8;
+    optional nullable long_char_string<8192> nextURL = 8;
   }
 
   response struct LauncherResponse = 2 {
@@ -3551,7 +3574,7 @@ cluster ContentLauncher = 1290 {
 
   response struct ContentReplicationResponse = 4 {
     StatusEnum status = 0;
-    optional nullable ReplicationInfo replicationInfo = 1;
+    optional nullable ReplicationInfoStruct replicationInfo = 1;
   }
 
   request struct PlayPresetRequest {
@@ -3719,7 +3742,7 @@ cluster AccountLogin = 1294 {
     fabric_idx fabricIndex = 254;
   }
 
-  provisional readonly attribute optional boolean OAuthLoggedIn = 0;
+  readonly attribute optional boolean OAuthLoggedIn = 0;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3758,7 +3781,7 @@ cluster AccountLogin = 1294 {
   fabric timed command access(invoke: administer) Login(LoginRequest): DefaultSuccess = 2;
   /** The purpose of this command is to instruct the Content App to clear the current user account. */
   fabric timed command Logout(LogoutRequest): DefaultSuccess = 3;
-  /** This command initiates OAuth 2.0 Device Authorization Grant flow in a Content App. */
+  /** This command initiates the OAuth 2.0 Device Authorization Grant Rfc8628 flow in a Content App. */
   fabric timed command access(invoke: administer) GetDeviceAuthURI(): GetDeviceAuthURIResponse = 4;
 }
 
@@ -3968,7 +3991,7 @@ cluster ContentAppObserver = 1296 {
 }
 
 /** This cluster provides an interface for managing and sharing media files on devices such as Streaming Speakers, Smart TVs, or other media playback devices. */
-provisional cluster MediaFileManagement = 1297 {
+cluster MediaFileManagement = 1297 {
   revision 1;
 
   enum FileStatusEnum : enum8 {
@@ -3993,15 +4016,15 @@ provisional cluster MediaFileManagement = 1297 {
     long_char_string<256> imageURI = 4;
   }
 
-  provisional info event SharedFilesAdded = 0 {
+  info event SharedFilesAdded = 0 {
     int16u requestID = 0;
     int16u responseID = 1;
   }
 
-  provisional readonly fixed attribute access(read: manage) int64u totalStorage = 0;
-  provisional readonly attribute access(read: manage) int64u availableStorage = 1;
-  provisional readonly attribute access(read: manage) FileDescriptionStruct availableFiles[] = 2;
-  provisional readonly fixed attribute char_string supportedMimeTypes[] = 3;
+  readonly fixed attribute access(read: manage) int64u totalStorage = 0;
+  readonly attribute access(read: manage) int64u availableStorage = 1;
+  readonly attribute access(read: manage) FileDescriptionStruct availableFiles[] = 2;
+  readonly fixed attribute char_string supportedMimeTypes[] = 3;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -4426,8 +4449,8 @@ endpoint 1 {
     callback attribute generatedCommandList;
     callback attribute acceptedCommandList;
     callback attribute attributeList;
-    ram      attribute featureMap default = 0;
-    ram      attribute clusterRevision default = 0x0004;
+    callback attribute featureMap default = 0;
+    callback attribute clusterRevision;
 
     handle command PresentMessagesRequest;
     handle command CancelMessagesRequest;
@@ -4443,8 +4466,8 @@ endpoint 1 {
     callback attribute channelList;
     callback attribute lineup;
     callback attribute currentChannel;
-    ram      attribute featureMap default = 0x0003;
-    ram      attribute clusterRevision default = 2;
+    callback attribute featureMap default = 0x000F;
+    callback attribute clusterRevision;
 
     handle command ChangeChannel;
     handle command ChangeChannelByNumber;
@@ -4457,22 +4480,22 @@ endpoint 1 {
   server cluster TargetNavigator {
     emits event TargetUpdated;
     callback attribute targetList;
-    ram      attribute currentTarget default = 0;
-    ram      attribute featureMap default = 0;
-    ram      attribute clusterRevision default = 2;
+    callback attribute currentTarget default = 0;
+    callback attribute featureMap;
+    callback attribute clusterRevision;
 
     handle command NavigateTarget;
   }
 
   server cluster MediaPlayback {
     emits event StateChanged;
-    ram      attribute currentState default = 0x00;
-    ram      attribute startTime default = 0x00;
-    ram      attribute duration default = 0;
+    callback attribute currentState default = 0x00;
+    callback attribute startTime;
+    callback attribute duration;
     callback attribute sampledPosition;
-    ram      attribute playbackSpeed default = 0;
-    ram      attribute seekRangeEnd;
-    ram      attribute seekRangeStart;
+    callback attribute playbackSpeed default = 0;
+    callback attribute seekRangeEnd;
+    callback attribute seekRangeStart;
     callback attribute activeAudioTrack;
     callback attribute availableAudioTracks;
     callback attribute activeTextTrack;
@@ -4482,8 +4505,8 @@ endpoint 1 {
     callback attribute generatedCommandList;
     callback attribute acceptedCommandList;
     callback attribute attributeList;
-    ram      attribute featureMap default = 0x001F;
-    ram      attribute clusterRevision default = 0x0003;
+    callback attribute featureMap default = 0x001F;
+    callback attribute clusterRevision;
 
     handle command Play;
     handle command Pause;
@@ -4521,8 +4544,8 @@ endpoint 1 {
   }
 
   server cluster KeypadInput {
-    ram      attribute featureMap default = 0x0007;
-    ram      attribute clusterRevision default = 1;
+    callback attribute featureMap default = 0x0007;
+    callback attribute clusterRevision;
 
     handle command SendKey;
   }
@@ -4688,8 +4711,8 @@ endpoint 3 {
     callback attribute generatedCommandList;
     callback attribute acceptedCommandList;
     callback attribute attributeList;
-    ram      attribute featureMap default = 0;
-    ram      attribute clusterRevision default = 1;
+    callback attribute featureMap default = 0x000F;
+    callback attribute clusterRevision;
 
     handle command ChangeChannel;
     handle command ChangeChannelByNumber;
@@ -4704,29 +4727,29 @@ endpoint 3 {
     callback attribute generatedCommandList;
     callback attribute acceptedCommandList;
     callback attribute attributeList;
-    ram      attribute featureMap default = 0;
-    ram      attribute clusterRevision default = 1;
+    callback attribute featureMap;
+    callback attribute clusterRevision;
 
     handle command NavigateTarget;
   }
 
   server cluster MediaPlayback {
     emits event StateChanged;
-    ram      attribute currentState default = 0x00;
-    ram      attribute startTime default = 0xFF;
-    ram      attribute duration;
+    callback attribute currentState default = 0x00;
+    callback attribute startTime;
+    callback attribute duration;
     callback attribute sampledPosition;
-    ram      attribute playbackSpeed;
-    ram      attribute seekRangeEnd;
-    ram      attribute seekRangeStart;
+    callback attribute playbackSpeed;
+    callback attribute seekRangeEnd;
+    callback attribute seekRangeStart;
     callback attribute activeAudioTrack;
     callback attribute availableAudioTracks;
     callback attribute activeTextTrack;
     callback attribute availableTextTracks;
     callback attribute availableCommands;
     callback attribute contentInfo;
-    ram      attribute featureMap default = 0x001F;
-    ram      attribute clusterRevision default = 0x0003;
+    callback attribute featureMap default = 0x001F;
+    callback attribute clusterRevision;
 
     handle command Play;
     handle command Pause;
@@ -4748,8 +4771,8 @@ endpoint 3 {
     callback attribute generatedCommandList;
     callback attribute acceptedCommandList;
     callback attribute attributeList;
-    ram      attribute featureMap default = 0;
-    ram      attribute clusterRevision default = 1;
+    callback attribute featureMap default = 0;
+    callback attribute clusterRevision;
 
     handle command SendKey;
   }
@@ -4782,19 +4805,19 @@ endpoint 3 {
   }
 
   server cluster ApplicationBasic {
-    ram      attribute vendorName;
-    ram      attribute vendorID;
-    ram      attribute applicationName;
-    ram      attribute productID default = 0x00;
+    callback attribute vendorName;
+    callback attribute vendorID;
+    callback attribute applicationName;
+    callback attribute productID default = 0x00;
     callback attribute application;
-    ram      attribute status;
-    ram      attribute applicationVersion;
+    callback attribute status;
+    callback attribute applicationVersion;
     callback attribute allowedVendorList;
     callback attribute generatedCommandList;
     callback attribute acceptedCommandList;
     callback attribute attributeList;
-    ram      attribute featureMap default = 0;
-    ram      attribute clusterRevision default = 1;
+    callback attribute featureMap;
+    callback attribute clusterRevision;
   }
 
   server cluster AccountLogin {

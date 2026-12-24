@@ -26,6 +26,7 @@
 #import "MTRDeviceTestDelegate.h"
 #import "MTRDevice_Internal.h"
 #import "MTRErrorTestUtils.h"
+#import "MTRError_Test.h"
 #import "MTRFabricInfoChecker.h"
 #import "MTRTestCase+ServerAppRunner.h"
 #import "MTRTestCase.h"
@@ -41,6 +42,27 @@ static const uint16_t kSubscriptionTimeoutInSeconds = 60;
 static NSString * kOnboardingPayload = @"MT:-24J0AFN00KA0648G00";
 static const uint16_t kTestVendorId = 0xFFF1u;
 static const uint16_t kSubscriptionPoolBaseTimeoutInSeconds = 30;
+
+static NSData * CSACertificationDeclarationSigningKey001(void)
+{
+    return [[NSData alloc]
+        initWithBase64EncodedString:@"MIICBzCCAa2gAwIBAgIHY3NhY2RrMTAKBggqhkjOPQQDAjBSMQwwCgYDVQQKDANDU0ExLDAqBgNV"
+                                     "BAMMI01hdHRlciBDZXJ0aWZpY2F0aW9uIGFuZCBUZXN0aW5nIENBMRQwEgYKKwYBBAGConwCAQwE"
+                                     "QzVBMDAgFw0yMjEwMDMxOTI4NTVaGA8yMDcyMDkyMDE5Mjg1NVowWDEMMAoGA1UECgwDQ1NBMTIw"
+                                     "MAYDVQQDDClDZXJ0aWZpY2F0aW9uIERlY2xhcmF0aW9uIFNpZ25pbmcgS2V5IDAwMTEUMBIGCisG"
+                                     "AQQBgqJ8AgEMBEM1QTAwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATN7uk+RPi3K+PRqcB+IZaL"
+                                     "mv/ztAPwXhZp17Hlyu5vx3FLQufiNpXpLNdjVHOigK5ojze7lInhFim5uU/3sJkpo2YwZDASBgNV"
+                                     "HRMBAf8ECDAGAQH/AgEAMA4GA1UdDwEB/wQEAwIBhjAdBgNVHQ4EFgQU/jQ/lZlHdjth7kU5ExM4"
+                                     "SU/mfY4wHwYDVR0jBBgwFoAUl+Rp0MUEFMJvxwH3fpR3OQmN9qUwCgYIKoZIzj0EAwIDSAAwRQIg"
+                                     "EDWOcdKsVGtUh3evHbBd1lq4aS7yQtOp6GrOQ3/zXBsCIQDxorh2RXSaI8m2RCcoWaiWa0nLzQep"
+                                     "Nm3C2jrQVJmC2Q=="
+                            options:0];
+}
+
+static NSData * NonCSACertificationDeclarationCertificate(void)
+{
+    return [MTRCertificates createRootCertificate:[[MTRTestKeys alloc] init] issuerID:nil fabricID:nil error:nil];
+}
 
 @interface MTRPerControllerStorageTestsSuspensionDelegate : NSObject <MTRDeviceControllerDelegate>
 @property (nonatomic, strong) XCTestExpectation * expectation;
@@ -289,12 +311,106 @@ static void OnBrowse(DNSServiceRef serviceRef, DNSServiceFlags flags, uint32_t i
 
 @end
 
+// A storage delegate that records every storage-delegate write call that
+// carries MTRDevice persistence keys (deviceData:<node> or attrCacheXXX), so
+// tests can count writes at the delegate boundary.
+@interface MTRPerControllerStorageTestsRecordingStorage : MTRTestPerControllerStorageWithBulkReadWrite
+// Each entry is @{ @"kind" : @"storeValue" or @"storeValues", @"keys" : NSSet<NSString *> * }.
+@property (nonatomic, readonly) NSArray<NSDictionary<NSString *, id> *> * persistenceWriteCalls;
+- (void)resetRecordedCalls;
+@end
+
+@implementation MTRPerControllerStorageTestsRecordingStorage {
+    NSMutableArray<NSDictionary<NSString *, id> *> * _calls;
+    // Only correct because storeValues: below holds @synchronized(self) for the
+    // whole call, so no other thread's storeValue: can see this flag set.
+    BOOL _insideBulkStore;
+}
+
+- (instancetype)initWithControllerID:(NSUUID *)controllerID
+{
+    if (!(self = [super initWithControllerID:controllerID])) {
+        return nil;
+    }
+    _calls = [[NSMutableArray alloc] init];
+    return self;
+}
+
+- (NSArray<NSDictionary<NSString *, id> *> *)persistenceWriteCalls
+{
+    @synchronized(self) {
+        return [_calls copy];
+    }
+}
+
+- (void)resetRecordedCalls
+{
+    @synchronized(self) {
+        [_calls removeAllObjects];
+    }
+}
+
+- (void)recordKind:(NSString *)kind keys:(NSSet<NSString *> *)keys
+{
+    for (NSString * key in keys) {
+        if ([key hasPrefix:@"deviceData"] || [key hasPrefix:@"attrCache"]) {
+            [_calls addObject:@{ @"kind" : kind, @"keys" : keys }];
+            return;
+        }
+    }
+}
+
+- (BOOL)controller:(MTRDeviceController *)controller
+        storeValue:(id<NSSecureCoding>)value
+            forKey:(NSString *)key
+     securityLevel:(MTRStorageSecurityLevel)securityLevel
+       sharingType:(MTRStorageSharingType)sharingType
+{
+    @synchronized(self) {
+        // The base class implements bulk stores as a loop over storeValue; do not count those.
+        if (!_insideBulkStore) {
+            [self recordKind:@"storeValue" keys:[NSSet setWithObject:key]];
+        }
+        return [super controller:controller storeValue:value forKey:key securityLevel:securityLevel sharingType:sharingType];
+    }
+}
+
+- (BOOL)controller:(MTRDeviceController *)controller
+       storeValues:(NSDictionary<NSString *, id<NSSecureCoding>> *)values
+     securityLevel:(MTRStorageSecurityLevel)securityLevel
+       sharingType:(MTRStorageSharingType)sharingType
+{
+    @synchronized(self) {
+        [self recordKind:@"storeValues" keys:[NSSet setWithArray:values.allKeys]];
+        _insideBulkStore = YES;
+        BOOL result = [super controller:controller storeValues:values securityLevel:securityLevel sharingType:sharingType];
+        _insideBulkStore = NO;
+        return result;
+    }
+}
+
+@end
+
+// Declared here because MTRTestDeclarations.h does not declare it.
+@protocol MTRPerControllerStorageTestsDeviceDataStoreMethods <NSObject>
+- (void)storeClusterData:(NSDictionary<MTRClusterPath *, MTRDeviceClusterData *> *)clusterData deviceData:(NSDictionary<NSString *, id> * _Nullable)deviceData forNodeID:(NSNumber *)nodeID;
+@end
+
 @interface MTRPerControllerStorageTests : MTRTestCase
 @end
 
 @implementation MTRPerControllerStorageTests {
     dispatch_queue_t _storageQueue;
     BOOL _localTestStorageEnabledBeforeUnitTest;
+
+    // State for the persistence-coalescing tests.
+    MTRDeviceController * _coalesceController;
+    MTRTestKeys * _coalesceRootKeys;
+    MTRTestKeys * _coalesceOperationalKeys;
+    MTRPerControllerStorageTestsRecordingStorage * _coalesceStorage;
+    MTRDeviceTestDelegateWithSubscriptionSetupOverride * _coalesceDelegate;
+    MTRDevice * _coalesceDevice;
+    uint64_t _coalesceCounter;
 }
 
 + (void)setUp
@@ -339,6 +455,15 @@ static void OnBrowse(DNSServiceRef serviceRef, DNSServiceFlags flags, uint32_t i
 
     // Restore local test storage setting to previous state.
     MTRDeviceControllerLocalTestStorage.localTestStorageEnabled = _localTestStorageEnabledBeforeUnitTest;
+
+    // A failed persistence-coalescing test may not reach finishCoalesceTest.
+    _coalesceController = nil;
+    _coalesceRootKeys = nil;
+    _coalesceOperationalKeys = nil;
+    _coalesceStorage = nil;
+    _coalesceDelegate = nil;
+    _coalesceDevice = nil;
+    _coalesceCounter = 0;
 
     [super tearDown];
 }
@@ -632,6 +757,141 @@ static void OnBrowse(DNSServiceRef serviceRef, DNSServiceFlags flags, uint32_t i
         },
     ]]);
 
+    [controller shutdown];
+    XCTAssertFalse([controller isRunning]);
+}
+
+// Make sure that we don't deadlock due to different orderings of controllers taking
+// their own lock and the factory's lock during startup and shutdown.
+//
+// This runs a start and a shutdown on two threads, but the factory is still not safe to use
+// concurrently: this covers only this one lock ordering. The second controller uses the same
+// identity so that its start also depends on the first shutdown finishing.
+- (void)testShutdownWhileStartingControllerDoesNotDeadlock
+{
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+
+    __auto_type * operationalKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(operationalKeys);
+
+    __auto_type * storageDelegate = [[MTRTestPerControllerStorage alloc] initWithControllerID:[NSUUID UUID]];
+
+    NSNumber * nodeID = @(123);
+    NSNumber * fabricID = @(456);
+
+    NSError * error;
+    MTRDeviceController * controller = [self startControllerWithRootKeys:rootKeys
+                                                         operationalKeys:operationalKeys
+                                                                fabricID:fabricID
+                                                                  nodeID:nodeID
+                                                                 storage:storageDelegate
+                                                                   error:&error];
+    XCTAssertNil(error);
+    XCTAssertNotNil(controller);
+    XCTAssertTrue([controller isRunning]);
+
+    // The shutdown flushes storage synchronously on the storage queue before it tells the factory, so suspending that
+    // queue holds the shutdown there with the controller's lock held.
+    dispatch_queue_t storageQueue = _storageQueue;
+    dispatch_suspend(storageQueue);
+    __block BOOL storageQueueSuspended = YES;
+    [self addTeardownBlock:^{
+        if (storageQueueSuspended) {
+            dispatch_resume(storageQueue);
+        }
+    }];
+
+    XCTestExpectation * shutdownReturned = [self expectationWithDescription:@"shutdown returned"];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+        [controller shutdown];
+        [shutdownReturned fulfill];
+    });
+    // Nothing reports that the shutdown has reached the flush, so allow it time to get there.
+    [NSThread sleepForTimeInterval:1];
+
+    XCTestExpectation * startReturned = [self expectationWithDescription:@"start returned"];
+    __block MTRDeviceController * secondController;
+    __block NSError * startError;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+        NSError * error;
+        secondController = [self startControllerWithRootKeys:rootKeys
+                                             operationalKeys:operationalKeys
+                                                    fabricID:fabricID
+                                                      nodeID:nodeID
+                                                     storage:storageDelegate
+                                                       error:&error];
+        startError = error;
+        [startReturned fulfill];
+    });
+    // Allow the start time to look for a controller pending shutdown while the shutdown is still held.
+    [NSThread sleepForTimeInterval:1];
+
+    storageQueueSuspended = NO;
+    dispatch_resume(storageQueue);
+
+    [self waitForExpectations:@[ shutdownReturned, startReturned ] timeout:10];
+    XCTAssertFalse([controller isRunning]);
+    XCTAssertNil(startError);
+    XCTAssertNotNil(secondController);
+    XCTAssertTrue([secondController isRunning]);
+    [secondController shutdown];
+}
+
+// A controller whose shutdown is pending because of a run assertion is reused by a start with the same identity.
+// Two concurrent starts should not both be able to claim it.
+- (void)testPendingShutdownControllerIsClaimedOnce
+{
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+
+    __auto_type * operationalKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(operationalKeys);
+
+    __auto_type * storageDelegate = [[MTRTestPerControllerStorage alloc] initWithControllerID:[NSUUID UUID]];
+
+    NSNumber * nodeID = @(123);
+    NSNumber * fabricID = @(456);
+
+    NSError * error;
+    MTRDeviceController * controller = [self startControllerWithRootKeys:rootKeys
+                                                         operationalKeys:operationalKeys
+                                                                fabricID:fabricID
+                                                                  nodeID:nodeID
+                                                                 storage:storageDelegate
+                                                                   error:&error];
+    XCTAssertNil(error);
+    XCTAssertNotNil(controller);
+
+    [controller addRunAssertion];
+    // If the test stops early, drop the assertion so the pending shutdown completes before the factory stops.
+    [self addTeardownBlock:^{
+        [controller removeRunAssertion];
+    }];
+    [controller shutdown];
+    XCTAssertTrue([controller isRunning]);
+
+    MTRDeviceController * reused = [self startControllerWithRootKeys:rootKeys
+                                                     operationalKeys:operationalKeys
+                                                            fabricID:fabricID
+                                                              nodeID:nodeID
+                                                             storage:storageDelegate
+                                                               error:&error];
+    XCTAssertNil(error);
+    XCTAssertEqual(reused, controller);
+
+    // The pending shutdown was claimed, so this fails as in test002_TryStartingTwoControllersWithSameNodeID.
+    MTRDeviceController * other = [self startControllerWithRootKeys:rootKeys
+                                                    operationalKeys:operationalKeys
+                                                           fabricID:fabricID
+                                                             nodeID:nodeID
+                                                            storage:storageDelegate
+                                                              error:&error];
+    XCTAssertNil(other);
+    XCTAssertNotNil(error);
+
+    [controller removeRunAssertion];
+    XCTAssertTrue([controller isRunning]);
     [controller shutdown];
     XCTAssertFalse([controller isRunning]);
 }
@@ -2118,6 +2378,86 @@ static void OnBrowse(DNSServiceRef serviceRef, DNSServiceFlags flags, uint32_t i
 // TODO: This might want to go in a separate test file, with some shared setup
 // across multiple tests, maybe.  Would need to factor out
 // startControllerWithRootKeys into a test helper.
+- (void)doTestControllerStartupWithCDCertificates:(NSArray<NSData *> *)cdCertificates
+{
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+
+    __auto_type * operationalKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(operationalKeys);
+
+    __auto_type * storageDelegate = [[MTRTestPerControllerStorage alloc] initWithControllerID:[NSUUID UUID]];
+
+    NSError * error;
+    MTRDeviceController * controller = [self startControllerWithRootKeys:rootKeys
+                                                         operationalKeys:operationalKeys
+                                                                fabricID:@(456)
+                                                                  nodeID:@(123)
+                                                                 storage:storageDelegate
+                                                   caseAuthenticatedTags:nil
+                                                          paramsModifier:^(MTRDeviceControllerExternalCertificateParameters * params) {
+                                                              params.certificationDeclarationCertificates = cdCertificates;
+                                                          }
+                                                                   error:&error];
+    XCTAssertNotNil(controller);
+    XCTAssertNil(error);
+    XCTAssertTrue([controller isRunning]);
+
+    [controller shutdown];
+    XCTAssertFalse([controller isRunning]);
+}
+
+- (void)testControllerStartupSkipsNonCSACDCertificate
+{
+    __auto_type * notCDSigningCert = NonCSACertificationDeclarationCertificate();
+    XCTAssertNotNil(notCDSigningCert);
+
+    [self doTestControllerStartupWithCDCertificates:@[ notCDSigningCert ]];
+}
+
+- (void)testControllerStartupSkipsNonCSACDCertificateAfterValidCertificate
+{
+    __auto_type * cdSigningCert = CSACertificationDeclarationSigningKey001();
+    XCTAssertNotNil(cdSigningCert);
+    __auto_type * notCDSigningCert = NonCSACertificationDeclarationCertificate();
+    XCTAssertNotNil(notCDSigningCert);
+
+    [self doTestControllerStartupWithCDCertificates:@[ cdSigningCert, notCDSigningCert ]];
+}
+
+- (void)testControllerStartupAcceptsRepeatedCSACertificate
+{
+    __auto_type * cdSigningCert = CSACertificationDeclarationSigningKey001();
+    XCTAssertNotNil(cdSigningCert);
+
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+
+    __auto_type * operationalKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(operationalKeys);
+
+    __auto_type * storageDelegate = [[MTRTestPerControllerStorage alloc] initWithControllerID:[NSUUID UUID]];
+
+    // More copies than the CD trust store's CHIP_CONFIG_NUM_CD_KEY_SLOTS; a compiled-in key takes no slot.
+    NSError * error;
+    MTRDeviceController * controller = [self startControllerWithRootKeys:rootKeys
+                                                         operationalKeys:operationalKeys
+                                                                fabricID:@(456)
+                                                                  nodeID:@(123)
+                                                                 storage:storageDelegate
+                                                   caseAuthenticatedTags:nil
+                                                          paramsModifier:^(MTRDeviceControllerExternalCertificateParameters * params) {
+                                                              params.certificationDeclarationCertificates = @[ cdSigningCert, cdSigningCert, cdSigningCert, cdSigningCert, cdSigningCert, cdSigningCert ];
+                                                          }
+                                                                   error:&error];
+    XCTAssertNotNil(controller);
+    XCTAssertNil(error);
+    XCTAssertTrue([controller isRunning]);
+
+    [controller shutdown];
+    XCTAssertFalse([controller isRunning]);
+}
+
 - (void)testControllerServer
 {
     __auto_type queue = dispatch_get_main_queue();
@@ -2354,7 +2694,7 @@ static void OnBrowse(DNSServiceRef serviceRef, DNSServiceFlags flags, uint32_t i
         XCTAssertNotNil(value[MTRErrorKey]);
 
         NSError * pathError = value[MTRErrorKey];
-        XCTAssertEqual(pathError.domain, MTRInteractionErrorDomain);
+        XCTAssertEqualObjects(pathError.domain, MTRInteractionErrorDomain);
         XCTAssertEqual(pathError.code, expectedError);
     };
 
@@ -2747,6 +3087,552 @@ static void OnBrowse(DNSServiceRef serviceRef, DNSServiceFlags flags, uint32_t i
 
     [controllerClient shutdown];
     [controllerServer shutdown];
+}
+
+- (MTRDeviceController *)startServerTestControllerWithRootKeys:(MTRTestKeys *)rootKeys fabricID:(NSNumber *)fabricID nodeID:(NSNumber *)nodeID
+{
+    __auto_type * operationalKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(operationalKeys);
+
+    __auto_type * storage = [[MTRTestPerControllerStorage alloc] initWithControllerID:[NSUUID UUID]];
+    XCTAssertNotNil(storage);
+
+    NSError * error;
+    MTRDeviceController * controller = [self startControllerWithRootKeys:rootKeys
+                                                         operationalKeys:operationalKeys
+                                                                fabricID:fabricID
+                                                                  nodeID:nodeID
+                                                                 storage:storage
+                                                                   error:&error];
+    XCTAssertNil(error);
+    XCTAssertNotNil(controller);
+    XCTAssertTrue([controller isRunning]);
+    return controller;
+}
+
+- (NSArray<NSDictionary<NSString *, id> *> *)readServerTestPaths:(NSArray<MTRAttributeRequestPath *> *)paths
+                                                      fromNodeID:(NSNumber *)nodeID
+                                                      controller:(MTRDeviceController *)controller
+{
+    __auto_type * device = [MTRBaseDevice deviceWithNodeID:nodeID controller:controller];
+    XCTestExpectation * readExpectation = [self expectationWithDescription:@"Read complete"];
+    __block NSArray<NSDictionary<NSString *, id> *> * result;
+    [device readAttributePaths:paths
+                    eventPaths:nil
+                        params:nil
+                         queue:dispatch_get_main_queue()
+                    completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+                        XCTAssertNil(error);
+                        XCTAssertNotNil(values);
+                        result = values;
+                        [readExpectation fulfill];
+                    }];
+    [self waitForExpectations:@[ readExpectation ] timeout:kTimeoutInSeconds];
+    return result;
+}
+
+- (void)checkServerTestReadOf:(MTRAttributeRequestPath *)path
+                   fromNodeID:(NSNumber *)nodeID
+                   controller:(MTRDeviceController *)controller
+                   givesValue:(NSDictionary<NSString *, id> *)expectedValue
+{
+    __auto_type * values = [self readServerTestPaths:@[ path ] fromNodeID:nodeID controller:controller];
+    XCTAssertEqual(values.count, 1);
+    XCTAssertNil(values[0][MTRErrorKey]);
+    XCTAssertEqualObjects(values[0][MTRDataKey], expectedValue);
+}
+
+- (void)checkServerTestReadOf:(MTRAttributeRequestPath *)path
+                   fromNodeID:(NSNumber *)nodeID
+                   controller:(MTRDeviceController *)controller
+                   givesError:(MTRInteractionErrorCode)expectedError
+{
+    __auto_type * values = [self readServerTestPaths:@[ path ] fromNodeID:nodeID controller:controller];
+    XCTAssertEqual(values.count, 1);
+    XCTAssertNil(values[0][MTRDataKey]);
+    NSError * pathError = values[0][MTRErrorKey];
+    XCTAssertEqualObjects(pathError.domain, MTRInteractionErrorDomain);
+    XCTAssertEqual(pathError.code, expectedError);
+}
+
+// Whatever queuedChange dispatches to the Matter queue runs after endpoint is
+// removed and added back; detachedChange runs while endpoint is removed.
+- (void)reAddServerEndpoint:(MTRServerEndpoint *)endpoint
+               toController:(MTRDeviceController *)controller
+           withQueuedChange:(dispatch_block_t)queuedChange
+             detachedChange:(dispatch_block_t)detachedChange
+{
+    dispatch_semaphore_t releaseRemoval = dispatch_semaphore_create(0);
+    dispatch_semaphore_t releaseQueuedChange = dispatch_semaphore_create(0);
+
+    XCTestExpectation * removalReleased = [self expectationWithDescription:@"Removal released before its hold expired"];
+    [controller asyncDispatchToMatterQueue:^{
+        if (dispatch_semaphore_wait(releaseRemoval, dispatch_time(DISPATCH_TIME_NOW, (int64_t) (kTimeoutInSeconds * NSEC_PER_SEC))) == 0) {
+            [removalReleased fulfill];
+        }
+    }
+                              errorHandler:nil];
+
+    XCTestExpectation * removed = [self expectationWithDescription:@"Endpoint removed"];
+    [controller removeServerEndpoint:endpoint
+                               queue:dispatch_get_main_queue()
+                          completion:^{
+                              [removed fulfill];
+                          }];
+
+    XCTestExpectation * removalRan = [self expectationWithDescription:@"Removal ran on the Matter queue"];
+    XCTestExpectation * queuedChangeReleased = [self expectationWithDescription:@"Queued change released before its hold expired"];
+    [controller asyncDispatchToMatterQueue:^{
+        [removalRan fulfill];
+        if (dispatch_semaphore_wait(releaseQueuedChange, dispatch_time(DISPATCH_TIME_NOW, (int64_t) (kTimeoutInSeconds * NSEC_PER_SEC))) == 0) {
+            [queuedChangeReleased fulfill];
+        }
+    }
+                              errorHandler:nil];
+
+    queuedChange();
+    dispatch_semaphore_signal(releaseRemoval);
+    [self waitForExpectations:@[ removalReleased, removalRan, removed ] timeout:kTimeoutInSeconds];
+
+    detachedChange();
+    XCTAssertTrue([controller addServerEndpoint:endpoint]);
+    dispatch_semaphore_signal(releaseQueuedChange);
+    [self waitForExpectations:@[ queuedChangeReleased ] timeout:kTimeoutInSeconds];
+}
+
+static NSDictionary<NSString *, id> * ServerTestUnsignedValue(NSUInteger value)
+{
+    return @{
+        MTRTypeKey : MTRUnsignedIntegerValueType,
+        MTRValueKey : @(value),
+    };
+}
+
+static NSDictionary<NSString *, id> * ServerTestUnsignedListValue(NSArray<NSNumber *> * values)
+{
+    __auto_type * items = [[NSMutableArray alloc] init];
+    for (NSNumber * value in values) {
+        [items addObject:@ { MTRDataKey : ServerTestUnsignedValue(value.unsignedIntegerValue) }];
+    }
+    return @ {
+        MTRTypeKey : MTRArrayValueType,
+        MTRValueKey : [items copy],
+    };
+}
+
+// A TagList value: a list of SemanticTagStruct {0: MfgCode (null), 1: NamespaceID, 2: Tag}.
+static NSDictionary<NSString *, id> * ServerTestTagListValue(NSArray<NSNumber *> * tags)
+{
+    __auto_type * items = [[NSMutableArray alloc] init];
+    for (NSNumber * tag in tags) {
+        [items addObject:@{
+            MTRDataKey : @ {
+                MTRTypeKey : MTRStructureValueType,
+                MTRValueKey : @[
+                    @{MTRContextTagKey : @(0),
+                        MTRDataKey : @ { MTRTypeKey : MTRNullValueType }},
+                    @{MTRContextTagKey : @(1),
+                        MTRDataKey : ServerTestUnsignedValue(7)},
+                    @{MTRContextTagKey : @(2),
+                        MTRDataKey : ServerTestUnsignedValue(tag.unsignedIntegerValue)},
+                ],
+            },
+        }];
+    }
+    return @ {
+        MTRTypeKey : MTRArrayValueType,
+        MTRValueKey : [items copy],
+    };
+}
+
+// Returns an endpoint with one vendor cluster holding one unsigned attribute
+// with the given read privilege.  The endpoint grants View to all nodes.
+static MTRServerEndpoint * ServerTestEndpoint(NSNumber * endpointID, NSNumber * attributeID, NSUInteger value,
+    MTRAccessControlEntryPrivilege privilege, MTRServerAttribute * __autoreleasing * attributeOut)
+{
+    __auto_type * deviceType = [[MTRDeviceTypeRevision alloc] initWithDeviceTypeID:@(0xFFF10001) revision:@(1)];
+    __auto_type * endpoint = [[MTRServerEndpoint alloc] initWithEndpointID:endpointID deviceTypes:@[ deviceType ]];
+    __auto_type * cluster = [[MTRServerCluster alloc] initWithClusterID:@(0xFFF1FC02) revision:@(1)];
+    __auto_type * attribute = [[MTRServerAttribute alloc] initReadonlyAttributeWithID:attributeID
+                                                                         initialValue:ServerTestUnsignedValue(value)
+                                                                    requiredPrivilege:privilege];
+    if (![cluster addAttribute:attribute] || ![endpoint addServerCluster:cluster]) {
+        return nil;
+    }
+    [endpoint addAccessGrant:[MTRAccessGrant accessGrantForAllNodesWithPrivilege:MTRAccessControlEntryPrivilegeView]];
+    if (attributeOut) {
+        *attributeOut = attribute;
+    }
+    return endpoint;
+}
+
+- (void)testControllerServerConsumerDescriptor
+{
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+    NSNumber * fabricID = @(456);
+    NSNumber * nodeIDServer = @(123);
+    __auto_type * controllerServer = [self startServerTestControllerWithRootKeys:rootKeys fabricID:fabricID nodeID:nodeIDServer];
+    __auto_type * controllerClient = [self startServerTestControllerWithRootKeys:rootKeys fabricID:fabricID nodeID:@(789)];
+
+    __auto_type * endpointID1 = @(50);
+    __auto_type * endpointID2 = @(51);
+    __auto_type * vendorClusterID = @(0xFFF1FC02);
+    __auto_type * vendorAttributeID = @(0xFFF10000);
+    __auto_type * tagListValue1 = ServerTestTagListValue(@[ @(2) ]);
+    __auto_type * tagListValue2 = ServerTestTagListValue(@[ @(3), @(4) ]);
+
+    __auto_type * endpoint1 = ServerTestEndpoint(endpointID1, @(0), 5, MTRAccessControlEntryPrivilegeView, nil);
+    XCTAssertNotNil(endpoint1);
+    __auto_type * descriptor1 = [MTRServerCluster newDescriptorCluster];
+    __auto_type * tagList1 = [[MTRServerAttribute alloc] initReadonlyAttributeWithID:@(MTRAttributeIDTypeClusterDescriptorAttributeTagListID)
+                                                                        initialValue:tagListValue1
+                                                                   requiredPrivilege:MTRAccessControlEntryPrivilegeView];
+    XCTAssertNotNil(tagList1);
+    XCTAssertTrue([descriptor1 addAttribute:tagList1]);
+    __auto_type * vendorAttribute = [[MTRServerAttribute alloc] initReadonlyAttributeWithID:vendorAttributeID
+                                                                               initialValue:ServerTestUnsignedValue(9)
+                                                                          requiredPrivilege:MTRAccessControlEntryPrivilegeView];
+    XCTAssertTrue([descriptor1 addAttribute:vendorAttribute]);
+    XCTAssertTrue([endpoint1 addServerCluster:descriptor1]);
+    XCTAssertTrue([controllerServer addServerEndpoint:endpoint1]);
+
+    __auto_type * endpoint2 = ServerTestEndpoint(endpointID2, @(0), 5, MTRAccessControlEntryPrivilegeView, nil);
+    XCTAssertNotNil(endpoint2);
+    __auto_type * descriptor2 = [MTRServerCluster newDescriptorCluster];
+    XCTAssertTrue([descriptor2 addAttribute:[[MTRServerAttribute alloc] initReadonlyAttributeWithID:@(MTRAttributeIDTypeClusterDescriptorAttributeTagListID)
+                                                                                       initialValue:tagListValue1
+                                                                                  requiredPrivilege:MTRAccessControlEntryPrivilegeView]]);
+    XCTAssertTrue([descriptor2 addAttribute:[MTRServerAttribute newFeatureMapAttributeWithInitialValue:@(0)]]);
+    XCTAssertTrue([endpoint2 addServerCluster:descriptor2]);
+    XCTAssertTrue([controllerServer addServerEndpoint:endpoint2]);
+
+    __auto_type descriptorPath = ^(NSNumber * endpointID, NSUInteger attributeID) {
+        return [MTRAttributePath attributePathWithEndpointID:endpointID clusterID:@(MTRClusterIDTypeDescriptorID) attributeID:@(attributeID)];
+    };
+
+    __auto_type * deviceTypeListValue = @{
+        MTRTypeKey : MTRArrayValueType,
+        MTRValueKey : @[ @{
+            MTRDataKey : @ {
+                MTRTypeKey : MTRStructureValueType,
+                MTRValueKey : @[
+                    @{ MTRContextTagKey : @(0), MTRDataKey : ServerTestUnsignedValue(0xFFF10001) },
+                    @{ MTRContextTagKey : @(1), MTRDataKey : ServerTestUnsignedValue(1) },
+                ],
+            },
+        } ],
+    };
+
+    // Every Descriptor attribute is served, the consumer's attributes sit
+    // between the Descriptor-defined ones and the global ones, and the TagList
+    // feature bit is set because a TagList was added.
+    __auto_type * values = [self readServerTestPaths:@[ [MTRAttributeRequestPath requestPathWithEndpointID:endpointID1 clusterID:@(MTRClusterIDTypeDescriptorID) attributeID:nil] ]
+                                          fromNodeID:nodeIDServer
+                                          controller:controllerClient];
+    NSArray<NSDictionary<NSString *, id> *> * expectedValues = @[
+        @{ MTRAttributePathKey : descriptorPath(endpointID1, MTRAttributeIDTypeClusterDescriptorAttributeDeviceTypeListID), MTRDataKey : deviceTypeListValue },
+        @{ MTRAttributePathKey : descriptorPath(endpointID1, MTRAttributeIDTypeClusterDescriptorAttributeServerListID), MTRDataKey : ServerTestUnsignedListValue(@[ @(MTRClusterIDTypeDescriptorID), vendorClusterID ]) },
+        @{ MTRAttributePathKey : descriptorPath(endpointID1, MTRAttributeIDTypeClusterDescriptorAttributeClientListID), MTRDataKey : ServerTestUnsignedListValue(@[]) },
+        @{ MTRAttributePathKey : descriptorPath(endpointID1, MTRAttributeIDTypeClusterDescriptorAttributePartsListID), MTRDataKey : ServerTestUnsignedListValue(@[]) },
+        @{ MTRAttributePathKey : descriptorPath(endpointID1, MTRAttributeIDTypeClusterDescriptorAttributeTagListID), MTRDataKey : tagListValue1 },
+        @{ MTRAttributePathKey : descriptorPath(endpointID1, vendorAttributeID.unsignedIntegerValue), MTRDataKey : ServerTestUnsignedValue(9) },
+        @{ MTRAttributePathKey : descriptorPath(endpointID1, MTRAttributeIDTypeGlobalAttributeFeatureMapID), MTRDataKey : ServerTestUnsignedValue(1) },
+        @{ MTRAttributePathKey : descriptorPath(endpointID1, MTRAttributeIDTypeGlobalAttributeClusterRevisionID), MTRDataKey : ServerTestUnsignedValue(3) },
+        @{ MTRAttributePathKey : descriptorPath(endpointID1, MTRAttributeIDTypeGlobalAttributeGeneratedCommandListID), MTRDataKey : ServerTestUnsignedListValue(@[]) },
+        @{ MTRAttributePathKey : descriptorPath(endpointID1, MTRAttributeIDTypeGlobalAttributeAcceptedCommandListID), MTRDataKey : ServerTestUnsignedListValue(@[]) },
+        @{ MTRAttributePathKey : descriptorPath(endpointID1, MTRAttributeIDTypeGlobalAttributeAttributeListID), MTRDataKey : ServerTestUnsignedListValue(@[
+              @(0), @(1), @(2), @(3), @(4), vendorAttributeID, @(0xFFFC), @(0xFFFD), @(0xFFF8), @(0xFFF9), @(0xFFFB)
+          ]) },
+    ];
+    XCTAssertEqualObjects(values, expectedValues);
+
+    // An explicit consumer FeatureMap wins over the computed TagList bit.
+    [self checkServerTestReadOf:[MTRAttributeRequestPath requestPathWithEndpointID:endpointID2 clusterID:@(MTRClusterIDTypeDescriptorID) attributeID:@(MTRAttributeIDTypeGlobalAttributeFeatureMapID)]
+                     fromNodeID:nodeIDServer
+                     controller:controllerClient
+                     givesValue:ServerTestUnsignedValue(0)];
+
+    // setValue: on the TagList reaches a subscriber.
+    __auto_type * baseDevice = [MTRBaseDevice deviceWithNodeID:nodeIDServer controller:controllerClient];
+    __block NSDictionary<NSString *, id> * expectedTagList = tagListValue1;
+    __block XCTestExpectation * reportExpectation = [self expectationWithDescription:@"Initial TagList report"];
+    XCTestExpectation * establishedExpectation = [self expectationWithDescription:@"TagList subscription established"];
+    [baseDevice subscribeToAttributesWithEndpointID:endpointID1
+        clusterID:@(MTRClusterIDTypeDescriptorID)
+        attributeID:@(MTRAttributeIDTypeClusterDescriptorAttributeTagListID)
+        params:[[MTRSubscribeParams alloc] initWithMinInterval:@(0) maxInterval:@(10)]
+        queue:dispatch_get_main_queue()
+        reportHandler:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable reports, NSError * _Nullable error) {
+            XCTAssertNil(error);
+            XCTAssertEqual(reports.count, 1);
+            XCTAssertEqualObjects(reports[0][MTRDataKey], expectedTagList);
+            [reportExpectation fulfill];
+        }
+        subscriptionEstablished:^{
+            [establishedExpectation fulfill];
+        }];
+    [self waitForExpectations:@[ establishedExpectation, reportExpectation ] timeout:kTimeoutInSeconds];
+
+    expectedTagList = tagListValue2;
+    reportExpectation = [self expectationWithDescription:@"Updated TagList report"];
+    XCTAssertTrue([tagList1 setValue:tagListValue2]);
+    [self waitForExpectations:@[ reportExpectation ] timeout:kTimeoutInSeconds];
+
+    [controllerClient shutdown];
+    [controllerServer shutdown];
+}
+
+- (void)testControllerServerPerEndpointReadPrivilege
+{
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+    NSNumber * fabricID = @(456);
+    NSNumber * nodeIDServer = @(123);
+    __auto_type * controllerServer = [self startServerTestControllerWithRootKeys:rootKeys fabricID:fabricID nodeID:nodeIDServer];
+    __auto_type * controllerClient = [self startServerTestControllerWithRootKeys:rootKeys fabricID:fabricID nodeID:@(789)];
+
+    __auto_type * attributeID = @(0xFFF10003);
+    __auto_type * manageEndpoint = ServerTestEndpoint(@(60), attributeID, 1, MTRAccessControlEntryPrivilegeManage, nil);
+    __auto_type * viewEndpoint = ServerTestEndpoint(@(61), attributeID, 1, MTRAccessControlEntryPrivilegeView, nil);
+    XCTAssertTrue([controllerServer addServerEndpoint:manageEndpoint]);
+    XCTAssertTrue([controllerServer addServerEndpoint:viewEndpoint]);
+
+    // Both endpoints have the same cluster and attribute IDs; each must use its
+    // own read privilege.
+    [self checkServerTestReadOf:[MTRAttributeRequestPath requestPathWithEndpointID:@(61) clusterID:@(0xFFF1FC02) attributeID:attributeID]
+                     fromNodeID:nodeIDServer
+                     controller:controllerClient
+                     givesValue:ServerTestUnsignedValue(1)];
+    [self checkServerTestReadOf:[MTRAttributeRequestPath requestPathWithEndpointID:@(60) clusterID:@(0xFFF1FC02) attributeID:attributeID]
+                     fromNodeID:nodeIDServer
+                     controller:controllerClient
+                     givesError:MTRInteractionErrorCodeUnsupportedAccess];
+
+    [controllerClient shutdown];
+    [controllerServer shutdown];
+}
+
+- (void)testControllerServerSetValueDuringRemoval
+{
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+    NSNumber * fabricID = @(456);
+    NSNumber * nodeIDServer = @(123);
+    __auto_type * controllerServer = [self startServerTestControllerWithRootKeys:rootKeys fabricID:fabricID nodeID:nodeIDServer];
+    __auto_type * controllerClient = [self startServerTestControllerWithRootKeys:rootKeys fabricID:fabricID nodeID:@(789)];
+
+    __auto_type * endpointID = @(80);
+    __auto_type * setterQueue = dispatch_queue_create("test.setter.queue", DISPATCH_QUEUE_SERIAL);
+    for (int iteration = 0; iteration < 20; ++iteration) {
+        MTRServerAttribute * attribute;
+        __auto_type * endpoint = ServerTestEndpoint(endpointID, @(0), 0, MTRAccessControlEntryPrivilegeView, &attribute);
+        XCTAssertTrue([controllerServer addServerEndpoint:endpoint]);
+
+        XCTestExpectation * settersDone = [self expectationWithDescription:@"Setters done"];
+        dispatch_async(setterQueue, ^{
+            for (NSUInteger value = 1; value <= 50; ++value) {
+                [attribute setValue:ServerTestUnsignedValue(value)];
+            }
+            [settersDone fulfill];
+        });
+
+        XCTestExpectation * removed = [self expectationWithDescription:@"Endpoint removed"];
+        [controllerServer removeServerEndpoint:endpoint
+                                         queue:dispatch_get_main_queue()
+                                    completion:^{
+                                        [removed fulfill];
+                                    }];
+        [self waitForExpectations:@[ settersDone, removed ] timeout:kTimeoutInSeconds];
+    }
+
+    // The access check runs before the existence check, and a removed endpoint
+    // has no grants left.
+    [self checkServerTestReadOf:[MTRAttributeRequestPath requestPathWithEndpointID:endpointID clusterID:@(0xFFF1FC02) attributeID:@(0)]
+                     fromNodeID:nodeIDServer
+                     controller:controllerClient
+                     givesError:MTRInteractionErrorCodeUnsupportedAccess];
+
+    [controllerClient shutdown];
+    [controllerServer shutdown];
+}
+
+- (void)testControllerServerSetValueRightAfterAdd
+{
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+    NSNumber * fabricID = @(456);
+    NSNumber * nodeIDServer = @(123);
+    __auto_type * controllerServer = [self startServerTestControllerWithRootKeys:rootKeys fabricID:fabricID nodeID:nodeIDServer];
+    __auto_type * controllerClient = [self startServerTestControllerWithRootKeys:rootKeys fabricID:fabricID nodeID:@(789)];
+
+    MTRServerAttribute * attribute;
+    __auto_type * endpoint = ServerTestEndpoint(@(81), @(0), 5, MTRAccessControlEntryPrivilegeView, &attribute);
+    XCTAssertTrue([controllerServer addServerEndpoint:endpoint]);
+    XCTAssertTrue([attribute setValue:ServerTestUnsignedValue(6)]);
+
+    [self checkServerTestReadOf:[MTRAttributeRequestPath requestPathWithEndpointID:@(81) clusterID:@(0xFFF1FC02) attributeID:@(0)]
+                     fromNodeID:nodeIDServer
+                     controller:controllerClient
+                     givesValue:ServerTestUnsignedValue(6)];
+
+    [controllerClient shutdown];
+    [controllerServer shutdown];
+}
+
+- (void)testControllerServerLateEndpointGrantUpdateAfterReAdd
+{
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+    NSNumber * fabricID = @(456);
+    NSNumber * nodeIDServer = @(123);
+    NSNumber * nodeIDClient = @(789);
+    __auto_type * controllerServer = [self startServerTestControllerWithRootKeys:rootKeys fabricID:fabricID nodeID:nodeIDServer];
+    __auto_type * controllerClient = [self startServerTestControllerWithRootKeys:rootKeys fabricID:fabricID nodeID:nodeIDClient];
+
+    __auto_type * clientManageGrant = [MTRAccessGrant accessGrantForNodeID:nodeIDClient privilege:MTRAccessControlEntryPrivilegeManage];
+    __auto_type * endpoint = ServerTestEndpoint(@(82), @(0), 5, MTRAccessControlEntryPrivilegeManage, nil);
+    XCTAssertTrue([controllerServer addServerEndpoint:endpoint]);
+    [self reAddServerEndpoint:endpoint
+        toController:controllerServer
+        withQueuedChange:^{
+            [endpoint addAccessGrant:clientManageGrant];
+        }
+        detachedChange:^{
+            [endpoint removeAccessGrant:clientManageGrant];
+        }];
+
+    __auto_type * attributePath = [MTRAttributeRequestPath requestPathWithEndpointID:@(82) clusterID:@(0xFFF1FC02) attributeID:@(0)];
+    [self checkServerTestReadOf:attributePath fromNodeID:nodeIDServer controller:controllerClient givesError:MTRInteractionErrorCodeUnsupportedAccess];
+
+    // A removed endpoint also fails the access check, so show that the
+    // endpoint is back and grants still take effect.
+    [endpoint addAccessGrant:clientManageGrant];
+    [self checkServerTestReadOf:attributePath fromNodeID:nodeIDServer controller:controllerClient givesValue:ServerTestUnsignedValue(5)];
+
+    [controllerClient shutdown];
+    [controllerServer shutdown];
+}
+
+- (void)testControllerServerLateClusterGrantUpdateAfterReAdd
+{
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+    NSNumber * fabricID = @(456);
+    NSNumber * nodeIDServer = @(123);
+    NSNumber * nodeIDClient = @(789);
+    __auto_type * controllerServer = [self startServerTestControllerWithRootKeys:rootKeys fabricID:fabricID nodeID:nodeIDServer];
+    __auto_type * controllerClient = [self startServerTestControllerWithRootKeys:rootKeys fabricID:fabricID nodeID:nodeIDClient];
+
+    __auto_type * clientManageGrant = [MTRAccessGrant accessGrantForNodeID:nodeIDClient privilege:MTRAccessControlEntryPrivilegeManage];
+    __auto_type * endpoint = ServerTestEndpoint(@(83), @(0), 5, MTRAccessControlEntryPrivilegeManage, nil);
+    MTRServerCluster * cluster = endpoint.serverClusters[0];
+    XCTAssertTrue([controllerServer addServerEndpoint:endpoint]);
+    [self reAddServerEndpoint:endpoint
+        toController:controllerServer
+        withQueuedChange:^{
+            [cluster addAccessGrant:clientManageGrant];
+        }
+        detachedChange:^{
+            [cluster removeAccessGrant:clientManageGrant];
+        }];
+
+    __auto_type * attributePath = [MTRAttributeRequestPath requestPathWithEndpointID:@(83) clusterID:@(0xFFF1FC02) attributeID:@(0)];
+    [self checkServerTestReadOf:attributePath fromNodeID:nodeIDServer controller:controllerClient givesError:MTRInteractionErrorCodeUnsupportedAccess];
+
+    // A removed endpoint also fails the access check, so show that the
+    // endpoint is back and grants still take effect.
+    [cluster addAccessGrant:clientManageGrant];
+    [self checkServerTestReadOf:attributePath fromNodeID:nodeIDServer controller:controllerClient givesValue:ServerTestUnsignedValue(5)];
+
+    [controllerClient shutdown];
+    [controllerServer shutdown];
+}
+
+- (void)testControllerServerLateValueUpdateAfterReAdd
+{
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+    NSNumber * fabricID = @(456);
+    NSNumber * nodeIDServer = @(123);
+    __auto_type * controllerServer = [self startServerTestControllerWithRootKeys:rootKeys fabricID:fabricID nodeID:nodeIDServer];
+    __auto_type * controllerClient = [self startServerTestControllerWithRootKeys:rootKeys fabricID:fabricID nodeID:@(789)];
+
+    MTRServerAttribute * attribute;
+    __auto_type * endpoint = ServerTestEndpoint(@(84), @(0), 5, MTRAccessControlEntryPrivilegeView, &attribute);
+    XCTAssertTrue([controllerServer addServerEndpoint:endpoint]);
+    [self reAddServerEndpoint:endpoint
+        toController:controllerServer
+        withQueuedChange:^{
+            XCTAssertTrue([attribute setValue:ServerTestUnsignedValue(6)]);
+        }
+        detachedChange:^{
+            XCTAssertTrue([attribute setValue:ServerTestUnsignedValue(7)]);
+        }];
+
+    [self checkServerTestReadOf:[MTRAttributeRequestPath requestPathWithEndpointID:@(84) clusterID:@(0xFFF1FC02) attributeID:@(0)]
+                     fromNodeID:nodeIDServer
+                     controller:controllerClient
+                     givesValue:ServerTestUnsignedValue(7)];
+
+    [controllerClient shutdown];
+    [controllerServer shutdown];
+}
+
+- (void)testControllerServerAfterRestart
+{
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+    NSNumber * fabricID = @(456);
+    NSNumber * nodeIDServer = @(123);
+    __auto_type * attributePath = [MTRAttributeRequestPath requestPathWithEndpointID:@(90) clusterID:@(0xFFF1FC02) attributeID:@(0)];
+
+    for (int round = 0; round < 2; ++round) {
+        // The second round runs after every controller has shut down, so the
+        // stack and endpoint 0 were torn down and brought back up.
+        __auto_type * controllerServer = [self startServerTestControllerWithRootKeys:rootKeys fabricID:fabricID nodeID:nodeIDServer];
+        __auto_type * controllerClient = [self startServerTestControllerWithRootKeys:rootKeys fabricID:fabricID nodeID:@(789)];
+
+        __auto_type * endpoint = ServerTestEndpoint(@(90), @(0), 5 + round, MTRAccessControlEntryPrivilegeView, nil);
+        XCTAssertTrue([controllerServer addServerEndpoint:endpoint]);
+
+        [self checkServerTestReadOf:attributePath fromNodeID:nodeIDServer controller:controllerClient givesValue:ServerTestUnsignedValue(5 + round)];
+        [self checkServerTestReadOf:[MTRAttributeRequestPath requestPathWithEndpointID:@(0)
+                                                                             clusterID:@(MTRClusterIDTypeOTASoftwareUpdateProviderID)
+                                                                           attributeID:@(MTRAttributeIDTypeGlobalAttributeAcceptedCommandListID)]
+                         fromNodeID:nodeIDServer
+                         controller:controllerClient
+                         givesValue:ServerTestUnsignedListValue(@[ @(0), @(2), @(4) ])];
+
+        [controllerClient shutdown];
+        [controllerServer shutdown];
+    }
+}
+
+- (void)testControllerServerGrantsAreFabricScoped
+{
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+    NSNumber * nodeIDServer1 = @(123);
+    NSNumber * nodeIDServer2 = @(124);
+    __auto_type * controllerServer1 = [self startServerTestControllerWithRootKeys:rootKeys fabricID:@(456) nodeID:nodeIDServer1];
+    __auto_type * controllerServer2 = [self startServerTestControllerWithRootKeys:rootKeys fabricID:@(457) nodeID:nodeIDServer2];
+    __auto_type * controllerClient1 = [self startServerTestControllerWithRootKeys:rootKeys fabricID:@(456) nodeID:@(789)];
+    __auto_type * controllerClient2 = [self startServerTestControllerWithRootKeys:rootKeys fabricID:@(457) nodeID:@(790)];
+
+    __auto_type * endpoint = ServerTestEndpoint(@(70), @(0), 5, MTRAccessControlEntryPrivilegeView, nil);
+    XCTAssertTrue([controllerServer1 addServerEndpoint:endpoint]);
+
+    // The endpoint's all-nodes grant applies only on the fabric of the
+    // controller that owns the endpoint.
+    __auto_type * attributePath = [MTRAttributeRequestPath requestPathWithEndpointID:@(70) clusterID:@(0xFFF1FC02) attributeID:@(0)];
+    [self checkServerTestReadOf:attributePath fromNodeID:nodeIDServer1 controller:controllerClient1 givesValue:ServerTestUnsignedValue(5)];
+    [self checkServerTestReadOf:attributePath fromNodeID:nodeIDServer2 controller:controllerClient2 givesError:MTRInteractionErrorCodeUnsupportedAccess];
+
+    [controllerClient2 shutdown];
+    [controllerClient1 shutdown];
+    [controllerServer2 shutdown];
+    [controllerServer1 shutdown];
 }
 
 - (void)testSetMRPParametersWithRunningController
@@ -3745,6 +4631,7 @@ static void OnBrowse(DNSServiceRef serviceRef, DNSServiceFlags flags, uint32_t i
     // controllers do not hold strong references to delegates.
     __auto_type * controllerDelegate = [[MTRPerControllerStorageTestsDeallocDelegate alloc] init];
     __auto_type * deviceDelegate = [[MTRDeviceTestDelegate alloc] init];
+    dispatch_semaphore_t deviceReleased = dispatch_semaphore_create(0);
     @autoreleasepool {
         // Expected the test device was added and removed
         __block NSUInteger lastDeviceCount = controller.devices.count;
@@ -3766,8 +4653,11 @@ static void OnBrowse(DNSServiceRef serviceRef, DNSServiceFlags flags, uint32_t i
 
         XCTestExpectation * subscriptionReportBegin = [self expectationWithDescription:@"Subscription report begin"];
 
-        deviceDelegate.onReportBegin = ^{
+        // Hold the report at its start until the test has dropped every reference to the device, so
+        // the device deallocs when report-begin handling returns, before any report data is handled.
+        deviceDelegate.onReportBeginOnMatterQueue = ^{
             [subscriptionReportBegin fulfill];
+            dispatch_semaphore_wait(deviceReleased, dispatch_time(DISPATCH_TIME_NOW, (int64_t) (kTimeoutInSeconds * NSEC_PER_SEC)));
         };
 
         deviceDelegate.onReportEnd = ^{
@@ -3783,9 +4673,17 @@ static void OnBrowse(DNSServiceRef serviceRef, DNSServiceFlags flags, uint32_t i
         [self waitForExpectations:@[ subscriptionReportBegin ] timeout:60];
 
         XCTAssertEqual(controller.devices.count, 1);
+
+        // Blocks on the device queue hold the device while they run.
+        [device unitTestSyncRunOnDeviceQueue:^ {}];
     }
 
-    // Wait for the report processing to finish, so the MTRDevice object may dealloc
+    // Delegate callbacks already queued to `queue` hold the device until they run.
+    dispatch_sync(queue, ^ {});
+    deviceDelegate.onReportBeginOnMatterQueue = nil;
+    dispatch_semaphore_signal(deviceReleased);
+
+    // Wait for report-begin handling to return, which releases the last reference to the device.
     [controller syncRunOnWorkQueue:^{
         ;
     } error:nil];
@@ -3997,6 +4895,18 @@ static void OnBrowse(DNSServiceRef serviceRef, DNSServiceFlags flags, uint32_t i
                                                                attributeID:@(MTRAttributeIDTypeClusterOperationalCredentialsAttributeNOCsID)];
 
     void (^checkNOCsReadIsNotFabricFiltered)(MTRReadParams * _Nullable) = ^(MTRReadParams * _Nullable params) {
+        // Ensure that MTRDevice does not coalesce our read with a previous read
+        // that's still in its work queue.  The queue runs one item at a time,
+        // so once a marker item runs, every earlier work item has completed.
+        XCTestExpectation * earlierWorkItemsCompletedExpectation = [self expectationWithDescription:@"Earlier work items completed"];
+        MTRAsyncWorkItem * markerWorkItem = [[MTRAsyncWorkItem alloc] initWithQueue:queue];
+        [markerWorkItem setReadyHandler:^(id context, NSInteger retryCount, MTRAsyncWorkCompletionBlock completion) {
+            completion(MTRAsyncWorkComplete);
+            [earlierWorkItemsCompletedExpectation fulfill];
+        }];
+        [device.asyncWorkQueue enqueueWorkItem:markerWorkItem description:@"Marker before NOCs read"];
+        [self waitForExpectations:@[ earlierWorkItemsCompletedExpectation ] timeout:kTimeoutInSeconds];
+
         XCTestExpectation * readFromDeviceExpectation = [self expectationWithDescription:@"NOCs read from device"];
         __block NSArray * nocsReadFromDevice;
         delegate.onAttributeDataReceived = ^(NSArray<NSDictionary<NSString *, id> *> * data) {
@@ -4166,6 +5076,343 @@ static void OnBrowse(DNSServiceRef serviceRef, DNSServiceFlags flags, uint32_t i
 
     __auto_type * baseDevice = [MTRBaseDevice deviceWithNodeID:deviceID controller:controller];
     ResetCommissionee(baseDevice, queue, self, kTimeoutInSeconds);
+
+    [controller shutdown];
+    XCTAssertFalse([controller isRunning]);
+}
+
+#pragma mark - One storage-delegate write per MTRDevice persistence round
+
+static NSNumber * const kCoalesceDeviceID = @(17);
+
+- (NSArray<NSDictionary<NSString *, id> *> *)coalesceAttributeReportForPaths:(NSArray<MTRAttributePath *> *)paths value:(uint64_t)value
+{
+    NSMutableArray * report = [NSMutableArray array];
+    for (MTRAttributePath * path in paths) {
+        [report addObject:@{
+            MTRAttributePathKey : path,
+            MTRDataKey : @ {
+                MTRDataVersionKey : @(value),
+                MTRTypeKey : MTRUnsignedIntegerValueType,
+                MTRValueKey : @(value),
+            }
+        }];
+    }
+    return report;
+}
+
+- (MTRAttributePath *)coalescePathWithEndpoint:(uint16_t)endpoint cluster:(uint32_t)cluster
+{
+    return [MTRAttributePath attributePathWithEndpointID:@(endpoint) clusterID:@(cluster) attributeID:@(1)];
+}
+
+// Starts a controller (storage behavior optimization disabled, so every report
+// ends in exactly one synchronous persistence round), commissions the shared
+// all-clusters-app on first use, and creates a device that does not subscribe.
+// Injected reports are then the only source of persistence rounds.
+- (void)startCoalesceControllerWithStorage:(MTRPerControllerStorageTestsRecordingStorage *)storage
+{
+    __auto_type * storageBehaviorConfiguration = [MTRDeviceStorageBehaviorConfiguration configurationWithStorageBehaviorOptimizationDisabled];
+    NSError * error;
+    MTRPerControllerStorageTestsCertificateIssuer * certificateIssuer;
+    _coalesceController = [self startControllerWithRootKeys:_coalesceRootKeys
+                                            operationalKeys:_coalesceOperationalKeys
+                                                   fabricID:@(456)
+                                                     nodeID:@(123)
+                                                    storage:storage
+                                                      error:&error
+                                          certificateIssuer:&certificateIssuer
+                               storageBehaviorConfiguration:storageBehaviorConfiguration];
+    XCTAssertNil(error);
+    XCTAssertNotNil(_coalesceController);
+    XCTAssertTrue([_coalesceController isRunning]);
+    _coalesceStorage = storage;
+
+    if (_coalesceDevice == nil) {
+        certificateIssuer.nextNodeID = kCoalesceDeviceID;
+        [self commissionWithController:_coalesceController newNodeID:kCoalesceDeviceID];
+    }
+
+    _coalesceDevice = [MTRDevice deviceWithNodeID:kCoalesceDeviceID controller:_coalesceController];
+    _coalesceDelegate = [[MTRDeviceTestDelegateWithSubscriptionSetupOverride alloc] init];
+    _coalesceDelegate.skipSetupSubscription = YES;
+    [_coalesceDevice setDelegate:_coalesceDelegate queue:dispatch_get_main_queue()];
+}
+
+- (void)setUpCoalesceTest
+{
+    _coalesceRootKeys = [[MTRTestKeys alloc] init];
+    _coalesceOperationalKeys = [[MTRTestKeys alloc] init];
+    _coalesceDevice = nil;
+    _coalesceCounter = 100;
+    [self startCoalesceControllerWithStorage:[[MTRPerControllerStorageTestsRecordingStorage alloc] initWithControllerID:[NSUUID UUID]]];
+    // Setup is done; from here on keep going after failures, so that the
+    // commissionee always gets reset and later tests start from a clean server.
+    [self setContinueAfterFailure:YES];
+}
+
+- (void)finishCoalesceTest
+{
+    __auto_type * baseDevice = [MTRBaseDevice deviceWithNodeID:kCoalesceDeviceID controller:_coalesceController];
+    ResetCommissionee(baseDevice, dispatch_get_main_queue(), self, kTimeoutInSeconds);
+    [_coalesceController shutdown];
+    XCTAssertFalse([_coalesceController isRunning]);
+    _coalesceDevice = nil;
+    _coalesceDelegate = nil;
+}
+
+// Runs exactly one persistence round: optionally an event report (which makes
+// deviceData change), then an attribute report touching the given paths.
+// Returns the event number used, if any.  Waits for the round to complete and
+// for the storage delegate queue to drain.
+- (NSNumber *)runPersistenceRoundWithEvent:(BOOL)withEvent paths:(NSArray<MTRAttributePath *> *)paths value:(uint64_t)value
+{
+    NSNumber * eventNumber = nil;
+    if (withEvent) {
+        eventNumber = @(++_coalesceCounter);
+        XCTestExpectation * eventExpectation = [self expectationWithDescription:@"Event delivered"];
+        _coalesceDelegate.onEventDataReceived = ^(NSArray<NSDictionary<NSString *, id> *> * eventReport) {
+            [eventExpectation fulfill];
+        };
+        [_coalesceDevice unitTestInjectEventReport:@[ @{
+            MTREventPathKey : [MTREventPath eventPathWithEndpointID:@(1) clusterID:@(1) eventID:@(1)],
+            MTREventTimeTypeKey : @(MTREventTimeTypeTimestampDate),
+            MTREventTimestampDateKey : [NSDate date],
+            MTREventIsHistoricalKey : @(NO),
+            MTREventPriorityKey : @(MTREventPriorityInfo),
+            MTREventNumberKey : eventNumber,
+            MTRDataKey : @ {
+                MTRTypeKey : MTRStructureValueType,
+                MTRValueKey : @[],
+            },
+        } ]];
+        [self waitForExpectations:@[ eventExpectation ] timeout:kTimeoutInSeconds];
+        _coalesceDelegate.onEventDataReceived = nil;
+    }
+
+    XCTestExpectation * persistedExpectation = [self expectationWithDescription:@"Cluster data persisted"];
+    _coalesceDelegate.onClusterDataPersisted = ^{
+        [persistedExpectation fulfill];
+    };
+    [_coalesceDevice unitTestInjectAttributeReport:[self coalesceAttributeReportForPaths:paths value:value] fromSubscription:YES];
+    [self waitForExpectations:@[ persistedExpectation ] timeout:kTimeoutInSeconds];
+    _coalesceDelegate.onClusterDataPersisted = nil;
+
+    // Storage-delegate writes are async on the storage queue; drain it.
+    dispatch_sync(_storageQueue, ^ {});
+    return eventNumber;
+}
+
+- (NSString *)coalesceDeviceDataKey
+{
+    return [NSString stringWithFormat:@"deviceData:0x%016llX", kCoalesceDeviceID.unsignedLongLongValue];
+}
+
+- (NSString *)coalesceClusterKeyForPath:(MTRAttributePath *)path
+{
+    return [_coalesceController.controllerDataStore _clusterDataKeyForNodeID:kCoalesceDeviceID endpointID:path.endpoint clusterID:path.cluster];
+}
+
+// The recorded persistence writes.  Fails clearly if none were recorded, for
+// example because the storage key prefixes the recorder filters on changed.
+- (NSArray<NSDictionary<NSString *, id> *> *)recordedPersistenceWriteCalls
+{
+    NSArray<NSDictionary<NSString *, id> *> * calls = _coalesceStorage.persistenceWriteCalls;
+    XCTAssertGreaterThan(calls.count, 0u, @"no persistence writes recorded; did the deviceData/attrCache key prefixes change?");
+    return calls;
+}
+
+// Brings the device past its first report, so that later rounds are steady state.
+- (void)primeCoalesceDevice
+{
+    [self runPersistenceRoundWithEvent:YES paths:@[ [self coalescePathWithEndpoint:0 cluster:1] ] value:++_coalesceCounter];
+    [_coalesceStorage resetRecordedCalls];
+}
+
+- (void)testOneReportProducesOneStorageWrite
+{
+    [self setUpCoalesceTest];
+    [self primeCoalesceDevice];
+
+    [self runPersistenceRoundWithEvent:YES paths:@[ [self coalescePathWithEndpoint:0 cluster:1] ] value:++_coalesceCounter];
+
+    NSArray * calls = [self recordedPersistenceWriteCalls];
+    XCTAssertEqual(calls.count, 1, @"one persistence round must be one storage-delegate write, got %@", calls);
+
+    [self finishCoalesceTest];
+}
+
+- (void)testFiveRoundsProduceFiveStorageWrites
+{
+    [self setUpCoalesceTest];
+    [self primeCoalesceDevice];
+
+    const NSUInteger rounds = 5;
+    for (NSUInteger i = 0; i < rounds; ++i) {
+        [self runPersistenceRoundWithEvent:YES paths:@[ [self coalescePathWithEndpoint:0 cluster:1] ] value:++_coalesceCounter];
+    }
+
+    NSArray * calls = [self recordedPersistenceWriteCalls];
+    XCTAssertEqual(calls.count, rounds, @"N rounds must be N storage-delegate writes (not 2N), got %@", calls);
+
+    [self finishCoalesceTest];
+}
+
+- (void)testFirstReportForNewNodeWithIndexKeysProducesOneStorageWrite
+{
+    [self setUpCoalesceTest];
+    // No priming: this is the first report ever for this node, so the node,
+    // endpoint and cluster index keys are all new.
+    [_coalesceStorage resetRecordedCalls];
+
+    MTRAttributePath * path = [self coalescePathWithEndpoint:0 cluster:1];
+    [self runPersistenceRoundWithEvent:YES paths:@[ path ] value:++_coalesceCounter];
+
+    NSArray * calls = [self recordedPersistenceWriteCalls];
+    XCTAssertEqual(calls.count, 1, @"first report (with index keys) must be one storage-delegate write, got %@", calls);
+
+    // The index keys must have been written by then.
+    __auto_type * store = _coalesceController.controllerDataStore;
+    dispatch_sync(_storageQueue, ^{
+        XCTAssertNotNil([store _fetchEndpointIndexForNodeID:kCoalesceDeviceID]);
+        XCTAssertNotNil([store _fetchClusterIndexForNodeID:kCoalesceDeviceID endpointID:@(0)]);
+    });
+
+    [self finishCoalesceTest];
+}
+
+- (void)testSeveralChangedClustersProduceOneStorageWrite
+{
+    [self setUpCoalesceTest];
+    [self primeCoalesceDevice];
+
+    // Three clusters across two endpoints, two of them new (so index keys change too).
+    NSArray<MTRAttributePath *> * paths = @[
+        [self coalescePathWithEndpoint:0 cluster:1],
+        [self coalescePathWithEndpoint:1 cluster:2],
+        [self coalescePathWithEndpoint:1 cluster:3],
+    ];
+    [self runPersistenceRoundWithEvent:YES paths:paths value:++_coalesceCounter];
+
+    NSArray * calls = [self recordedPersistenceWriteCalls];
+    XCTAssertEqual(calls.count, 1, @"several changed clusters must be one storage-delegate write, got %@", calls);
+
+    [self finishCoalesceTest];
+}
+
+- (void)testStorageWriteIsBulkStoreValuesWithDeviceDataAndClusterKeys
+{
+    [self setUpCoalesceTest];
+    [self primeCoalesceDevice];
+
+    MTRAttributePath * path = [self coalescePathWithEndpoint:0 cluster:1];
+    [self runPersistenceRoundWithEvent:YES paths:@[ path ] value:++_coalesceCounter];
+
+    NSArray<NSDictionary<NSString *, id> *> * calls = [self recordedPersistenceWriteCalls];
+    XCTAssertEqual(calls.count, 1, @"got %@", calls);
+    NSDictionary<NSString *, id> * call = calls.firstObject;
+    XCTAssertEqualObjects(call[@"kind"], @"storeValues", @"the write must be a bulk storeValues:, got %@", calls);
+    XCTAssertTrue([call[@"keys"] containsObject:[self coalesceDeviceDataKey]], @"bulk write must contain deviceData, got %@", calls);
+    XCTAssertTrue([call[@"keys"] containsObject:[self coalesceClusterKeyForPath:path]], @"bulk write must contain the cluster key, got %@", calls);
+
+    [self finishCoalesceTest];
+}
+
+- (void)testUnchangedDeviceDataWithChangedClustersProducesOneStorageWrite
+{
+    [self setUpCoalesceTest];
+    [self primeCoalesceDevice];
+
+    // No event report, so highestObservedEventNumber (deviceData) is unchanged.
+    [self runPersistenceRoundWithEvent:NO paths:@[ [self coalescePathWithEndpoint:0 cluster:1], [self coalescePathWithEndpoint:1 cluster:2] ] value:++_coalesceCounter];
+
+    NSArray<NSDictionary<NSString *, id> *> * calls = [self recordedPersistenceWriteCalls];
+    XCTAssertEqual(calls.count, 1, @"the changed clusters must still be written, got %@", calls);
+
+    [self finishCoalesceTest];
+}
+
+- (void)testEveryKeyReadsBackFromDelegateAfterRound
+{
+    [self setUpCoalesceTest];
+
+    MTRAttributePath * path1 = [self coalescePathWithEndpoint:0 cluster:1];
+    MTRAttributePath * path2 = [self coalescePathWithEndpoint:1 cluster:2];
+    uint64_t value = ++_coalesceCounter;
+    NSNumber * eventNumber = [self runPersistenceRoundWithEvent:YES paths:@[ path1, path2 ] value:value];
+
+    __auto_type * storage = _coalesceStorage;
+    __auto_type * controller = _coalesceController;
+    dispatch_sync(_storageQueue, ^{
+        id deviceData = [storage controller:controller valueForKey:[self coalesceDeviceDataKey] securityLevel:MTRStorageSecurityLevelSecure sharingType:MTRStorageSharingTypeNotShared];
+        XCTAssertTrue([deviceData isKindOfClass:NSDictionary.class]);
+        XCTAssertEqualObjects(((NSDictionary *) deviceData)[@"highestObservedEventNumber"], eventNumber);
+
+        for (MTRAttributePath * path in @[ path1, path2 ]) {
+            id clusterData = [storage controller:controller valueForKey:[self coalesceClusterKeyForPath:path] securityLevel:MTRStorageSecurityLevelSecure sharingType:MTRStorageSharingTypeNotShared];
+            XCTAssertTrue([clusterData isKindOfClass:MTRDeviceClusterData.class]);
+            MTRDeviceClusterData * data = clusterData;
+            XCTAssertEqualObjects(data.dataVersion, @(value));
+            XCTAssertEqualObjects(data.attributes[@(1)][MTRValueKey], @(value));
+        }
+    });
+
+    [self finishCoalesceTest];
+}
+
+- (void)testRestartFromStorageRestoresAttributeCacheAndDeviceData
+{
+    [self setUpCoalesceTest];
+
+    MTRAttributePath * path1 = [self coalescePathWithEndpoint:0 cluster:1];
+    MTRAttributePath * path2 = [self coalescePathWithEndpoint:1 cluster:2];
+    [self runPersistenceRoundWithEvent:YES paths:@[ path1 ] value:++_coalesceCounter];
+    uint64_t value = ++_coalesceCounter;
+    NSNumber * eventNumber = [self runPersistenceRoundWithEvent:YES paths:@[ path1, path2 ] value:value];
+
+    // Restart the controller on the same storage, and get a fresh device that
+    // has to load its cache from storage.
+    __auto_type * storage = _coalesceStorage;
+    [_coalesceController shutdown];
+    XCTAssertFalse([_coalesceController isRunning]);
+    [self startCoalesceControllerWithStorage:storage];
+
+    for (MTRAttributePath * path in @[ path1, path2 ]) {
+        NSDictionary * attribute = [_coalesceDevice readAttributeWithEndpointID:path.endpoint clusterID:path.cluster attributeID:path.attribute params:nil];
+        XCTAssertEqualObjects(attribute[MTRValueKey], @(value), @"attribute at %@ not restored", path);
+    }
+    XCTAssertEqualObjects(_coalesceDevice.highestObservedEventNumber, eventNumber);
+
+    [self finishCoalesceTest];
+}
+
+- (void)testStoreClusterDataWithEmptyClusterDataStoresDeviceData
+{
+    __auto_type * storage = [[MTRTestPerControllerStorageWithBulkReadWrite alloc] initWithControllerID:[NSUUID UUID]];
+    NSError * error;
+    MTRDeviceController * controller = [self startControllerWithRootKeys:[[MTRTestKeys alloc] init]
+                                                         operationalKeys:[[MTRTestKeys alloc] init]
+                                                                fabricID:@(456)
+                                                                  nodeID:@(123)
+                                                                 storage:storage
+                                                                   error:&error];
+    XCTAssertNil(error);
+    XCTAssertNotNil(controller);
+    XCTAssertTrue([controller isRunning]);
+    // Setup is done; keep going after failures so the controller is shut down.
+    [self setContinueAfterFailure:YES];
+
+    NSNumber * nodeID = @(4001);
+    NSDictionary<NSString *, id> * deviceData = @{ @"highestObservedEventNumber" : @(42) };
+    __auto_type * store = (id<MTRPerControllerStorageTestsDeviceDataStoreMethods>) controller.controllerDataStore;
+    if ([store respondsToSelector:@selector(storeClusterData:deviceData:forNodeID:)]) {
+        [store storeClusterData:@{} deviceData:deviceData forNodeID:nodeID];
+    } else {
+        XCTFail(@"storeClusterData:deviceData:forNodeID: is not implemented");
+    }
+
+    // getStoredDeviceDataForNodeID runs on the storage queue, after the store.
+    XCTAssertEqualObjects([controller.controllerDataStore getStoredDeviceDataForNodeID:nodeID], deviceData);
 
     [controller shutdown];
     XCTAssertFalse([controller isRunning]);

@@ -239,6 +239,28 @@ enum RelativePositionTag : enum8 {
   kBehind = 6;
 }
 
+enum SemanticTagNamespaceID : enum8 {
+  kCompassDirection = 2;
+  kCompassLocation = 3;
+  kDirection = 4;
+  kLevel = 5;
+  kLocation = 6;
+  kNumber = 7;
+  kPosition = 8;
+  kElectricalMeasurement = 10;
+  kCommodityTariffChronology = 11;
+  kCommodityTariffCommodity = 13;
+  kLaundry = 14;
+  kPowerSource = 15;
+  kCommonArea = 16;
+  kCommonLandmark = 17;
+  kRelativePosition = 18;
+  kClosure = 68;
+  kClosurePanel = 69;
+  kClosureWindow = 71;
+  kClosureCabinet = 72;
+}
+
 enum SoftwareVersionCertificationStatusEnum : enum8 {
   kDevTest = 0;
   kProvisional = 1;
@@ -570,7 +592,7 @@ cluster AccessControl = 31 {
     fabric_idx fabricIndex = 254;
   }
 
-  provisional fabric_sensitive info event access(read: administer) AuxiliaryAccessUpdated = 3 {
+  fabric_sensitive info event access(read: administer) AuxiliaryAccessUpdated = 3 {
     nullable node_id adminNodeID = 0;
     fabric_idx fabricIndex = 254;
   }
@@ -582,7 +604,7 @@ cluster AccessControl = 31 {
   readonly fixed attribute int16u accessControlEntriesPerFabric = 4;
   readonly fixed attribute optional CommissioningAccessRestrictionEntryStruct commissioningARL[] = 5;
   readonly attribute optional AccessRestrictionEntryStruct arl[] = 6;
-  provisional readonly changes_omitted attribute access(read: administer) optional AccessControlEntryStruct auxiliaryACL[] = 7;
+  readonly changes_omitted attribute access(read: administer) optional AccessControlEntryStruct auxiliaryACL[] = 7;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -881,7 +903,7 @@ cluster GeneralCommissioning = 48 {
 
 /** Functionality to configure, enable, disable network credentials and access on a Matter device. */
 cluster NetworkCommissioning = 49 {
-  revision 3;
+  revision 2;
 
   enum NetworkCommissioningStatusEnum : enum8 {
     kSuccess = 0;
@@ -929,7 +951,7 @@ cluster NetworkCommissioning = 49 {
     kWPAPersonal = 0x4 [spec_name = "WPA-PERSONAL"];
     kWPA2Personal = 0x8 [spec_name = "WPA2-PERSONAL"];
     kWPA3Personal = 0x10 [spec_name = "WPA3-PERSONAL"];
-    kWPA3MatterPDC = 0x20 [spec_name = "WPA3-Matter-PDC"];
+    kIEEE8021X = 0x20 [spec_name = "IEEE8021X"];
   }
 
   struct NetworkInfoStruct {
@@ -1401,7 +1423,7 @@ cluster OperationalCredentials = 62 {
   readonly attribute int8u commissionedFabrics = 3;
   readonly changes_omitted attribute octet_string trustedRootCertificates[] = 4;
   readonly attribute int8u currentFabricIndex = 5;
-  provisional readonly changes_omitted attribute optional PQCDeviceAttestationProfileStruct PQCDeviceAttestationProfile = 6;
+  readonly changes_omitted attribute optional PQCDeviceAttestationProfileStruct PQCDeviceAttestationProfile = 6;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -1593,7 +1615,7 @@ labels. */
 cluster FixedLabel = 64 {
   revision 1;
 
-  shared struct LabelStruct {
+  struct LabelStruct {
     char_string<16> label = 0;
     char_string<16> value = 1;
   }
@@ -1625,10 +1647,6 @@ cluster MicrowaveOvenMode = 94 {
     kDefrost = 16385;
   }
 
-  bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
-  }
-
   shared struct ModeTagStruct {
     optional vendor_id mfgCode = 0;
     enum16 value = 1;
@@ -1642,7 +1660,6 @@ cluster MicrowaveOvenMode = 94 {
 
   readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
-  provisional readonly fixed attribute optional enum16 coreModeTags[] = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;

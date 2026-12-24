@@ -51,7 +51,11 @@
 #include <messaging/Flags.h>
 #include <protocols/interaction_model/Constants.h>
 
+#include <algorithm>
+#include <map>
 #include <optional>
+#include <tuple>
+#include <vector>
 
 namespace {
 using namespace chip::app::Clusters::Globals::Attributes;
@@ -71,6 +75,8 @@ chip::TLV::Tag kTestEventTag            = chip::TLV::ContextTag(1);
 chip::EndpointId kInvalidTestEndpointId = 3;
 chip::DataVersion kTestDataVersion1     = 3;
 chip::DataVersion kTestDataVersion2     = 5;
+
+using EncodedFilter = std::tuple<chip::EndpointId, chip::ClusterId, chip::DataVersion>;
 
 // Number of items in the list for MockAttributeId(4).
 constexpr int kMockAttribute4ListLength = 6;
@@ -441,6 +447,101 @@ public:
     std::vector<std::optional<unsigned>> mReceivedListSizes;
 };
 
+class WildcardEventDataModel : public chip::app::TestImCustomDataModel
+{
+public:
+    CHIP_ERROR EventInfo(const chip::app::ConcreteEventPath & path, chip::app::DataModel::EventEntry & eventInfo) override
+    {
+        // Code-driven providers require concrete metadata paths; the codegen fallback does not.
+        VerifyOrReturnError(path == chip::app::ConcreteEventPath(kTestEventEndpointId, kTestEventClusterId, kTestEventIdCritical),
+                            CHIP_ERROR_NOT_FOUND);
+        eventInfo.readPrivilege = chip::Access::Privilege::kView;
+        return CHIP_NO_ERROR;
+    }
+};
+
+// Value whose encoding fails with the given error after the AttributeReportIB around it has been started.
+struct ValueFailingToEncode
+{
+    static constexpr bool kIsFabricScoped = false;
+    CHIP_ERROR mError;
+    CHIP_ERROR Encode(chip::TLV::TLVWriter &, chip::TLV::Tag) const { return mError; }
+};
+
+// Reads kEncodeErrorIgnoringAttributeId the way an attribute access interface that ignores encoding errors does: the first
+// mMaxFailedReads reads fail to encode the value and still report success. Later reads encode the value normally.
+class EncodeErrorIgnoringDataModel : public chip::app::TestImCustomDataModel
+{
+public:
+    static constexpr chip::AttributeId kEncodeErrorIgnoringAttributeId = chip::Testing::MockAttributeId(2);
+
+    EncodeErrorIgnoringDataModel(CHIP_ERROR encodeError, uint32_t maxFailedReads) :
+        mEncodeError(encodeError), mMaxFailedReads(maxFailedReads)
+    {}
+
+    chip::app::DataModel::ActionReturnStatus ReadAttribute(const chip::app::DataModel::ReadAttributeRequest & request,
+                                                           chip::app::AttributeValueEncoder & encoder) override
+    {
+        if (request.path.mAttributeId != kEncodeErrorIgnoringAttributeId || mFailedReads == mMaxFailedReads)
+        {
+            return TestImCustomDataModel::ReadAttribute(request, encoder);
+        }
+        mFailedReads++;
+        RETURN_SAFELY_IGNORED encoder.Encode(ValueFailingToEncode{ mEncodeError });
+        return CHIP_NO_ERROR;
+    }
+
+    uint32_t mFailedReads = 0;
+
+private:
+    CHIP_ERROR mEncodeError;
+    uint32_t mMaxFailedReads;
+};
+
+// Records the last status received for each attribute (Success for attribute data).
+class AttributeStatusCallback : public chip::app::ReadClient::Callback
+{
+public:
+    void OnAttributeData(const chip::app::ConcreteDataAttributePath & aPath, chip::TLV::TLVReader * apData,
+                         const chip::app::StatusIB & aStatus) override
+    {
+        mStatuses[aPath.mAttributeId] = aStatus.mStatus;
+    }
+    void OnError(CHIP_ERROR aError) override { mError = aError; }
+    void OnDone(chip::app::ReadClient *) override {}
+    void OnSubscriptionEstablished(chip::SubscriptionId) override { mSubscriptionEstablished = true; }
+
+    std::map<chip::AttributeId, chip::Protocols::InteractionModel::Status> mStatuses;
+    CHIP_ERROR mError             = CHIP_NO_ERROR;
+    bool mSubscriptionEstablished = false;
+};
+
+class WildcardEventCallback : public MockInteractionModelApp
+{
+public:
+    void OnSubscriptionEstablished(chip::SubscriptionId subscriptionId) override { ++mSubscriptionsEstablished; }
+
+    void OnEventData(const chip::app::EventHeader & header, chip::TLV::TLVReader * data,
+                     const chip::app::StatusIB * status) override
+    {
+        MockInteractionModelApp::OnEventData(header, data, status);
+        ASSERT_TRUE(status == nullptr || status->IsSuccess());
+        EXPECT_EQ(header.mPath, chip::app::ConcreteEventPath(kTestEventEndpointId, kTestEventClusterId, kTestEventIdCritical));
+        ASSERT_NE(data, nullptr);
+        chip::TLV::TLVType container;
+        ASSERT_EQ(data->EnterContainer(container), CHIP_NO_ERROR);
+        ASSERT_EQ(data->Next(), CHIP_NO_ERROR);
+        EXPECT_EQ(data->GetTag(), kTestEventTag);
+        int32_t payload;
+        ASSERT_EQ(data->Get(payload), CHIP_NO_ERROR);
+        EXPECT_EQ(payload, 1);
+        ASSERT_EQ(data->Next(), CHIP_ERROR_END_OF_TLV);
+        ASSERT_EQ(data->ExitContainer(container), CHIP_NO_ERROR);
+    }
+
+    unsigned mSubscriptionsEstablished = 0;
+};
+
 //
 // This dummy callback is used with a bunch of the tests below that don't go through
 // the normal call-path of having the IM engine allocate the ReadHandler object. Instead,
@@ -554,12 +655,32 @@ public:
     void TestReadHandlerMalformedSubscribeRequest();
     void TestReadHandlerSetMaxReportingInterval();
     void TestReadInvalidAttributePathRoundtrip();
+    void TestReadIgnoredEncodeErrorGivesAttributeStatus();
+    void TestReadIgnoredOutOfSpaceEncodeErrorChunksReport();
     void TestReadReportFailure();
     void TestReadRoundtrip();
     void TestReadRoundtripWithDataVersionFilter();
     void TestReadRoundtripWithMultiSamePathDifferentDataVersionFilter();
     void TestReadRoundtripWithNoMatchPathDataVersionFilter();
     void TestReadRoundtripWithSameDifferentPathsDataVersionFilter();
+    void TestReadRoundtripWithCallbackAndParamsDataVersionFilters();
+    void TestReadClientDataVersionFilterMerge();
+    static std::vector<EncodedFilter> GenerateFilters(app::ReadClient & aReadClient,
+                                                      chip::Span<chip::app::AttributePathParams> aPaths,
+                                                      chip::Span<chip::app::DataVersionFilter> aFilters);
+    void TestReadClientDataVersionFilterCallbackFillsList();
+    void TestReadClientGetMinEventNumber();
+    void TestReadClientDataVersionFilterUpdatedAfterCluster();
+    void TestReadClientDataVersionFilterNotUpdatedForPartialCluster();
+    struct ReportedAttribute
+    {
+        chip::EndpointId mEndpointId;
+        chip::ClusterId mClusterId;
+        chip::AttributeId mAttributeId;
+        chip::DataVersion mDataVersion;
+    };
+    static System::PacketBufferHandle GenerateSubscriptionReport(std::initializer_list<ReportedAttribute> aAttributes,
+                                                                 bool aMoreChunks);
     void TestReadShutdown();
     void TestReadUnexpectedSubscriptionId();
     void TestReadWildcard();
@@ -585,6 +706,7 @@ public:
     void TestSubscribeSendUnknownMessage();
     void TestSubscribeSetDirtyFullyOverlap();
     void TestSubscribeUrgentWildcardEvent();
+    void TestSubscribeWildcardEndpointEvent();
     void TestSubscribeWildcard();
     void TestSubscriptionReportWithDefunctSession();
     void TestSubscribeWithCache();
@@ -599,6 +721,11 @@ public:
 
     static void GenerateReportData(System::PacketBufferHandle & aPayload, ReportType aReportType, bool aSuppressResponse,
                                    bool aHasSubscriptionId);
+
+    // Reads or subscribes to aAttributeIds of kMockEndpoint2/MockClusterId(3) served by aProvider, then checks that no read handler
+    // other than an established subscription and no exchange is left behind.
+    void ReadMockAttributes(DataModel::Provider & aProvider, ReadClient::InteractionType aType,
+                            const std::vector<AttributeId> & aAttributeIds, AttributeStatusCallback & aCallback);
 
 protected:
     chip::MonotonicallyIncreasingCounter<chip::EventNumber> mEventCounter;
@@ -1593,6 +1720,333 @@ void TestReadInteraction::TestReadRoundtripWithSameDifferentPathsDataVersionFilt
     EXPECT_EQ(engine->GetNumActiveReadClients(), 0u);
     engine->Shutdown();
     EXPECT_EQ(GetExchangeManager().GetNumActiveExchanges(), 0u);
+}
+
+class DataVersionFilterAndEventNumberCallback : public MockInteractionModelApp
+{
+public:
+    CHIP_ERROR OnUpdateDataVersionFilterList(chip::app::DataVersionFilterIBs::Builder & aDataVersionFilterIBsBuilder,
+                                             const chip::Span<chip::app::AttributePathParams> & aAttributePaths,
+                                             bool & aEncodedDataVersionList) override
+    {
+        aEncodedDataVersionList = false;
+        for (const auto & filter : mFilters)
+        {
+            ReturnErrorOnFailure(aDataVersionFilterIBsBuilder.EncodeDataVersionFilterIB(filter));
+            aEncodedDataVersionList = true;
+        }
+        chip::ClusterId cluster = 0;
+        while (mFillBuffer)
+        {
+            chip::TLV::TLVWriter backup;
+            aDataVersionFilterIBsBuilder.Checkpoint(backup);
+            if (aDataVersionFilterIBsBuilder.EncodeDataVersionFilterIB(
+                    chip::app::DataVersionFilter(kTestEndpointId, cluster++, kTestDataVersion1)) != CHIP_NO_ERROR)
+            {
+                aDataVersionFilterIBsBuilder.Rollback(backup);
+                break;
+            }
+            aEncodedDataVersionList = true;
+        }
+        return CHIP_NO_ERROR;
+    }
+
+    CHIP_ERROR GetHighestReceivedEventNumber(chip::Optional<chip::EventNumber> & aEventNumber) override
+    {
+        aEventNumber = mHighestReceivedEventNumber;
+        return mEventNumberError;
+    }
+
+    size_t NumAttributesFromCluster(chip::ClusterId aCluster) const
+    {
+        return static_cast<size_t>(std::count_if(mReceivedAttributePaths.begin(), mReceivedAttributePaths.end(),
+                                                 [aCluster](const auto & path) { return path.mClusterId == aCluster; }));
+    }
+
+    std::vector<chip::app::DataVersionFilter> mFilters;
+    bool mFillBuffer = false;
+    chip::Optional<chip::EventNumber> mHighestReceivedEventNumber;
+    CHIP_ERROR mEventNumberError = CHIP_NO_ERROR;
+};
+
+TEST_F_FROM_FIXTURE_NO_BODY(TestReadInteraction, TestReadRoundtripWithCallbackAndParamsDataVersionFilters)
+TEST_F_FROM_FIXTURE_NO_BODY(TestReadInteractionSync, TestReadRoundtripWithCallbackAndParamsDataVersionFilters)
+void TestReadInteraction::TestReadRoundtripWithCallbackAndParamsDataVersionFilters()
+{
+    DataVersionFilterAndEventNumberCallback delegate;
+    auto * engine = chip::app::InteractionModelEngine::GetInstance();
+    EXPECT_EQ(engine->Init(&GetExchangeManager(), &GetFabricTable(), gReportScheduler), CHIP_NO_ERROR);
+
+    chip::app::AttributePathParams attributePathParams[2];
+    attributePathParams[0].mEndpointId = kTestEndpointId;
+    attributePathParams[0].mClusterId  = kTestClusterId;
+    attributePathParams[1].mEndpointId = kTestEndpointId;
+    attributePathParams[1].mClusterId  = kInvalidTestClusterId;
+
+    delegate.mFilters.emplace_back(kTestEndpointId, kTestClusterId, kTestDataVersion1);
+
+    chip::app::DataVersionFilter dataVersionFilters[2] = {
+        { kTestEndpointId, kTestClusterId, kTestDataVersion2 },
+        { kTestEndpointId, kInvalidTestClusterId, kTestDataVersion1 },
+    };
+
+    ReadPrepareParams readPrepareParams(GetSessionBobToAlice());
+    readPrepareParams.mpAttributePathParamsList    = attributePathParams;
+    readPrepareParams.mAttributePathParamsListSize = 2;
+    readPrepareParams.mpDataVersionFilterList      = dataVersionFilters;
+    readPrepareParams.mDataVersionFilterListSize   = 2;
+
+    {
+        app::ReadClient readClient(engine, &GetExchangeManager(), delegate, chip::app::ReadClient::InteractionType::Read);
+
+        EXPECT_EQ(readClient.SendRequest(readPrepareParams), CHIP_NO_ERROR);
+
+        DrainAndServiceIO();
+        EXPECT_FALSE(delegate.mReadError);
+        EXPECT_EQ(delegate.NumAttributesFromCluster(kTestClusterId), 0u);
+        EXPECT_EQ(delegate.NumAttributesFromCluster(kInvalidTestClusterId), 0u);
+    }
+
+    EXPECT_EQ(engine->GetNumActiveReadClients(), 0u);
+    engine->Shutdown();
+    EXPECT_EQ(GetExchangeManager().GetNumActiveExchanges(), 0u);
+}
+
+// Runs GenerateDataVersionFilterList into a standalone list and returns the filters it encoded.
+std::vector<EncodedFilter> TestReadInteraction::GenerateFilters(app::ReadClient & aReadClient,
+                                                                chip::Span<chip::app::AttributePathParams> aPaths,
+                                                                chip::Span<chip::app::DataVersionFilter> aFilters)
+{
+    uint8_t buffer[256];
+    TLV::TLVWriter writer;
+    writer.Init(buffer, sizeof(buffer));
+    DataVersionFilterIBs::Builder builder;
+    EXPECT_EQ(builder.Init(&writer), CHIP_NO_ERROR);
+    bool encoded = false;
+    EXPECT_EQ(aReadClient.GenerateDataVersionFilterList(builder, aPaths, aFilters, encoded), CHIP_NO_ERROR);
+    EXPECT_EQ(builder.EndOfDataVersionFilterIBs(), CHIP_NO_ERROR);
+
+    std::vector<EncodedFilter> result;
+    TLV::TLVReader reader;
+    reader.Init(buffer, writer.GetLengthWritten());
+    EXPECT_EQ(reader.Next(), CHIP_NO_ERROR);
+    DataVersionFilterIBs::Parser list;
+    EXPECT_EQ(list.Init(reader), CHIP_NO_ERROR);
+    TLV::TLVReader filterReader;
+    list.GetReader(&filterReader);
+    while (filterReader.Next() == CHIP_NO_ERROR)
+    {
+        DataVersionFilterIB::Parser filter;
+        ClusterPathIB::Parser path;
+        EncodedFilter value;
+        EXPECT_EQ(filter.Init(filterReader), CHIP_NO_ERROR);
+        EXPECT_EQ(filter.GetPath(&path), CHIP_NO_ERROR);
+        EXPECT_EQ(path.GetEndpoint(&std::get<0>(value)), CHIP_NO_ERROR);
+        EXPECT_EQ(path.GetCluster(&std::get<1>(value)), CHIP_NO_ERROR);
+        EXPECT_EQ(filter.GetDataVersion(&std::get<2>(value)), CHIP_NO_ERROR);
+        result.push_back(value);
+    }
+    EXPECT_EQ(encoded, !result.empty());
+    return result;
+}
+
+TEST_F_FROM_FIXTURE_NO_BODY(TestReadInteraction, TestReadClientDataVersionFilterMerge)
+void TestReadInteraction::TestReadClientDataVersionFilterMerge()
+{
+    constexpr chip::EndpointId kEndpointA = 1;
+    constexpr chip::EndpointId kEndpointB = 2;
+    constexpr chip::ClusterId kClusterC   = 6;
+    constexpr chip::ClusterId kClusterD   = 7;
+
+    DataVersionFilterAndEventNumberCallback delegate;
+    app::ReadClient readClient(chip::app::InteractionModelEngine::GetInstance(), &GetExchangeManager(), delegate,
+                               chip::app::ReadClient::InteractionType::Read);
+
+    chip::app::AttributePathParams paths[2];
+    paths[0].mEndpointId = kEndpointA;
+    paths[1].mEndpointId = kEndpointB;
+    paths[1].mClusterId  = kClusterC;
+
+    chip::app::DataVersionFilter paramsFilters[] = {
+        { kEndpointA, kClusterC, 2 }, // covered by the callback
+        { kEndpointB, kClusterC, 3 }, // same cluster on another endpoint
+        { kEndpointA, kClusterD, 4 },
+        { kEndpointB, kClusterD, 5 }, // not in the paths
+    };
+
+    delegate.mFilters.emplace_back(kEndpointA, kClusterC, 1);
+    std::vector<EncodedFilter> expected = { { kEndpointA, kClusterC, 1 },
+                                            { kEndpointB, kClusterC, 3 },
+                                            { kEndpointA, kClusterD, 4 } };
+    EXPECT_TRUE(GenerateFilters(readClient, chip::Span<chip::app::AttributePathParams>(paths),
+                                chip::Span<chip::app::DataVersionFilter>(paramsFilters)) == expected);
+
+    delegate.mFilters.clear();
+    expected = { { kEndpointA, kClusterC, 2 }, { kEndpointB, kClusterC, 3 }, { kEndpointA, kClusterD, 4 } };
+    EXPECT_TRUE(GenerateFilters(readClient, chip::Span<chip::app::AttributePathParams>(paths),
+                                chip::Span<chip::app::DataVersionFilter>(paramsFilters)) == expected);
+}
+
+TEST_F_FROM_FIXTURE_NO_BODY(TestReadInteraction, TestReadClientDataVersionFilterCallbackFillsList)
+void TestReadInteraction::TestReadClientDataVersionFilterCallbackFillsList()
+{
+    DataVersionFilterAndEventNumberCallback delegate;
+    delegate.mFillBuffer = true;
+    app::ReadClient readClient(chip::app::InteractionModelEngine::GetInstance(), &GetExchangeManager(), delegate,
+                               chip::app::ReadClient::InteractionType::Read);
+
+    chip::app::AttributePathParams paths[1];
+    paths[0].mEndpointId                         = kTestEndpointId;
+    chip::app::DataVersionFilter paramsFilters[] = { { kTestEndpointId, chip::Testing::MockClusterId(1), kTestDataVersion1 } };
+
+    std::vector<EncodedFilter> callbackFilters =
+        GenerateFilters(readClient, chip::Span<chip::app::AttributePathParams>(paths), chip::Span<chip::app::DataVersionFilter>());
+    EXPECT_FALSE(callbackFilters.empty());
+    // The params filters only get the space the callback left.
+    EXPECT_TRUE(GenerateFilters(readClient, chip::Span<chip::app::AttributePathParams>(paths),
+                                chip::Span<chip::app::DataVersionFilter>(paramsFilters)) == callbackFilters);
+}
+
+TEST_F_FROM_FIXTURE_NO_BODY(TestReadInteraction, TestReadClientGetMinEventNumber)
+void TestReadInteraction::TestReadClientGetMinEventNumber()
+{
+    DataVersionFilterAndEventNumberCallback delegate;
+    app::ReadClient readClient(chip::app::InteractionModelEngine::GetInstance(), &GetExchangeManager(), delegate,
+                               chip::app::ReadClient::InteractionType::Subscribe);
+    ReadPrepareParams params;
+    auto minEventNumber = [&](CHIP_ERROR aExpectedError = CHIP_NO_ERROR) {
+        Optional<EventNumber> eventMin;
+        EXPECT_EQ(readClient.GetMinEventNumber(params, eventMin), aExpectedError);
+        return eventMin;
+    };
+
+    EXPECT_FALSE(minEventNumber().HasValue());
+
+    delegate.mHighestReceivedEventNumber.SetValue(10);
+    EXPECT_TRUE(minEventNumber() == MakeOptional(static_cast<EventNumber>(11)));
+
+    params.mEventNumber.SetValue(5);
+    EXPECT_TRUE(minEventNumber() == MakeOptional(static_cast<EventNumber>(11)));
+
+    params.mEventNumber.SetValue(20);
+    EXPECT_TRUE(minEventNumber() == MakeOptional(static_cast<EventNumber>(20)));
+
+    delegate.mHighestReceivedEventNumber.ClearValue();
+    EXPECT_TRUE(minEventNumber() == MakeOptional(static_cast<EventNumber>(20)));
+
+    delegate.mHighestReceivedEventNumber.SetValue(30);
+    delegate.mEventNumberError = CHIP_ERROR_INTERNAL;
+    EXPECT_TRUE(minEventNumber() == MakeOptional(static_cast<EventNumber>(20)));
+
+    params.mEventNumber.ClearValue();
+    minEventNumber(CHIP_ERROR_INTERNAL);
+}
+
+// Builds a subscription ReportData (subscription id 1, SuppressResponse set) with a boolean value for each attribute.
+System::PacketBufferHandle TestReadInteraction::GenerateSubscriptionReport(std::initializer_list<ReportedAttribute> aAttributes,
+                                                                           bool aMoreChunks)
+{
+    System::PacketBufferHandle buf = System::PacketBufferHandle::New(System::PacketBuffer::kMaxSize);
+    System::PacketBufferTLVWriter writer;
+    writer.Init(std::move(buf));
+
+    ReportDataMessage::Builder report;
+    EXPECT_EQ(report.Init(&writer), CHIP_NO_ERROR);
+    report.SubscriptionId(1);
+    AttributeReportIBs::Builder & attributeReports = report.CreateAttributeReportIBs();
+    EXPECT_EQ(report.GetError(), CHIP_NO_ERROR);
+    for (const auto & attribute : aAttributes)
+    {
+        AttributeReportIB::Builder & attributeReport = attributeReports.CreateAttributeReport();
+        AttributeDataIB::Builder & attributeData     = attributeReport.CreateAttributeData();
+        attributeData.DataVersion(attribute.mDataVersion);
+        AttributePathIB::Builder & path = attributeData.CreatePath();
+        EXPECT_SUCCESS(path.Endpoint(attribute.mEndpointId)
+                           .Cluster(attribute.mClusterId)
+                           .Attribute(attribute.mAttributeId)
+                           .EndOfAttributePathIB());
+        EXPECT_EQ(attributeData.GetWriter()->PutBoolean(
+                      chip::TLV::ContextTag(chip::to_underlying(chip::app::AttributeDataIB::Tag::kData)), true),
+                  CHIP_NO_ERROR);
+        EXPECT_SUCCESS(attributeData.EndOfAttributeDataIB());
+        EXPECT_SUCCESS(attributeReport.EndOfAttributeReportIB());
+    }
+    EXPECT_SUCCESS(attributeReports.EndOfAttributeReportIBs());
+    report.MoreChunkedMessages(aMoreChunks);
+    report.SuppressResponse(true);
+    EXPECT_SUCCESS(report.EndOfReportDataMessage());
+    EXPECT_EQ(writer.Finalize(&buf), CHIP_NO_ERROR);
+    return buf;
+}
+
+TEST_F_FROM_FIXTURE_NO_BODY(TestReadInteraction, TestReadClientDataVersionFilterUpdatedAfterCluster)
+void TestReadInteraction::TestReadClientDataVersionFilterUpdatedAfterCluster()
+{
+    constexpr chip::ClusterId kClusterA = 6;
+    constexpr chip::ClusterId kClusterB = 7;
+    constexpr chip::ClusterId kClusterC = 8;
+
+    MockInteractionModelApp delegate;
+    app::ReadClient readClient(chip::app::InteractionModelEngine::GetInstance(), &GetExchangeManager(), delegate,
+                               chip::app::ReadClient::InteractionType::Subscribe);
+    // Freed by OnDeallocatePaths.
+    readClient.mReadPrepareParams.mpDataVersionFilterList = new chip::app::DataVersionFilter[3]{
+        { kTestEndpointId, kClusterA, 1 }, { kTestEndpointId, kClusterB, 1 }, { kTestEndpointId, kClusterC, 1 }
+    };
+    readClient.mReadPrepareParams.mDataVersionFilterListSize = 3;
+    auto version = [&](size_t aIndex) { return readClient.mReadPrepareParams.mpDataVersionFilterList[aIndex].mDataVersion; };
+
+    // Cluster A is split across two messages; cluster B ends the report.
+    EXPECT_EQ(readClient.ProcessReportData(GenerateSubscriptionReport({ { kTestEndpointId, kClusterA, 1, 2 } }, true),
+                                           ReadClient::ReportType::kContinuingTransaction),
+              CHIP_NO_ERROR);
+    EXPECT_EQ(readClient.ProcessReportData(
+                  GenerateSubscriptionReport({ { kTestEndpointId, kClusterA, 2, 2 }, { kTestEndpointId, kClusterB, 1, 3 } }, false),
+                  ReadClient::ReportType::kContinuingTransaction),
+              CHIP_NO_ERROR);
+    EXPECT_TRUE(version(0) == MakeOptional(static_cast<chip::DataVersion>(2)));
+    EXPECT_TRUE(version(1) == MakeOptional(static_cast<chip::DataVersion>(3)));
+    EXPECT_TRUE(version(2) == MakeOptional(static_cast<chip::DataVersion>(1)));
+}
+
+TEST_F_FROM_FIXTURE_NO_BODY(TestReadInteraction, TestReadClientDataVersionFilterNotUpdatedForPartialCluster)
+void TestReadInteraction::TestReadClientDataVersionFilterNotUpdatedForPartialCluster()
+{
+    constexpr chip::ClusterId kClusterA = 6;
+    constexpr chip::ClusterId kClusterB = 7;
+
+    MockInteractionModelApp delegate;
+    app::ReadClient readClient(chip::app::InteractionModelEngine::GetInstance(), &GetExchangeManager(), delegate,
+                               chip::app::ReadClient::InteractionType::Subscribe);
+    // Freed by OnDeallocatePaths.
+    readClient.mReadPrepareParams.mpDataVersionFilterList =
+        new chip::app::DataVersionFilter[2]{ { kTestEndpointId, kClusterA, 1 }, { kTestEndpointId, kClusterB, 1 } };
+    readClient.mReadPrepareParams.mDataVersionFilterListSize = 2;
+    auto version = [&](size_t aIndex) { return readClient.mReadPrepareParams.mpDataVersionFilterList[aIndex].mDataVersion; };
+
+    // The first message has only part of cluster A, and the subscription drops before the rest arrives.
+    EXPECT_EQ(readClient.ProcessReportData(GenerateSubscriptionReport({ { kTestEndpointId, kClusterA, 1, 2 } }, true),
+                                           ReadClient::ReportType::kContinuingTransaction),
+              CHIP_NO_ERROR);
+    EXPECT_TRUE(version(0) == MakeOptional(static_cast<chip::DataVersion>(1)));
+    readClient.ClearActiveSubscriptionState();
+    EXPECT_TRUE(version(0) == MakeOptional(static_cast<chip::DataVersion>(1)));
+
+    // The resubscribe asks for cluster A with its old version, so the server reports all of it.
+    std::vector<EncodedFilter> expected = { { kTestEndpointId, kClusterA, 1 }, { kTestEndpointId, kClusterB, 1 } };
+    chip::app::AttributePathParams paths[1];
+    paths[0].mEndpointId = kTestEndpointId;
+    EXPECT_TRUE(GenerateFilters(readClient, chip::Span<chip::app::AttributePathParams>(paths),
+                                chip::Span<chip::app::DataVersionFilter>(
+                                    readClient.mReadPrepareParams.mpDataVersionFilterList,
+                                    readClient.mReadPrepareParams.mDataVersionFilterListSize)) == expected);
+
+    // A complete report for cluster B on the new subscription does not commit cluster A's version from before the drop.
+    EXPECT_EQ(readClient.ProcessReportData(GenerateSubscriptionReport({ { kTestEndpointId, kClusterB, 1, 3 } }, false),
+                                           ReadClient::ReportType::kContinuingTransaction),
+              CHIP_NO_ERROR);
+    EXPECT_TRUE(version(0) == MakeOptional(static_cast<chip::DataVersion>(1)));
+    EXPECT_TRUE(version(1) == MakeOptional(static_cast<chip::DataVersion>(3)));
 }
 
 TEST_F_FROM_FIXTURE_NO_BODY(TestReadInteraction, TestReadWildcard)
@@ -2851,6 +3305,50 @@ void TestReadInteraction::TestSubscribeEarlyReport()
     EXPECT_EQ(GetExchangeManager().GetNumActiveExchanges(), 0u);
 }
 
+TEST_F_FROM_FIXTURE_NO_BODY(TestReadInteraction, TestSubscribeWildcardEndpointEvent)
+TEST_F_FROM_FIXTURE_NO_BODY(TestReadInteractionSync, TestSubscribeWildcardEndpointEvent)
+void TestReadInteraction::TestSubscribeWildcardEndpointEvent()
+{
+    auto * engine = InteractionModelEngine::GetInstance();
+    {
+        WildcardEventDataModel provider;
+        struct RestoreDataModel
+        {
+            InteractionModelEngine * engine;
+            DataModel::Provider * provider;
+            ~RestoreDataModel()
+            {
+                engine->Shutdown();
+                engine->SetDataModelProvider(provider);
+            }
+        } restore{ engine, engine->SetDataModelProvider(&provider) };
+        ASSERT_EQ(engine->Init(&GetExchangeManager(), &GetFabricTable(), gReportScheduler), CHIP_NO_ERROR);
+        GenerateEvents();
+
+        EventPathParams eventPath(kInvalidEndpointId, kTestEventClusterId, kTestEventIdCritical);
+        ReadPrepareParams params(GetSessionBobToAlice());
+        params.mpEventPathParamsList      = &eventPath;
+        params.mEventPathParamsListSize   = 1;
+        params.mMinIntervalFloorSeconds   = 1;
+        params.mMaxIntervalCeilingSeconds = 10;
+        WildcardEventCallback callback;
+        ReadClient client(engine, &GetExchangeManager(), callback, ReadClient::InteractionType::Subscribe);
+        ASSERT_EQ(client.SendRequest(params), CHIP_NO_ERROR);
+        DrainAndServiceIO();
+
+        EXPECT_EQ(callback.mSubscriptionsEstablished, 1u);
+        EXPECT_EQ(engine->GetNumActiveReadHandlers(ReadHandler::InteractionType::Subscribe), 1u);
+        EXPECT_EQ(callback.mError, CHIP_NO_ERROR);
+        EXPECT_EQ(callback.mNumDataElementIndex, 1);
+        EXPECT_TRUE(callback.mGotEventResponse);
+        EXPECT_EQ(callback.mNumReadEventFailureStatusReceived, 0);
+        EXPECT_EQ(callback.mNumAttributeResponse, 0);
+    }
+    EXPECT_EQ(engine->GetNumActiveReadHandlers(), 0u);
+    EXPECT_EQ(GetExchangeManager().GetNumActiveExchanges(), 0u);
+    EXPECT_EQ(GetExchangeManager().GetReliableMessageMgr()->TestGetCountRetransTable(), 0);
+}
+
 TEST_F_FROM_FIXTURE_NO_BODY(TestReadInteraction, TestSubscribeUrgentWildcardEvent)
 TEST_F_FROM_FIXTURE_NO_BODY(TestReadInteractionSync, TestSubscribeUrgentWildcardEvent)
 void TestReadInteraction::TestSubscribeUrgentWildcardEvent()
@@ -4049,6 +4547,105 @@ void TestReadInteraction::TestReadReportFailure()
     EXPECT_EQ(engine->GetNumActiveReadClients(), 0u);
     engine->Shutdown();
     EXPECT_EQ(GetExchangeManager().GetNumActiveExchanges(), 0u);
+}
+
+void TestReadInteraction::ReadMockAttributes(DataModel::Provider & aProvider, ReadClient::InteractionType aType,
+                                             const std::vector<AttributeId> & aAttributeIds, AttributeStatusCallback & aCallback)
+{
+    auto * engine = InteractionModelEngine::GetInstance();
+    {
+        struct RestoreDataModel
+        {
+            InteractionModelEngine * engine;
+            DataModel::Provider * provider;
+            ~RestoreDataModel()
+            {
+                engine->Shutdown();
+                engine->SetDataModelProvider(provider);
+            }
+        } restore{ engine, engine->SetDataModelProvider(&aProvider) };
+        ASSERT_EQ(engine->Init(&GetExchangeManager(), &GetFabricTable(), gReportScheduler), CHIP_NO_ERROR);
+
+        std::vector<AttributePathParams> paths;
+        for (AttributeId attributeId : aAttributeIds)
+        {
+            paths.emplace_back(Testing::kMockEndpoint2, Testing::MockClusterId(3), attributeId);
+        }
+
+        ReadPrepareParams readPrepareParams(GetSessionBobToAlice());
+        readPrepareParams.mpAttributePathParamsList    = paths.data();
+        readPrepareParams.mAttributePathParamsListSize = paths.size();
+        readPrepareParams.mMaxIntervalCeilingSeconds   = 1;
+
+        ReadClient readClient(engine, &GetExchangeManager(), aCallback, aType);
+        EXPECT_EQ(readClient.SendRequest(readPrepareParams), CHIP_NO_ERROR);
+        DrainAndServiceIO();
+
+        EXPECT_EQ(engine->GetNumActiveReadHandlers(), aCallback.mSubscriptionEstablished ? 1u : 0u);
+    }
+    EXPECT_EQ(GetExchangeManager().GetNumActiveExchanges(), 0u);
+}
+
+TEST_F_FROM_FIXTURE_NO_BODY(TestReadInteraction, TestReadIgnoredEncodeErrorGivesAttributeStatus)
+TEST_F_FROM_FIXTURE_NO_BODY(TestReadInteractionSync, TestReadIgnoredEncodeErrorGivesAttributeStatus)
+void TestReadInteraction::TestReadIgnoredEncodeErrorGivesAttributeStatus()
+{
+    using Protocols::InteractionModel::Status;
+    constexpr AttributeId kGood1 = Testing::MockAttributeId(1);
+    constexpr AttributeId kBad   = EncodeErrorIgnoringDataModel::kEncodeErrorIgnoringAttributeId;
+    constexpr AttributeId kGood2 = Testing::MockAttributeId(3);
+
+    const struct
+    {
+        std::vector<AttributeId> attributeIds;
+        uint32_t expectedBadReads;
+    } testCases[] = {
+        // The paths are processed in reverse order.
+        { { kGood1, kGood2, kBad }, 1 }, // First in the chunk: not retried.
+        { { kGood1, kBad, kGood2 }, 2 }, // Retried once, as the first one in the next chunk.
+        { { kBad, kGood1, kGood2 }, 2 },
+    };
+
+    for (auto type : { ReadClient::InteractionType::Read, ReadClient::InteractionType::Subscribe })
+    {
+        for (const auto & testCase : testCases)
+        {
+            EncodeErrorIgnoringDataModel provider(CHIP_ERROR_INTERNAL, UINT32_MAX);
+            AttributeStatusCallback callback;
+            ReadMockAttributes(provider, type, testCase.attributeIds, callback);
+
+            EXPECT_EQ(callback.mError, CHIP_NO_ERROR);
+            EXPECT_EQ(callback.mSubscriptionEstablished, type == ReadClient::InteractionType::Subscribe);
+            EXPECT_EQ(provider.mFailedReads, testCase.expectedBadReads);
+            EXPECT_TRUE((callback.mStatuses ==
+                         std::map<AttributeId, Status>{
+                             { kGood1, Status::Success }, { kBad, Status::Failure }, { kGood2, Status::Success } }));
+        }
+    }
+}
+
+TEST_F_FROM_FIXTURE_NO_BODY(TestReadInteraction, TestReadIgnoredOutOfSpaceEncodeErrorChunksReport)
+TEST_F_FROM_FIXTURE_NO_BODY(TestReadInteractionSync, TestReadIgnoredOutOfSpaceEncodeErrorChunksReport)
+void TestReadInteraction::TestReadIgnoredOutOfSpaceEncodeErrorChunksReport()
+{
+    using Protocols::InteractionModel::Status;
+    constexpr AttributeId kBadAttributeId = EncodeErrorIgnoringDataModel::kEncodeErrorIgnoringAttributeId;
+
+    for (auto type : { ReadClient::InteractionType::Read, ReadClient::InteractionType::Subscribe })
+    {
+        // The first encode of the bad attribute runs out of space, as at the end of a full report: the report has to be
+        // chunked before that attribute, and it is encoded in the next chunk.
+        EncodeErrorIgnoringDataModel provider(CHIP_ERROR_NO_MEMORY, 1);
+        AttributeStatusCallback callback;
+        ReadMockAttributes(provider, type, { Testing::MockAttributeId(1), kBadAttributeId, Testing::MockAttributeId(3) }, callback);
+
+        EXPECT_EQ(callback.mError, CHIP_NO_ERROR);
+        EXPECT_EQ(callback.mSubscriptionEstablished, type == ReadClient::InteractionType::Subscribe);
+        EXPECT_TRUE((callback.mStatuses ==
+                     std::map<AttributeId, Status>{ { Testing::MockAttributeId(1), Status::Success },
+                                                    { kBadAttributeId, Status::Success },
+                                                    { Testing::MockAttributeId(3), Status::Success } }));
+    }
 }
 
 TEST_F_FROM_FIXTURE_NO_BODY(TestReadInteraction, TestSubscribeRoundtripChunkStatusReportTimeout)

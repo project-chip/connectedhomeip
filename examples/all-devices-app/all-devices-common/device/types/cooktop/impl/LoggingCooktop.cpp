@@ -21,7 +21,7 @@ namespace chip::app {
 // LoggingCookSurfacePart
 
 LoggingCookSurfacePart::LoggingCookSurfacePart(TimerDelegate & timerDelegate, const char * name) :
-    CookSurfacePart(timerDelegate, *this, *this), mName(name)
+    CookSurfacePart(timerDelegate, *this), mName(name)
 {}
 
 void LoggingCookSurfacePart::OnOnOffChanged(bool on)
@@ -34,32 +34,17 @@ void LoggingCookSurfacePart::OnOffStartup(bool on)
     ChipLogProgress(DeviceLayer, "CookSurface (%s): OnOffStartup -> %s", mName, on ? "ON" : "OFF");
 }
 
-void LoggingCookSurfacePart::OnIdentifyStart(Clusters::IdentifyCluster & cluster)
-{
-    ChipLogProgress(DeviceLayer, "CookSurface (%s): OnIdentifyStart", mName);
-}
-
-void LoggingCookSurfacePart::OnIdentifyStop(Clusters::IdentifyCluster & cluster)
-{
-    ChipLogProgress(DeviceLayer, "CookSurface (%s): OnIdentifyStop", mName);
-}
-
-void LoggingCookSurfacePart::OnTriggerEffect(Clusters::IdentifyCluster & cluster)
-{
-    ChipLogProgress(DeviceLayer, "CookSurface (%s): OnTriggerEffect", mName);
-}
-
 namespace {
 
 const Clusters::Globals::Structs::SemanticTagStruct::Type kSurface1Tag = {
     .mfgCode     = DataModel::NullNullable,
-    .namespaceID = CommonNamespace::kPositionId,
+    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
     .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kLeft),
 };
 
 const Clusters::Globals::Structs::SemanticTagStruct::Type kSurface2Tag = {
     .mfgCode     = DataModel::NullNullable,
-    .namespaceID = CommonNamespace::kPositionId,
+    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
     .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kRight),
 };
 
@@ -67,8 +52,19 @@ const Clusters::Globals::Structs::SemanticTagStruct::Type kSurface2Tag = {
 
 // LoggingCooktop
 
-LoggingCooktop::LoggingCooktop(TimerDelegate & timerDelegate) : mSurface1(timerDelegate, "Left"), mSurface2(timerDelegate, "Right")
+LoggingCooktop::LoggingCooktop(TimerDelegate & timerDelegate) :
+    Cooktop(timerDelegate, *this), mSurface1(timerDelegate, "Left"), mSurface2(timerDelegate, "Right")
 {}
+
+void LoggingCooktop::OnOnOffChanged(bool on)
+{
+    ChipLogProgress(DeviceLayer, "Cooktop: OnOnOffChanged -> %s", on ? "ON" : "OFF");
+}
+
+void LoggingCooktop::OnOffStartup(bool on)
+{
+    ChipLogProgress(DeviceLayer, "Cooktop: OnOffStartup -> %s", on ? "ON" : "OFF");
+}
 
 CHIP_ERROR LoggingCooktop::RegisterParts(EndpointIdAllocator & allocator, CodeDrivenDataModelProvider & provider)
 {
@@ -83,8 +79,16 @@ CHIP_ERROR LoggingCooktop::RegisterParts(EndpointIdAllocator & allocator, CodeDr
 
 void LoggingCooktop::UnregisterParts(CodeDrivenDataModelProvider & provider)
 {
-    mSurface2.Unregister(provider);
-    mSurface1.Unregister(provider);
+    // A surface whose registration was rolled back has no endpoint to remove: unregistering it
+    // again would fail in RemoveEndpoint().
+    if (mSurface2.GetEndpointId() != kInvalidEndpointId)
+    {
+        mSurface2.Unregister(provider);
+    }
+    if (mSurface1.GetEndpointId() != kInvalidEndpointId)
+    {
+        mSurface1.Unregister(provider);
+    }
 }
 
 } // namespace chip::app

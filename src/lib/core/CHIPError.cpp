@@ -1,6 +1,6 @@
 /*
  *
- *    Copyright (c) 2020-2022 Project CHIP Authors
+ *    Copyright (c) 2020-2026 Project CHIP Authors
  *    Copyright (c) 2019 Google LLC.
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
@@ -241,6 +241,9 @@ bool FormatCHIPError(char * buf, uint16_t bufSize, CHIP_ERROR err)
     case CHIP_ERROR_INVALID_PASE_PARAMETER.AsInteger():
         desc = "Invalid PASE parameter";
         break;
+    case CHIP_ERROR_PASE_AUTHENTICATION_FAILED.AsInteger():
+        desc = "PASE authentication failed";
+        break;
     case CHIP_ERROR_INVALID_USE_OF_SESSION_KEY.AsInteger():
         desc = "Invalid use of session key";
         break;
@@ -477,6 +480,24 @@ bool FormatCHIPError(char * buf, uint16_t bufSize, CHIP_ERROR err)
         break;
     case CHIP_ERROR_HANDLER_NOT_SET.AsInteger():
         desc = "Callback function or callable object is not set";
+        break;
+    case CHIP_ERROR_CASE_WRONG_FABRIC.AsInteger():
+        desc = "CASE peer NOC is on a different fabric";
+        break;
+    case CHIP_ERROR_CASE_WRONG_PEER_NODEID.AsInteger():
+        desc = "CASE peer NOC node ID does not match expected peer node ID";
+        break;
+    case CHIP_ERROR_CASE_SIGMA_DECRYPT_FAILURE.AsInteger():
+        desc = "CASE Sigma payload decryption failed";
+        break;
+    case CHIP_ERROR_CASE_SIGNATURE_MISMATCH.AsInteger():
+        desc = "CASE Sigma operational signature verification failed";
+        break;
+    case CHIP_ERROR_CASE_RESUME_MIC_MISMATCH.AsInteger():
+        desc = "CASE session resumption MIC verification failed";
+        break;
+    case CHIP_ERROR_DNS_SD_SERVICE_NOT_RUNNING.AsInteger():
+        desc = "DNS-SD service is not running";
         break;
     }
 #endif // !CHIP_CONFIG_SHORT_ERROR_STR

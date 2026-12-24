@@ -239,6 +239,28 @@ enum RelativePositionTag : enum8 {
   kBehind = 6;
 }
 
+enum SemanticTagNamespaceID : enum8 {
+  kCompassDirection = 2;
+  kCompassLocation = 3;
+  kDirection = 4;
+  kLevel = 5;
+  kLocation = 6;
+  kNumber = 7;
+  kPosition = 8;
+  kElectricalMeasurement = 10;
+  kCommodityTariffChronology = 11;
+  kCommodityTariffCommodity = 13;
+  kLaundry = 14;
+  kPowerSource = 15;
+  kCommonArea = 16;
+  kCommonLandmark = 17;
+  kRelativePosition = 18;
+  kClosure = 68;
+  kClosurePanel = 69;
+  kClosureWindow = 71;
+  kClosureCabinet = 72;
+}
+
 enum SoftwareVersionCertificationStatusEnum : enum8 {
   kDevTest = 0;
   kProvisional = 1;
@@ -521,7 +543,7 @@ cluster AccessControl = 31 {
     fabric_idx fabricIndex = 254;
   }
 
-  provisional fabric_sensitive info event access(read: administer) AuxiliaryAccessUpdated = 3 {
+  fabric_sensitive info event access(read: administer) AuxiliaryAccessUpdated = 3 {
     nullable node_id adminNodeID = 0;
     fabric_idx fabricIndex = 254;
   }
@@ -533,7 +555,7 @@ cluster AccessControl = 31 {
   readonly fixed attribute int16u accessControlEntriesPerFabric = 4;
   readonly fixed attribute optional CommissioningAccessRestrictionEntryStruct commissioningARL[] = 5;
   readonly attribute optional AccessRestrictionEntryStruct arl[] = 6;
-  provisional readonly changes_omitted attribute access(read: administer) optional AccessControlEntryStruct auxiliaryACL[] = 7;
+  readonly changes_omitted attribute access(read: administer) optional AccessControlEntryStruct auxiliaryACL[] = 7;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -757,7 +779,7 @@ cluster GeneralCommissioning = 48 {
 
 /** Functionality to configure, enable, disable network credentials and access on a Matter device. */
 cluster NetworkCommissioning = 49 {
-  revision 3;
+  revision 2;
 
   enum NetworkCommissioningStatusEnum : enum8 {
     kSuccess = 0;
@@ -805,7 +827,7 @@ cluster NetworkCommissioning = 49 {
     kWPAPersonal = 0x4 [spec_name = "WPA-PERSONAL"];
     kWPA2Personal = 0x8 [spec_name = "WPA2-PERSONAL"];
     kWPA3Personal = 0x10 [spec_name = "WPA3-PERSONAL"];
-    kWPA3MatterPDC = 0x20 [spec_name = "WPA3-Matter-PDC"];
+    kIEEE8021X = 0x20 [spec_name = "IEEE8021X"];
   }
 
   struct NetworkInfoStruct {
@@ -1236,7 +1258,7 @@ cluster ThreadNetworkDiagnostics = 53 {
   readonly attribute bitmap32 featureMap = 65532;
   readonly attribute int16u clusterRevision = 65533;
 
-  /** Reception of this command SHALL reset the following attributes to 0: */
+  /** This command is used to reset the count attributes. */
   command access(invoke: manage) ResetCounts(): DefaultSuccess = 0;
 }
 
@@ -1362,7 +1384,7 @@ cluster OperationalCredentials = 62 {
   readonly attribute int8u commissionedFabrics = 3;
   readonly changes_omitted attribute octet_string trustedRootCertificates[] = 4;
   readonly attribute int8u currentFabricIndex = 5;
-  provisional readonly changes_omitted attribute optional PQCDeviceAttestationProfileStruct PQCDeviceAttestationProfile = 6;
+  readonly changes_omitted attribute optional PQCDeviceAttestationProfileStruct PQCDeviceAttestationProfile = 6;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -1557,6 +1579,10 @@ provisional cluster NetworkIdentityManagement = 1104 {
     kECDSA = 1 [spec_name = "ECDSA"];
   }
 
+  enum StatusCodeEnum : enum8 {
+    kResponseTooLarge = 2;
+  }
+
   struct ActiveNetworkIdentityStruct {
     int16u index = 0;
     IdentityTypeEnum type = 1;
@@ -1603,7 +1629,7 @@ provisional cluster NetworkIdentityManagement = 1104 {
   }
 
   response struct QueryIdentityResponse = 4 {
-    octet_string identity = 0;
+    octet_string<140> identity = 0;
   }
 
   request struct ImportAdminSecretRequest {
@@ -1614,15 +1640,15 @@ provisional cluster NetworkIdentityManagement = 1104 {
     octet_string<64> networkAdministratorSharedSecret = 0;
   }
 
-  /** Adds an entry with the specified Client Identity to the Client Table. */
+  /** This command SHALL add an entry with the specified Client Identity to the Client Table. */
   timed command access(invoke: manage) AddClient(AddClientRequest): AddClientResponse = 0;
-  /** Removes the specified client from the Client Table and from the network. */
+  /** This command SHALL remove the specified client from the Client Table and from the network. */
   timed command access(invoke: manage) RemoveClient(RemoveClientRequest): DefaultSuccess = 2;
-  /** Resolves the full identity certificate for a Network Identity or Network Client Identity. */
+  /** This command SHALL resolve the full identity certificate for a Network Identity or Network Client Identity. */
   command access(invoke: manage) QueryIdentity(QueryIdentityRequest): QueryIdentityResponse = 3;
-  /** Imports a Network Administrator Shared Secret (NASS) and derives and activates the corresponding Network Identity for PDC authentication. */
+  /** This command SHALL import a Network Administrator Shared Secret (NASS) and derive and activate the corresponding Network Identity for PDC authentication. */
   timed command access(invoke: administer) ImportAdminSecret(ImportAdminSecretRequest): DefaultSuccess = 64;
-  /** Exports the current Network Administrator Shared Secret. */
+  /** This command SHALL export the current Network Administrator Shared Secret. */
   command access(invoke: administer) ExportAdminSecret(): ExportAdminSecretResponse = 65;
 }
 

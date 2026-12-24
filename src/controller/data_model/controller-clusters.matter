@@ -239,6 +239,28 @@ enum RelativePositionTag : enum8 {
   kBehind = 6;
 }
 
+enum SemanticTagNamespaceID : enum8 {
+  kCompassDirection = 2;
+  kCompassLocation = 3;
+  kDirection = 4;
+  kLevel = 5;
+  kLocation = 6;
+  kNumber = 7;
+  kPosition = 8;
+  kElectricalMeasurement = 10;
+  kCommodityTariffChronology = 11;
+  kCommodityTariffCommodity = 13;
+  kLaundry = 14;
+  kPowerSource = 15;
+  kCommonArea = 16;
+  kCommonLandmark = 17;
+  kRelativePosition = 18;
+  kClosure = 68;
+  kClosurePanel = 69;
+  kClosureWindow = 71;
+  kClosureCabinet = 72;
+}
+
 enum SoftwareVersionCertificationStatusEnum : enum8 {
   kDevTest = 0;
   kProvisional = 1;
@@ -590,7 +612,7 @@ cluster OnOff = 6 {
 
 /** Attributes and commands for controlling devices that can be set to a level between fully 'On' and fully 'Off.' */
 cluster LevelControl = 8 {
-  revision 8;
+  revision 7;
 
   enum MoveModeEnum : enum8 {
     kUp = 0;
@@ -871,7 +893,7 @@ cluster AccessControl = 31 {
     fabric_idx fabricIndex = 254;
   }
 
-  provisional fabric_sensitive info event access(read: administer) AuxiliaryAccessUpdated = 3 {
+  fabric_sensitive info event access(read: administer) AuxiliaryAccessUpdated = 3 {
     nullable node_id adminNodeID = 0;
     fabric_idx fabricIndex = 254;
   }
@@ -883,7 +905,7 @@ cluster AccessControl = 31 {
   readonly fixed attribute int16u accessControlEntriesPerFabric = 4;
   readonly fixed attribute optional CommissioningAccessRestrictionEntryStruct commissioningARL[] = 5;
   readonly attribute optional AccessRestrictionEntryStruct arl[] = 6;
-  provisional readonly changes_omitted attribute access(read: administer) optional AccessControlEntryStruct auxiliaryACL[] = 7;
+  readonly changes_omitted attribute access(read: administer) optional AccessControlEntryStruct auxiliaryACL[] = 7;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -1329,7 +1351,7 @@ cluster OtaSoftwareUpdateRequestor = 42 {
   }
 
   /** This command MAY be invoked by Administrators to announce the presence of a particular OTA Provider. */
-  command access(invoke: administer) AnnounceOTAProvider(AnnounceOTAProviderRequest): DefaultSuccess = 0;
+  fabric command access(invoke: administer) AnnounceOTAProvider(AnnounceOTAProviderRequest): DefaultSuccess = 0;
 }
 
 /** Nodes should be expected to be deployed to any and all regions of the world. These global regions
@@ -1409,7 +1431,7 @@ cluster UnitLocalization = 45 {
   }
 
   attribute access(write: manage) optional TempUnitEnum temperatureUnit = 0;
-  provisional readonly fixed attribute optional TempUnitEnum supportedTemperatureUnits[] = 1;
+  readonly fixed attribute optional TempUnitEnum supportedTemperatureUnits[] = 1;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -1790,7 +1812,7 @@ cluster GeneralCommissioning = 48 {
 
 /** Functionality to configure, enable, disable network credentials and access on a Matter device. */
 cluster NetworkCommissioning = 49 {
-  revision 3;
+  revision 2;
 
   enum NetworkCommissioningStatusEnum : enum8 {
     kSuccess = 0;
@@ -1838,7 +1860,7 @@ cluster NetworkCommissioning = 49 {
     kWPAPersonal = 0x4 [spec_name = "WPA-PERSONAL"];
     kWPA2Personal = 0x8 [spec_name = "WPA2-PERSONAL"];
     kWPA3Personal = 0x10 [spec_name = "WPA3-PERSONAL"];
-    kWPA3MatterPDC = 0x20 [spec_name = "WPA3-Matter-PDC"];
+    kIEEE8021X = 0x20 [spec_name = "IEEE8021X"];
   }
 
   struct NetworkInfoStruct {
@@ -2351,7 +2373,7 @@ cluster ThreadNetworkDiagnostics = 53 {
   readonly attribute bitmap32 featureMap = 65532;
   readonly attribute int16u clusterRevision = 65533;
 
-  /** Reception of this command SHALL reset the following attributes to 0: */
+  /** This command is used to reset the count attributes. */
   command access(invoke: manage) ResetCounts(): DefaultSuccess = 0;
 }
 
@@ -2897,7 +2919,7 @@ cluster OperationalCredentials = 62 {
   readonly attribute int8u commissionedFabrics = 3;
   readonly changes_omitted attribute octet_string trustedRootCertificates[] = 4;
   readonly attribute int8u currentFabricIndex = 5;
-  provisional readonly changes_omitted attribute optional PQCDeviceAttestationProfileStruct PQCDeviceAttestationProfile = 6;
+  readonly changes_omitted attribute optional PQCDeviceAttestationProfileStruct PQCDeviceAttestationProfile = 6;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3089,7 +3111,7 @@ labels. */
 cluster FixedLabel = 64 {
   revision 1;
 
-  shared struct LabelStruct {
+  struct LabelStruct {
     char_string<16> label = 0;
     char_string<16> value = 1;
   }
@@ -3106,7 +3128,7 @@ cluster FixedLabel = 64 {
 cluster UserLabel = 65 {
   revision 1;
 
-  shared struct LabelStruct {
+  struct LabelStruct {
     char_string<16> label = 0;
     char_string<16> value = 1;
   }
@@ -3360,10 +3382,6 @@ cluster OvenMode = 73 {
     kFrozenFood = 16396;
   }
 
-  bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
-  }
-
   shared struct ModeTagStruct {
     optional vendor_id mfgCode = 0;
     enum16 value = 1;
@@ -3377,7 +3395,6 @@ cluster OvenMode = 73 {
 
   readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
-  provisional readonly fixed attribute optional enum16 coreModeTags[] = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3393,14 +3410,8 @@ cluster OvenMode = 73 {
     optional char_string<64> statusText = 1;
   }
 
-  request struct ChangeToModeByCoreTagRequest {
-    enum16 newModeTag = 0;
-  }
-
   /** This command is used to change device modes. */
   command ChangeToMode(ChangeToModeRequest): ChangeToModeResponse = 0;
-  /** This command is used to change the mode of the device to one of the modes with a tag list that includes the given mode tag value. */
-  command ChangeToModeByCoreTag(ChangeToModeByCoreTagRequest): ChangeToModeResponse = 2;
 }
 
 /** This cluster provides a way to access options associated with the operation of
@@ -3444,7 +3455,7 @@ provisional cluster TemperatureControlledCabinetTopology = 75 {
 
 /** Attributes and commands for selecting a mode from a list of supported options. */
 cluster ModeSelect = 80 {
-  revision 2;
+  revision 3;
 
   bitmap Feature : bitmap32 {
     kOnOff = 0x1;
@@ -3502,10 +3513,6 @@ cluster LaundryWasherMode = 81 {
     kWhites = 16387;
   }
 
-  bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
-  }
-
   shared struct ModeTagStruct {
     optional vendor_id mfgCode = 0;
     enum16 value = 1;
@@ -3519,7 +3526,6 @@ cluster LaundryWasherMode = 81 {
 
   readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
-  provisional readonly fixed attribute optional enum16 coreModeTags[] = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3535,14 +3541,8 @@ cluster LaundryWasherMode = 81 {
     optional char_string<64> statusText = 1;
   }
 
-  request struct ChangeToModeByCoreTagRequest {
-    enum16 newModeTag = 0;
-  }
-
   /** This command is used to change device modes. */
   command ChangeToMode(ChangeToModeRequest): ChangeToModeResponse = 0;
-  /** This command is used to change the mode of the device to one of the modes with a tag list that includes the given mode tag value. */
-  command ChangeToModeByCoreTag(ChangeToModeByCoreTagRequest): ChangeToModeResponse = 2;
 }
 
 /** Attributes and commands for selecting a mode from a list of supported options. */
@@ -3564,10 +3564,6 @@ cluster RefrigeratorAndTemperatureControlledCabinetMode = 82 {
     kRapidFreeze = 16385;
   }
 
-  bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
-  }
-
   shared struct ModeTagStruct {
     optional vendor_id mfgCode = 0;
     enum16 value = 1;
@@ -3581,7 +3577,6 @@ cluster RefrigeratorAndTemperatureControlledCabinetMode = 82 {
 
   readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
-  provisional readonly fixed attribute optional enum16 coreModeTags[] = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3597,14 +3592,8 @@ cluster RefrigeratorAndTemperatureControlledCabinetMode = 82 {
     optional char_string<64> statusText = 1;
   }
 
-  request struct ChangeToModeByCoreTagRequest {
-    enum16 newModeTag = 0;
-  }
-
   /** This command is used to change device modes. */
   command ChangeToMode(ChangeToModeRequest): ChangeToModeResponse = 0;
-  /** This command is used to change the mode of the device to one of the modes with a tag list that includes the given mode tag value. */
-  command ChangeToModeByCoreTag(ChangeToModeByCoreTagRequest): ChangeToModeResponse = 2;
 }
 
 /** This cluster supports remotely monitoring and controlling the different types of functionality available to a washing device, such as a washing machine. */
@@ -3666,7 +3655,6 @@ cluster RvcRunMode = 84 {
   }
 
   bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
     kDirectModeChange = 0x100000;
   }
 
@@ -3683,7 +3671,6 @@ cluster RvcRunMode = 84 {
 
   readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
-  provisional readonly fixed attribute optional enum16 coreModeTags[] = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3699,14 +3686,8 @@ cluster RvcRunMode = 84 {
     optional char_string<64> statusText = 1;
   }
 
-  request struct ChangeToModeByCoreTagRequest {
-    enum16 newModeTag = 0;
-  }
-
   /** This command is used to change device modes. */
   command ChangeToMode(ChangeToModeRequest): ChangeToModeResponse = 0;
-  /** This command is used to change the mode of the device to one of the modes with a tag list that includes the given mode tag value. */
-  command ChangeToModeByCoreTag(ChangeToModeByCoreTagRequest): ChangeToModeResponse = 2;
 }
 
 /** Attributes and commands for selecting a mode from a list of supported options. */
@@ -3735,7 +3716,6 @@ cluster RvcCleanMode = 85 {
   }
 
   bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
     kDirectModeChange = 0x100000;
   }
 
@@ -3752,7 +3732,6 @@ cluster RvcCleanMode = 85 {
 
   readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
-  provisional readonly fixed attribute optional enum16 coreModeTags[] = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3768,14 +3747,8 @@ cluster RvcCleanMode = 85 {
     optional char_string<64> statusText = 1;
   }
 
-  request struct ChangeToModeByCoreTagRequest {
-    enum16 newModeTag = 0;
-  }
-
   /** This command is used to change device modes. */
   command ChangeToMode(ChangeToModeRequest): ChangeToModeResponse = 0;
-  /** This command is used to change the mode of the device to one of the modes with a tag list that includes the given mode tag value. */
-  command ChangeToModeByCoreTag(ChangeToModeByCoreTagRequest): ChangeToModeResponse = 2;
 }
 
 /** Attributes and commands for configuring the temperature control, and reporting temperature. */
@@ -3805,7 +3778,7 @@ cluster TemperatureControl = 86 {
     optional int8u targetTemperatureLevel = 1;
   }
 
-  /** The SetTemperature command SHALL have the following data fields: */
+  /** This command is used to set the temperature setpoint. */
   command SetTemperature(SetTemperatureRequest): DefaultSuccess = 0;
 }
 
@@ -3854,10 +3827,6 @@ cluster DishwasherMode = 89 {
     kLight = 16386;
   }
 
-  bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
-  }
-
   shared struct ModeTagStruct {
     optional vendor_id mfgCode = 0;
     enum16 value = 1;
@@ -3871,7 +3840,6 @@ cluster DishwasherMode = 89 {
 
   readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
-  provisional readonly fixed attribute optional enum16 coreModeTags[] = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -3887,14 +3855,8 @@ cluster DishwasherMode = 89 {
     optional char_string<64> statusText = 1;
   }
 
-  request struct ChangeToModeByCoreTagRequest {
-    enum16 newModeTag = 0;
-  }
-
   /** This command is used to change device modes. */
   command ChangeToMode(ChangeToModeRequest): ChangeToModeResponse = 0;
-  /** This command is used to change the mode of the device to one of the modes with a tag list that includes the given mode tag value. */
-  command ChangeToModeByCoreTag(ChangeToModeByCoreTagRequest): ChangeToModeResponse = 2;
 }
 
 /** This cluster provides an interface to air quality classification using distinct levels with human-readable labels. */
@@ -4106,10 +4068,6 @@ cluster MicrowaveOvenMode = 94 {
     kDefrost = 16385;
   }
 
-  bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
-  }
-
   shared struct ModeTagStruct {
     optional vendor_id mfgCode = 0;
     enum16 value = 1;
@@ -4123,7 +4081,6 @@ cluster MicrowaveOvenMode = 94 {
 
   readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
-  provisional readonly fixed attribute optional enum16 coreModeTags[] = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -4479,7 +4436,7 @@ cluster ScenesManagement = 98 {
 }
 
 /** This cluster is derived from the Mode Base cluster, defining additional mode tags and namespaced enumerated values for thermostat devices. */
-provisional cluster ThermostatMode = 99 {
+cluster ThermostatMode = 99 {
   revision 1;
 
   enum ModeTag : enum16 {
@@ -4514,10 +4471,10 @@ provisional cluster ThermostatMode = 99 {
     ModeTagStruct modeTags[] = 2;
   }
 
-  provisional readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
-  provisional readonly attribute int8u currentMode = 1;
-  provisional attribute optional nullable int8u startUpMode = 2;
-  provisional readonly fixed attribute optional enum16 coreModeTags[] = 4;
+  readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
+  readonly attribute int8u currentMode = 1;
+  attribute optional nullable int8u startUpMode = 2;
+  readonly fixed attribute optional enum16 coreModeTags[] = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -4598,7 +4555,7 @@ cluster Groupcast = 101 {
   readonly attribute MembershipStruct membership[] = 0;
   readonly fixed attribute int16u maxMembershipCount = 1;
   readonly fixed attribute int16u maxMcastAddrCount = 2;
-  readonly fixed attribute int16u usedMcastAddrCount = 3;
+  readonly attribute int16u usedMcastAddrCount = 3;
   readonly attribute fabric_idx fabricUnderTest = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
@@ -4644,7 +4601,7 @@ cluster Groupcast = 101 {
 
   /** This command SHALL be used to instruct the server to join a multicast group. */
   fabric command access(invoke: manage) JoinGroup(JoinGroupRequest): DefaultSuccess = 0;
-  /** This command SHALL allow a maintainer to request that the server withdraws itself or specific endpoints from a specific group or from all groups of this client's fabric. */
+  /** This command SHALL allow a fabric administrator to request that the server withdraws itself or specific endpoints from a specific group or from all groups of this client's fabric. */
   fabric command access(invoke: manage) LeaveGroup(LeaveGroupRequest): LeaveGroupResponse = 1;
   /** This command SHALL allow a fabric administrator to update the OperationalGroupKey associated with the existing group identified by GroupID, which is already joined. */
   fabric command access(invoke: manage) UpdateGroupKey(UpdateGroupKeyRequest): DefaultSuccess = 3;
@@ -4931,7 +4888,7 @@ cluster ValveConfigurationAndControl = 129 {
 cluster ElectricalPowerMeasurement = 144 {
   revision 3;
 
-  shared enum MeasurementTypeEnum : enum16 {
+  enum MeasurementTypeEnum : enum16 {
     kUnspecified = 0;
     kVoltage = 1;
     kActiveCurrent = 2;
@@ -4965,7 +4922,7 @@ cluster ElectricalPowerMeasurement = 144 {
     kPowerQuality = 0x10;
   }
 
-  shared struct MeasurementAccuracyRangeStruct {
+  struct MeasurementAccuracyRangeStruct {
     int64s rangeMin = 0;
     int64s rangeMax = 1;
     optional percent100ths percentMax = 2;
@@ -4976,7 +4933,7 @@ cluster ElectricalPowerMeasurement = 144 {
     optional int64u fixedTypical = 7;
   }
 
-  shared struct MeasurementAccuracyStruct {
+  struct MeasurementAccuracyStruct {
     MeasurementTypeEnum measurementType = 0;
     boolean measured = 1;
     int64s minMeasuredValue = 2;
@@ -5037,7 +4994,7 @@ cluster ElectricalPowerMeasurement = 144 {
 cluster ElectricalEnergyMeasurement = 145 {
   revision 2;
 
-  shared enum MeasurementTypeEnum : enum16 {
+  enum MeasurementTypeEnum : enum16 {
     kUnspecified = 0;
     kVoltage = 1;
     kActiveCurrent = 2;
@@ -5066,7 +5023,7 @@ cluster ElectricalEnergyMeasurement = 145 {
     kReactiveEnergy = 0x20;
   }
 
-  shared struct MeasurementAccuracyRangeStruct {
+  struct MeasurementAccuracyRangeStruct {
     int64s rangeMin = 0;
     int64s rangeMax = 1;
     optional percent100ths percentMax = 2;
@@ -5077,7 +5034,7 @@ cluster ElectricalEnergyMeasurement = 145 {
     optional int64u fixedTypical = 7;
   }
 
-  shared struct MeasurementAccuracyStruct {
+  struct MeasurementAccuracyStruct {
     MeasurementTypeEnum measurementType = 0;
     boolean measured = 1;
     int64s minMeasuredValue = 2;
@@ -5126,7 +5083,7 @@ cluster ElectricalEnergyMeasurement = 145 {
 }
 
 /** This cluster is used to allow clients to control the operation of a hot water heating appliance so that it can be used with energy management. */
-provisional cluster WaterHeaterManagement = 148 {
+cluster WaterHeaterManagement = 148 {
   revision 2;
 
   enum BoostStateEnum : enum8 {
@@ -5244,9 +5201,9 @@ cluster CommodityPrice = 149 {
     CommodityPriceStruct priceForecast[] = 0;
   }
 
-  /** Upon receipt, this SHALL generate a GetDetailedPrice Response command. */
+  /** Upon receipt, this SHALL generate a GetDetailedPriceResponse command. */
   command GetDetailedPriceRequest(GetDetailedPriceRequestRequest): GetDetailedPriceResponse = 0;
-  /** Upon receipt, this SHALL generate a GetDetailedForecast Response command. */
+  /** Upon receipt, this SHALL generate a GetDetailedForecastResponse command. */
   command GetDetailedForecastRequest(GetDetailedForecastRequestRequest): GetDetailedForecastResponse = 2;
 }
 
@@ -5302,8 +5259,8 @@ cluster Messages = 151 {
     nullable int64u duration = 4;
     long_char_string<256> messageText = 5;
     optional MessageResponseOptionStruct responses[] = 6;
-    optional fabric_sensitive char_string<32> languageCode = 7;
-    optional fabric_sensitive long_char_string<256> messageURI = 8;
+    optional char_string<32> languageCode = 7;
+    optional long_char_string<256> messageURI = 8;
   }
 
   info event MessageQueued = 0 {
@@ -5321,7 +5278,7 @@ cluster Messages = 151 {
     nullable FutureMessagePreferenceEnum futureMessagesPreference = 3;
   }
 
-  provisional fabric_sensitive info event MessageNotPresented = 3 {
+  fabric_sensitive info event MessageNotPresented = 3 {
     octet_string messageID = 0;
     boolean removedFromQueue = 1;
     fabric_idx fabricIndex = 254;
@@ -5329,8 +5286,8 @@ cluster Messages = 151 {
 
   readonly attribute MessageStruct messages[] = 0;
   readonly attribute octet_string activeMessageIDs[] = 1;
-  provisional readonly attribute optional char_string supportedLanguageCodes[] = 2;
-  provisional readonly attribute optional char_string supportedMimeTypes[] = 3;
+  readonly attribute optional char_string supportedLanguageCodes[] = 2;
+  readonly attribute optional char_string supportedMimeTypes[] = 3;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -5513,28 +5470,28 @@ cluster DeviceEnergyManagement = 152 {
     elapsed_s duration = 2;
   }
 
-  provisional info event PowerAdjustStart = 0 {
+  info event PowerAdjustStart = 0 {
   }
 
-  provisional info event PowerAdjustEnd = 1 {
+  info event PowerAdjustEnd = 1 {
     CauseEnum cause = 0;
     elapsed_s duration = 1;
     energy_mwh energyUse = 2;
   }
 
-  provisional info event Paused = 2 {
+  info event Paused = 2 {
   }
 
-  provisional info event Resumed = 3 {
+  info event Resumed = 3 {
     CauseEnum cause = 0;
   }
 
-  provisional info event PowerRangeAdjustStart = 4 {
+  info event PowerRangeAdjustStart = 4 {
     PowerRangeAdjustStruct adjustment = 0;
     elapsed_s duration = 1;
   }
 
-  provisional info event PowerRangeAdjustEnd = 5 {
+  info event PowerRangeAdjustEnd = 5 {
     CauseEnum cause = 0;
     elapsed_s duration = 1;
     energy_mwh energyUse = 2;
@@ -5548,7 +5505,7 @@ cluster DeviceEnergyManagement = 152 {
   readonly attribute optional nullable PowerAdjustCapabilityStruct powerAdjustmentCapability = 5;
   readonly attribute optional nullable ForecastStruct forecast = 6;
   readonly attribute optional OptOutStateEnum optOutState = 7;
-  provisional readonly attribute optional nullable PowerRangeAdjustStruct powerRangeAdjustment = 8;
+  readonly attribute optional nullable PowerRangeAdjustStruct powerRangeAdjustment = 8;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -5591,7 +5548,7 @@ cluster DeviceEnergyManagement = 152 {
 
   /** Allows a client to request an adjustment in the power consumption of an ESA for a specified duration. */
   command PowerAdjustRequest(PowerAdjustRequestRequest): DefaultSuccess = 0;
-  /** Allows a client to cancel an ongoing PowerAdjustmentRequest operation. */
+  /** Allows a client to cancel an ongoing PowerAdjustRequest operation. */
   command CancelPowerAdjustRequest(): DefaultSuccess = 1;
   /** Allows a client to adjust the start time of a Forecast sequence that has not yet started operation (i.e. where the current Forecast StartTime is in the future). */
   command StartTimeAdjustRequest(StartTimeAdjustRequestRequest): DefaultSuccess = 2;
@@ -5845,7 +5802,7 @@ cluster PowerTopology = 156 {
 
   readonly fixed attribute optional endpoint_no availableEndpoints[] = 0;
   readonly attribute optional endpoint_no activeEndpoints[] = 1;
-  provisional attribute optional CircuitNodeStruct electricalCircuitNodes[] = 2;
+  attribute optional CircuitNodeStruct electricalCircuitNodes[] = 2;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -5874,10 +5831,6 @@ cluster EnergyEvseMode = 157 {
     kV2X = 16387 [spec_name = "V2X"];
   }
 
-  bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
-  }
-
   shared struct ModeTagStruct {
     optional vendor_id mfgCode = 0;
     enum16 value = 1;
@@ -5891,7 +5844,6 @@ cluster EnergyEvseMode = 157 {
 
   readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
-  provisional readonly fixed attribute optional enum16 coreModeTags[] = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -5907,14 +5859,8 @@ cluster EnergyEvseMode = 157 {
     optional char_string<64> statusText = 1;
   }
 
-  request struct ChangeToModeByCoreTagRequest {
-    enum16 newModeTag = 0;
-  }
-
   /** This command is used to change device modes. */
   command ChangeToMode(ChangeToModeRequest): ChangeToModeResponse = 0;
-  /** This command is used to change the mode of the device to one of the modes with a tag list that includes the given mode tag value. */
-  command ChangeToModeByCoreTag(ChangeToModeByCoreTagRequest): ChangeToModeResponse = 2;
 }
 
 /** Attributes and commands for selecting a mode from a list of supported options. */
@@ -5937,10 +5883,6 @@ cluster WaterHeaterMode = 158 {
     kTimed = 16386;
   }
 
-  bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
-  }
-
   shared struct ModeTagStruct {
     optional vendor_id mfgCode = 0;
     enum16 value = 1;
@@ -5954,7 +5896,6 @@ cluster WaterHeaterMode = 158 {
 
   readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
-  provisional readonly fixed attribute optional enum16 coreModeTags[] = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -5970,14 +5911,8 @@ cluster WaterHeaterMode = 158 {
     optional char_string<64> statusText = 1;
   }
 
-  request struct ChangeToModeByCoreTagRequest {
-    enum16 newModeTag = 0;
-  }
-
   /** This command is used to change device modes. */
   command ChangeToMode(ChangeToModeRequest): ChangeToModeResponse = 0;
-  /** This command is used to change the mode of the device to one of the modes with a tag list that includes the given mode tag value. */
-  command ChangeToModeByCoreTag(ChangeToModeByCoreTagRequest): ChangeToModeResponse = 2;
 }
 
 /** Attributes and commands for selecting a mode from a list of supported options. */
@@ -6001,10 +5936,6 @@ cluster DeviceEnergyManagementMode = 159 {
     kGridOptimization = 16387;
   }
 
-  bitmap Feature : bitmap32 {
-    kCoreModes = 0x2;
-  }
-
   shared struct ModeTagStruct {
     optional vendor_id mfgCode = 0;
     enum16 value = 1;
@@ -6018,7 +5949,6 @@ cluster DeviceEnergyManagementMode = 159 {
 
   readonly fixed attribute ModeOptionStruct supportedModes[] = 0;
   readonly attribute int8u currentMode = 1;
-  provisional readonly fixed attribute optional enum16 coreModeTags[] = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -6034,14 +5964,8 @@ cluster DeviceEnergyManagementMode = 159 {
     optional char_string<64> statusText = 1;
   }
 
-  request struct ChangeToModeByCoreTagRequest {
-    enum16 newModeTag = 0;
-  }
-
   /** This command is used to change device modes. */
   command ChangeToMode(ChangeToModeRequest): ChangeToModeResponse = 0;
-  /** This command is used to change the mode of the device to one of the modes with a tag list that includes the given mode tag value. */
-  command ChangeToModeByCoreTag(ChangeToModeByCoreTagRequest): ChangeToModeResponse = 2;
 }
 
 /** The Electrical Grid Conditions Cluster provides the mechanism for communicating electricity grid carbon intensity to devices within the premises in units of Grams of CO2e per kWh. */
@@ -6082,10 +6006,10 @@ cluster ElectricalGridConditions = 160 {
 }
 
 /** This cluster is a derived cluster of the Alarm Base cluster and provides the alarm definition related to Electrical Sensor device type. */
-provisional cluster ElectricalAlarm = 161 {
+cluster ElectricalAlarm = 161 {
   revision 1;
 
-  bitmap AlarmBitmap : bitmap64 {
+  bitmap AlarmBitmap : bitmap32 {
     kOverVoltage = 0x1;
     kUnderVoltage = 0x2;
     kSwappedPolarity = 0x400;
@@ -6175,7 +6099,7 @@ provisional cluster ElectricalAlarm = 161 {
 }
 
 /** This cluster provides an interface for a device which distributes electrical power to other devices, providing information about the capacity of the device as well as whether it has been damaged or has reached the end of its service life. */
-provisional cluster ElectricalDistribution = 162 {
+cluster ElectricalDistribution = 162 {
   revision 1;
 
   enum EndOfLifeEnum : enum8 {
@@ -6185,11 +6109,11 @@ provisional cluster ElectricalDistribution = 162 {
     kExpired = 3;
   }
 
-  provisional readonly attribute nullable amperage_ma maxContinuousCurrent = 0;
-  provisional readonly attribute nullable voltage_mv maxVoltage = 1;
-  provisional readonly attribute nullable int16u numberOfPoles = 2;
-  provisional readonly attribute nullable EndOfLifeEnum endOfLife = 3;
-  provisional readonly attribute nullable boolean serviceEntranceRated = 4;
+  readonly attribute nullable amperage_ma maxContinuousCurrent = 0;
+  readonly attribute nullable voltage_mv maxVoltage = 1;
+  readonly attribute nullable int16u numberOfPoles = 2;
+  readonly attribute nullable EndOfLifeEnum endOfLife = 3;
+  readonly attribute nullable boolean serviceEntranceRated = 4;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -6198,7 +6122,7 @@ provisional cluster ElectricalDistribution = 162 {
 }
 
 /** This cluster is a derived cluster of the Alarm Base cluster and provides the alarm definition related to the Electrical Protection device type. */
-provisional cluster ElectricalProtectionAlarm = 163 {
+cluster ElectricalProtectionAlarm = 163 {
   revision 1;
 
   enum CurrentTripCurveEnum : enum8 {
@@ -6336,35 +6260,28 @@ provisional cluster ElectricalProtectionAlarm = 163 {
     optional int64u responseTime = 11;
   }
 
-  provisional info event Notify = 0 {
+  info event Notify = 0 {
     AlarmBitmap active = 0;
     AlarmBitmap inactive = 1;
     AlarmBitmap state = 2;
     AlarmBitmap mask = 3;
   }
 
-  provisional readonly attribute AlarmBitmap mask = 0;
-  provisional readonly attribute AlarmBitmap state = 2;
-  provisional readonly fixed attribute AlarmBitmap supported = 3;
-  provisional readonly attribute optional nullable ArcCauseBitmap arcCause = 128;
-  provisional readonly attribute optional nullable OverLoadRatingsStruct overLoadRating = 129;
-  provisional readonly attribute optional nullable OverVoltageRatingsStruct overVoltageRating = 130;
-  provisional readonly attribute optional nullable SurgeProtectionRatingsStruct surgeProtectionRating = 131;
-  provisional readonly attribute optional nullable ShortCircuitRatingsStruct shortCircuitRating = 132;
-  provisional readonly attribute optional nullable ResidualCurrentFaultRatingsStruct residualCurrentRating = 133;
-  provisional readonly attribute optional nullable ArcFaultRatingsStruct arcFaultRating = 134;
+  readonly attribute AlarmBitmap mask = 0;
+  readonly attribute AlarmBitmap state = 2;
+  readonly fixed attribute AlarmBitmap supported = 3;
+  readonly attribute optional nullable ArcCauseBitmap arcCause = 128;
+  readonly attribute optional nullable OverLoadRatingsStruct overLoadRating = 129;
+  readonly attribute optional nullable OverVoltageRatingsStruct overVoltageRating = 130;
+  readonly attribute optional nullable SurgeProtectionRatingsStruct surgeProtectionRating = 131;
+  readonly attribute optional nullable ShortCircuitRatingsStruct shortCircuitRating = 132;
+  readonly attribute optional nullable ResidualCurrentFaultRatingsStruct residualCurrentRating = 133;
+  readonly attribute optional nullable ArcFaultRatingsStruct arcFaultRating = 134;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
   readonly attribute bitmap32 featureMap = 65532;
   readonly attribute int16u clusterRevision = 65533;
-
-  request struct ModifyEnabledAlarmsRequest {
-    AlarmBitmap mask = 0;
-  }
-
-  /** This command allows a client to request that an alarm be enabled or suppressed at the server. */
-  command ModifyEnabledAlarms(ModifyEnabledAlarmsRequest): DefaultSuccess = 1;
 }
 
 /** An interface to a generic way to secure a door */
@@ -7165,11 +7082,11 @@ cluster WindowCovering = 258 {
   command DownOrClose(): DefaultSuccess = 1;
   /** Upon receipt of this command, the window covering will stop any adjusting to the physical tilt and lift/slide that is currently occurring. */
   command StopMotion(): DefaultSuccess = 2;
-  /** Go to lift value specified */
+  /** This command will move the device to a specific lift value. */
   command GoToLiftValue(GoToLiftValueRequest): DefaultSuccess = 4;
   /** This command is used to set the target lift position of the window covering to the percentage value specified in the command. */
   command GoToLiftPercentage(GoToLiftPercentageRequest): DefaultSuccess = 5;
-  /** Go to tilt value specified */
+  /** This command will move the device to a specific tilt value. */
   command GoToTiltValue(GoToTiltValueRequest): DefaultSuccess = 7;
   /** This command is used to set the target tilt position of the window covering to the percentage value specified in the command. */
   command GoToTiltPercentage(GoToTiltPercentageRequest): DefaultSuccess = 8;
@@ -7927,43 +7844,43 @@ cluster Thermostat = 513 {
     nullable temperature coolSetpoint = 2;
   }
 
-  provisional info event SystemModeChange = 0 {
+  info event SystemModeChange = 0 {
     optional SystemModeEnum previousSystemMode = 0;
     SystemModeEnum currentSystemMode = 1;
   }
 
-  provisional info event LocalTemperatureChange = 1 {
+  info event LocalTemperatureChange = 1 {
     nullable temperature currentLocalTemperature = 0;
   }
 
-  provisional info event OccupancyChange = 2 {
+  info event OccupancyChange = 2 {
     optional OccupancyBitmap previousOccupancy = 0;
     OccupancyBitmap currentOccupancy = 1;
   }
 
-  provisional info event SetpointChange = 3 {
+  info event SetpointChange = 3 {
     SystemModeEnum systemMode = 0;
     optional OccupancyBitmap occupancy = 1;
     optional temperature previousSetpoint = 2;
     temperature currentSetpoint = 3;
   }
 
-  provisional info event RunningStateChange = 4 {
+  info event RunningStateChange = 4 {
     optional RelayStateBitmap previousRunningState = 0;
     RelayStateBitmap currentRunningState = 1;
   }
 
-  provisional info event RunningModeChange = 5 {
+  info event RunningModeChange = 5 {
     optional ThermostatRunningModeEnum previousRunningMode = 0;
     ThermostatRunningModeEnum currentRunningMode = 1;
   }
 
-  provisional info event ActiveScheduleChange = 6 {
+  info event ActiveScheduleChange = 6 {
     optional nullable octet_string previousScheduleHandle = 0;
     nullable octet_string currentScheduleHandle = 1;
   }
 
-  provisional info event ActivePresetChange = 7 {
+  info event ActivePresetChange = 7 {
     optional nullable octet_string previousPresetHandle = 0;
     nullable octet_string currentPresetHandle = 1;
   }
@@ -8032,13 +7949,13 @@ cluster Thermostat = 513 {
   readonly attribute optional ThermostatSuggestionStruct thermostatSuggestions[] = 84;
   readonly attribute optional nullable ThermostatSuggestionStruct currentThermostatSuggestion = 85;
   readonly attribute optional nullable ThermostatSuggestionNotFollowingReasonBitmap thermostatSuggestionNotFollowingReason = 86;
-  provisional readonly attribute optional boolean criticalFreezeProtection = 87;
-  provisional readonly attribute optional boolean criticalOverheatProtection = 88;
-  provisional readonly attribute optional ThermostatSensorStruct sensors[] = 89;
-  provisional attribute access(write: manage) optional octet_string availableSensorHandles[] = 90;
-  provisional attribute access(write: manage) optional octet_string enabledSensorHandles[] = 91;
-  provisional readonly fixed attribute optional int8u numberOfSensorScheduleTransitions = 92;
-  provisional attribute access(write: manage) optional SensorScheduleTransitionStruct sensorSchedule[] = 93;
+  readonly attribute optional boolean criticalFreezeProtection = 87;
+  readonly attribute optional boolean criticalOverheatProtection = 88;
+  readonly attribute optional ThermostatSensorStruct sensors[] = 89;
+  attribute access(write: manage) optional octet_string availableSensorHandles[] = 90;
+  attribute access(write: manage) optional octet_string enabledSensorHandles[] = 91;
+  readonly fixed attribute optional int8u numberOfSensorScheduleTransitions = 92;
+  attribute access(write: manage) optional SensorScheduleTransitionStruct sensorSchedule[] = 93;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -8238,7 +8155,7 @@ cluster ThermostatUserInterfaceConfiguration = 516 {
 }
 
 /** This cluster specifies an interface to control the humidity of an environment. */
-provisional cluster Humidistat = 517 {
+cluster Humidistat = 517 {
   revision 1;
 
   enum HumidistatModeEnum : enum8 {
@@ -8715,7 +8632,7 @@ provisional cluster DynamicLighting = 773 {
 
   request struct StartEffectRequest {
     int16u effectID = 0;
-    int16u speed = 1;
+    nullable int16u speed = 1;
     nullable EffectColorModeEnum colorMode = 2;
     nullable EffectColorStruct colorPalette[] = 3;
   }
@@ -8803,12 +8720,12 @@ cluster FlowMeasurement = 1028 {
 
 /** Attributes and commands for configuring the measurement of relative humidity, and reporting relative humidity measurements. */
 cluster RelativeHumidityMeasurement = 1029 {
-  revision 3;
+  revision 5;
 
   readonly attribute nullable int16u measuredValue = 0;
-  readonly attribute nullable int16u minMeasuredValue = 1;
-  readonly attribute nullable int16u maxMeasuredValue = 2;
-  readonly attribute optional int16u tolerance = 3;
+  readonly fixed attribute nullable int16u minMeasuredValue = 1;
+  readonly fixed attribute nullable int16u maxMeasuredValue = 2;
+  readonly fixed attribute optional int16u tolerance = 3;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -8891,7 +8808,7 @@ cluster OccupancySensing = 1030 {
 
 /** Attributes for reporting carbon monoxide concentration measurements */
 cluster CarbonMonoxideConcentrationMeasurement = 1036 {
-  revision 5;
+  revision 6;
 
   shared enum LevelValueEnum : enum8 {
     kUnknown = 0;
@@ -8949,7 +8866,7 @@ cluster CarbonMonoxideConcentrationMeasurement = 1036 {
 
 /** Attributes for reporting carbon dioxide concentration measurements */
 cluster CarbonDioxideConcentrationMeasurement = 1037 {
-  revision 5;
+  revision 6;
 
   shared enum LevelValueEnum : enum8 {
     kUnknown = 0;
@@ -9007,7 +8924,7 @@ cluster CarbonDioxideConcentrationMeasurement = 1037 {
 
 /** Attributes for reporting nitrogen dioxide concentration measurements */
 cluster NitrogenDioxideConcentrationMeasurement = 1043 {
-  revision 5;
+  revision 6;
 
   shared enum LevelValueEnum : enum8 {
     kUnknown = 0;
@@ -9065,7 +8982,7 @@ cluster NitrogenDioxideConcentrationMeasurement = 1043 {
 
 /** Attributes for reporting ozone concentration measurements */
 cluster OzoneConcentrationMeasurement = 1045 {
-  revision 5;
+  revision 6;
 
   shared enum LevelValueEnum : enum8 {
     kUnknown = 0;
@@ -9123,7 +9040,7 @@ cluster OzoneConcentrationMeasurement = 1045 {
 
 /** Attributes for reporting PM2.5 concentration measurements */
 cluster Pm25ConcentrationMeasurement = 1066 {
-  revision 5;
+  revision 6;
 
   shared enum LevelValueEnum : enum8 {
     kUnknown = 0;
@@ -9181,7 +9098,7 @@ cluster Pm25ConcentrationMeasurement = 1066 {
 
 /** Attributes for reporting formaldehyde concentration measurements */
 cluster FormaldehydeConcentrationMeasurement = 1067 {
-  revision 5;
+  revision 6;
 
   shared enum LevelValueEnum : enum8 {
     kUnknown = 0;
@@ -9239,7 +9156,7 @@ cluster FormaldehydeConcentrationMeasurement = 1067 {
 
 /** Attributes for reporting PM1 concentration measurements */
 cluster Pm1ConcentrationMeasurement = 1068 {
-  revision 5;
+  revision 6;
 
   shared enum LevelValueEnum : enum8 {
     kUnknown = 0;
@@ -9297,7 +9214,7 @@ cluster Pm1ConcentrationMeasurement = 1068 {
 
 /** Attributes for reporting PM10 concentration measurements */
 cluster Pm10ConcentrationMeasurement = 1069 {
-  revision 5;
+  revision 6;
 
   shared enum LevelValueEnum : enum8 {
     kUnknown = 0;
@@ -9355,7 +9272,7 @@ cluster Pm10ConcentrationMeasurement = 1069 {
 
 /** Attributes for reporting total volatile organic compounds concentration measurements */
 cluster TotalVolatileOrganicCompoundsConcentrationMeasurement = 1070 {
-  revision 5;
+  revision 6;
 
   shared enum LevelValueEnum : enum8 {
     kUnknown = 0;
@@ -9413,7 +9330,7 @@ cluster TotalVolatileOrganicCompoundsConcentrationMeasurement = 1070 {
 
 /** Attributes for reporting radon concentration measurements */
 cluster RadonConcentrationMeasurement = 1071 {
-  revision 5;
+  revision 6;
 
   shared enum LevelValueEnum : enum8 {
     kUnknown = 0;
@@ -9609,7 +9526,7 @@ provisional cluster AmbientSensingUnion = 1074 {
 }
 
 /** This cluster enables the configuration of proximity ranging sessions and reporting of proximity ranging data. */
-provisional cluster ProximityRanging = 1075 {
+cluster ProximityRanging = 1075 {
   revision 1;
 
   enum BLERBCSecurityModeEnum : enum8 {
@@ -9762,12 +9679,13 @@ provisional cluster ProximityRanging = 1075 {
     RangingRoleSupportBitmap supportedRangingRoles = 3;
     RDRCapabilityEnum RDRCapability = 4;
     boolean periodicRangingSupport = 5;
-    optional int8u maxConcurrentSessions = 6;
+    int8u maxConcurrentSessions = 6;
   }
 
   struct RangingConstraintStruct {
     RangingTechEnum technology = 0;
     RangingRoleEnum role = 1;
+    optional BLTCSModeEnum BLTCSMode = 2;
     optional boolean enabled = 3;
     optional elapsed_s minRangingInterval = 4;
     optional elapsed_s maxSessionDuration = 5;
@@ -9805,9 +9723,9 @@ provisional cluster ProximityRanging = 1075 {
   readonly fixed attribute RangingCapabilitiesStruct rangingCapabilities[] = 0;
   readonly attribute optional octet_string<16> wiFiDevIK = 1;
   readonly attribute optional int64u BLEDeviceID = 2;
-  readonly attribute optional octet_string<16> BLTDevIK = 3;
-  readonly fixed attribute optional BLTCSSecurityLevelEnum BLTCSSecurityLevel = 4;
-  readonly fixed attribute optional BLTCSModeEnum BLTCSModeCapability = 5;
+  provisional readonly attribute optional octet_string<16> BLTDevIK = 3;
+  provisional readonly fixed attribute optional BLTCSSecurityLevelEnum BLTCSSecurityLevel = 4;
+  provisional readonly fixed attribute optional BLTCSModeEnum BLTCSModeCapability = 5;
   readonly attribute int8u sessionIDList[] = 6;
   readonly attribute optional RangingConstraintStruct rangingConstraints[] = 7;
   readonly attribute command_id generatedCommandList[] = 65528;
@@ -9842,8 +9760,8 @@ provisional cluster ProximityRanging = 1075 {
 }
 
 /** The server cluster provides an interface to concentration measurement functionality. */
-provisional cluster SmokeConcentrationMeasurement = 1076 {
-  revision 5;
+cluster SmokeConcentrationMeasurement = 1076 {
+  revision 6;
 
   shared enum LevelValueEnum : enum8 {
     kUnknown = 0;
@@ -9881,17 +9799,17 @@ provisional cluster SmokeConcentrationMeasurement = 1076 {
     kAverageMeasurement = 0x20;
   }
 
-  provisional readonly attribute optional nullable single measuredValue = 0;
-  provisional readonly fixed attribute optional nullable single minMeasuredValue = 1;
-  provisional readonly fixed attribute optional nullable single maxMeasuredValue = 2;
-  provisional readonly attribute optional nullable single peakMeasuredValue = 3;
-  provisional readonly attribute optional elapsed_s peakMeasuredValueWindow = 4;
-  provisional readonly attribute optional nullable single averageMeasuredValue = 5;
-  provisional readonly attribute optional elapsed_s averageMeasuredValueWindow = 6;
-  provisional readonly fixed attribute optional single uncertainty = 7;
-  provisional readonly fixed attribute optional MeasurementUnitEnum measurementUnit = 8;
-  provisional readonly fixed attribute MeasurementMediumEnum measurementMedium = 9;
-  provisional readonly attribute optional LevelValueEnum levelValue = 10;
+  readonly attribute optional nullable single measuredValue = 0;
+  readonly fixed attribute optional nullable single minMeasuredValue = 1;
+  readonly fixed attribute optional nullable single maxMeasuredValue = 2;
+  readonly attribute optional nullable single peakMeasuredValue = 3;
+  readonly attribute optional elapsed_s peakMeasuredValueWindow = 4;
+  readonly attribute optional nullable single averageMeasuredValue = 5;
+  readonly attribute optional elapsed_s averageMeasuredValueWindow = 6;
+  readonly fixed attribute optional single uncertainty = 7;
+  readonly fixed attribute optional MeasurementUnitEnum measurementUnit = 8;
+  readonly fixed attribute MeasurementMediumEnum measurementMedium = 9;
+  readonly attribute optional LevelValueEnum levelValue = 10;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -9905,6 +9823,10 @@ provisional cluster NetworkIdentityManagement = 1104 {
 
   enum IdentityTypeEnum : enum8 {
     kECDSA = 1 [spec_name = "ECDSA"];
+  }
+
+  enum StatusCodeEnum : enum8 {
+    kResponseTooLarge = 2;
   }
 
   struct ActiveNetworkIdentityStruct {
@@ -9953,7 +9875,7 @@ provisional cluster NetworkIdentityManagement = 1104 {
   }
 
   response struct QueryIdentityResponse = 4 {
-    octet_string identity = 0;
+    octet_string<140> identity = 0;
   }
 
   request struct ImportAdminSecretRequest {
@@ -9964,15 +9886,15 @@ provisional cluster NetworkIdentityManagement = 1104 {
     octet_string<64> networkAdministratorSharedSecret = 0;
   }
 
-  /** Adds an entry with the specified Client Identity to the Client Table. */
+  /** This command SHALL add an entry with the specified Client Identity to the Client Table. */
   timed command access(invoke: manage) AddClient(AddClientRequest): AddClientResponse = 0;
-  /** Removes the specified client from the Client Table and from the network. */
+  /** This command SHALL remove the specified client from the Client Table and from the network. */
   timed command access(invoke: manage) RemoveClient(RemoveClientRequest): DefaultSuccess = 2;
-  /** Resolves the full identity certificate for a Network Identity or Network Client Identity. */
+  /** This command SHALL resolve the full identity certificate for a Network Identity or Network Client Identity. */
   command access(invoke: manage) QueryIdentity(QueryIdentityRequest): QueryIdentityResponse = 3;
-  /** Imports a Network Administrator Shared Secret (NASS) and derives and activates the corresponding Network Identity for PDC authentication. */
+  /** This command SHALL import a Network Administrator Shared Secret (NASS) and derive and activate the corresponding Network Identity for PDC authentication. */
   timed command access(invoke: administer) ImportAdminSecret(ImportAdminSecretRequest): DefaultSuccess = 64;
-  /** Exports the current Network Administrator Shared Secret. */
+  /** This command SHALL export the current Network Administrator Shared Secret. */
   command access(invoke: administer) ExportAdminSecret(): ExportAdminSecretResponse = 65;
 }
 
@@ -10084,7 +10006,7 @@ cluster ThreadNetworkDirectory = 1107 {
 }
 
 /** This cluster provides a proxy service allowing a Commissioner to utilize commissioning transports not supported locally, or to extend the commissioning range of the Commissioner. */
-provisional cluster CommissioningProxy = 1109 {
+cluster CommissioningProxy = 1109 {
   revision 1;
 
   bitmap CapabilitiesBitmap : bitmap8 {
@@ -10239,18 +10161,18 @@ cluster Channel = 1284 {
   }
 
   struct ProgramCastStruct {
-    char_string name = 0;
-    char_string role = 1;
+    long_char_string<256> name = 0;
+    long_char_string<256> role = 1;
   }
 
   struct ProgramCategoryStruct {
-    char_string category = 0;
-    optional char_string subCategory = 1;
+    long_char_string<256> category = 0;
+    optional long_char_string<256> subCategory = 1;
   }
 
   struct SeriesInfoStruct {
-    char_string season = 0;
-    char_string episode = 1;
+    long_char_string<256> season = 0;
+    long_char_string<256> episode = 1;
   }
 
   struct ChannelInfoStruct {
@@ -10264,20 +10186,20 @@ cluster Channel = 1284 {
   }
 
   struct ProgramStruct {
-    char_string identifier = 0;
+    char_string<255> identifier = 0;
     ChannelInfoStruct channel = 1;
     epoch_s startTime = 2;
     epoch_s endTime = 3;
-    char_string title = 4;
-    optional char_string subtitle = 5;
-    optional char_string description = 6;
+    char_string<255> title = 4;
+    optional char_string<255> subtitle = 5;
+    optional long_char_string<8192> description = 6;
     optional char_string audioLanguages[] = 7;
     optional char_string ratings[] = 8;
-    optional char_string thumbnailUrl = 9;
-    optional char_string posterArtUrl = 10;
-    optional char_string dvbiUrl = 11;
-    optional char_string releaseDate = 12;
-    optional char_string parentalGuidanceText = 13;
+    optional long_char_string<8192> thumbnailUrl = 9;
+    optional long_char_string<8192> posterArtUrl = 10;
+    optional long_char_string<8192> dvbiUrl = 11;
+    optional char_string<30> releaseDate = 12;
+    optional char_string<255> parentalGuidanceText = 13;
     optional RecordingFlagBitmap recordingFlag = 14;
     optional nullable SeriesInfoStruct seriesInfo = 15;
     optional ProgramCategoryStruct categoryList[] = 16;
@@ -10287,8 +10209,8 @@ cluster Channel = 1284 {
 
   struct PageTokenStruct {
     optional int16u limit = 0;
-    optional char_string after = 1;
-    optional char_string before = 2;
+    optional long_char_string<8192> after = 1;
+    optional long_char_string<8192> before = 2;
   }
 
   struct ChannelPagingStruct {
@@ -10342,7 +10264,7 @@ cluster Channel = 1284 {
     optional PageTokenStruct pageToken = 3;
     optional RecordingFlagBitmap recordingFlag = 4;
     optional AdditionalInfoStruct externalIDList[] = 5;
-    optional octet_string data = 6;
+    optional long_octet_string<8092> data = 6;
   }
 
   response struct ProgramGuideResponse = 5 {
@@ -10351,28 +10273,28 @@ cluster Channel = 1284 {
   }
 
   request struct RecordProgramRequest {
-    char_string programIdentifier = 0;
+    char_string<255> programIdentifier = 0;
     boolean shouldRecordSeries = 1;
     AdditionalInfoStruct externalIDList[] = 2;
-    octet_string data = 3;
+    long_octet_string<8092> data = 3;
   }
 
   request struct CancelRecordProgramRequest {
-    char_string programIdentifier = 0;
+    char_string<255> programIdentifier = 0;
     boolean shouldRecordSeries = 1;
     AdditionalInfoStruct externalIDList[] = 2;
-    octet_string data = 3;
+    long_octet_string<8092> data = 3;
   }
 
-  /** Change the channel on the media player to the channel case-insensitive exact matching the value passed as an argument. */
+  /** Change the channel to the channel case-insensitive exact matching the value passed as an argument. */
   command ChangeChannel(ChangeChannelRequest): ChangeChannelResponse = 0;
-  /** Change the channel on the media plaeyer to the channel with the given Number in the ChannelList attribute. */
+  /** Change the channel to the channel with the given Number in the ChannelList attribute. */
   command ChangeChannelByNumber(ChangeChannelByNumberRequest): DefaultSuccess = 2;
-  /** This command provides channel up and channel down functionality, but allows channel index jumps of size Count. When the value of the increase or decrease is larger than the number of channels remaining in the given direction, then the behavior SHALL be to return to the beginning (or end) of the channel list and continue. For example, if the current channel is at index 0 and count value of -1 is given, then the current channel should change to the last channel. */
+  /** This command provides channel up and channel down functionality, but allows channel index jumps of size Count. */
   command SkipChannel(SkipChannelRequest): DefaultSuccess = 3;
-  /** This command retrieves the program guide. It accepts several filter parameters to return specific schedule and program information from a content app. The command shall receive in response a ProgramGuideResponse. */
+  /** This command retrieves the program guide. */
   command GetProgramGuide(GetProgramGuideRequest): ProgramGuideResponse = 4;
-  /** Record a specific program or series when it goes live. This functionality enables DVR recording features. */
+  /** Record a specific program or series when it goes live. */
   command RecordProgram(RecordProgramRequest): DefaultSuccess = 6;
   /** Cancel recording for a specific program or series. */
   command CancelRecordProgram(CancelRecordProgramRequest): DefaultSuccess = 7;
@@ -10498,6 +10420,7 @@ cluster MediaPlayback = 1286 {
     optional nullable char_string<64> artist = 6;
     optional nullable char_string<64> album = 7;
     optional nullable char_string<64> track = 8;
+    optional long_char_string<8192> imageURL = 9;
   }
 
   struct PlaybackPositionStruct {
@@ -10528,8 +10451,8 @@ cluster MediaPlayback = 1286 {
   readonly attribute optional nullable TrackStruct availableAudioTracks[] = 8;
   readonly attribute optional nullable TrackStruct activeTextTrack = 9;
   readonly attribute optional nullable TrackStruct availableTextTracks[] = 10;
-  provisional readonly attribute nullable int32u availableCommands[] = 11;
-  provisional readonly attribute nullable ContentInfoStruct contentInfo = 12;
+  readonly attribute nullable int32u availableCommands[] = 11;
+  readonly attribute nullable ContentInfoStruct contentInfo = 12;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -10886,25 +10809,25 @@ cluster ContentLauncher = 1290 {
     MetricTypeEnum metric = 2;
   }
 
-  struct ContentAppInfo {
+  struct ContentAppInfoStruct {
     int16u contentAppVendorID = 0;
     int16u contentAppProductID = 1;
     long_char_string<1024> data = 2;
   }
 
-  struct LaunchUrlInfo {
+  struct LaunchURLInfoStruct {
     long_char_string<8192> url = 0;
     optional nullable long_char_string<1024> data = 1;
     optional nullable long_char_string<256> contentType = 2;
     optional nullable char_string contentHeaders[] = 3;
     optional nullable int32u offsetMillisecs = 4;
     optional nullable QueueTypeEnum queueType = 5;
-    optional nullable long_char_string<8192> nextUrl = 6;
+    optional nullable long_char_string<8192> nextURL = 6;
   }
 
-  struct ReplicationInfo {
-    optional nullable LaunchUrlInfo launchUrlInfo = 0;
-    optional nullable ContentAppInfo contentAppInfo = 1;
+  struct ReplicationInfoStruct {
+    optional nullable LaunchURLInfoStruct launchURLInfo = 0;
+    optional nullable ContentAppInfoStruct contentAppInfo = 1;
   }
 
   struct TrackPreferenceStruct {
@@ -10954,14 +10877,14 @@ cluster ContentLauncher = 1290 {
     char_string<48> presetName = 1;
   }
 
-  provisional info event ContentReplication = 0 {
+  info event ContentReplication = 0 {
     StatusEnum status = 0;
   }
 
   readonly attribute optional char_string acceptHeader[] = 0;
   readonly attribute optional SupportedProtocolsBitmap supportedStreamingProtocols = 1;
-  provisional readonly attribute optional boolean movable = 2;
-  provisional readonly attribute optional ContentPresetStruct presets[] = 3;
+  readonly attribute optional boolean movable = 2;
+  readonly attribute optional ContentPresetStruct presets[] = 3;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -10971,7 +10894,7 @@ cluster ContentLauncher = 1290 {
   request struct LaunchContentRequest {
     ContentSearchStruct search = 0;
     boolean autoPlay = 1;
-    optional char_string data = 2;
+    optional long_char_string<1024> data = 2;
     optional PlaybackPreferencesStruct playbackPreferences = 3;
     optional boolean useCurrentContext = 4;
     optional nullable int16u contentAppVendorID = 5;
@@ -10987,7 +10910,7 @@ cluster ContentLauncher = 1290 {
     optional nullable char_string contentHeaders[] = 5;
     optional nullable int32u offsetMillisecs = 6;
     optional nullable QueueTypeEnum queueType = 7;
-    optional nullable long_char_string<8192> nextUrl = 8;
+    optional nullable long_char_string<8192> nextURL = 8;
   }
 
   response struct LauncherResponse = 2 {
@@ -10997,7 +10920,7 @@ cluster ContentLauncher = 1290 {
 
   response struct ContentReplicationResponse = 4 {
     StatusEnum status = 0;
-    optional nullable ReplicationInfo replicationInfo = 1;
+    optional nullable ReplicationInfoStruct replicationInfo = 1;
   }
 
   request struct PlayPresetRequest {
@@ -11165,7 +11088,7 @@ cluster AccountLogin = 1294 {
     fabric_idx fabricIndex = 254;
   }
 
-  provisional readonly attribute optional boolean OAuthLoggedIn = 0;
+  readonly attribute optional boolean OAuthLoggedIn = 0;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -11204,7 +11127,7 @@ cluster AccountLogin = 1294 {
   fabric timed command access(invoke: administer) Login(LoginRequest): DefaultSuccess = 2;
   /** The purpose of this command is to instruct the Content App to clear the current user account. */
   fabric timed command Logout(LogoutRequest): DefaultSuccess = 3;
-  /** This command initiates OAuth 2.0 Device Authorization Grant flow in a Content App. */
+  /** This command initiates the OAuth 2.0 Device Authorization Grant Rfc8628 flow in a Content App. */
   fabric timed command access(invoke: administer) GetDeviceAuthURI(): GetDeviceAuthURIResponse = 4;
 }
 
@@ -11414,7 +11337,7 @@ cluster ContentAppObserver = 1296 {
 }
 
 /** This cluster provides an interface for managing and sharing media files on devices such as Streaming Speakers, Smart TVs, or other media playback devices. */
-provisional cluster MediaFileManagement = 1297 {
+cluster MediaFileManagement = 1297 {
   revision 1;
 
   enum FileStatusEnum : enum8 {
@@ -11439,15 +11362,15 @@ provisional cluster MediaFileManagement = 1297 {
     long_char_string<256> imageURI = 4;
   }
 
-  provisional info event SharedFilesAdded = 0 {
+  info event SharedFilesAdded = 0 {
     int16u requestID = 0;
     int16u responseID = 1;
   }
 
-  provisional readonly fixed attribute access(read: manage) int64u totalStorage = 0;
-  provisional readonly attribute access(read: manage) int64u availableStorage = 1;
-  provisional readonly attribute access(read: manage) FileDescriptionStruct availableFiles[] = 2;
-  provisional readonly fixed attribute char_string supportedMimeTypes[] = 3;
+  readonly fixed attribute access(read: manage) int64u totalStorage = 0;
+  readonly attribute access(read: manage) int64u availableStorage = 1;
+  readonly attribute access(read: manage) FileDescriptionStruct availableFiles[] = 2;
+  readonly fixed attribute char_string supportedMimeTypes[] = 3;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
   readonly attribute attrib_id attributeList[] = 65531;
@@ -11506,7 +11429,7 @@ provisional cluster MediaFileManagement = 1297 {
 }
 
 /** This cluster provides attributes and commands to control the audio output volume and frequency corrections of a device. */
-provisional cluster AudioControl = 1298 {
+cluster AudioControl = 1298 {
   revision 1;
 
   enum UnmutePolicyEnum : enum8 {
@@ -11986,7 +11909,7 @@ cluster CameraAvStreamManagement = 1361 {
   command access(invoke: manage) VideoStreamDeallocate(VideoStreamDeallocateRequest): DefaultSuccess = 6;
   /** This command SHALL allocate a snapshot stream on the device and return an allocated snapshot stream identifier. */
   command access(invoke: manage) SnapshotStreamAllocate(SnapshotStreamAllocateRequest): SnapshotStreamAllocateResponse = 7;
-  /** This command SHALL be used to modify a stream specified by the VideoStreamID. */
+  /** This command SHALL be used to modify a stream specified by the SnapshotStreamID. */
   command access(invoke: manage) SnapshotStreamModify(SnapshotStreamModifyRequest): DefaultSuccess = 9;
   /** This command SHALL deallocate an snapshot stream on the camera, corresponding to the given snapshot stream identifier. */
   command access(invoke: manage) SnapshotStreamDeallocate(SnapshotStreamDeallocateRequest): DefaultSuccess = 10;
@@ -12091,7 +12014,7 @@ cluster CameraAvSettingsUserLevelManagement = 1362 {
   command MPTZMoveToPreset(MPTZMoveToPresetRequest): DefaultSuccess = 2;
   /** This command allows creating a new preset or updating the values of an existing one. */
   command MPTZSavePreset(MPTZSavePresetRequest): DefaultSuccess = 3;
-  /** This command SHALL remove a preset entry from the PresetMptzTable. */
+  /** This command SHALL remove a preset entry from the MPTZPresets attribute. */
   command MPTZRemovePreset(MPTZRemovePresetRequest): DefaultSuccess = 4;
   /** This command allows for setting the digital viewport for a specific Video Stream. */
   command DPTZSetViewport(DPTZSetViewportRequest): DefaultSuccess = 5;
@@ -12225,7 +12148,7 @@ cluster WebRTCTransportRequestor = 1364 {
   command Offer(OfferRequest): DefaultSuccess = 0;
   /** This command provides the stream requestor with the WebRTC session details (i.e. Session ID and SDP answer), It is the next command in the Offer/Answer flow to the ProvideOffer command. */
   command Answer(AnswerRequest): DefaultSuccess = 1;
-  /** This command allows for the object based ICE candidates generated after the initial Offer / Answer exchange, via a JSEP onicecandidate event, a DOM rtcpeerconnectioniceevent event, or other WebRTC compliant implementations, to be added to a session during the gathering phase. */
+  /** This command allows for the object based ICE candidates Rfc8839, 5.1, generated after the initial Offer / Answer exchange, via a JSEP onicecandidate event Rfc9429, 4.1.20, a DOM rtcpeerconnectioniceevent event, or other WebRTC compliant implementations, to be added to a session during the gathering phase. */
   command ICECandidates(ICECandidatesRequest): DefaultSuccess = 2;
   /** This command notifies the stream requestor that the provider has ended the WebRTC session. */
   command End(EndRequest): DefaultSuccess = 3;
@@ -12281,6 +12204,7 @@ cluster PushAvStreamTransport = 1365 {
     kAutomation = 1;
     kEmergency = 2;
     kDoorbellPressed = 3;
+    kAmbientContext = 4;
   }
 
   bitmap Feature : bitmap32 {
@@ -12373,7 +12297,7 @@ cluster PushAvStreamTransport = 1365 {
   }
 
   readonly fixed attribute SupportedFormatStruct supportedFormats[] = 0;
-  readonly attribute TransportConfigurationStruct currentConnections[] = 1;
+  readonly attribute fabric_sensitive TransportConfigurationStruct currentConnections[] = 1;
   provisional readonly attribute optional nullable int8u maxZones = 2;
   readonly attribute command_id generatedCommandList[] = 65528;
   readonly attribute command_id acceptedCommandList[] = 65529;
@@ -12420,7 +12344,7 @@ cluster PushAvStreamTransport = 1365 {
 
   request struct UpdateMotionZoneOptionsRequest {
     int16u connectionID = 0;
-    optional nullable TransportZoneOptionsStruct motionZones[] = 1;
+    nullable TransportZoneOptionsStruct motionZones[] = 1;
     optional nullable int8u motionSensitivity = 2;
   }
 
@@ -12449,7 +12373,7 @@ cluster Chime = 1366 {
     char_string<48> name = 1;
   }
 
-  provisional info event ChimeStartedPlaying = 0 {
+  info event ChimeStartedPlaying = 0 {
     int8u chimeID = 0;
   }
 
@@ -12503,7 +12427,7 @@ provisional cluster AvAnalysis = 1367 {
     optional nullable int16u zoneIDs[] = 1;
   }
 
-  struct TrackedContext {
+  struct TrackedContextStruct {
     int16u identifiedContextID = 0;
     SemanticTagStruct identifiedContext = 1;
     optional nullable int16u previousZone = 2;
@@ -12514,22 +12438,22 @@ provisional cluster AvAnalysis = 1367 {
 
   provisional info event AnalysisSessionStart = 0 {
     int16u sessionID = 0;
-    optional node_id sourceNodeId = 1;
+    optional node_id sourceNodeID = 1;
     nullable int16u triggeredZones[] = 2;
   }
 
   provisional info event AnalysisSessionEnd = 1 {
     int16u sessionID = 0;
-    optional node_id sourceNodeId = 1;
+    optional node_id sourceNodeID = 1;
   }
 
   provisional info event PerceivedContext = 2 {
     int16u sessionID = 0;
-    optional node_id sourceNodeId = 1;
+    optional node_id sourceNodeID = 1;
     optional epoch_us sourceStartTimestamp = 2;
-    optional TrackedContext newIdentifiedContexts[] = 3;
-    optional TrackedContext currentIdentifiedContexts[] = 4;
-    optional TrackedContext expiredContexts[] = 5;
+    optional TrackedContextStruct newIdentifiedContexts[] = 3;
+    optional TrackedContextStruct currentIdentifiedContexts[] = 4;
+    optional TrackedContextStruct expiredContexts[] = 5;
   }
 
   readonly fixed attribute SemanticTagStruct supportedAmbientContexts[] = 0;
@@ -12589,8 +12513,8 @@ provisional cluster AvAnalysis = 1367 {
 }
 
 /** The CommodityTariffCluster provides the mechanism for communicating Commodity Tariff information within the premises. */
-provisional cluster CommodityTariff = 1792 {
-  revision 2;
+cluster CommodityTariff = 1792 {
+  revision 1;
 
   enum AuxiliaryLoadSettingEnum : enum8 {
     kOff = 0;
@@ -13202,7 +13126,7 @@ cluster JointFabricAdministrator = 1875 {
   command access(invoke: administer) ICACCSRRequest(): ICACCSRResponse = 0;
   /** This command SHALL be generated and executed during Joint Commissioning Method and subsequently be responded in the form of an ICACResponse command. */
   command access(invoke: administer) AddICAC(AddICACRequest): ICACResponse = 2;
-  /** This command SHALL fail with a InvalidAdministratorFabricIndex status code sent back to the initiator if the AdministratorFabricIndex attribute has the value of null. */
+  /** This command is an alias onto the OpenCommissioningWindow command within the Joint Fabric Administrator Cluster. */
   command access(invoke: administer) OpenJointCommissioningWindow(OpenJointCommissioningWindowRequest): DefaultSuccess = 4;
   /** This command SHALL be sent by a candidate Joint Fabric Anchor Administrator to the current Joint Fabric Anchor Administrator to request transfer of the Anchor Fabric. */
   command access(invoke: administer) TransferAnchorRequest(): TransferAnchorResponse = 5;
@@ -13389,7 +13313,7 @@ cluster TlsClientManagement = 2050 {
 }
 
 /** This Meter Identification Cluster provides attributes for determining advanced information about utility metering device. */
-provisional cluster MeterIdentification = 2822 {
+cluster MeterIdentification = 2822 {
   revision 1;
 
   enum MeterTypeEnum : enum8 {
@@ -13415,28 +13339,8 @@ provisional cluster MeterIdentification = 2822 {
 }
 
 /** The Commodity Metering Cluster provides the mechanism for communicating commodity consumption information within a premises. */
-provisional cluster CommodityMetering = 2823 {
+cluster CommodityMetering = 2823 {
   revision 1;
-
-  shared enum MeasurementTypeEnum : enum16 {
-    kUnspecified = 0;
-    kVoltage = 1;
-    kActiveCurrent = 2;
-    kReactiveCurrent = 3;
-    kApparentCurrent = 4;
-    kActivePower = 5;
-    kReactivePower = 6;
-    kApparentPower = 7;
-    kRMSVoltage = 8;
-    kRMSCurrent = 9;
-    kRMSPower = 10;
-    kFrequency = 11;
-    kPowerFactor = 12;
-    kNeutralCurrent = 13;
-    kElectricalEnergy = 14;
-    kReactiveEnergy = 15;
-    kApparentEnergy = 16;
-  }
 
   struct MeteredQuantityStruct {
     int32u tariffComponentIDs[] = 0;

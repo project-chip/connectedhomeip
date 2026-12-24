@@ -81,33 +81,6 @@ enum class MeasurementMediumEnum : uint8_t
     kUnknownEnumValue = 3,
 };
 
-// Enum for MeasurementTypeEnum
-enum class MeasurementTypeEnum : uint16_t
-{
-    kUnspecified      = 0x00,
-    kVoltage          = 0x01,
-    kActiveCurrent    = 0x02,
-    kReactiveCurrent  = 0x03,
-    kApparentCurrent  = 0x04,
-    kActivePower      = 0x05,
-    kReactivePower    = 0x06,
-    kApparentPower    = 0x07,
-    kRMSVoltage       = 0x08,
-    kRMSCurrent       = 0x09,
-    kRMSPower         = 0x0A,
-    kFrequency        = 0x0B,
-    kPowerFactor      = 0x0C,
-    kNeutralCurrent   = 0x0D,
-    kElectricalEnergy = 0x0E,
-    kReactiveEnergy   = 0x0F,
-    kApparentEnergy   = 0x10,
-    // All received enum values that are not listed above will be mapped
-    // to kUnknownEnumValue. This is a helper enum value that should only
-    // be used by code to process how it handles receiving and unknown
-    // enum value. This specific should never be transmitted.
-    kUnknownEnumValue = 17,
-};
-
 // Enum for MeasurementUnitEnum
 enum class MeasurementUnitEnum : uint8_t
 {
@@ -470,6 +443,35 @@ enum class RelativePositionTag : uint8_t
     // be used by code to process how it handles receiving and unknown
     // enum value. This specific should never be transmitted.
     kUnknownEnumValue = 7,
+};
+
+// Enum for SemanticTagNamespaceID
+enum class SemanticTagNamespaceID : uint8_t
+{
+    kCompassDirection          = 0x02,
+    kCompassLocation           = 0x03,
+    kDirection                 = 0x04,
+    kLevel                     = 0x05,
+    kLocation                  = 0x06,
+    kNumber                    = 0x07,
+    kPosition                  = 0x08,
+    kElectricalMeasurement     = 0x0A,
+    kCommodityTariffChronology = 0x0B,
+    kCommodityTariffCommodity  = 0x0D,
+    kLaundry                   = 0x0E,
+    kPowerSource               = 0x0F,
+    kCommonArea                = 0x10,
+    kCommonLandmark            = 0x11,
+    kRelativePosition          = 0x12,
+    kClosure                   = 0x44,
+    kClosurePanel              = 0x45,
+    kClosureWindow             = 0x47,
+    kClosureCabinet            = 0x48,
+    // All received enum values that are not listed above will be mapped
+    // to kUnknownEnumValue. This is a helper enum value that should only
+    // be used by code to process how it handles receiving and unknown
+    // enum value. This specific should never be transmitted.
+    kUnknownEnumValue = 0,
 };
 
 // Enum for SoftwareVersionCertificationStatusEnum

@@ -20,14 +20,14 @@
 #include <EnergyEvseManager.h>
 #include <app/ConcreteAttributePath.h>
 #include <app/DefaultSafeAttributePersistenceProvider.h>
-#include <app/EventManagement.h>
-#include <app/EventReporter.h>
 #include <app/SafeAttributePersistenceProvider.h>
+#include <app/server-cluster/testing/TestServerClusterContext.h>
 #include <gtest/gtest.h>
-#include <lib/support/CHIPCounter.h>
 #include <lib/support/CHIPMem.h>
 #include <lib/support/DefaultStorageKeyAllocator.h>
 #include <lib/support/TestPersistentStorageDelegate.h>
+#include <lib/support/TimerDelegateMock.h>
+#include <lib/support/tests/ExtraPwTestMacros.h>
 #include <vector>
 
 using namespace chip;
@@ -53,22 +53,29 @@ void RecordStateChange(const EVSECbInfo * cb, intptr_t arg)
     }
 }
 
-// Records the ID of every event logged, to check which events the delegate generates
-class RecordingEventReporter : public EventReporter
-{
-public:
-    CHIP_ERROR NewEventGenerated(ConcreteEventPath & aPath, uint32_t aBytesConsumed) override
-    {
-        mEventIds.push_back(aPath.mEventId);
-        return CHIP_NO_ERROR;
-    }
-    void ScheduleUrgentEventDeliverySync(Optional<FabricIndex> fabricIndex) override {}
-
-    std::vector<EventId> mEventIds;
-};
-
 constexpr EventId kStarted = Events::EnergyTransferStarted::Id;
 constexpr EventId kStopped = Events::EnergyTransferStopped::Id;
+
+class PendingTimerDelegate : public TimerDelegateMock
+{
+public:
+    CriticalFailure StartTimer(TimerContext * context, System::Clock::Timeout timeout) override
+    {
+        mPendingContext = context;
+        return TimerDelegateMock::StartTimer(context, timeout);
+    }
+
+    void CancelTimer(TimerContext * context) override
+    {
+        mPendingContext = nullptr;
+        TimerDelegateMock::CancelTimer(context);
+    }
+
+    bool HasPendingTimer() const { return mPendingContext != nullptr; }
+
+private:
+    TimerContext * mPendingContext = nullptr;
+};
 
 class TestEnergyEvseDelegate : public ::testing::Test
 {
@@ -77,7 +84,7 @@ public:
     static void TearDownTestSuite() { chip::Platform::MemoryShutdown(); }
 
     TestEnergyEvseDelegate() :
-        mDelegate(mTargetsDelegate),
+        mDelegate(mTargetsDelegate, mTimerDelegate),
         mInstance(kEndpointId, mDelegate, BitMask<Feature, uint32_t>(Feature::kChargingPreferences, Feature::kV2x),
                   BitMask<OptionalAttributes, uint32_t>(OptionalAttributes::kSupportsUserMaximumChargingCurrent),
                   EnergyEvseCluster::OptionalCommandSet())
@@ -85,44 +92,34 @@ public:
 
     void SetUp() override
     {
-        const LogStorageResources logStorageResources[] = {
-            { mDebugEventBuffer, sizeof(mDebugEventBuffer), PriorityLevel::Debug },
-            { mInfoEventBuffer, sizeof(mInfoEventBuffer), PriorityLevel::Info },
-            { mCritEventBuffer, sizeof(mCritEventBuffer), PriorityLevel::Critical },
-        };
-        ASSERT_EQ(mEventCounter.Init(0), CHIP_NO_ERROR);
-        ASSERT_EQ(EventManagement::GetInstance().Init(nullptr, MATTER_ARRAY_SIZE(logStorageResources), mCircularEventBuffer,
-                                                      logStorageResources, &mEventCounter,
-                                                      System::SystemClock().GetMonotonicMilliseconds64(), &mEventReporter),
-                  CHIP_NO_ERROR);
-
         ASSERT_EQ(mProvider.Init(&mStorage), CHIP_NO_ERROR);
         SetSafeAttributePersistenceProvider(&mProvider);
 
         mDelegate.SetInstance(&mInstance);
+        ASSERT_SUCCESS(mInstance.GetCluster().Startup(mClusterContext.Get()));
         ASSERT_EQ(mDelegate.HwSetCircuitCapacity(kCircuitCapacity_mA), Status::Success);
     }
 
     void TearDown() override
     {
         mDelegate.CancelActiveTimers();
+        mInstance.GetCluster().Shutdown(ClusterShutdownType::kClusterShutdown);
         mDelegate.SetInstance(nullptr);
-        EventManagement::DestroyEventManagement();
     }
 
 protected:
     // The EnergyTransferStarted/Stopped events logged so far, in order
     std::vector<EventId> TransferEvents()
     {
-        std::vector<EventId> events;
-        for (EventId id : mEventReporter.mEventIds)
+        while (auto event = mClusterContext.EventsGenerator().GetNextEvent())
         {
+            const EventId id = event->eventOptions.mPath.mEventId;
             if (id == kStarted || id == kStopped)
             {
-                events.push_back(id);
+                mTransferEvents.push_back(id);
             }
         }
-        return events;
+        return mTransferEvents;
     }
 
     ConcreteAttributePath Path(AttributeId id) { return ConcreteAttributePath(kEndpointId, EnergyEvse::Id, id); }
@@ -152,20 +149,125 @@ protected:
         ASSERT_EQ(mInstance.GetState(), StateEnum::kPluggedInCharging);
     }
 
-    uint8_t mDebugEventBuffer[64];
-    uint8_t mInfoEventBuffer[1024];
-    uint8_t mCritEventBuffer[256];
-    CircularEventBuffer mCircularEventBuffer[3];
-    MonotonicallyIncreasingCounter<EventNumber> mEventCounter;
-    RecordingEventReporter mEventReporter;
-
     TestPersistentStorageDelegate mStorage;
     DefaultSafeAttributePersistenceProvider mProvider;
+    Testing::TestServerClusterContext mClusterContext;
+    std::vector<EventId> mTransferEvents;
     std::vector<StateEnum> mStateChanges; // declared before mDelegate so it outlives the registered callback
+    PendingTimerDelegate mTimerDelegate;
     EvseTargetsDelegate mTargetsDelegate;
     EnergyEvseDelegate mDelegate;
     Instance mInstance;
 };
+
+TEST_F(TestEnergyEvseDelegate, DirectClusterBindingClearsPreviousInstance)
+{
+    ASSERT_EQ(mDelegate.GetInstance(), &mInstance);
+    ASSERT_EQ(mDelegate.GetCluster(), &mInstance.GetCluster());
+    EnergyEvseCluster cluster(
+        EnergyEvseCluster::Config(kEndpointId, mDelegate, BitMask<Feature>(Feature::kChargingPreferences), {}, {}));
+
+    mDelegate.SetCluster(&cluster);
+
+    EXPECT_EQ(mDelegate.GetInstance(), nullptr);
+    EXPECT_EQ(mDelegate.GetCluster(), &cluster);
+
+    mDelegate.SetInstance(&mInstance);
+    EXPECT_EQ(mDelegate.GetInstance(), &mInstance);
+    EXPECT_EQ(mDelegate.GetCluster(), &mInstance.GetCluster());
+}
+
+TEST_F(TestEnergyEvseDelegate, NullClusterBindingClearsPreviousInstance)
+{
+    ASSERT_EQ(mDelegate.GetInstance(), &mInstance);
+    ASSERT_EQ(mDelegate.GetCluster(), &mInstance.GetCluster());
+
+    mDelegate.SetCluster(nullptr);
+
+    EXPECT_EQ(mDelegate.GetInstance(), nullptr);
+    EXPECT_EQ(mDelegate.GetCluster(), nullptr);
+}
+
+TEST_F(TestEnergyEvseDelegate, ClusterEventsReachFixtureRecorder)
+{
+    constexpr uint8_t uid[] = { 1, 2, 3, 4 };
+
+    EXPECT_EQ(mDelegate.HwSetRFID(ByteSpan(uid)), Status::Success);
+    auto event = mClusterContext.EventsGenerator().GetNextEvent();
+    ASSERT_TRUE(event.has_value());
+    EXPECT_EQ(event->eventOptions.mPath.mEventId, Events::Rfid::Id);
+    EXPECT_FALSE(mClusterContext.EventsGenerator().GetNextEvent().has_value());
+}
+
+TEST_F(TestEnergyEvseDelegate, EventSendersWithOnlyClusterBound)
+{
+    for (bool v2x : { false, true })
+    {
+        Testing::TestServerClusterContext context;
+        EvseTargetsDelegate targets;
+        EnergyEvseDelegate delegate(targets, mTimerDelegate);
+        BitMask<Feature> features(Feature::kChargingPreferences);
+        features.Set(Feature::kV2x, v2x);
+        EnergyEvseCluster cluster(EnergyEvseCluster::Config(kEndpointId, delegate, features, {}, {}));
+        delegate.SetCluster(&cluster);
+        ASSERT_EQ(delegate.GetInstance(), nullptr);
+        ASSERT_SUCCESS(cluster.Startup(context.Get()));
+        ASSERT_SUCCESS(cluster.SetSessionID(DataModel::Nullable<uint32_t>(1u)));
+        ASSERT_EQ(delegate.HwRegisterEvseCallbackHandler(
+                      [](const EVSECbInfo * cb, intptr_t) {
+                          if (cb->type == EVSECallbackType::EnergyMeterReadingRequested)
+                          {
+                              *cb->EnergyMeterReadingRequest.energyMeterValuePtr = 0;
+                          }
+                      },
+                      0),
+                  Status::Success);
+
+        ASSERT_EQ(delegate.SendEnergyTransferStartedEvent(), Status::Success);
+        auto started = context.EventsGenerator().GetNextEvent();
+        ASSERT_TRUE(started.has_value());
+        EXPECT_EQ(started->eventOptions.mPath.mEventId, kStarted);
+        Events::EnergyTransferStarted::DecodableType startedData;
+        ASSERT_SUCCESS(started->GetEventData(startedData));
+        EXPECT_EQ(startedData.sessionID, 1u);
+        EXPECT_EQ(startedData.maximumDischargeCurrent.HasValue(), v2x);
+
+        ASSERT_EQ(delegate.SendEnergyTransferStoppedEvent(EnergyTransferStoppedReasonEnum::kEVSEStopped), Status::Success);
+        auto stopped = context.EventsGenerator().GetNextEvent();
+        ASSERT_TRUE(stopped.has_value());
+        EXPECT_EQ(stopped->eventOptions.mPath.mEventId, kStopped);
+        Events::EnergyTransferStopped::DecodableType stoppedData;
+        ASSERT_SUCCESS(stopped->GetEventData(stoppedData));
+        EXPECT_EQ(stoppedData.sessionID, 1u);
+        EXPECT_EQ(stoppedData.energyDischarged.HasValue(), v2x);
+
+        constexpr uint8_t uid[] = { 1, 2, 3, 4 };
+        ASSERT_SUCCESS(cluster.SetSessionDuration(DataModel::Nullable<uint32_t>(0u)));
+        ASSERT_SUCCESS(cluster.SetSessionEnergyCharged(DataModel::Nullable<int64_t>(0)));
+        ASSERT_SUCCESS(cluster.SetSessionEnergyDischarged(DataModel::Nullable<int64_t>(0)));
+        EXPECT_EQ(delegate.HwSetRFID(ByteSpan(uid)), Status::Success);
+        EXPECT_EQ(delegate.SendEVConnectedEvent(), Status::Success);
+        EXPECT_EQ(delegate.SendEVNotDetectedEvent(), Status::Success);
+        EXPECT_EQ(delegate.SendFaultEvent(FaultStateEnum::kOther), Status::Success);
+        for (EventId id : { Events::Rfid::Id, Events::EVConnected::Id, Events::EVNotDetected::Id, Events::Fault::Id })
+        {
+            auto event = context.EventsGenerator().GetNextEvent();
+            ASSERT_TRUE(event.has_value());
+            EXPECT_EQ(event->eventOptions.mPath.mEventId, id);
+        }
+
+        // A cluster without a runtime context rejects event logging.
+        cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+        EXPECT_EQ(delegate.HwSetRFID(ByteSpan(uid)), Status::Failure);
+        EXPECT_EQ(delegate.SendEVConnectedEvent(), Status::Failure);
+        EXPECT_EQ(delegate.SendEVNotDetectedEvent(), Status::Failure);
+        EXPECT_EQ(delegate.SendEnergyTransferStartedEvent(), Status::Failure);
+        EXPECT_EQ(delegate.SendEnergyTransferStoppedEvent(EnergyTransferStoppedReasonEnum::kEVSEStopped), Status::Failure);
+        EXPECT_EQ(delegate.SendFaultEvent(FaultStateEnum::kOther), Status::Failure);
+        EXPECT_FALSE(context.EventsGenerator().GetNextEvent().has_value());
+        delegate.SetCluster(nullptr);
+    }
+}
 
 TEST_F(TestEnergyEvseDelegate, EnableDischargingIndefinitelyPersistsEnabledUntil)
 {
@@ -346,6 +448,11 @@ TEST_F(TestEnergyEvseDelegate, EnableDischargingFailsWhenDeadlineCannotBePersist
 TEST_F(TestEnergyEvseDelegate, DisableReportsFailureWhenDeadlineCannotBePersisted)
 {
     StartCharging();
+    uint32_t now = 0;
+    ASSERT_SUCCESS(System::Clock::GetClock_MatterEpochS(now));
+    ASSERT_EQ(mDelegate.EnableCharging(DataModel::Nullable<uint32_t>(now + 60), kMinimumCurrent_mA, kMaximumChargeCurrent_mA),
+              Status::Success);
+    ASSERT_TRUE(mTimerDelegate.HasPendingTimer());
 
     mStorage.AddPoisonKey(PoisonKey(Attributes::ChargingEnabledUntil::Id));
     EXPECT_EQ(mDelegate.Disable(), Status::Failure);
@@ -355,6 +462,54 @@ TEST_F(TestEnergyEvseDelegate, DisableReportsFailureWhenDeadlineCannotBePersiste
     EXPECT_EQ(mInstance.GetSupplyState(), SupplyStateEnum::kDisabled);
     EXPECT_EQ(mInstance.GetState(), StateEnum::kPluggedInDemand);
     EXPECT_EQ(mInstance.GetMaximumChargeCurrent(), 0);
+    EXPECT_FALSE(mTimerDelegate.HasPendingTimer());
+}
+
+TEST_F(TestEnergyEvseDelegate, DisableCancelsPendingDeadline)
+{
+    uint32_t now = 0;
+    ASSERT_SUCCESS(System::Clock::GetClock_MatterEpochS(now));
+    ASSERT_EQ(mDelegate.EnableCharging(DataModel::Nullable<uint32_t>(now + 60), kMinimumCurrent_mA, kMaximumChargeCurrent_mA),
+              Status::Success);
+    ASSERT_TRUE(mTimerDelegate.HasPendingTimer());
+
+    ASSERT_EQ(mDelegate.Disable(), Status::Success);
+
+    EXPECT_FALSE(mTimerDelegate.HasPendingTimer());
+    mTimerDelegate.AdvanceClock(System::Clock::Seconds32(60));
+    EXPECT_FALSE(mTimerDelegate.HasPendingTimer());
+}
+
+TEST_F(TestEnergyEvseDelegate, DisableDuringFaultCancelsPendingDeadline)
+{
+    uint32_t now = 0;
+    ASSERT_SUCCESS(System::Clock::GetClock_MatterEpochS(now));
+    ASSERT_EQ(mDelegate.EnableDischarging(DataModel::Nullable<uint32_t>(now + 60), kMaximumDischargeCurrent_mA), Status::Success);
+    ASSERT_EQ(mDelegate.HwSetFault(FaultStateEnum::kOther), Status::Success);
+    ASSERT_TRUE(mTimerDelegate.HasPendingTimer());
+
+    ASSERT_EQ(mDelegate.Disable(), Status::Success);
+
+    EXPECT_FALSE(mTimerDelegate.HasPendingTimer());
+    ASSERT_EQ(mDelegate.HwSetFault(FaultStateEnum::kNoError), Status::Success);
+    EXPECT_EQ(mInstance.GetSupplyState(), SupplyStateEnum::kDisabled);
+}
+
+TEST_F(TestEnergyEvseDelegate, ExpiredDeadlineCancelsPendingTimer)
+{
+    uint32_t now = 0;
+    ASSERT_SUCCESS(System::Clock::GetClock_MatterEpochS(now));
+    ASSERT_EQ(mDelegate.EnableCharging(DataModel::Nullable<uint32_t>(now + 60), kMinimumCurrent_mA, kMaximumChargeCurrent_mA),
+              Status::Success);
+    ASSERT_TRUE(mTimerDelegate.HasPendingTimer());
+    ASSERT_SUCCESS(mInstance.SetChargingEnabledUntil(DataModel::Nullable<uint32_t>(1u)));
+
+    mTimerDelegate.AdvanceClock(System::Clock::Seconds32(60));
+
+    EXPECT_EQ(mInstance.GetSupplyState(), SupplyStateEnum::kDisabled);
+    EXPECT_FALSE(mTimerDelegate.HasPendingTimer());
+    mTimerDelegate.AdvanceClock(System::Clock::Seconds32(1));
+    EXPECT_FALSE(mTimerDelegate.HasPendingTimer());
 }
 
 TEST_F(TestEnergyEvseDelegate, ExpiryOfOneDeadlineKeepsTheOtherModeEnabled)
@@ -507,7 +662,7 @@ TEST_F(TestEnergyEvseDelegate, UserMaximumChargeCurrentWriteCancelsPendingDefaul
     // Use a fresh delegate so CircuitCapacity has not been reported yet
     mDelegate.SetInstance(nullptr);
     EvseTargetsDelegate targets;
-    EnergyEvseDelegate delegate(targets);
+    EnergyEvseDelegate delegate(targets, mTimerDelegate);
     Instance instance(kEndpointId, delegate, BitMask<Feature, uint32_t>(Feature::kChargingPreferences),
                       BitMask<OptionalAttributes, uint32_t>(OptionalAttributes::kSupportsUserMaximumChargingCurrent),
                       EnergyEvseCluster::OptionalCommandSet());
@@ -527,7 +682,7 @@ TEST_F(TestEnergyEvseDelegate, PendingDefaultAppliedWhenCircuitCapacityArrives)
 {
     mDelegate.SetInstance(nullptr);
     EvseTargetsDelegate targets;
-    EnergyEvseDelegate delegate(targets);
+    EnergyEvseDelegate delegate(targets, mTimerDelegate);
     Instance instance(kEndpointId, delegate, BitMask<Feature, uint32_t>(Feature::kChargingPreferences),
                       BitMask<OptionalAttributes, uint32_t>(OptionalAttributes::kSupportsUserMaximumChargingCurrent),
                       EnergyEvseCluster::OptionalCommandSet());
@@ -554,11 +709,13 @@ public:
     {
         TestEnergyEvseDelegate::SetUp();
         mManagerDelegate.SetInstance(&mManager);
+        ASSERT_SUCCESS(mManager.GetCluster().Startup(mClusterContext.Get()));
     }
 
     void TearDown() override
     {
         mManagerDelegate.CancelActiveTimers();
+        mManager.GetCluster().Shutdown(ClusterShutdownType::kClusterShutdown);
         mManagerDelegate.SetInstance(nullptr);
         TestEnergyEvseDelegate::TearDown();
     }
@@ -585,7 +742,7 @@ protected:
     }
 
     EvseTargetsDelegate mManagerTargets;
-    EnergyEvseDelegate mManagerDelegate{ mManagerTargets };
+    EnergyEvseDelegate mManagerDelegate{ mManagerTargets, mTimerDelegate };
     EnergyEvseManager mManager;
 };
 
@@ -705,7 +862,7 @@ TEST_F(TestEnergyEvseManagerLoad, IndefiniteChargingEnableSurvivesReload)
 
     // Simulate a reboot with a new delegate and manager reading the same storage
     EvseTargetsDelegate targets;
-    EnergyEvseDelegate delegate(targets);
+    EnergyEvseDelegate delegate(targets, mTimerDelegate);
     EnergyEvseManager manager(kEndpointId, delegate, BitMask<Feature, uint32_t>(Feature::kChargingPreferences, Feature::kV2x),
                               BitMask<OptionalAttributes, uint32_t>(OptionalAttributes::kSupportsUserMaximumChargingCurrent),
                               EnergyEvseCluster::OptionalCommandSet());
