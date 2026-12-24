@@ -643,10 +643,14 @@ private:
         {
             RegisterCreator("device-energy-management", [this]() {
                 VerifyOrDie(mContext.has_value());
-                return MakeDevice<EnergyManagement>(EnergyManagement::Context{
-                    .timerDelegate            = mContext->timerDelegate,
-                    .testEventTriggerDelegate = mContext->testEventTriggerDelegate,
-                });
+                return MakeDevice<EnergyManagement>(
+                    EnergyManagement::Context{
+                        .timerDelegate            = mContext->timerDelegate,
+                        .testEventTriggerDelegate = mContext->testEventTriggerDelegate,
+                    },
+                    EnergyManagement::Config{
+                        .featureFlags = BitMask<EnergyManagement::Feature>(EnergyManagement::Feature::kPowerAdjustment),
+                    });
             });
         }
         if constexpr (ALL_DEVICES_ENABLE_DIMMABLE_LIGHT)
