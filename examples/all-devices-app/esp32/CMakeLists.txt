@@ -47,15 +47,58 @@ if(${IDF_TARGET} STREQUAL "esp32s31")
     endif()
 endif()
 
+# The Core2 shares the ESP32 chip with the Basic/Gray but, like the CoreS3 and
+# the Mosaico, uses the LVGL renderer instead of the vendored TFT library.
+# Kconfig has not run yet at this point, so the device type is read from the
+# existing sdkconfig, or else from the contents of the SDKCONFIG_DEFAULTS files
+# (a -D variable or the environment, possibly a list) that will seed a fresh one.
+# File names cannot be used: build_examples.py copies the selected defaults to a
+# generic sdkconfig.defaults.
+set(_is_m5stack_core2 FALSE)
 if(${IDF_TARGET} STREQUAL "esp32")
+    set(_core2_config_files "")
+    if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig")
+        set(_core2_config_files "${CMAKE_CURRENT_LIST_DIR}/sdkconfig")
+    elseif(SDKCONFIG_DEFAULTS)
+        set(_core2_config_files "${SDKCONFIG_DEFAULTS}")
+    elseif(DEFINED ENV{SDKCONFIG_DEFAULTS})
+        set(_core2_config_files "$ENV{SDKCONFIG_DEFAULTS}")
+    endif()
+
+    foreach(_sdkcfg IN LISTS _core2_config_files)
+        if(NOT IS_ABSOLUTE "${_sdkcfg}")
+            set(_sdkcfg "${CMAKE_CURRENT_LIST_DIR}/${_sdkcfg}")
+        endif()
+        if(EXISTS "${_sdkcfg}")
+            file(STRINGS "${_sdkcfg}" _core2_sdkconfig_match REGEX "^CONFIG_DEVICE_TYPE_M5STACK_CORE2=y$")
+            if(_core2_sdkconfig_match)
+                set(_is_m5stack_core2 TRUE)
+                break()
+            endif()
+        endif()
+    endforeach()
+endif()
+
+if(${IDF_TARGET} STREQUAL "esp32" AND NOT _is_m5stack_core2)
     list(APPEND EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/third_party/connectedhomeip/examples/common/m5stack-tft/repo/components")
 else()
     # screen-framework draws through the vendored TFT library, which only builds
-    # for the ESP32.  "main" implicitly requires every discovered component, so
-    # the framework has to be excluded rather than just left unused: its headers
-    # pull in tft.h as soon as CONFIG_HAVE_DISPLAY is set, whichever renderer
-    # that display happens to use.
+    # for the ESP32 Basic/Gray.  "main" implicitly requires every discovered
+    # component, so the framework has to be excluded rather than just left
+    # unused: its headers pull in tft.h as soon as CONFIG_HAVE_DISPLAY is set,
+    # whichever renderer that display happens to use.
     list(APPEND EXCLUDE_COMPONENTS screen-framework)
+endif()
+
+if(_is_m5stack_core2)
+    # The espressif/m5stack_core_2 BSP is declared in main/board/core2/idf_component.yml
+    # rather than main/idf_component.yml: the component manager's rules can only
+    # gate a dependency on the chip target, not on the device type, so declaring
+    # it there would fetch and build it for every ESP32 target, colliding with
+    # the vendored TFT library's own "spiffs" component on the Basic/Gray.
+    # EXTRA_COMPONENT_DIRS makes the manifest itself conditional: the component
+    # manager never sees the dependency unless this directory is scanned.
+    list(APPEND EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/main/board/core2")
 endif()
 
 # Compute project (output binary) name from the device selection.
