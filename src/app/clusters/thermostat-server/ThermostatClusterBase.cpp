@@ -40,6 +40,22 @@ namespace app {
 namespace Clusters {
 namespace Thermostat {
 
+namespace {
+
+bool AllowsHeating(ControlSequenceOfOperationEnum controlSequenceOfOperation)
+{
+    return controlSequenceOfOperation != ControlSequenceOfOperationEnum::kCoolingOnly &&
+        controlSequenceOfOperation != ControlSequenceOfOperationEnum::kCoolingWithReheat;
+}
+
+bool AllowsCooling(ControlSequenceOfOperationEnum controlSequenceOfOperation)
+{
+    return controlSequenceOfOperation != ControlSequenceOfOperationEnum::kHeatingOnly &&
+        controlSequenceOfOperation != ControlSequenceOfOperationEnum::kHeatingWithReheat;
+}
+
+} // namespace
+
 ThermostatClusterBase::ThermostatClusterBase(EndpointId endpointId, const BitFlags<Thermostat::Feature> features,
                                              const Config & config, Thermostat::Delegate & delegate) :
     DefaultServerCluster({ endpointId, Thermostat::Id }),
@@ -113,28 +129,28 @@ Status ThermostatClusterBase::SetSystemMode(SystemModeEnum systemMode)
         }
         break;
     case SystemModeEnum::kCool:
-        if (!mFeatures.Has(Feature::kCooling))
+        if (!mFeatures.Has(Feature::kCooling) || !AllowsCooling(GetControlSequenceOfOperation()))
         {
             ChipLogDetail(Zcl, "Cooling mode is not supported");
             return Status::ConstraintError;
         }
         break;
     case SystemModeEnum::kHeat:
-        if (!mFeatures.Has(Feature::kHeating))
+        if (!mFeatures.Has(Feature::kHeating) || !AllowsHeating(GetControlSequenceOfOperation()))
         {
             ChipLogDetail(Zcl, "Heating mode is not supported");
             return Status::ConstraintError;
         }
         break;
     case SystemModeEnum::kEmergencyHeat:
-        if (!mFeatures.Has(Feature::kHeating))
+        if (!mFeatures.Has(Feature::kHeating) || !AllowsHeating(GetControlSequenceOfOperation()))
         {
             ChipLogDetail(Zcl, "Emergency heat mode is not supported");
             return Status::ConstraintError;
         }
         break;
     case SystemModeEnum::kPrecooling:
-        if (!mFeatures.Has(Feature::kCooling))
+        if (!mFeatures.Has(Feature::kCooling) || !AllowsCooling(GetControlSequenceOfOperation()))
         {
             ChipLogDetail(Zcl, "Precooling mode is not supported");
             return Status::ConstraintError;
