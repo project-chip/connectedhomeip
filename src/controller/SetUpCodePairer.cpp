@@ -69,9 +69,10 @@ CHIP_ERROR SetUpCodePairer::PairDevice(NodeId remoteId, const char * setUpCode, 
             mDiscoveryType == discoveryType)
         {
             // Not passing a discriminator is ok, since we have only one payload.
-            mPASECompletedSynchronously = false;
+            auto successesBefore = mPASESuccessCount;
             NotifyCommissionableDeviceDiscovered(resolutionData.Value(), /* matchedLongDiscriminator = */ std::nullopt);
-            VerifyOrReturnError(mWaitingForPASE || DiscoveryInProgress() || mPASECompletedSynchronously, NoPASEInFlightError());
+            VerifyOrReturnError(mWaitingForPASE || DiscoveryInProgress() || mPASESuccessCount != successesBefore,
+                                NoPASEInFlightError());
             return CHIP_NO_ERROR;
         }
     }
@@ -87,9 +88,9 @@ CHIP_ERROR SetUpCodePairer::PairDevice(NodeId remoteId, const char * setUpCode, 
     {
         // No need to pass in a discriminator if we have only one payload, which
         // is good because we don't have a full discriminator here anyway.
-        mPASECompletedSynchronously = false;
+        auto successesBefore = mPASESuccessCount;
         NotifyCommissionableDeviceDiscovered(resolutionData.Value(), /* matchedLongDiscriminator = */ std::nullopt);
-        VerifyOrReturnError(mWaitingForPASE || mPASECompletedSynchronously, NoPASEInFlightError());
+        VerifyOrReturnError(mWaitingForPASE || mPASESuccessCount != successesBefore, NoPASEInFlightError());
         return CHIP_NO_ERROR;
     }
 
@@ -967,8 +968,8 @@ void SetUpCodePairer::OnPairingComplete(CHIP_ERROR error, const std::optional<Re
     {
         ChipLogProgress(Controller, "PASE session established with commissionee. Stopping discovery.");
         ResetDiscoveryState();
-        mRemoteId                   = kUndefinedNodeId;
-        mPASECompletedSynchronously = true;
+        mRemoteId = kUndefinedNodeId;
+        ++mPASESuccessCount;
         MATTER_LOG_METRIC_END(kMetricSetupCodePairerPairDevice, error);
         if (pairingDelegate != nullptr)
         {
