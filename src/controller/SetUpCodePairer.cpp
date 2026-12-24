@@ -69,8 +69,9 @@ CHIP_ERROR SetUpCodePairer::PairDevice(NodeId remoteId, const char * setUpCode, 
             mDiscoveryType == discoveryType)
         {
             // Not passing a discriminator is ok, since we have only one payload.
+            mPASECompletedSynchronously = false;
             NotifyCommissionableDeviceDiscovered(resolutionData.Value(), /* matchedLongDiscriminator = */ std::nullopt);
-            VerifyOrReturnError(mWaitingForPASE || DiscoveryInProgress(), NoPASEInFlightError());
+            VerifyOrReturnError(mWaitingForPASE || DiscoveryInProgress() || mPASECompletedSynchronously, NoPASEInFlightError());
             return CHIP_NO_ERROR;
         }
     }
@@ -86,8 +87,9 @@ CHIP_ERROR SetUpCodePairer::PairDevice(NodeId remoteId, const char * setUpCode, 
     {
         // No need to pass in a discriminator if we have only one payload, which
         // is good because we don't have a full discriminator here anyway.
+        mPASECompletedSynchronously = false;
         NotifyCommissionableDeviceDiscovered(resolutionData.Value(), /* matchedLongDiscriminator = */ std::nullopt);
-        VerifyOrReturnError(mWaitingForPASE, NoPASEInFlightError());
+        VerifyOrReturnError(mWaitingForPASE || mPASECompletedSynchronously, NoPASEInFlightError());
         return CHIP_NO_ERROR;
     }
 
@@ -965,7 +967,8 @@ void SetUpCodePairer::OnPairingComplete(CHIP_ERROR error, const std::optional<Re
     {
         ChipLogProgress(Controller, "PASE session established with commissionee. Stopping discovery.");
         ResetDiscoveryState();
-        mRemoteId = kUndefinedNodeId;
+        mRemoteId                   = kUndefinedNodeId;
+        mPASECompletedSynchronously = true;
         MATTER_LOG_METRIC_END(kMetricSetupCodePairerPairDevice, error);
         if (pairingDelegate != nullptr)
         {
@@ -998,10 +1001,10 @@ void SetUpCodePairer::OnPairingComplete(CHIP_ERROR error, const std::optional<Re
 
     // We failed to establish PASE.  Try the next thing we have discovered, if
     // any.
+    mLastPASEError = error;
     if (TryNextRendezvousParameters())
     {
         // Keep waiting until that finishes.  Don't call OnPairingComplete yet.
-        mLastPASEError = error;
         return;
     }
 

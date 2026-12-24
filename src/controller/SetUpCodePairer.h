@@ -324,6 +324,10 @@ private:
     // mLastPASEStartError is the error from the last PASE attempt that failed to start.
     CHIP_ERROR mLastPASEStartError = CHIP_NO_ERROR;
 
+    // mPASECompletedSynchronously is true once a PASE session is established.  PairDevice clears it before handing over
+    // resolution data, so it is true afterwards only when that attempt succeeded before EstablishPASEConnection returned.
+    bool mPASECompletedSynchronously = false;
+
 #if CHIP_SUPPORT_THREAD_MESHCOP
     Optional<ThreadMeshcopCommissionParameters> mThreadMeshcopCommissionParams;
     ThreadMeshcopCommissionProxy * mThreadMeshcopCommissionProxy = nullptr;
