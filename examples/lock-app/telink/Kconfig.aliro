@@ -1,0 +1,99 @@
+#
+#    Copyright (c) 2023-2026 Project CHIP Authors
+#
+#    Licensed under the Apache License, Version 2.0 (the "License");
+#    you may not use this file except in compliance with the License.
+#    You may obtain a copy of the License at
+#
+#        http://www.apache.org/licenses/LICENSE-2.0
+#
+#    Unless required by applicable law or agreed to in writing, software
+#    distributed under the License is distributed on an "AS IS" BASIS,
+#    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#    See the License for the specific language governing permissions and
+#    limitations under the License.
+#
+mainmenu "Matter Telink Lock Example Application"
+
+config TELINK_ENABLE_ALIRO
+    bool
+    default y
+
+# Tercel's app-local partition map reserves factory data and Matter settings.
+config HAS_FLASH_LOAD_OFFSET
+    default y if SOC_RISCV_TELINK_TL721X
+
+config USE_DT_CODE_PARTITION
+    default y if SOC_RISCV_TELINK_TL721X
+
+config SETTINGS_NVS_NAME_CACHE
+    default y
+
+config SETTINGS_NVS_NAME_CACHE_SIZE
+    default 256
+
+config ALIRO_CSA_BLE_TEST_CREDENTIALS
+    default n
+
+menu "Aliro configuration"
+
+config ALIRO_TRANSPORT_NFC
+    default y
+    select GPIO
+    select SPI
+
+config ALIRO_TRANSPORT_BLE
+    default n if SOC_RISCV_TELINK_TL323X
+    default y if SOC_RISCV_TELINK_TL721X
+    select BT
+    select GPIO
+    select SPI
+    select BT_PERIPHERAL
+    select BT_HOST_CRYPTO
+    select BT_SMP
+    select BT_L2CAP_DYNAMIC_CHANNEL
+    # BLE enables PSA crypto; Matter's CSR signing needs deterministic ECDSA.
+    select PSA_WANT_ALG_DETERMINISTIC_ECDSA
+
+config ALIRO_ONLY_BLE_FLOW_SUPP
+    depends on ALIRO_TRANSPORT_BLE
+    default y
+
+config ALIRO_BLE_UWB_FLOW_SUPP
+    depends on ALIRO_TRANSPORT_BLE
+    default y
+
+config ALIRO_BLE_UWB_AUTO_LOCK
+    depends on ALIRO_BLE_UWB_FLOW_SUPP
+    default n
+
+config ALIRO_NFC_POLLER_THREAD_STACK_SIZE
+    depends on ALIRO_TRANSPORT_NFC
+    default 4096
+
+config ALIRO_NFC_ECP_ENABLE
+    depends on ALIRO_TRANSPORT_NFC
+    default n
+
+config ALIRO_NFC_REMOVAL_LED
+    depends on ALIRO_TRANSPORT_NFC
+    default n
+
+config ALIRO_LOG_LEVEL
+    range 0 4
+    default 3
+    help
+      Keep protocol logging at informational level for normal builds. Level 4
+      exposes ephemeral and derived transaction keys and is for controlled
+      development only.
+config ALIRO_FAST_TRANSACTION
+    default n
+
+config ALIRO_KEYSLOT_CREDENTIALS
+    default n
+
+endmenu
+
+rsource "../../../config/telink/chip-module/Kconfig.defaults"
+
+source "$(TELINK_ALIRO_ROOT)/Kconfig"

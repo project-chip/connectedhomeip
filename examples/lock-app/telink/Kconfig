@@ -1,5 +1,5 @@
 #
-#    Copyright (c) 2023 Project CHIP Authors
+#    Copyright (c) 2023-2026 Project CHIP Authors
 #
 #    Licensed under the Apache License, Version 2.0 (the "License");
 #    you may not use this file except in compliance with the License.
@@ -15,6 +15,10 @@
 #
 mainmenu "Matter Telink Lock Example Application"
 
+config TELINK_ENABLE_ALIRO
+    bool
+    default n
+
 if BOARD_TLSR9528A_RETENTION || BOARD_TLSR9518ADK80D_RETENTION
 config COMMON_LIBC_MALLOC_ARENA_SIZE
     default 9216
@@ -25,6 +29,21 @@ config SETTINGS_NVS_NAME_CACHE
 
 config SETTINGS_NVS_NAME_CACHE_SIZE
     default 256
+
+config LZMA
+    default n if !COMPRESS_LZMA
+
+config CHIP_ICD_SLOW_POLL_INTERVAL
+    default 7500 if CHIP_ENABLE_ICD_SUPPORT
+
+config CHIP_ICD_FAST_POLLING_INTERVAL
+    default 200 if CHIP_ENABLE_ICD_SUPPORT
+
+config CHIP_ICD_ACTIVE_MODE_THRESHOLD
+    default 300 if CHIP_ENABLE_ICD_SUPPORT
+
+config CHIP_ICD_IDLE_MODE_DURATION
+    default 900 if CHIP_ENABLE_ICD_SUPPORT
 
 rsource "../../../config/telink/chip-module/Kconfig.defaults"
 source "Kconfig.zephyr"

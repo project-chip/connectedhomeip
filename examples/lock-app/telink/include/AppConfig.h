@@ -1,6 +1,6 @@
 /*
  *
- *    Copyright (c) 2023 Project CHIP Authors
+ *    Copyright (c) 2023-2026 Project CHIP Authors
  *    All rights reserved.
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
@@ -20,6 +20,20 @@
 
 // ---- Lock Example App Config ----
 
+#ifdef CONFIG_TELINK_ENABLE_ALIRO
+
+#define LOCK_MANAGER_ACTUATOR_MOVEMENT_TIME_MS 500
+
+#define APP_MAX_USERS 6
+#define APP_MAX_CREDENTIALS_PER_USER 6
+#define APP_MAX_PIN_CREDENTIALS 2
+#define APP_MAX_ALIRO_ISSUER_KEYS 3
+#define APP_MAX_ALIRO_ENDPOINT_KEYS 6
+
+#define APP_SET_DEVICE_INFO_PROVIDER 1
+
+#else // Standard lock
+
 #define LOCK_MANAGER_CONFIG_USE_NVM_CREDENTIAL_STORAGE 1
 #define LOCK_MANAGER_ACTUATOR_MOVEMENT_TIME_MS 2000
 
@@ -36,5 +50,7 @@
 #define APP_DEFAULT_WEEKDAY_SCHEDULE_PER_USER_COUNT 5
 #define APP_DEFAULT_YEARDAY_SCHEDULE_PER_USER_COUNT 5
 #define APP_DEFAULT_HOLYDAY_SCHEDULE_PER_USER_COUNT 5
+
+#endif /* CONFIG_TELINK_ENABLE_ALIRO */
 
 #define APP_SET_NETWORK_COMM_ENDPOINT_SEC 0

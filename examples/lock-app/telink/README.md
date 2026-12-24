@@ -5,6 +5,9 @@ device with one basic bolt. It uses button to test changing the lock and device
 states and LEDs to show the state of these changes. You can use this example as
 a reference for creating your own application.
 
+Aliro support is disabled by default. To enable it, see
+[Aliro support](#aliro-support).
+
 ![Telink B91 EVK](http://wiki.telink-semi.cn/wiki/assets/Hardware/B91_Generic_Starter_Kit_Hardware_Guide/connection_chart.png)
 
 ## Supported devices
@@ -206,3 +209,377 @@ Usage of OTA:
 Once the transfer is complete, OTA requestor sends ApplyUpdateRequest command to
 OTA provider for applying the image. Device will restart on successful
 application of OTA image.
+
+## Aliro support
+
+With Aliro enabled, the example demonstrates Matter door lock credential
+provisioning and Aliro NFC access on `tl3238x`. The application is commissioned
+over Matter BLE, operates on a Thread network, and uses a `CLRC663` NFC reader
+for Aliro standard transactions.
+
+Enable Aliro with `-DTELINK_ENABLE_ALIRO=y`. The application uses
+`prj_aliro.conf` for both supported boards, with board-specific transport
+defaults in `Kconfig.aliro`. On `tl7218x`, BLE and BLE + UWB flows are enabled
+by default. The default BLE + UWB configuration requires the external SR150
+module. The BLE configuration previously completed an authenticated RKE
+transaction with the CSA Aliro Test Tool while Matter remained operational over
+Thread.
+
+Matter owns the device lifecycle, BLE commissioning, Thread networking, and
+Matter persistence. The Aliro SDK is linked as a library and uses the same
+Zephyr Bluetooth host as Matter; it does not initialize or own a second BLE
+stack.
+
+### TL7218X flash layout
+
+Aliro uses application-specific flash overlays for 2 MiB and 4 MiB flash, with a
+dedicated read-only `uwb-fw` partition for the SR150 firmware. The firmware is
+extracted from the SDK during the build, verified before loading into the SR150,
+and included in `merged.bin` rather than the Matter OTA image.
+
+Partition offsets and sizes (in bytes, hexadecimal):
+
+| Partition       | 2 MiB (no OTA)       | 2 MiB (LZMA OTA)     | 4 MiB (no OTA)       | 4 MiB (LZMA OTA)      |
+| --------------- | -------------------- | -------------------- | -------------------- | --------------------- |
+| MCUboot         | —                    | `0x0 / 0x16000`      | —                    | `0x0 / 0x16000`       |
+| Application     | `0x0 / 0x1B9000`     | `0x16000 / 0x10A000` | `0x0 / 0x3B9000`     | `0x16000 / 0x1C3000`  |
+| UWB firmware    | `0x1B9000 / 0x38000` | `0x120000 / 0x38000` | `0x3B9000 / 0x38000` | `0x1D9000 / 0x38000`  |
+| Factory data    | `0x1F1000 / 0x1000`  | `0x158000 / 0x1000`  | `0x3F1000 / 0x1000`  | `0x211000 / 0x1000`   |
+| Matter settings | `0x1F2000 / 0xC000`  | `0x159000 / 0xC000`  | `0x3F2000 / 0xC000`  | `0x212000 / 0xC000`   |
+| OTA secondary   | —                    | `0x165000 / 0x99000` | —                    | `0x21E000 / 0x1E0000` |
+| Vendor data     | `0x1FE000 / 0x2000`  | `0x1FE000 / 0x2000`  | `0x3FE000 / 0x2000`  | `0x3FE000 / 0x2000`   |
+
+Matter OTA with LZMA is supported by both flash layouts. The 2 MiB layout has
+limited space for future application growth. OTA and LZMA compression remain
+disabled by default. TL3238X and standard Matter lock flash layouts are
+unchanged.
+
+When switching from an older layout, or between flash layouts, use a clean flash
+with `merged.bin` and commission the accessory again. Settings and factory data
+are not migrated. Regenerate factory data if used and preserve vendor data when
+erasing flash.
+
+Matter OTA does not update the `uwb-fw` partition. OTA images must use the same
+flash layout and SR150 firmware as the installed image. If the SR150 firmware
+changes, flash a new `merged.bin`.
+
+### Supported devices
+
+| Board/SoC | Build target | NFC reader                | Zephyr Board Info                                                                                         |
+| :-------- | :----------- | :------------------------ | :-------------------------------------------------------------------------------------------------------- |
+| TL3238X   | `tl3238x`    | `CLRC663`                 | [TL3238X](https://github.com/telink-semi/zephyr/tree/telink_aliro_baza_zephyr_4.1.0/boards/telink/tl323x) |
+| TL7218X   | `tl7218x`    | Not used by BLE transport | [TL7218X](https://github.com/telink-semi/zephyr/tree/pre_release-v1.2-v4.1-branch/boards/telink/tl721x)   |
+
+The original Aliro NFC configuration was tested with Telink Zephyr revision
+`69f4e4ebf0f607c1808e6f5ff7e91c6f6c531a29`, Telink HAL revision
+`ce77c8f74d7e99a75d755dd4c3b43c859cb00b1b`, and Zephyr SDK 0.17.0. These
+revisions describe the validated TL3238X NFC configuration. The TL7218X BLE
+configuration requires the Telink concurrent BLE/Thread Zephyr branch and its
+matching HAL revision.
+
+### Implemented functionality
+
+-   Matter commissioning over BLE and normal operation over Thread.
+-   Two Matter fabrics with four access-control entries per fabric.
+-   A Door Lock endpoint with User, Aliro Provisioning, and Aliro BLE/UWB
+    features.
+-   Six users, two PIN credentials, three Aliro issuer keys, and six combined
+    Aliro endpoint keys of both eviction types.
+-   `CLRC663` low-power card detection using a GPIO interrupt, followed by an
+    Aliro standard NFC transaction.
+-   Authorization of the authenticated Aliro endpoint key against an occupied
+    Matter lock user before accepting the requested lock action.
+-   A simulated lock actuator controlled by Matter, NFC, or a button.
+
+Apple Home has been used to commission the device, provision a Home Key in Apple
+Wallet, and unlock the simulated Matter lock through the `CLRC663` reader.
+
+### Apple Home commissioning and NFC unlock flow
+
+The following sequence is intended to document the tested Apple Home flow from
+initial Matter commissioning through an Aliro NFC unlock.
+
+#### 1. Add the Matter accessory
+
+Open the Apple Home accessory setup flow and scan the Matter QR code, or enter
+the manual setup code. At this stage the lock is discovered through Matter BLE
+commissioning.
+
+|                               |                                |
+| :---------------------------: | :----------------------------: |
+| ![Left](./images/photo_1.jpg) | ![Right](./images/photo_2.jpg) |
+
+#### 2. Commission the lock, finish accessory and Home Key setup
+
+Apple Home establishes the commissioning session, provisions the Thread
+operational credentials, and adds the lock to the selected home.
+
+|                               |                                 |                                |
+| :---------------------------: | :-----------------------------: | :----------------------------: |
+| ![Left](./images/photo_3.jpg) | ![Center](./images/photo_4.jpg) | ![Right](./images/photo_5.jpg) |
+
+Complete the accessory name and room selection. Apple Home then provisions the
+Aliro reader configuration, issuer credentials, endpoint credentials, and lock
+users required for Home Key operation. | | | | :---: | :---: | |
+![Left](./images/photo_6.jpg) | ![Right](./images/photo_7.jpg) |
+
+#### 3. Confirm the commissioned lock
+
+Confirm that the lock appears in Apple Home and is reachable on the network. | |
+| | :---: | :---: | | ![Left](./images/photo_8.jpg) |
+![Right](./images/photo_9.jpg) |
+
+#### 4. Unlock with the Home Key in Apple Wallet over NFC
+
+Present the iPhone containing the Home Key to the `CLRC663` NFC reader. This is
+an Aliro NFC transaction; Matter BLE is not used. The application authenticates
+the endpoint key, verifies that it belongs to an occupied Matter lock user,
+performs the requested unlock action, and reports the updated Door Lock state
+over Thread. Apple Wallet confirms the transaction, and Apple Home displays the
+lock as unlocked.
+
+|                                |                                 |
+| :----------------------------: | :-----------------------------: |
+| ![Left](./images/photo_10.jpg) | ![Right](./images/photo_11.jpg) |
+
+### Build and flash with Aliro
+
+Build flow of this application doesn't change much from any other Telink example
+apps. Initial Matter/Zephyr environment setup is mostly the same as in
+[Telink Developer's Guide](https://doc.telink-semi.cn/doc/en/software/res/sdk/matter/telink_matter_developer_guide_en/).
+You just need to checkout specific branch of Zephyr using current Matter
+revision.
+
+1. Prepare the connectedhomeip and Telink Zephyr build environment. The Zephyr
+   workspace must include the `tl3238x` board and the Telink HAL revisions noted
+   above.
+
+2. Activate the Matter build environment from the connectedhomeip root:
+
+    ```bash
+    source scripts/activate.sh -p all,telink
+    ```
+
+3. Build the application from the connectedhomeip root.
+
+    Aliro NFC transport on TL3238X:
+
+    ```bash
+    west build -p always -b tl3238x -d build-tl3238x-nfc examples/lock-app/telink -- -DTELINK_ENABLE_ALIRO=y
+    ```
+
+    Aliro BLE/BLE + UWB on TL7218X requires the matching Telink concurrent
+    BLE/Thread Zephyr, HAL, and controller revisions:
+
+    ```bash
+    west build -p always -b tl7218x -d build-tl7218x-ble examples/lock-app/telink -- -DTELINK_ENABLE_ALIRO=y
+    ```
+
+    To enable Matter OTA, LZMA compression, and factory data on TL7218X with 2
+    MiB flash (use `-DFLASH_SIZE=4m` for 4 MiB):
+
+    ```bash
+    west build -p always -b tl7218x -d build-tl7218x-aliro-ota \
+        examples/lock-app/telink -- \
+        -DTELINK_ENABLE_ALIRO=y \
+        -DFLASH_SIZE=2m \
+        -DCONFIG_CHIP_OTA_REQUESTOR=y \
+        -DCONFIG_COMPRESS_LZMA=y \
+        -DCONFIG_CHIP_FACTORY_DATA=y \
+        -DCONFIG_CHIP_FACTORY_DATA_BUILD=y \
+        -DCONFIG_CHIP_FACTORY_DATA_MERGE_WITH_FIRMWARE=y
+    ```
+
+    The build is configured to download the `latest` SDK archive by default. If
+    the published SDK is not compatible with the current application, developers
+    with access to the Aliro source repository can add
+    `-DFETCHCONTENT_SOURCE_DIR_TELINK_ALIRO=/absolute/path/to/aliro` after `--`.
+    To select a different published SDK archive, use
+    `-DTELINK_ALIRO_SDK_URL=<sdk_archive_url>`. CSA Test Tool credentials are
+    disabled by default.
+
+4. Flash the generated `<build-directory>/zephyr/merged.bin` using the normal
+   procedure for the selected Telink board. The current board definitions do not
+   enable a `west flash` runner.
+
+    TL7218X builds using the `uwb-fw` partition generate `uwb_fw.bin`, which is
+    already included in `merged.bin`. Use `merged.bin` for initial flashing, not
+    `zephyr.bin` or `zephyr.signed.bin` alone. For OTA-enabled builds, use
+    `matter.ota` with the [Linux OTA Provider](#ota-with-linux-ota-provider). To
+    test OTA, flash the lower software version and provide the higher version's
+    `matter.ota` using the same layout and SR150 firmware.
+
+    If OTA fails due to repeated BDX message retries, try reducing the provider
+    block size without changing the requestor firmware:
+
+    ```bash
+    ./chip-ota-provider-app -f matter.ota --maxBDXBlockSize 512
+    ```
+
+    The default BDX block size remains unchanged.
+
+#### Build using the Matter build script
+
+From the connectedhomeip root, use the `aliro` target modifier to enable Aliro
+support. The standard lock target remains unchanged when the modifier is
+omitted.
+
+TL3238X (NFC):
+
+```bash
+./scripts/run_in_build_env.sh \
+    "./scripts/build/build_examples.py --target telink-tl3238x-lock-aliro build"
+```
+
+TL7218X (BLE and BLE + UWB):
+
+```bash
+./scripts/run_in_build_env.sh \
+    "./scripts/build/build_examples.py --target telink-tl7218x-lock-aliro build"
+```
+
+TL7218X with Matter OTA, LZMA compression, factory data, and 2 MiB flash:
+
+```bash
+./scripts/run_in_build_env.sh \
+    "./scripts/build/build_examples.py --target telink-tl7218x-lock-aliro-ota-compress-lzma-factory-data build"
+```
+
+For 4 MiB flash, append the `-4mb` target modifier to either TL7218X target.
+
+These targets require a compatible published Aliro SDK. To build with a local
+SDK checkout or a different SDK archive, use the direct `west build` commands
+above with the appropriate SDK override.
+
+### Hardware connections
+
+The application devicetree overlay configures the `CLRC663` as follows:
+
+| `CLRC663` signal | TL3238X pin |
+| :--------------- | :---------- |
+| SPI chip select  | PE4         |
+| SPI clock        | PE5         |
+| SPI MISO         | PE6         |
+| SPI MOSI         | PE7         |
+| IRQ              | PA5         |
+| Reset            | PA6         |
+
+Power and ground must match the `CLRC663` board being used.
+
+### Usage
+
+#### UART
+
+The Zephyr console uses UART0 at 115200 baud, 8 data bits, no parity, and one
+stop bit.
+
+| Signal | TL3238X pin |
+| :----- | :---------- |
+| TX     | PB2         |
+| RX     | PB0         |
+| GND    | GND         |
+
+#### Buttons
+
+| Name      | Function      | Description                                                                    |
+| :-------- | :------------ | :----------------------------------------------------------------------------- |
+| User KEY1 | Factory reset | Press three times within three seconds to erase the commissioned Matter state. |
+| User KEY2 | Lock control  | Toggle the simulated lock between locked and unlocked.                         |
+
+#### LEDs
+
+| LED   | Function              | Description                                                                                          |
+| :---- | :-------------------- | :--------------------------------------------------------------------------------------------------- |
+| White | Matter network status | Short pulse while uncommissioned, fast blink while joining, and long pulse while attached to Thread. |
+| Green | Lock state            | On when locked, off when unlocked, and fast blink while the actuator is moving.                      |
+
+#### Commission with CHIP Tool
+
+Build the [CHIP Tool](../../chip-tool/README.md), then commission the device
+over BLE with a Thread operational dataset:
+
+```bash
+${CHIP_TOOL_DIR}/chip-tool pairing ble-thread \
+  ${NODE_ID} hex:${THREAD_DATASET} ${PIN_CODE} ${DISCRIMINATOR}
+```
+
+Lock, unlock, or read the lock state on endpoint 1:
+
+```bash
+${CHIP_TOOL_DIR}/chip-tool doorlock lock-door ${NODE_ID} 1
+${CHIP_TOOL_DIR}/chip-tool doorlock unlock-door ${NODE_ID} 1
+${CHIP_TOOL_DIR}/chip-tool doorlock read lock-state ${NODE_ID} 1
+```
+
+#### Aliro NFC access
+
+An ecosystem must first commission the Matter device and provision the Aliro
+reader configuration, issuer key, endpoint key, and corresponding lock user.
+Until the reader configuration is received, NFC transactions are rejected.
+
+After provisioning, present the matching NFC credential to the `CLRC663` reader.
+The application accepts the requested lock action only when the transaction is
+authenticated and its endpoint key belongs to an occupied Matter user.
+
+#### Aliro BLE transaction
+
+The following steps describe the previously validated BLE-only transaction with
+the CSA Aliro Test Tool. The current default TL7218X build also enables BLE +
+UWB and requires the external SR150 module. The steps are retained as a
+reference for BLE-only testing; that configuration has not been tested again
+with the current application.
+
+With a BLE-only test configuration flashed:
+
+1. Commission the lock with CHIP Tool and wait for the Matter commissioning
+   window to close.
+2. Confirm that the lock advertises the Aliro service UUID `FFF2`.
+3. In the CSA Aliro Test Tool, run `BLERKE_RDR_UNSECURE`.
+4. Confirm GATT negotiation, L2CAP connection, initiation ID `6`, AUTH0/AUTH1,
+   AP completion, the encrypted RKE request, and the final Reader Status Changed
+   message in the device log.
+
+If `CONFIG_ALIRO_CSA_BLE_TEST_CREDENTIALS=y` is explicitly enabled, the
+application loads the public test credentials at startup. Use this only for
+controlled interoperability testing.
+
+After Matter commissioning, Aliro advertises on Bluetooth identity 1 while
+Matter continues over Thread. The BLE transaction performs one authenticated
+lock action and then disconnects; repeated actions from a looping test harness
+create repeated connections.
+
+The previously tested concurrent platform revisions are Zephyr
+`ccc4b4178e4a4e3e7f473715e65bfe2f60c44116`, HAL
+`bdf0d7927d31809340610b5e1575667e2d862110`, and controller SDK
+`53eb98b32ea79ed7ab38f5daabde0a78a7880cd9`.
+
+### Current limitations
+
+-   Aliro NFC standard transactions are validated on TL3238X. On TL7218X, the
+    BLE transport configuration has completed authenticated RKE with the CSA
+    Test Tool while Matter remained operational over Thread.
+-   BLE advertising uses the Aliro no-UTC expiry value `0xFFFFFFFF` and the
+    controller-reported transmit power. A provisioned group resolving key is
+    forwarded to dynamic-tag generation; without one, the development zero-key
+    tag is used and cannot match a client using another key.
+-   The BLE configuration depends on the matching Telink concurrent BLE/Thread
+    Zephyr, HAL, and controller revisions.
+-   Expedited transactions and key slot credentials are disabled.
+-   Aliro transaction-control persistence is disabled because the standalone SDK
+    NVS backend targets the same flash storage used by Matter. A Matter-owned
+    storage adapter is still required.
+-   Power management is disabled.
+-   Matter OTA Requestor and LZMA compression are disabled by default and can be
+    enabled at build time.
+-   The lock actuator is simulated; no physical bolt or door-position sensor is
+    controlled by this application.
+-   Factory data is disabled by default and can be enabled at build time. The
+    default configuration uses development commissioning credentials and is not
+    a certification or production configuration.
+
+The TL3238X application uses the default board RAM layout. The Aliro NFC thread
+currently uses a provisional 4096-byte stack; runtime stack and heap high-water
+measurements are still required.
+
+The default SDK URL uses a rolling `latest` archive. For a reproducible build,
+select an immutable versioned SDK URL using `TELINK_ALIRO_SDK_URL`.
