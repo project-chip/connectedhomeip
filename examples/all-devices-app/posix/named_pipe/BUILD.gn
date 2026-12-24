@@ -31,6 +31,8 @@ source_set("named_pipe") {
     "translators/BridgedDeviceTranslator.h",
     "translators/ClosureControllerTranslator.cpp",
     "translators/ClosureControllerTranslator.h",
+    "translators/DoorLockControllerTranslator.cpp",
+    "translators/DoorLockControllerTranslator.h",
     "translators/DoorbellTranslator.cpp",
     "translators/DoorbellTranslator.h",
     "translators/ElectricalEnergyMeasurementTranslator.cpp",
