@@ -65,6 +65,14 @@ else()
     list(APPEND APP_TOPLEVEL_EXTRA_SRCS "${ALL_DEVICES_COMMON_DIR}/device/types/root-node/features/WifiFeature.cpp")
 endif()
 
+if (CONFIG_CHIP_ENABLE_ESP_DIAGNOSTICS)
+    list(APPEND PRIV_INCLUDE_DIRS_LIST "${CHIP_ROOT}/examples/platform/esp32/diagnostics")
+    list(APPEND APP_TOPLEVEL_EXTRA_SRCS
+        "${ALL_DEVICES_COMMON_DIR}/device/types/root-node/features/DiagnosticLogsFeature.cpp"
+        "${CHIP_ROOT}/examples/platform/esp32/diagnostics/diagnostic-logs-provider-delegate-impl.cpp"
+    )
+endif()
+
 set(SRC_DIRS_LIST
     "${CMAKE_CURRENT_LIST_DIR}"
     "${CHIP_ROOT}/examples/providers"

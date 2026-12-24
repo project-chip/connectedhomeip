@@ -75,6 +75,11 @@
 #include <ota/OTAHelper.h>
 #endif
 
+#if CONFIG_CHIP_ENABLE_ESP_DIAGNOSTICS
+#include <device/types/root-node/features/DiagnosticLogsFeature.h>
+#include <diagnostic-logs-provider-delegate-impl.h>
+#endif // CONFIG_CHIP_ENABLE_ESP_DIAGNOSTICS
+
 #if CONFIG_ENABLE_ESP32_FACTORY_DATA_PROVIDER
 #include <platform/ESP32/ESP32FactoryDataProvider.h>
 #endif // CONFIG_ENABLE_ESP32_FACTORY_DATA_PROVIDER
@@ -158,6 +163,27 @@ chip::app::CodeDrivenDataModelProvider * gDataModelProvider = nullptr;
 std::unique_ptr<RootNode> gRootNode;
 std::vector<std::unique_ptr<DeviceInterface>> gConstructedDevices;
 DefaultTimerDelegate gTimerDelegate;
+
+#if CONFIG_CHIP_ENABLE_ESP_DIAGNOSTICS
+using Clusters::DiagnosticLogs::LogProvider;
+using AppRootNode = RootNodeWith<WifiFeature, DiagnosticLogsFeature>;
+
+CHIP_ERROR InitDiagnosticLogProvider()
+{
+    static uint8_t sEndUserBuffer[CONFIG_END_USER_BUFFER_SIZE];
+    static uint8_t sRetrievalBuffer[CONFIG_RETRIEVAL_BUFFER_SIZE];
+
+    LogProvider::LogProviderInit providerInit = {
+        .endUserBuffer       = sEndUserBuffer,
+        .endUserBufferSize   = sizeof(sEndUserBuffer),
+        .retrievalBuffer     = sRetrievalBuffer,
+        .retrievalBufferSize = sizeof(sRetrievalBuffer),
+    };
+    return LogProvider::GetInstance().Init(providerInit);
+}
+#else
+using AppRootNode = WifiRootNode;
+#endif // CONFIG_CHIP_ENABLE_ESP_DIAGNOSTICS
 
 void DeInitBLEIfCommissioned()
 {
@@ -271,7 +297,16 @@ chip::app::DataModel::Provider * PopulateCodeDrivenDataModelProvider(PersistentS
         return nullptr;
     }
 
-    gRootNode = std::make_unique<WifiRootNode>(
+#if CONFIG_CHIP_ENABLE_ESP_DIAGNOSTICS
+    err = InitDiagnosticLogProvider();
+    if (err != CHIP_NO_ERROR)
+    {
+        ESP_LOGE(TAG, "Failed to init diagnostic log provider: %" CHIP_ERROR_FORMAT, err.Format());
+        return nullptr;
+    }
+#endif // CONFIG_CHIP_ENABLE_ESP_DIAGNOSTICS
+
+    gRootNode = std::make_unique<AppRootNode>(
         RootNode::Context {
             .commissioningWindowManager     = Server::GetInstance().GetCommissioningWindowManager(),   //
                 .configurationManager       = DeviceLayer::ConfigurationMgr(),                         //
@@ -299,7 +334,14 @@ chip::app::DataModel::Provider * PopulateCodeDrivenDataModelProvider(PersistentS
         },
         WifiFeature::Context{
             .wifiDriver = sWiFiDriver,
-        });
+        }
+#if CONFIG_CHIP_ENABLE_ESP_DIAGNOSTICS
+        ,
+        DiagnosticLogsFeature::Context{
+            .logProvider = LogProvider::GetInstance(),
+        }
+#endif // CONFIG_CHIP_ENABLE_ESP_DIAGNOSTICS
+    );
 
     ConsecutiveEndpointIdAllocator rootAllocator(kRootEndpointId);
     err = gRootNode->Register(rootAllocator, dataModelProvider);

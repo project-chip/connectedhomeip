@@ -1,0 +1,31 @@
+#
+#    Copyright (c) 2026 Project CHIP Authors
+#    All rights reserved.
+#
+#    Licensed under the Apache License, Version 2.0 (the "License");
+#    you may not use this file except in compliance with the License.
+#    You may obtain a copy of the License at
+#
+#        http://www.apache.org/licenses/LICENSE-2.0
+#
+#    Unless required by applicable law or agreed to in writing, software
+#    distributed under the License is distributed on an "AS IS" BASIS,
+#    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#    See the License for the specific language governing permissions and
+#    limitations under the License.
+#
+#    Description:
+#      Overlay that puts the Diagnostic Logs cluster on the root endpoint.
+#      Apply it on top of one of the board defaults, e.g.
+#      SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig_diagnostic_logs.defaults"
+#
+
+# Collect traces and metrics for the end user support and network diagnostic logs
+CONFIG_CHIP_ENABLE_ESP_DIAGNOSTICS=y
+
+# Allow logs larger than a single response to be transferred over BDX
+CONFIG_CHIP_ENABLE_BDX_LOG_TRANSFER=y
+
+# Keep the core dump in flash so it can be served as the crash log
+CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
+CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF=y

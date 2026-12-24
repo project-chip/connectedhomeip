@@ -195,6 +195,51 @@ amplifier's maximum gain the output sits; each 6 dB halves the amplitude.
 sound is already playing — the overlapping request is refused rather than queued
 or mixed.
 
+## Diagnostic Logs
+
+The app can serve the
+[ESP32 diagnostic logs provider](../../../docs/platforms/esp32/diagnostics.md)
+through the Diagnostic Logs cluster on the root endpoint. It is off by default;
+`sdkconfig_diagnostic_logs.defaults` is an overlay that turns it on, to be
+applied on top of the defaults of the board, for example on an ESP32-C3:
+
+```
+idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig_diagnostic_logs.defaults" -D ALL_DEVICES_ENABLED_DEVICES=on-off-light -D IDF_TARGET=esp32c3 build
+```
+
+With the overlay, an image that holds every device type does not fit the
+application partition of a 4MB flash, so `ALL_DEVICES_ENABLED_DEVICES` limits
+the build to the listed device types.
+
+| Option                                | Effect                                                                    |
+| ------------------------------------- | ------------------------------------------------------------------------- |
+| `CONFIG_CHIP_ENABLE_ESP_DIAGNOSTICS`  | Stores Matter traces and metrics and adds the cluster to the root node    |
+| `CONFIG_CHIP_ENABLE_BDX_LOG_TRANSFER` | Lets logs that do not fit in a single response be transferred over BDX    |
+| `CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH` | Keeps the core dump in the `coredump` partition, served as the crash logs |
+
+The sizes of the buffer that stores the diagnostics and of the buffer they are
+retrieved into are set in the `Platform Diagnostics` menu of `menuconfig`.
+
+The cluster is added by composing the root node with `DiagnosticLogsFeature`
+(see `main/main.cpp`), which hands the cluster the platform log provider.
+
+To retrieve the logs with chip-tool, the last argument of the request being the
+root endpoint:
+
+```
+# End user support logs in the response payload
+chip-tool diagnosticlogs retrieve-logs-request 0 0 <NODE ID> 0
+
+# End user support logs over BDX, the session has to outlive the transfer
+chip-tool interactive start
+>>> diagnosticlogs retrieve-logs-request 0 1 <NODE ID> 0 --TransferFileDesignator end-user-support.log
+
+# Crash summary over BDX, available once the device has crashed
+>>> diagnosticlogs retrieve-logs-request 2 1 <NODE ID> 0 --TransferFileDesignator crash-summary.bin
+```
+
+Network diagnostic logs (intent `1`) are not provided.
+
 ## Changing Device Type (Factory Reset)
 
 To change the device type after it has been set, you need to perform a factory

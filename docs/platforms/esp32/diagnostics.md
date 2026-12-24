@@ -67,12 +67,10 @@ Add the diagnostic logs provider delegate header to your application:
 Define buffers to store and retrieve diagnostic data:
 
 ```cpp
-#ifdef CONFIG_CHIP_ENABLE_ESP_DIAGNOSTICS
 static uint8_t retrievalBuffer[CONFIG_RETRIEVAL_BUFFER_SIZE]; // Buffer for retrieving diagnostics
 static uint8_t endUserBuffer[CONFIG_END_USER_BUFFER_SIZE];    // Buffer for storing diagnostics
 
 using namespace chip::app::Clusters::DiagnosticLogs;
-#endif // CONFIG_CHIP_ENABLE_ESP_DIAGNOSTICS
 ```
 
 The buffer sizes can be configured through Kconfig options:
@@ -84,28 +82,43 @@ The buffer sizes can be configured through Kconfig options:
 
 ### 3. Initialize the Log Provider
 
-Implement the diagnostic logs cluster initialization callback:
+Initialize the log provider with the configured buffers, before the Diagnostic
+Logs cluster is registered:
 
 ```cpp
-#ifdef CONFIG_CHIP_ENABLE_ESP_DIAGNOSTICS
-void emberAfDiagnosticLogsClusterInitCallback(chip::EndpointId endpoint)
-{
-    auto & logProvider = LogProvider::GetInstance();
-    logProvider.Init(endUserBuffer, CONFIG_END_USER_BUFFER_SIZE, retrievalBuffer, CONFIG_RETRIEVAL_BUFFER_SIZE);
-    DiagnosticLogsServer::Instance().SetDiagnosticLogsProviderDelegate(endpoint, &logProvider);
-}
-#endif // CONFIG_CHIP_ENABLE_ESP_DIAGNOSTICS
+LogProvider::LogProviderInit providerInit = {
+    .endUserBuffer       = endUserBuffer,
+    .endUserBufferSize   = CONFIG_END_USER_BUFFER_SIZE,
+    .retrievalBuffer     = retrievalBuffer,
+    .retrievalBufferSize = CONFIG_RETRIEVAL_BUFFER_SIZE,
+};
+ReturnErrorOnFailure(LogProvider::GetInstance().Init(providerInit));
 ```
 
-This callback initializes the log provider with the configured buffers and sets
-it as the delegate for the DiagnosticLogs cluster.
+### 4. Hand the Log Provider to the Diagnostic Logs Cluster
 
-### 4. Include Diagnostic Logs Server
+In a code-driven application the cluster is created by the application, which
+sets the log provider as its delegate. `examples/all-devices-app` does this by
+composing its root node with `DiagnosticLogsFeature`:
 
-Make sure to include the diagnostic logs server in your application:
+```cpp
+#include <device/types/root-node/features/DiagnosticLogsFeature.h>
+
+auto rootNode = std::make_unique<RootNodeWith<WifiFeature, DiagnosticLogsFeature>>(
+    rootNodeContext, wifiFeatureContext, DiagnosticLogsFeature::Context{ .logProvider = LogProvider::GetInstance() });
+```
+
+In an application generated from a ZAP file, enable the Diagnostic Logs cluster
+on the root endpoint and set the delegate from the cluster initialization
+callback:
 
 ```cpp
 #include <app/clusters/diagnostic-logs-server/diagnostic-logs-server.h>
+
+void emberAfDiagnosticLogsClusterInitCallback(chip::EndpointId endpoint)
+{
+    DiagnosticLogsServer::Instance().SetDiagnosticLogsProviderDelegate(endpoint, &LogProvider::GetInstance());
+}
 ```
 
 ## Additional Configuration
@@ -121,9 +134,11 @@ CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF=y
 
 ## Example Integration
 
-The `examples/temperature-measurement-app/esp32/` demonstrates proper
-integration: For more information related to the retrieval of diagnostics
-through diagnosticlogs cluster refer Readme.md in app folder.
+`examples/all-devices-app/esp32/` demonstrates the integration when built with
+its `sdkconfig_diagnostic_logs.defaults` overlay. Its
+[README](../../../examples/all-devices-app/esp32/README.md#diagnostic-logs)
+describes how to build it and how to retrieve the logs through the Diagnostic
+Logs cluster.
 
 # Using ESP32 Insights Integration
 

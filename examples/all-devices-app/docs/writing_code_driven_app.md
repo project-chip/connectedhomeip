@@ -100,6 +100,10 @@ Platform entrypoints (`main.cpp` / `AppTask.cpp`) already construct
     [`ThreadRootNode.h`](../all-devices-common/device/types/root-node/ThreadRootNode.h))
 -   **With OTA**: `RootNodeWith<WifiFeature, OtaFeature>` or
     `RootNodeWith<ThreadFeature, OtaFeature>`
+-   **With Diagnostic Logs**:
+    `RootNodeWith<WifiFeature, DiagnosticLogsFeature>`, given the log provider
+    of the platform
+    ([`DiagnosticLogsFeature.h`](../all-devices-common/device/types/root-node/features/DiagnosticLogsFeature.h))
 
 Keep `RootNode` registration on `kRootEndpointId` (`0`) and replace the
 `DeviceFactory` block with direct registration of the product device.
