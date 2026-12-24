@@ -35,8 +35,11 @@
 #include <posix/named_pipe/translators/OnOffTranslator.h>
 #include <posix/named_pipe/translators/ProximityRangingTranslator.h>
 #include <posix/named_pipe/translators/RvcTranslator.h>
+#include <posix/named_pipe/translators/ThermostatControllerTranslator.h>
 #include <posix/named_pipe/translators/WindowCoveringControllerTranslator.h>
 
+#include <clusters/Groups/Commands.h>
+#include <clusters/Thermostat/Commands.h>
 #include <lib/core/CHIPError.h>
 #include <lib/core/TLV.h>
 #include <lib/support/Span.h>
@@ -882,6 +885,104 @@ TEST_F(TestNamedPipeTranslators, WindowCoveringControllerTranslator)
     // Unknown action
     Json::Value unknown = ParseJson(R"({"Name": "UnknownAction"})");
     EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, unknown, mRegistry), CHIP_ERROR_NOT_FOUND);
+}
+
+TEST_F(TestNamedPipeTranslators, ThermostatControllerTranslator)
+{
+    using namespace chip::app::Clusters;
+    static constexpr EndpointId kEndpoint = 3;
+    ThermostatControllerTranslator translator;
+    EXPECT_EQ(translator.GetActionNames().size(), 25U);
+
+    // Positions `reader` on the command fields (tag 2) of the last action, which the bound server decodes.
+    auto readFields = [this](TLV::TLVReader & reader) {
+        reader.Init(mMockAccessor->mLastData.data(), mMockAccessor->mLastData.size());
+        ASSERT_EQ(reader.Next(TLV::kTLVType_Structure, TLV::AnonymousTag()), CHIP_NO_ERROR);
+        TLV::TLVType outerType;
+        ASSERT_EQ(reader.EnterContainer(outerType), CHIP_NO_ERROR);
+        ASSERT_EQ(reader.Next(TLV::ContextTag(1)), CHIP_NO_ERROR);
+        EndpointId endpointId;
+        ASSERT_EQ(reader.Get(endpointId), CHIP_NO_ERROR);
+        EXPECT_EQ(endpointId, kEndpoint);
+        ASSERT_EQ(reader.Next(TLV::kTLVType_Structure, TLV::ContextTag(2)), CHIP_NO_ERROR);
+    };
+
+    // A positive Amount must still be encoded as a signed integer.
+    EXPECT_EQ(translator.TranslateAndExecute(
+                  kEndpoint, ParseJson(R"({"Name": "ThermostatSetpointRaiseLower", "Mode": 1, "Amount": 10})"), mRegistry),
+              CHIP_NO_ERROR);
+    EXPECT_EQ(mMockAccessor->mLastAction, "ThermostatSetpointRaiseLower");
+    {
+        TLV::TLVReader reader;
+        readFields(reader);
+        Thermostat::Commands::SetpointRaiseLower::DecodableType command;
+        ASSERT_EQ(command.Decode(reader), CHIP_NO_ERROR);
+        EXPECT_EQ(command.mode, Thermostat::SetpointRaiseLowerModeEnum::kCool);
+        EXPECT_EQ(command.amount, 10);
+    }
+
+    EXPECT_EQ(translator.TranslateAndExecute(
+                  kEndpoint, ParseJson(R"({"Name": "ThermostatAddGroup", "GroupID": 257, "GroupName": "Upstairs"})"), mRegistry),
+              CHIP_NO_ERROR);
+    {
+        TLV::TLVReader reader;
+        readFields(reader);
+        Groups::Commands::AddGroup::DecodableType command;
+        ASSERT_EQ(command.Decode(reader, kUndefinedFabricIndex), CHIP_NO_ERROR);
+        EXPECT_EQ(command.groupID, 257);
+        EXPECT_TRUE(command.groupName.data_equal("Upstairs"_span));
+    }
+
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "ThermostatSetWeeklySchedule",
+        "NumberOfTransitionsForSequence": 1, "DayOfWeekForSequence": 1, "ModeForSequence": 1,
+        "Transitions": [{"TransitionTime": 360, "HeatSetpoint": 2000, "CoolSetpoint": null}]})"),
+                                             mRegistry),
+              CHIP_NO_ERROR);
+    {
+        TLV::TLVReader reader;
+        readFields(reader);
+        Thermostat::Commands::SetWeeklySchedule::DecodableType command;
+        ASSERT_EQ(command.Decode(reader), CHIP_NO_ERROR);
+        auto transitions = command.transitions.begin();
+        ASSERT_TRUE(transitions.Next());
+        const auto & transition = transitions.GetValue();
+        EXPECT_EQ(transition.transitionTime, 360);
+        ASSERT_FALSE(transition.heatSetpoint.IsNull());
+        EXPECT_EQ(transition.heatSetpoint.Value(), 2000);
+        EXPECT_TRUE(transition.coolSetpoint.IsNull());
+        EXPECT_FALSE(transitions.Next());
+        EXPECT_EQ(transitions.GetStatus(), CHIP_NO_ERROR);
+    }
+
+    EXPECT_EQ(translator.TranslateAndExecute(
+                  kEndpoint, ParseJson(R"({"Name": "ThermostatSetActivePresetRequest", "PresetHandle": "0a1B"})"), mRegistry),
+              CHIP_NO_ERROR);
+    {
+        TLV::TLVReader reader;
+        readFields(reader);
+        Thermostat::Commands::SetActivePresetRequest::DecodableType command;
+        ASSERT_EQ(command.Decode(reader), CHIP_NO_ERROR);
+        ASSERT_FALSE(command.presetHandle.IsNull());
+        const uint8_t kExpected[] = { 0x0A, 0x1B };
+        EXPECT_TRUE(command.presetHandle.Value().data_equal(ByteSpan(kExpected)));
+    }
+
+    // Commands without fields still carry an empty tag 2 structure.
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "ThermostatRemoveAllGroups"})"), mRegistry),
+              CHIP_NO_ERROR);
+    {
+        TLV::TLVReader reader;
+        readFields(reader);
+    }
+
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "ThermostatSetpointRaiseLower", "Amount": "ten"})"),
+                                             mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(translator.TranslateAndExecute(
+                  kEndpoint, ParseJson(R"({"Name": "ThermostatSetActivePresetRequest", "PresetHandle": "abc"})"), mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "UnknownAction"})"), mRegistry),
+              CHIP_ERROR_NOT_FOUND);
 }
 
 TEST_F(TestNamedPipeTranslators, Dispatcher_DispatchJson)

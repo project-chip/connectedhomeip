@@ -33,7 +33,12 @@ CHIP_ERROR MicrowaveOven::Register(EndpointId endpoint, CodeDrivenDataModelProvi
 
     ReturnErrorOnFailure(RegisterDescriptor(endpoint, provider, composition));
 
-    mOperationalStateCluster.Create(endpoint, mOperationalStateDelegate);
+    mOperationalStateCluster.Create(
+        endpoint, mOperationalStateDelegate,
+        Clusters::OperationalState::OperationalStateCluster::Config{
+            .optionalAttributes = Clusters::OperationalState::OperationalStateCluster::OptionalAttributeSet()
+                                      .Set<Clusters::OperationalState::Attributes::CountdownTime::Id>(),
+        });
     ReturnErrorOnFailure(provider.AddCluster(mOperationalStateCluster.Registration()));
 
     mMicrowaveOvenControlCluster.Create(
