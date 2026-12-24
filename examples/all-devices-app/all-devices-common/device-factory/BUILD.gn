@@ -92,6 +92,7 @@ source_set("device-factory") {
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/pressure-sensor:increasing",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/proximity-ranger",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/proximity-ranger:logging",
+    "${chip_root}/examples/all-devices-app/all-devices-common/device/types/pump-controller",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/refrigerator",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/robotic-vacuum-cleaner:simulated",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/room-air-conditioner:logging",

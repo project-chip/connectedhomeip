@@ -92,6 +92,7 @@ _ALL_DEVICES_APP_DEVICES = [
     'power-source',
     'pressure-sensor',
     'proximity-ranger',
+    'pump-controller',
     'rain-sensor',
     'refrigerator',
     'robotic-vacuum-cleaner',

@@ -251,6 +251,10 @@ _available_devices = [
     "PROXIMITY_RANGER",
   ],
   [
+    "pump-controller",
+    "PUMP_CONTROLLER",
+  ],
+  [
     "rain-sensor",
     "RAIN_SENSOR",
   ],

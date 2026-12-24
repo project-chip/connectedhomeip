@@ -134,6 +134,7 @@ The application supports the following device types (specified via the
 -   `pressure-sensor`
 -   `pressure-sensor-simulated`
 -   `proximity-ranger`
+-   `pump-controller`
 -   `rain-sensor`
 -   `refrigerator`
 -   `refrigerator-2`
