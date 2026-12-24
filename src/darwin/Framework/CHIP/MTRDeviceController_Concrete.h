@@ -119,14 +119,13 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)removeRunAssertion;
 
 /**
- * This method returns TRUE if this controller matches the fabric reference and node ID as listed in the parameters.
+ * If this controller has a pending shutdown and its node ID, fabric ID and root public key match the given
+ * certificates, cancel the pending shutdown and return YES. At most one caller gets YES for a given pending
+ * shutdown. If a shutdown of this controller is in progress, waits for it to finish and returns NO.
+ *
+ * Only MTRDeviceControllerFactory should be calling this.
  */
-- (BOOL)matchesPendingShutdownControllerWithOperationalCertificate:(nullable MTRCertificateDERBytes)operationalCertificate andRootCertificate:(nullable MTRCertificateDERBytes)rootCertificate;
-
-/**
- * Clear any pending shutdown request.
- */
-- (void)clearPendingShutdown;
+- (BOOL)claimPendingShutdownWithOperationalCertificate:(nullable MTRCertificateDERBytes)operationalCertificate andRootCertificate:(nullable MTRCertificateDERBytes)rootCertificate;
 
 /**
  * Ensure we have a CASE session to the given node ID and then call the provided
