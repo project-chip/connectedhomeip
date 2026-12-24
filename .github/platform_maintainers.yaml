@@ -153,12 +153,15 @@ ti:
   paths:
     - "src/platform/ti/**"
     - "src/platform/cc32xx/**"
+    - "src/lwip/cc32xx/**"
     - "examples/platform/ti/**"
     - "examples/platform/cc32xx/**"
     - "examples/**/ti/**"
     - "examples/**/cc32xx/**"
+    - "examples/shell/cc13x4_26x4/**"
     - "config/ti/**"
-    - "config/cc32xx/**" 
+    - "config/cc32xx/**"
+    - "third_party/ti_simplelink_sdk/**"
     - "docs/platforms/ti/**"
 
 # --- Proposals / Opt-In Templates ---
