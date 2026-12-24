@@ -599,15 +599,16 @@ void OperationalSessionSetup::ReleaseIfUnused()
     VerifyOrReturn(!HasConnectionCallbacks());
 
 #if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
-    VerifyOrReturn(mConnectionRetry.IsEmpty());
     if (!mRetryNotificationGuards.IsEmpty())
     {
-        // The retry handlers being notified are not in mConnectionRetry, so
-        // we can't tell yet whether they still want us.  NotifyRetryHandlers
-        // will check again once it is done with them.
+        // The retry handlers being notified are not in mConnectionRetry, and
+        // the ones already notified can still unregister, so we can't tell yet
+        // whether anyone still wants us.  NotifyRetryHandlers will check again
+        // once it is done with them.
         mReleaseAfterNotifyingRetryHandlers = true;
         return;
     }
+    VerifyOrReturn(mConnectionRetry.IsEmpty());
 #endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
 
     ChipLogDetail(Discovery, "OperationalSessionSetup[%u:" ChipLogFormatX64 "]: Releasing, as nobody depends on it anymore",

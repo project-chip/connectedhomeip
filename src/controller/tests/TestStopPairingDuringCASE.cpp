@@ -431,6 +431,42 @@ TEST_F(TestStopPairingDuringCASE, StopPairingFromAOneShotRetryCallbackReleasesTh
     EXPECT_EQ(later.failures, 0);
 }
 
+TEST_F(TestStopPairingDuringCASE, StopPairingFromARetryCallbackReleasesTheSessionSetupOnceAnEarlierHandlerUnregisters)
+{
+    // See StopPairingFromARetryCallbackKeepsTheSessionSetupItIsNotifiedBy.
+    state->delegate.mParams.SetSupportsConcurrentConnection(false);
+    ReachCASEStage();
+    const auto peerId     = state->commissioner.GetPeerScopedId(kDeviceNodeId);
+    auto * sessionManager = state->commissioner.CASESessionMgr();
+
+    // Notified first, and still registered when the stopper below asks for the setup to be released.
+    RetryWatcher earlier;
+    sessionManager->FindOrEstablishSession(peerId, nullptr, nullptr, /* attemptCount = */ 1, &earlier.onRetry);
+    OneShotRetryWatcher stopper(resolver, [this, &earlier] {
+        EXPECT_SUCCESS(state->commissioner.StopPairing(kDeviceNodeId));
+        earlier.onRetry.Cancel();
+    });
+    sessionManager->FindOrEstablishSession(peerId, nullptr, nullptr, /* attemptCount = */ 1, &stopper.onRetry);
+
+    resolver.TimeOutDeviceLookup();
+    ASSERT_EQ(earlier.retries, 1);
+    ASSERT_EQ(stopper.retries, 1);
+    EXPECT_EQ(state->delegate.mLastError, CHIP_ERROR_CANCELLED);
+
+    // Not while the setup was still notifying its retry handlers...
+    EXPECT_FALSE(stopper.releasedDuringCallback);
+    // ...but the stopper unregistered the earlier handler too, so once notifying was done nobody was
+    // left registered, and the setup should be gone, along with the lookup it had started for the retry.
+    EXPECT_EQ(resolver.lookupsStarted, 2);
+    EXPECT_EQ(resolver.lookupsAbandoned, 2);
+
+    // And so asking for a session afresh starts a new setup, rather than joining a leftover one.
+    OtherConsumer later;
+    EXPECT_SUCCESS(state->commissioner.GetConnectedDevice(kDeviceNodeId, &later.onConnected, &later.onFailure));
+    EXPECT_EQ(resolver.lookupsStarted, 3);
+    EXPECT_EQ(later.failures, 0);
+}
+
 // Registered after a OneShotRetryWatcher, so notified after it; tells whether that happened even
 // though the OneShotRetryWatcher had got the setup destroyed.
 struct LaterRetryWatcher
