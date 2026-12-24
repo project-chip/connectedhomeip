@@ -1125,9 +1125,10 @@ private:
             RegisterCreator("extractor-hood", [this]() {
                 VerifyOrDie(mContext.has_value());
                 return MakeDevice<LoggingExtractorHood>(LoggingExtractorHood::Context{
-                    .groupDataProvider   = mContext->groupDataProvider,
-                    .timerDelegate       = mContext->timerDelegate,
-                    .includeOnOffCluster = true,
+                    .groupDataProvider    = mContext->groupDataProvider,
+                    .timerDelegate        = mContext->timerDelegate,
+                    .includeOnOffCluster  = true,
+                    .includeGroupsCluster = false,
                     .fanControl =
                         FanLoad::FanControlConfig{
                             .fanModeSequence = Clusters::FanControl::FanModeSequenceEnum::kOffLowHigh,
