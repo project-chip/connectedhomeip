@@ -31,6 +31,12 @@ config("sdk_private_config") {
     # Use return std::move(...) for compatibility with old GCC compilers.
     cflags += [ "-Wno-redundant-move" ]
   }
+
+  if (is_clang) {
+    # Perfetto v35 sdk/perfetto.cc uses `~(1 << idx)` into a uint32_t, which
+    # newer clang (Xcode on macOS 26) rejects. Fixed upstream in later Perfetto.
+    cflags += [ "-Wno-sign-conversion" ]
+  }
 }
 
 source_set("sdk") {
