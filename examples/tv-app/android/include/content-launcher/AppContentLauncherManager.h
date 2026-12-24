@@ -65,16 +65,16 @@ protected:
 private:
     EndpointId mEndpointId;
 
-    // All Content Launcher features enabled
+    // The feature map selects the attributes and commands the content app endpoint advertises.
+    // ContentReplication and Presets are not set: ContentAppCommandDelegate answers every Content Launcher
+    // command with a LauncherResponse, which is not the response ContentReplicationRequest and PlayPreset require.
     static constexpr uint32_t kEndpointFeatureMap =
         chip::BitFlags<chip::app::Clusters::ContentLauncher::Feature>(
             chip::app::Clusters::ContentLauncher::Feature::kContentSearch,
             chip::app::Clusters::ContentLauncher::Feature::kURLPlayback,
             chip::app::Clusters::ContentLauncher::Feature::kAdvancedSeek,
             chip::app::Clusters::ContentLauncher::Feature::kTextTracks, chip::app::Clusters::ContentLauncher::Feature::kAudioTracks,
-            chip::app::Clusters::ContentLauncher::Feature::kContentReplication,
-            chip::app::Clusters::ContentLauncher::Feature::kContentQueueing,
-            chip::app::Clusters::ContentLauncher::Feature::kPresets)
+            chip::app::Clusters::ContentLauncher::Feature::kContentQueueing)
             .Raw();
     ContentAppAttributeDelegate * mAttributeDelegate;
 };
