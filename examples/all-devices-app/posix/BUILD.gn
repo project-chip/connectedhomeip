@@ -79,6 +79,8 @@ source_set("device-instances") {
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/dimmable-plug-in-unit:posix",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/dimmer-switch",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/dishwasher",
+    "${chip_root}/examples/all-devices-app/all-devices-common/device/types/door-lock-controller",
+    "${chip_root}/examples/all-devices-app/all-devices-common/device/types/door-lock-controller:posix",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/doorbell",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/doorbell:posix",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/electrical-energy-tariff",

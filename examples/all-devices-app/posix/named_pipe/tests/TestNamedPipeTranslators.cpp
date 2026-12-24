@@ -25,6 +25,7 @@
 #include <posix/named_pipe/translators/BooleanStateTranslator.h>
 #include <posix/named_pipe/translators/BridgedDeviceTranslator.h>
 #include <posix/named_pipe/translators/ClosureControllerTranslator.h>
+#include <posix/named_pipe/translators/DoorLockControllerTranslator.h>
 #include <posix/named_pipe/translators/DoorbellTranslator.h>
 #include <posix/named_pipe/translators/ElectricalEnergyMeasurementTranslator.h>
 #include <posix/named_pipe/translators/HeatPumpTranslator.h>
@@ -38,6 +39,7 @@
 #include <posix/named_pipe/translators/ThermostatControllerTranslator.h>
 #include <posix/named_pipe/translators/WindowCoveringControllerTranslator.h>
 
+#include <clusters/DoorLock/Commands.h>
 #include <clusters/Groups/Commands.h>
 #include <clusters/Thermostat/Commands.h>
 #include <lib/core/CHIPError.h>
@@ -980,6 +982,90 @@ TEST_F(TestNamedPipeTranslators, ThermostatControllerTranslator)
               CHIP_ERROR_INVALID_ARGUMENT);
     EXPECT_EQ(translator.TranslateAndExecute(
                   kEndpoint, ParseJson(R"({"Name": "ThermostatSetActivePresetRequest", "PresetHandle": "abc"})"), mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "UnknownAction"})"), mRegistry),
+              CHIP_ERROR_NOT_FOUND);
+}
+
+TEST_F(TestNamedPipeTranslators, DoorLockControllerTranslator)
+{
+    using namespace chip::app::Clusters;
+    static constexpr EndpointId kEndpoint = 3;
+    DoorLockControllerTranslator translator;
+    EXPECT_EQ(translator.GetActionNames().size(), 35U);
+
+    // Positions `reader` on the command fields (tag 2) of the last action, which the bound server decodes.
+    auto readFields = [this](TLV::TLVReader & reader) {
+        reader.Init(mMockAccessor->mLastData.data(), mMockAccessor->mLastData.size());
+        ASSERT_EQ(reader.Next(TLV::kTLVType_Structure, TLV::AnonymousTag()), CHIP_NO_ERROR);
+        TLV::TLVType outerType;
+        ASSERT_EQ(reader.EnterContainer(outerType), CHIP_NO_ERROR);
+        ASSERT_EQ(reader.Next(TLV::ContextTag(1)), CHIP_NO_ERROR);
+        EndpointId endpointId;
+        ASSERT_EQ(reader.Get(endpointId), CHIP_NO_ERROR);
+        EXPECT_EQ(endpointId, kEndpoint);
+        ASSERT_EQ(reader.Next(TLV::kTLVType_Structure, TLV::ContextTag(2)), CHIP_NO_ERROR);
+    };
+
+    EXPECT_EQ(
+        translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "DoorLockUnlockDoor", "PINCode": "31323334"})"), mRegistry),
+        CHIP_NO_ERROR);
+    EXPECT_EQ(mMockAccessor->mLastAction, "DoorLockUnlockDoor");
+    {
+        TLV::TLVReader reader;
+        readFields(reader);
+        DoorLock::Commands::UnlockDoor::DecodableType command;
+        ASSERT_EQ(command.Decode(reader), CHIP_NO_ERROR);
+        ASSERT_TRUE(command.PINCode.HasValue());
+        EXPECT_TRUE(command.PINCode.Value().data_equal(ByteSpan(reinterpret_cast<const uint8_t *>("1234"), 4)));
+    }
+
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "DoorLockSetCredential", "OperationType": 0,
+        "Credential": {"CredentialType": 1, "CredentialIndex": 2}, "CredentialData": "35363738",
+        "UserIndex": null, "UserStatus": null, "UserType": null})"),
+                                             mRegistry),
+              CHIP_NO_ERROR);
+    {
+        TLV::TLVReader reader;
+        readFields(reader);
+        DoorLock::Commands::SetCredential::DecodableType command;
+        ASSERT_EQ(command.Decode(reader), CHIP_NO_ERROR);
+        EXPECT_EQ(command.operationType, DoorLock::DataOperationTypeEnum::kAdd);
+        EXPECT_EQ(command.credential.credentialType, DoorLock::CredentialTypeEnum::kPin);
+        EXPECT_EQ(command.credential.credentialIndex, 2);
+        EXPECT_TRUE(command.credentialData.data_equal(ByteSpan(reinterpret_cast<const uint8_t *>("5678"), 4)));
+        EXPECT_TRUE(command.userIndex.IsNull());
+        EXPECT_TRUE(command.userStatus.IsNull());
+        EXPECT_TRUE(command.userType.IsNull());
+    }
+
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "DoorLockClearCredential", "Credential": null})"),
+                                             mRegistry),
+              CHIP_NO_ERROR);
+    {
+        TLV::TLVReader reader;
+        readFields(reader);
+        DoorLock::Commands::ClearCredential::DecodableType command;
+        ASSERT_EQ(command.Decode(reader), CHIP_NO_ERROR);
+        EXPECT_TRUE(command.credential.IsNull());
+    }
+
+    // Commands without fields still carry an empty tag 2 structure.
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "DoorLockLockDoor"})"), mRegistry), CHIP_NO_ERROR);
+    {
+        TLV::TLVReader reader;
+        readFields(reader);
+        DoorLock::Commands::LockDoor::DecodableType command;
+        ASSERT_EQ(command.Decode(reader), CHIP_NO_ERROR);
+        EXPECT_FALSE(command.PINCode.HasValue());
+    }
+
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "DoorLockLockDoor", "PINCode": "313"})"), mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "DoorLockLockDoor", "PINCode": "zz"})"), mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "DoorLockGetCredentialStatus", "Credential": 1})"),
+                                             mRegistry),
               CHIP_ERROR_INVALID_ARGUMENT);
     EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "UnknownAction"})"), mRegistry),
               CHIP_ERROR_NOT_FOUND);
