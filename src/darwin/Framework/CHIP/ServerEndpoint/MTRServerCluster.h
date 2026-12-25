@@ -79,6 +79,8 @@ MTR_AVAILABLE(ios(17.6), macos(14.6), watchos(10.6), tvos(17.6))
  *
  * For all clusters, the FeatureMap attribute will be assumed to be 0 unless
  * otherwise specified and may be omitted from the attributes added to the cluster.
+ * The exception is the Descriptor cluster: if its FeatureMap is omitted, the
+ * TagList feature bit is set exactly when a TagList attribute is added.
  *
  * For all clusters, ClusterRevision will be determined automatically based on
  * this object's clusterRevision property, and must not be explicitly added to

@@ -91,7 +91,6 @@
         "level-control-cluster.xml",
         "localization-configuration-cluster.xml",
         "low-power-cluster.xml",
-        "measurement-and-sensing.xml",
         "media-input-cluster.xml",
         "media-playback-cluster.xml",
         "messages-cluster.xml",
@@ -686,6 +685,13 @@
             "MeterSerialNumber",
             "ProtocolVersion",
             "PowerThreshold",
+            {
+                "name": "FeatureMap",
+                "keepDefault": true
+            }
+        ],
+        "Messages": [
+            "ClusterRevision",
             {
                 "name": "FeatureMap",
                 "keepDefault": true

@@ -16,6 +16,7 @@
 #
 
 import logging
+import math
 import random
 import string
 
@@ -49,7 +50,7 @@ class TC_CNET_4_22(MatterTestCommissionedDevice):
 
     def steps_TC_CNET_4_22(self):
         return [
-            TestStep('Precondition', 'TH is commissioned'),
+            TestStep('Precondition', 'TH is commissioned and arms the fail-safe for each scan and Breadcrumb read'),
             TestStep(1, 'TH sends ScanNetworks command to the DUT with the SSID field omitted and the Breadcrumb field set to 1'),
             TestStep(2, 'TH reads Breadcrumb attribute from the General Commissioning Cluster'),
             TestStep(3, 'TH sends ScanNetworks command to the DUT with the SSID field set to null and the Breadcrumb field set to 2'),
@@ -60,6 +61,11 @@ class TC_CNET_4_22(MatterTestCommissionedDevice):
 
     def desc_TC_CNET_4_22(self):
         return '[TC-CNET-4.22] [Thread] Verification for ScanNetworks command [DUT-Server]'
+
+    @property
+    def default_timeout(self) -> int:
+        # ScanMaxTimeSeconds is an 8-bit attribute. Allow three scans plus the usual harness overhead.
+        return 3 * 255 + super().default_timeout
 
     def pics_TC_CNET_4_22(self):
         return ['CNET.S.F01']
@@ -109,7 +115,8 @@ class TC_CNET_4_22(MatterTestCommissionedDevice):
     async def read_and_check_breadcrumb(self, expected_breadcrumb):
 
         # TH reads Breadcrumb attribute from the General Commissioning Cluster
-        breadcrumb = await self.read_single_attribute_check_success(cluster=Clusters.GeneralCommissioning, attribute=Clusters.GeneralCommissioning.Attributes.Breadcrumb)
+        breadcrumb = await self.read_single_attribute_check_success(
+            endpoint=0, cluster=Clusters.GeneralCommissioning, attribute=Clusters.GeneralCommissioning.Attributes.Breadcrumb)
 
         # Verify that the Breadcrumb attribute is set to 'expected_breadcrumb'
         asserts.assert_equal(breadcrumb, expected_breadcrumb,
@@ -118,95 +125,60 @@ class TC_CNET_4_22(MatterTestCommissionedDevice):
     @run_if_endpoint_matches(has_feature(Clusters.NetworkCommissioning, Clusters.NetworkCommissioning.Bitmaps.Feature.kThreadNetworkInterface))
     async def test_TC_CNET_4_22(self):
 
-        enum = Clusters.NetworkCommissioning.Enums.NetworkCommissioningStatusEnum
-
-        # Commissioning is already done
         self.step('Precondition')
+        gen_comm = Clusters.GeneralCommissioning
+        info = await self.read_single_attribute_check_success(
+            endpoint=0, cluster=gen_comm, attribute=gen_comm.Attributes.BasicCommissioningInfo)
 
-        # TH sends ScanNetworks command to the DUT with the SSID field omitted and the Breadcrumb field set to 1
-        self.step(1)
-        empty_string = ""
-        empty_octstr = empty_string.encode('utf-8')
-        cmd = Clusters.NetworkCommissioning.Commands.ScanNetworks(ssid=empty_octstr, breadcrumb=1)
-        scan_network_response = await self.send_single_cmd(cmd=cmd)
+        cnet = Clusters.NetworkCommissioning
+        scan_max_s = await self.read_single_attribute_check_success(cluster=cnet, attribute=cnet.Attributes.ScanMaxTimeSeconds)
+        round_trip = self.default_controller.ComputeRoundTripTimeout
+        scan_timeout_ms = round_trip(self.dut_node_id, upperLayerProcessingTimeoutMs=scan_max_s * 1000)
+        transport_ms = round_trip(self.dut_node_id, upperLayerProcessingTimeoutMs=0)
+        # Allow for the arm response, the scan and the Breadcrumb read within one fail-safe context.
+        pair_budget_s = math.ceil((scan_timeout_ms + 2 * transport_ms) / 1000)
+        expiry_s = min(info.maxCumulativeFailsafeSeconds, max(info.failSafeExpiryLengthSeconds, pair_budget_s))
 
-        log.info("Scan network response: %s", scan_network_response)
+        random_ssid = ''.join(random.choices(string.ascii_letters + string.digits + string.punctuation,
+                                             k=random.randint(1, 31))).encode('utf-8')
+        for step, ssid, breadcrumb in ((1, b'', 1), (3, NullValue, 2), (5, random_ssid, 3)):
+            # Re-arming the same context cannot extend its cumulative lifetime.
+            await self._verify_thread_scan(step, ssid, breadcrumb, expiry_s, scan_timeout_ms)
 
-        # Verify that DUT sends ScanNetworksResponse command to the TH with the following fields:
-        # NetworkingStatus field value is Success
-        asserts.assert_equal(scan_network_response.networkingStatus, enum.kSuccess,
-                             "NetworkingStatus is not Success")
+    async def _set_fail_safe(self, expiry_s):
+        gen_comm = Clusters.GeneralCommissioning
+        response = await self.send_single_cmd(endpoint=0, cmd=gen_comm.Commands.ArmFailSafe(
+            expiryLengthSeconds=expiry_s, breadcrumb=0))
+        action = 'arm' if expiry_s else 'expire'
+        asserts.assert_equal(response.errorCode, gen_comm.Enums.CommissioningErrorEnum.kOk, f"Failed to {action} the fail-safe")
 
-        # DebugText is of type string with max length 512 or absent
-        if scan_network_response.debugText:
-            debug_text_len = len(scan_network_response.debugText)
-            asserts.assert_less_equal(debug_text_len, 512, f"DebugText length {debug_text_len} was out of range")
+    async def _verify_thread_scan(self, step, ssid, breadcrumb, expiry_s, scan_timeout_ms):
+        cnet = Clusters.NetworkCommissioning
+        checks_completed = False
+        try:
+            await self._set_fail_safe(expiry_s)
+            self.step(step)
+            response = await self.send_single_cmd(cmd=cnet.Commands.ScanNetworks(ssid=ssid, breadcrumb=breadcrumb),
+                                                  interactionTimeoutMs=scan_timeout_ms)
+            log.info("Scan network response: %s", response)
+            asserts.assert_equal(response.networkingStatus, cnet.Enums.NetworkCommissioningStatusEnum.kSuccess,
+                                 "NetworkingStatus is not Success")
+            if response.debugText:
+                asserts.assert_less_equal(len(response.debugText), 512,
+                                          f"DebugText length {len(response.debugText)} was out of range")
+            asserts.assert_true(response.wiFiScanResults is None, "WiFi network was found and it was not supposed to be found")
+            self.scan_network_response_thread_scan_results(response.threadScanResults)
 
-        # Verify WiFiScanResults is None
-        asserts.assert_true(scan_network_response.wiFiScanResults is None,
-                            "WiFi network was found and it was not supposed to be found")
-
-        self.scan_network_response_thread_scan_results(scan_network_response.threadScanResults)
-
-        # TH reads Breadcrumb attribute from the General Commissioning Cluster
-        self.step(2)
-        self.read_and_check_breadcrumb(expected_breadcrumb=1)
-
-        # TH sends ScanNetworks command to the DUT with the SSID field set to null and the Breadcrumb field set to 2
-        self.step(3)
-        cmd = Clusters.NetworkCommissioning.Commands.ScanNetworks(ssid=NullValue, breadcrumb=2)
-        scan_network_response = await self.send_single_cmd(cmd=cmd)
-
-        log.info("Scan network response: %s", scan_network_response)
-
-        # Verify that DUT sends ScanNetworksResponse command to the TH with the following fields:
-        # NetworkingStatus field value is Success
-        asserts.assert_equal(scan_network_response.networkingStatus, enum.kSuccess,
-                             "NetworkingStatus is not Success")
-
-        # DebugText is of type string with max length 512 or absent
-        if scan_network_response.debugText:
-            debug_text_len = len(scan_network_response.debugText)
-            asserts.assert_less_equal(debug_text_len, 512, f"DebugText length {debug_text_len} was out of range")
-
-        # Verify WiFiScanResults is None
-        asserts.assert_true(scan_network_response.wiFiScanResults is None,
-                            "WiFi network was found and it was not supposed to be found")
-
-        self.scan_network_response_thread_scan_results(scan_network_response.threadScanResults)
-
-        # TH reads Breadcrumb attribute from the General Commissioning Cluster
-        self.step(4)
-        self.read_and_check_breadcrumb(expected_breadcrumb=2)
-
-        # TH sends ScanNetworks command to the DUT with the SSID field set to a random string of ASCII characters with a size of between 1 and 31 characters and the Breadcrumb field set to 3
-        self.step(5)
-        random_ASCII = ''.join(random.choices(string.ascii_letters + string.digits +
-                               string.punctuation, k=random.randint(1, 31))).encode('utf-8')
-        cmd = Clusters.NetworkCommissioning.Commands.ScanNetworks(ssid=random_ASCII, breadcrumb=3)
-        scan_network_response = await self.send_single_cmd(cmd=cmd)
-
-        log.info("Scan network response: %s", scan_network_response)
-
-        # Verify that DUT sends ScanNetworksResponse command to the TH with the following fields:
-        # NetworkingStatus field value is Success
-        asserts.assert_equal(scan_network_response.networkingStatus, enum.kSuccess,
-                             "NetworkingStatus is not Success")
-
-        # DebugText is of type string with max length 512 or absent
-        if scan_network_response.debugText:
-            debug_text_len = len(scan_network_response.debugText)
-            asserts.assert_less_equal(debug_text_len, 512, f"DebugText length {debug_text_len} was out of range")
-
-        # Verify WiFiScanResults is None
-        asserts.assert_true(scan_network_response.wiFiScanResults is None,
-                            "WiFi network was found and it was not supposed to be found")
-
-        self.scan_network_response_thread_scan_results(scan_network_response.threadScanResults)
-
-        # TH reads Breadcrumb attribute from the General Commissioning Cluster
-        self.step(6)
-        self.read_and_check_breadcrumb(expected_breadcrumb=3)
+            self.step(step + 1)
+            await self.read_and_check_breadcrumb(expected_breadcrumb=breadcrumb)
+            checks_completed = True
+        finally:
+            try:
+                await self._set_fail_safe(0)
+            except Exception:
+                if checks_completed:
+                    raise
+                log.exception("Fail-safe cleanup also failed")
 
 
 if __name__ == "__main__":

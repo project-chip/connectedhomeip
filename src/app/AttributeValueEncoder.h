@@ -169,6 +169,7 @@ public:
         using UnderlyingType = std::remove_cv_t<std::remove_reference_t<decltype(to_underlying(aArg))>>;
         static_assert(!std::is_same_v<UnderlyingType, T>, "Encode will call itself recursively");
 
+        mTriedEncode = true;
         CHIP_DM_ENCODING_MAYBE_FAIL_UNKNOWN_ENUM_VALUE(aArg);
 
         return Encode(to_underlying(aArg));
@@ -237,6 +238,11 @@ public:
     }
 
     bool TriedEncode() const { return mTriedEncode; }
+
+    /**
+     * True if a failed encode left an incomplete AttributeReportIB in the report, which must then be rolled back.
+     */
+    bool HasOpenAttributeReportIB() const { return mHasOpenAttributeReportIB; }
 
     const Access::SubjectDescriptor & GetSubjectDescriptor() const { return mSubjectDescriptor; }
 
@@ -309,12 +315,16 @@ private:
     CHIP_ERROR EncodeAttributeReportIB(const ItemType & aItem, ExtraArgTypes &&... aExtraArgs)
     {
         AttributeReportBuilder builder;
-        ReturnErrorOnFailure(builder.PrepareAttribute(mAttributeReportIBsBuilder, mPath, mDataVersion));
+        ReturnErrorOnFailure(OpenAttributeReportIB());
         ReturnErrorOnFailure(builder.EncodeValue(mAttributeReportIBsBuilder, TLV::ContextTag(AttributeDataIB::Tag::kData), aItem,
                                                  std::forward<ExtraArgTypes>(aExtraArgs)...));
 
-        return builder.FinishAttribute(mAttributeReportIBsBuilder);
+        return CloseAttributeReportIB();
     }
+
+    // Start and finish an AttributeReportIB for mPath, keeping track of whether one is open.
+    CHIP_ERROR OpenAttributeReportIB();
+    CHIP_ERROR CloseAttributeReportIB();
 
     /**
      * EnsureListStarted sets our mCurrentEncodingListIndex to 0, and:
@@ -336,8 +346,9 @@ private:
     const Access::SubjectDescriptor mSubjectDescriptor;
     ConcreteDataAttributePath mPath;
     DataVersion mDataVersion;
-    bool mTriedEncode      = false;
-    bool mIsFabricFiltered = false;
+    bool mTriedEncode              = false;
+    bool mHasOpenAttributeReportIB = false;
+    bool mIsFabricFiltered         = false;
     // mEncodingInitialList is true if we're encoding a list and we have not
     // started chunking it yet, so we're encoding a single attribute report IB
     // for the whole list, not one per item.
