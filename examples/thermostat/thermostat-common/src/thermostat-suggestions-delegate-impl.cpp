@@ -280,13 +280,16 @@ void ThermostatSuggestionsDelegate::ReEvaluateCurrentSuggestion(Seconds32 curren
 {
     CancelReEvaluationTimer();
 
+    const size_t previousIndexOfCurrentSuggestion = mIndexOfCurrentSuggestion;
+
     // For the reference thermostat app, we will always choose a suggestion with the earliest effective time.
     SetCurrentThermostatSuggestion(GetThermostatSuggestionIndexWithEarliestEffectiveTime(currentMatterEpochTimestamp));
 
     DataModel::Nullable<ThermostatSuggestionStructWithOwnedMembers> nullableCurrentThermostatSuggestion;
     GetCurrentThermostatSuggestion(nullableCurrentThermostatSuggestion);
 
-    if (!nullableCurrentThermostatSuggestion.IsNull())
+    // A suggestion that stays current must not overwrite an ActivePresetHandle selected since it became current.
+    if (!nullableCurrentThermostatSuggestion.IsNull() && mIndexOfCurrentSuggestion != previousIndexOfCurrentSuggestion)
     {
         ThermostatSuggestionStructWithOwnedMembers & currentThermostatSuggestion = nullableCurrentThermostatSuggestion.Value();
 
