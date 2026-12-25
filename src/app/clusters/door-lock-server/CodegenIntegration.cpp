@@ -331,58 +331,24 @@ bool DoorLockServer::engageLockout(chip::EndpointId endpointId)
     return true;
 }
 
-void DoorLockServer::clearExpiringUserTracking(EmberAfDoorLockEndpointContext * endpointContext, uint16_t userIndex)
-{
-    for (auto & entry : endpointContext->expiringUserFirstUse)
-    {
-        if (entry.valid && entry.userIndex == userIndex)
-        {
-            entry.valid = false;
-            break;
-        }
-    }
-}
-
 bool DoorLockServer::checkExpiringUserAccess(chip::EndpointId endpointId, EmberAfDoorLockEndpointContext * endpointContext,
                                              uint16_t userIndex, chip::FabricIndex accessingFabricIndex, chip::NodeId sourceNodeId,
                                              chip::System::Clock::Timestamp currentTime)
 {
-    ExpiringUserFirstUseEntry * entry    = nullptr;
-    ExpiringUserFirstUseEntry * freeSlot = nullptr;
-    for (auto & candidate : endpointContext->expiringUserFirstUse)
-    {
-        if (candidate.valid && candidate.userIndex == userIndex)
-        {
-            entry = &candidate;
-            break;
-        }
-        if (!candidate.valid && freeSlot == nullptr)
-        {
-            freeSlot = &candidate;
-        }
-    }
+    auto & expiringUsers = endpointContext->expiringUsers;
 
-    if (nullptr == entry)
+    if (!expiringUsers.IsTracked(userIndex))
     {
-        // First use: spec 5.2.6.18.8 -- the user has the ability to open the lock for ExpiringUserTimeout
-        // minutes *after the first use*, so this access itself is always granted, provided we can track
-        // it. If the table is already full of other in-flight countdowns, do NOT evict one to make room:
-        // the evicted entry would lose its tracking and its next use would be treated as a fresh first
-        // use, letting that user's access extend indefinitely past its real timeout. Deny this first use
-        // instead -- it only bites when more than kDoorLockMaxTrackedExpiringUsers ExpiringUser-typed
-        // users have a countdown in flight at once.
-        if (nullptr == freeSlot)
+        // appclusters 5.2.6.18.8: the timeout starts at the first use, so the first use itself is granted.
+        if (expiringUsers.Track(userIndex, currentTime))
         {
-            ChipLogError(Zcl,
-                         "[checkExpiringUserAccess] Tracking table full, denying first use for userIndex=%d "
-                         "[endpointId=%d]",
-                         userIndex, endpointId);
-            return false;
+            return true;
         }
-        freeSlot->valid             = true;
-        freeSlot->userIndex         = userIndex;
-        freeSlot->firstUseTimestamp = currentTime;
-        return true;
+        ChipLogError(Zcl,
+                     "[checkExpiringUserAccess] Tracking table full, denying first use for userIndex=%d "
+                     "[endpointId=%d]",
+                     userIndex, endpointId);
+        return false;
     }
 
     uint16_t expiringUserTimeoutMinutes = 0;
@@ -396,14 +362,7 @@ bool DoorLockServer::checkExpiringUserAccess(chip::EndpointId endpointId, EmberA
         return false;
     }
 
-    auto expiresAt =
-        entry->firstUseTimestamp + chip::System::Clock::Seconds32(static_cast<uint32_t>(expiringUserTimeoutMinutes) * 60);
-    if (currentTime < expiresAt)
-    {
-        // Still within the window granted by the first use. Per spec this times from the *first* use, so
-        // the timestamp is not re-armed here.
-        return true;
-    }
+    VerifyOrReturnValue(expiringUsers.HasExpired(userIndex, currentTime, expiringUserTimeoutMinutes), true);
 
     ChipLogProgress(Zcl, "ExpiringUserTimeout elapsed, disabling user [endpointId=%d,userIndex=%d,timeoutMinutes=%d]", endpointId,
                     userIndex, expiringUserTimeoutMinutes);
@@ -425,7 +384,7 @@ bool DoorLockServer::checkExpiringUserAccess(chip::EndpointId endpointId, EmberA
     }
     else
     {
-        entry->valid = false;
+        expiringUsers.Clear(userIndex);
     }
 
     return false;
@@ -2154,7 +2113,7 @@ ClusterStatusCode DoorLockServer::createUser(chip::EndpointId endpointId, chip::
     // defensively rather than assume.
     if (auto * endpointContext = getContext(endpointId))
     {
-        clearExpiringUserTracking(endpointContext, userIndex);
+        endpointContext->expiringUsers.Clear(userIndex);
     }
 
     sendRemoteLockUserChange(endpointId, LockDataTypeEnum::kUserIndex, DataOperationTypeEnum::kAdd, sourceNodeId, creatorFabricIdx,
@@ -2236,7 +2195,7 @@ Status DoorLockServer::modifyUser(chip::EndpointId endpointId, chip::FabricIndex
     {
         if (auto * endpointContext = getContext(endpointId))
         {
-            clearExpiringUserTracking(endpointContext, userIndex);
+            endpointContext->expiringUsers.Clear(userIndex);
         }
     }
 
@@ -2302,7 +2261,7 @@ Status DoorLockServer::clearUser(chip::EndpointId endpointId, chip::FabricIndex 
     // user leak onto whoever ends up at this index next.
     if (auto * endpointContext = getContext(endpointId))
     {
-        clearExpiringUserTracking(endpointContext, userIndex);
+        endpointContext->expiringUsers.Clear(userIndex);
     }
 
     if (sendUserChangeEvent)

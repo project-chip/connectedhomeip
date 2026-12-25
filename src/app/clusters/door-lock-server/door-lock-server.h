@@ -24,6 +24,7 @@
 
 #pragma once
 
+#include "ExpiringUserTracker.h"
 #include "door-lock-delegate.h"
 #include <app-common/zap-generated/cluster-objects.h>
 #include <app/AttributeAccessInterface.h>
@@ -94,31 +95,12 @@ using chip::app::Clusters::DoorLock::DlAssetSource;
 using chip::app::Clusters::DoorLock::DlCredentialStatus;
 using chip::app::Clusters::DoorLock::DlScheduleStatus;
 
-/**
- * Bounds the number of ExpiringUser records this server can track a pending first-use timestamp for at
- * once, per endpoint. Not a limit on NumberOfTotalUsersSupported -- most users are not UserType::kExpiringUser,
- * so this only needs to cover those with a countdown actually in flight.
- */
-static constexpr size_t kDoorLockMaxTrackedExpiringUsers = 16;
-
-/**
- * Tracks when a UserType::kExpiringUser record was first successfully used, so HandleRemoteLockOperation
- * can tell whether ExpiringUserTimeout has since elapsed. RAM-only, like the wrongCodeEntryAttempts/
- * lockoutEndTimestamp state below it -- see the "Known limitation" note on HandleRemoteLockOperation.
- */
-struct ExpiringUserFirstUseEntry
-{
-    bool valid         = false;
-    uint16_t userIndex = 0;
-    chip::System::Clock::Timestamp firstUseTimestamp;
-};
-
 struct EmberAfDoorLockEndpointContext
 {
     chip::System::Clock::Timestamp lockoutEndTimestamp;
     int wrongCodeEntryAttempts;
     chip::app::Clusters::DoorLock::Delegate * delegate = nullptr;
-    ExpiringUserFirstUseEntry expiringUserFirstUse[kDoorLockMaxTrackedExpiringUsers];
+    chip::app::Clusters::DoorLock::ExpiringUserTracker expiringUsers;
 };
 
 /**
@@ -554,9 +536,6 @@ private:
     bool checkExpiringUserAccess(chip::EndpointId endpointId, EmberAfDoorLockEndpointContext * endpointContext, uint16_t userIndex,
                                  chip::FabricIndex accessingFabricIndex, chip::NodeId sourceNodeId,
                                  chip::System::Clock::Timestamp currentTime);
-
-    /** Clears any pending ExpiringUser first-use tracking for a user slot that is being freed or reused. */
-    void clearExpiringUserTracking(EmberAfDoorLockEndpointContext * endpointContext, uint16_t userIndex);
 
     static void sendClusterResponse(chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
                                     chip::Protocols::InteractionModel::ClusterStatusCode status);
