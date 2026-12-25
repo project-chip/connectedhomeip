@@ -6553,6 +6553,128 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     [self waitForExpectations:@[ invokeDone ] timeout:(10 * kTimeoutInSeconds)];
 }
 
+static MTRAttributePath * MTRTestOnOffAttributePath(NSNumber * endpointID)
+{
+    return [MTRAttributePath attributePathWithEndpointID:endpointID
+                                               clusterID:@(MTRClusterIDTypeOnOffID)
+                                             attributeID:@(MTRAttributeIDTypeClusterOnOffAttributeOnOffID)];
+}
+
+static MTRCommandWithRequiredResponse * MTRTestOnCommandExpectingOn(NSNumber * endpointID)
+{
+    __auto_type * command = MTRTestCommand(endpointID, @(MTRClusterIDTypeOnOffID), @(MTRCommandIDTypeClusterOnOffCommandOnID), nil);
+    command.expectedValues = @[ @{
+        MTRAttributePathKey : MTRTestOnOffAttributePath(endpointID),
+        MTRDataKey : @ { MTRTypeKey : MTRBooleanValueType, MTRValueKey : @(YES) },
+    } ];
+    command.expectedValueInterval = @(60000);
+    return command;
+}
+
+static NSDictionary<NSString *, id> * _Nullable MTRTestReadOnOff(MTRDevice * device, NSNumber * endpointID)
+{
+    return [device readAttributeWithEndpointID:endpointID
+                                     clusterID:@(MTRClusterIDTypeOnOffID)
+                                   attributeID:@(MTRAttributeIDTypeClusterOnOffAttributeOnOffID)
+                                        params:nil];
+}
+
+- (void)test045k_MTRDeviceInvokeGroupSetsExpectedValues
+{
+    __auto_type * device = [MTRDevice deviceWithNodeID:kDeviceId1 deviceController:sController];
+    dispatch_queue_t queue = dispatch_get_main_queue();
+
+    NSDictionary<NSString *, id> * on = @{ MTRTypeKey : MTRBooleanValueType, MTRValueKey : @(YES) };
+    NSArray<MTRCommandWithRequiredResponse *> * commandGroup = @[ MTRTestOnCommandExpectingOn(@(1)), MTRTestOnCommandExpectingOn(@(2)) ];
+
+    XCTestExpectation * invokeDone = [self expectationWithDescription:@"Invoke of a group with expected values done"];
+    [device invokeCommands:@[ commandGroup ]
+                     queue:queue
+                completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+                    XCTAssertNil(error);
+                    XCTAssertEqualObjects(values, (@[
+                        @ { MTRCommandPathKey : commandGroup[0].path },
+                        @ { MTRCommandPathKey : commandGroup[1].path },
+                    ]));
+                    XCTAssertEqualObjects(MTRTestReadOnOff(device, @(1)), on);
+                    XCTAssertEqualObjects(MTRTestReadOnOff(device, @(2)), on);
+                    [invokeDone fulfill];
+                }];
+
+    // The cache is empty at the start of each test, so only the expected values can supply these.
+    XCTAssertEqualObjects(MTRTestReadOnOff(device, @(1)), on);
+    XCTAssertEqualObjects(MTRTestReadOnOff(device, @(2)), on);
+
+    [self waitForExpectations:@[ invokeDone ] timeout:(2 * kTimeoutInSeconds)];
+}
+
+- (void)test045l_MTRDeviceInvokeGroupRemovesExpectedValuesOfFailedCommands
+{
+    // Endpoints 0xFFFE and 0xFFFD do not exist, so a read-through of their attributes cannot fill the cache.
+    __auto_type * device = [MTRDevice deviceWithNodeID:kDeviceId1 deviceController:sController];
+    dispatch_queue_t queue = dispatch_get_main_queue();
+
+    NSDictionary<NSString *, id> * on = @{ MTRTypeKey : MTRBooleanValueType, MTRValueKey : @(YES) };
+    __auto_type * succeeding = MTRTestOnCommandExpectingOn(@(1));
+    __auto_type * failing = MTRTestOnCommandExpectingOn(@(0xFFFE));
+    // Skipped because the group before it has a failure, so it gets no response.
+    __auto_type * skipped = MTRTestOnCommandExpectingOn(@(0xFFFD));
+
+    XCTestExpectation * invokeDone = [self expectationWithDescription:@"Invoke of groups with a failing command done"];
+    [device invokeCommands:@[ @[ succeeding, failing ], @[ skipped ] ]
+                     queue:queue
+                completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+                    XCTAssertNil(error);
+                    XCTAssertEqual(values.count, 2);
+                    if (values.count == 2) {
+                        XCTAssertEqualObjects(values[0], @ { MTRCommandPathKey : succeeding.path });
+                        XCTAssertEqualObjects(values[1][MTRCommandPathKey], failing.path);
+                        XCTAssertTrue([MTRErrorTestUtils error:values[1][MTRErrorKey] isInteractionModelError:MTRInteractionErrorCodeUnsupportedEndpoint]);
+                    }
+
+                    XCTAssertEqualObjects(MTRTestReadOnOff(device, @(1)), on);
+                    XCTAssertNil(MTRTestReadOnOff(device, @(0xFFFE)), @"the failed command's expected value was not removed");
+                    XCTAssertNil(MTRTestReadOnOff(device, @(0xFFFD)), @"the skipped command's expected value was not removed");
+                    [invokeDone fulfill];
+                }];
+
+    XCTAssertEqualObjects(MTRTestReadOnOff(device, @(1)), on);
+    XCTAssertEqualObjects(MTRTestReadOnOff(device, @(0xFFFE)), on);
+    XCTAssertEqualObjects(MTRTestReadOnOff(device, @(0xFFFD)), on);
+
+    [self waitForExpectations:@[ invokeDone ] timeout:(2 * kTimeoutInSeconds)];
+}
+
+- (void)test046b_MTRCommandWithRequiredResponseExpectedValuesEncodingAndCopy
+{
+    __auto_type * command = MTRTestOnCommandExpectingOn(@(1));
+
+    NSError * decodeError;
+    MTRCommandWithRequiredResponse * decoded = RoundTripEncodable(command, &decodeError);
+    XCTAssertNil(decodeError);
+    XCTAssertEqualObjects(decoded.expectedValues, command.expectedValues);
+    XCTAssertEqualObjects(decoded.expectedValueInterval, command.expectedValueInterval);
+
+    MTRCommandWithRequiredResponse * copied = [command copy];
+    XCTAssertEqualObjects(copied.expectedValues, command.expectedValues);
+    XCTAssertEqualObjects(copied.expectedValueInterval, command.expectedValueInterval);
+
+    // Commands that differ only in their expected values are not equal.
+    __auto_type * withoutExpectedValues = MTRTestCommand(@(1), @(MTRClusterIDTypeOnOffID), @(MTRCommandIDTypeClusterOnOffCommandOnID), nil);
+    XCTAssertNotEqualObjects(command, withoutExpectedValues);
+
+    // An expected value without an attribute path is not a valid expected value.
+    command.expectedValues = @[ @{ MTRDataKey : @ { MTRTypeKey : MTRBooleanValueType, MTRValueKey : @(YES) } } ];
+    [self _ensureDecodeFails:command];
+
+    command.expectedValues = (id) @{};
+    [self _ensureDecodeFails:command];
+
+    command.expectedValues = nil;
+    command.expectedValueInterval = (id) @"not a number";
+    [self _ensureDecodeFails:command];
+}
+
 - (void)test046_MTRCommandWithRequiredResponseEncoding
 {
     // Basic test with no command fields or required response.
@@ -9800,6 +9922,7 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
 @property (atomic, strong, nullable) NSURL * downloadLogReplyURL;
 @property (atomic, strong, nullable) NSError * downloadLogReplyError;
 @property (atomic, strong, nullable) NSXPCConnection * clientConnection;
+@property (atomic, copy, nullable) NSArray<NSArray<MTRCommandWithRequiredResponse *> *> * receivedInvokeCommands;
 @end
 
 @implementation MTRXPCValidationTestServer
@@ -9820,6 +9943,9 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     SEL readAttributePaths = @selector(deviceController:nodeID:readAttributePaths:withReply:);
     NSSet * readClasses = [[exportedInterface classesForSelector:readAttributePaths argumentIndex:2 ofReply:NO] setByAddingObject:[MTRAttributeRequestPath class]];
     [exportedInterface setClasses:readClasses forSelector:readAttributePaths argumentIndex:2 ofReply:NO];
+    SEL invokeCommands = @selector(deviceController:nodeID:invokeCommands:completion:);
+    NSSet * invokeClasses = [[exportedInterface classesForSelector:invokeCommands argumentIndex:2 ofReply:NO] setByAddingObjectsFromArray:@[ [MTRCommandWithRequiredResponse class], [MTRCommandPath class] ]];
+    [exportedInterface setClasses:invokeClasses forSelector:invokeCommands argumentIndex:2 ofReply:NO];
 
     newConnection.exportedInterface = exportedInterface;
     newConnection.exportedObject = self;
@@ -9856,6 +9982,12 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
 - (oneway void)deviceController:(NSUUID *)controller nodeID:(NSNumber *)nodeID downloadLogOfType:(MTRDiagnosticLogType)type timeout:(NSTimeInterval)timeout completion:(void (^)(NSURL * _Nullable url, NSError * _Nullable error))completion
 {
     completion(self.downloadLogReplyURL, self.downloadLogReplyError);
+}
+
+- (oneway void)deviceController:(NSUUID *)controller nodeID:(NSNumber *)nodeID invokeCommands:(NSArray<NSArray<MTRCommandWithRequiredResponse *> *> *)commands completion:(MTRDeviceResponseHandler)completion
+{
+    self.receivedInvokeCommands = commands;
+    completion(@[], nil);
 }
 
 @end
@@ -10464,6 +10596,42 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     XCTAssertEqualObjects(receivedEventReports, @[ eventReport ]);
 
     [device removeDelegate:delegate];
+    [controller shutdown];
+}
+
+- (void)test015_InvokeCommandsForwardsExpectedValues
+{
+    __auto_type * server = [[MTRXPCValidationTestServer alloc] init];
+    __auto_type * controller = [self createControllerWithServer:server];
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(kDeviceId1) controller:controller];
+
+    __auto_type * onPath = [MTRCommandPath commandPathWithEndpointID:@(1)
+                                                           clusterID:@(MTRClusterIDTypeOnOffID)
+                                                           commandID:@(MTRCommandIDTypeClusterOnOffCommandOnID)];
+    __auto_type * command = [[MTRCommandWithRequiredResponse alloc] initWithPath:onPath commandFields:nil requiredResponse:nil];
+    NSArray<NSDictionary<NSString *, id> *> * expectedValues = @[ @{
+        MTRAttributePathKey : [MTRAttributePath attributePathWithEndpointID:@(1)
+                                                                  clusterID:@(MTRClusterIDTypeOnOffID)
+                                                                attributeID:@(MTRAttributeIDTypeClusterOnOffAttributeOnOffID)],
+        MTRDataKey : @ { MTRTypeKey : MTRBooleanValueType, MTRValueKey : @(YES) },
+    } ];
+    command.expectedValues = expectedValues;
+    command.expectedValueInterval = @(60000);
+
+    XCTestExpectation * invokeDone = [self expectationWithDescription:@"invokeCommands over XPC done"];
+    [device invokeCommands:@[ @[ command ] ]
+                     queue:dispatch_get_main_queue()
+                completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+                    XCTAssertNil(error);
+                    [invokeDone fulfill];
+                }];
+    [self waitForExpectations:@[ invokeDone ] timeout:kTimeoutInSeconds];
+
+    MTRCommandWithRequiredResponse * received = server.receivedInvokeCommands.firstObject.firstObject;
+    XCTAssertEqualObjects(received.path, onPath);
+    XCTAssertEqualObjects(received.expectedValues, expectedValues);
+    XCTAssertEqualObjects(received.expectedValueInterval, @(60000));
+
     [controller shutdown];
 }
 
