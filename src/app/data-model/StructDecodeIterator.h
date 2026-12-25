@@ -75,6 +75,12 @@ private:
     TLV::TLVReader & mReader;
 };
 
+/// Converts an error from decoding the fields of a request command into the error its decoder returns.
+///
+/// The spec requires INVALID_COMMAND for fields that cannot be decoded. Interaction Model statuses, such as
+/// ConstraintError, are returned unchanged.
+CHIP_ERROR RequestDecodeError(CHIP_ERROR err);
+
 } // namespace detail
 } // namespace Clusters
 } // namespace app

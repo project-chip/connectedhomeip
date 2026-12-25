@@ -16,6 +16,10 @@
  */
 #include <app/data-model/StructDecodeIterator.h>
 
+#include <lib/support/CodeUtils.h>
+#include <lib/support/logging/CHIPLogging.h>
+#include <protocols/interaction_model/StatusCode.h>
+
 namespace chip {
 namespace app {
 namespace Clusters {
@@ -54,6 +58,13 @@ CHIP_ERROR StructDecodeIterator::Next(uint8_t & context_tag)
     // forward the the `end of tlv` as a final marker
     ReturnErrorOnFailure(mReader.ExitContainer(mOuter));
     return CHIP_ERROR_END_OF_TLV;
+}
+
+CHIP_ERROR RequestDecodeError(CHIP_ERROR err)
+{
+    VerifyOrReturnError(!err.IsIMStatus(), err);
+    ChipLogError(DataManagement, "Failed to decode command fields: %" CHIP_ERROR_FORMAT, err.Format());
+    return CHIP_IM_GLOBAL_STATUS(InvalidCommand);
 }
 
 } // namespace detail
