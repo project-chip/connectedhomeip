@@ -16,11 +16,11 @@
 name: 263.2.11. [TC-FAN-3.6] Optional direction functionality with DUT as Server
 
 CI:
-    - name: "Test against all-devices/extractor-hood"
+    - name: "Test against all-devices/fan"
       app: all-devices
       args:
           - --device
-          - extractor-hood
+          - fan
 
 PICS:
     - FAN.S
