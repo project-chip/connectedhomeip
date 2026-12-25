@@ -23,7 +23,6 @@
 #include <clusters/FanControl/Attributes.h>
 #include <clusters/FanControl/Commands.h>
 #include <clusters/FanControl/Enums.h>
-#include <credentials/FabricTable.h>
 #include <credentials/GroupDataProviderImpl.h>
 #include <data-model-providers/codedriven/CodeDrivenDataModelProvider.h>
 #include <lib/support/TimerDelegateMock.h>
@@ -75,14 +74,12 @@ protected:
     CodeDrivenDataModelProvider mProvider{ mContext.StorageDelegate(), mContext.AttributePersistenceProvider() };
     TimerDelegateMock mTimerDelegate;
     Credentials::GroupDataProviderImpl mGroupDataProvider;
-    FabricTable mFabricTable;
 };
 
 TEST_F(TestFanLoadStep, BoundarySemanticsWithoutMultiSpeed)
 {
     TestLoggingFan fan(FanLoad::Context{
         .groupDataProvider   = mGroupDataProvider,
-        .fabricTable         = mFabricTable,
         .timerDelegate       = mTimerDelegate,
         .includeOnOffCluster = false,
         // Only the Step feature, so the non-MultiSpeed branch of HandleStep runs.

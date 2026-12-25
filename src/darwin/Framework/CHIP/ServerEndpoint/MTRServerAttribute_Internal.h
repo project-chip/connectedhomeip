@@ -33,7 +33,7 @@ NS_ASSUME_NONNULL_BEGIN
  * specific controller but rather with the controller factory.
  *
  * With a non-nil controller, clusterInterface is told, on the Matter queue,
- * about every change to serializedValue until invalidate is called.
+ * about every change to matterSerializedValue until invalidate is called.
  *
  * The caller must keep clusterInterface alive until the MTRServerAttribute is
  * invalidated.
@@ -59,11 +59,11 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)updateParentCluster:(const chip::app::ConcreteClusterPath &)cluster;
 
 /**
- * serializedValue is either an NSData or an NSArray<NSData *>, depending on
- * whether the attribute is list-typed. Only read on the Matter queue, while
+ * matterSerializedValue is either an NSData or an NSArray<NSData *>, depending
+ * on whether the attribute is list-typed. Only read on the Matter queue, while
  * the attribute is associated.
  */
-@property (nonatomic, strong, readonly) id serializedValue;
+@property (nonatomic, strong, readonly) id matterSerializedValue;
 
 /**
  * parentCluster will have kInvalidClusterId for the cluster ID until the
