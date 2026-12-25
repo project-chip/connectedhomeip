@@ -205,10 +205,19 @@ public:
 
     void TearDown() override
     {
+        if (!mThread.joinable())
+        {
+            return;
+        }
+
         // The delegate makes Run() return when it receives this message.
         TestClient client;
-        EXPECT_TRUE(client.Connect(mPort));
-        EXPECT_TRUE(client.Send(kStopMessage));
+        bool stopped = client.Connect(mPort) && client.Send(kStopMessage);
+        EXPECT_TRUE(stopped);
+        if (!stopped)
+        {
+            mServer.Stop();
+        }
         mThread.join();
         EXPECT_SUCCESS(mRunResult);
     }
