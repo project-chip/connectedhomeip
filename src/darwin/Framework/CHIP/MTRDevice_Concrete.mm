@@ -3860,9 +3860,14 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
     NSDictionary<NSString *, id> * value;
     {
         std::lock_guard lock(_lock);
-        // Report any expected value that has expired before resolving the read, so
-        // the lookup below does not drop it without telling the delegates it reverted.
-        [self _checkExpiredExpectedValues];
+        // If this path's expected value has expired, the lookup below would drop it without
+        // telling the delegates it reverted, so report expired expected values first. Only
+        // then: each expiry pass can arm another expiry timer.
+        NSArray * expectedValue = _expectedValueCache[attributePath];
+        if (expectedValue &&
+            [[NSDate date] compare:expectedValue[MTRDeviceExpectedValueFieldExpirationTimeIndex]] == NSOrderedDescending) {
+            [self _checkExpiredExpectedValues];
+        }
         value = [self _lockedAttributeValueDictionaryForAttributePath:attributePath];
     }
     if (value == nil) {

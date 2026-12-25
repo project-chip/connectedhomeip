@@ -339,6 +339,9 @@ static char kCallbackQueueKey;
     [_device setExpectedValues:@[ @{ MTRAttributePathKey : onOffPath, MTRDataKey : expectedValue } ]
          expectedValueInterval:@(expectedValueInterval * 1000)
                expectedValueID:&expectedValueID];
+    // setExpectedValues takes its own time for the expiry, so a deadline taken after it
+    // returns cannot come before the device's.
+    NSDate * expectedValueExpiredBy = [NSDate dateWithTimeIntervalSinceNow:expectedValueInterval];
 
     XCTestExpectation * completed = [self expectationWithDescription:@"read completed"];
     MTRAsyncReadRecord * record = [self readAsync:onOffPath params:nil fulfilling:completed];
@@ -349,6 +352,10 @@ static char kCallbackQueueKey;
     // queued ahead of the timer, so the read resolves the expired value before the timer runs.
     dispatch_semaphore_t deviceQueueHeld = dispatch_semaphore_create(0);
     dispatch_semaphore_t releaseDeviceQueue = dispatch_semaphore_create(0);
+    // An assertion that stops the test early must not leave the device queue held.
+    [self addTeardownBlock:^{
+        dispatch_semaphore_signal(releaseDeviceQueue);
+    }];
     MTRDevice * device = _device;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
         [device unitTestSyncRunOnDeviceQueue:^{
@@ -359,7 +366,7 @@ static char kCallbackQueueKey;
     XCTAssertEqual(dispatch_semaphore_wait(deviceQueueHeld, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)), 0);
     heldCompletion(@[ @{ MTRAttributePathKey : onOffPath, MTRDataKey : realValue } ], nil);
     XCTAssertGreaterThan(expectedValueExpiry.timeIntervalSinceNow, 0, @"the expected value expired before the response was queued");
-    [NSThread sleepForTimeInterval:expectedValueExpiry.timeIntervalSinceNow + 0.5];
+    [NSThread sleepForTimeInterval:expectedValueExpiredBy.timeIntervalSinceNow + 0.1];
     dispatch_semaphore_signal(releaseDeviceQueue);
 
     [self waitForExpectations:@[ completed ] timeout:5];
