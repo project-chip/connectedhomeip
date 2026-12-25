@@ -1014,6 +1014,50 @@ typedef BOOL (^CommissioningSessionHandler)(NSError * _Nullable error);
     XCTAssertEqual(commissioningDelegate.failureCount, 1);
 }
 
+- (void)test014b_RestartedCommissioningOperationReleasesControllerWhenItEnds
+{
+    // An operation that has ended can be started again. When it ends the second
+    // time, the controller must still let go of it, or every other commissioning
+    // reports that one is already in progress.
+    [self startServerApp];
+
+    dispatch_queue_t callbackQueue = dispatch_queue_create("com.chip.pairing", DISPATCH_QUEUE_SERIAL_WITH_AUTORELEASE_POOL);
+    __auto_type * params = [[MTRCommissioningParameters alloc] init];
+
+    XCTestExpectation * earlyFailure = [self expectationWithDescription:@"Commissioning failed while the controller was suspended"];
+    __auto_type * restartedDelegate = [[MTRPairingTestsCommissioningDelegate alloc] initWithExpectation:earlyFailure];
+    restartedDelegate.expectFailure = YES;
+    __auto_type * restarted = [[MTRCommissioningOperation alloc] initWithParameters:params
+                                                                       setupPayload:kOnboardingPayload
+                                                                           delegate:restartedDelegate
+                                                                              queue:callbackQueue];
+
+    [sController suspend];
+    [restarted startWithController:sController];
+    [self waitForExpectations:@[ earlyFailure ] timeout:kPairingTimeoutInSeconds];
+    [sController resume];
+
+    // Its delegate has had its one callback, so ending again reports nothing,
+    // but the controller has to clear it as its current commissioning.
+    [restarted startWithController:sController];
+    [restarted stop];
+
+    NSPredicate * released = [NSPredicate predicateWithBlock:^BOOL(id controller, NSDictionary * bindings) {
+        return [controller valueForKey:@"currentCommissioning"] == nil;
+    }];
+    XCTestExpectation * controllerReleased = [[XCTNSPredicateExpectation alloc] initWithPredicate:released object:sController];
+    [self waitForExpectations:@[ controllerReleased ] timeout:kPairingTimeoutInSeconds];
+
+    XCTestExpectation * nextCompleted = [self expectationWithDescription:@"Next commissioning complete"];
+    __auto_type * nextDelegate = [[MTRPairingTestsCommissioningDelegate alloc] initWithExpectation:nextCompleted];
+    __auto_type * next = [[MTRCommissioningOperation alloc] initWithParameters:params
+                                                                  setupPayload:kOnboardingPayload
+                                                                      delegate:nextDelegate
+                                                                         queue:callbackQueue];
+    [next startWithController:sController];
+    [self waitForExpectations:@[ nextCompleted ] timeout:kPairingTimeoutInSeconds];
+}
+
 - (void)test015_CommissioningOperationStopAfterPASE
 {
     [self startServerApp];

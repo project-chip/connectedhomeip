@@ -240,6 +240,9 @@ static inline void emitMetricForSetupPayload(NSString * payload)
     id<MTRCommissioningDelegate> delegate;
     if (![self _endCommissioningReturningDelegate:&delegate]) {
         MTR_LOG("%@ Ignoring commissioning failure %@: commissioning has already ended", self, error);
+        // Still tell the controller: an operation started again after it ended
+        // stays the controller's current commissioning until this call.
+        [strongController commissioningDone:self];
         return;
     }
     auto * strongDelegate = static_cast<id<MTRCommissioningDelegate_Internal>>(delegate);
@@ -351,12 +354,15 @@ static inline void emitMetricForSetupPayload(NSString * payload)
     // Take the delegate and null it out, so we don't notify based on any
     // internal cleanups we happened to do. A failure that ended the
     // commissioning first has already been reported.
+    MTRDeviceController_Concrete * strongController = _controller;
     id<MTRCommissioningDelegate> strongDelegate;
     if (![self _endCommissioningReturningDelegate:&strongDelegate]) {
         MTR_LOG("%@ Ignoring commissioning success for node %@: commissioning has already ended", self, nodeID);
+        // Still tell the controller: an operation started again after it ended
+        // stays the controller's current commissioning until this call.
+        [strongController commissioningDone:self];
         return;
     }
-    MTRDeviceController_Concrete * strongController = _controller;
 
     // No matter what, notify our controller that we are done. Do this before
     // we dispath our notifications, so that in cases when the controller is not
