@@ -97,7 +97,7 @@ public:
     Clusters::FanControlCluster & FanControlCluster() { return mFanControlCluster.Cluster(); }
     Clusters::OnOffCluster * OnOffCluster() { return mContext.includeOnOffCluster ? &mOnOffCluster.Cluster() : nullptr; }
     Clusters::IdentifyCluster & IdentifyCluster() { return mIdentifyCluster.Cluster(); }
-    Clusters::GroupsCluster * GroupsCluster() { return mContext.includeGroupsCluster ? &mGroupsCluster.Cluster() : nullptr; }
+    Clusters::GroupsCluster * GroupsCluster() { return mGroupsCluster.IsConstructed() ? &mGroupsCluster.Cluster() : nullptr; }
 
 protected:
     FanLoad(Span<const DataModel::DeviceTypeEntry> deviceTypes, Clusters::FanControl::Delegate & fanDelegate,
