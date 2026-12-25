@@ -16,7 +16,6 @@
 
 #pragma once
 
-#include <app/clusters/identify-server/IdentifyCluster.h>
 #include <app/clusters/on-off-server/OnOffCluster.h>
 #include <app/clusters/on-off-server/OnOffDelegate.h>
 #include <device/api/Interface.h>
@@ -31,8 +30,7 @@ class CookSurfacePart : public SingleEndpoint
 public:
     using SingleEndpoint::Register;
 
-    CookSurfacePart(TimerDelegate & timerDelegate, Clusters::OnOffDelegate & onOffDelegate,
-                    Clusters::IdentifyDelegate & identifyDelegate);
+    CookSurfacePart(TimerDelegate & timerDelegate, Clusters::OnOffDelegate & onOffDelegate);
     ~CookSurfacePart() override = default;
 
     CHIP_ERROR Register(EndpointId endpoint, CodeDrivenDataModelProvider & provider, EndpointComposition composition) override;
@@ -40,14 +38,11 @@ public:
 
     // Public cluster getters for programmatic control
     Clusters::OnOffCluster & OnOffCluster() { return mOnOffCluster.Cluster(); }
-    Clusters::IdentifyCluster & IdentifyCluster() { return mIdentifyCluster.Cluster(); }
 
 private:
     TimerDelegate & mTimerDelegate;
     Clusters::OnOffDelegate & mOnOffDelegate;
-    Clusters::IdentifyDelegate & mIdentifyDelegate;
 
-    LazyRegisteredServerCluster<Clusters::IdentifyCluster> mIdentifyCluster;
     LazyRegisteredServerCluster<Clusters::OnOffCluster> mOnOffCluster;
 };
 
