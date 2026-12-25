@@ -158,6 +158,7 @@ static int OnWebSocketCallback(lws * wsi, lws_callback_reasons reason, void * us
     }
     else if (LWS_CALLBACK_ESTABLISHED == reason)
     {
+        std::lock_guard<std::mutex> lock(gMutex);
         gWebSocketInstance = wsi;
     }
     else if (LWS_CALLBACK_WSI_DESTROY == reason)
@@ -248,5 +249,6 @@ bool WebSocketServer::OnWebSocketMessageReceived(char * msg)
 void WebSocketServer::Send(const char * msg)
 {
     std::lock_guard<std::mutex> lock(gMutex);
+    VerifyOrReturn(gWebSocketInstance != nullptr);
     gMessageQueue.push_back(msg);
 }

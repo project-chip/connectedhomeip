@@ -257,4 +257,25 @@ TEST_F(TestWebSocketServer, RefusedConnectionDoesNotAffectConnectedClient)
     EXPECT_EQ(client.Receive(), "re:a");
 }
 
+TEST_F(TestWebSocketServer, KeepsServingAfterSecondClientDisconnects)
+{
+    TestClient first;
+    ASSERT_TRUE(first.Connect(mPort));
+
+    {
+        TestClient second;
+        ASSERT_TRUE(second.Connect(mPort));
+    }
+    // The server handles this handshake after it has handled the disconnection above.
+    EXPECT_FALSE(TestClient().Connect(mPort, kWebOrigin));
+
+    // Replies only go to the most recent client, which is gone, so this reply is dropped.
+    ASSERT_TRUE(first.Send("a"));
+
+    TestClient third;
+    ASSERT_TRUE(third.Connect(mPort));
+    ASSERT_TRUE(third.Send("b"));
+    EXPECT_EQ(third.Receive(), "re:b");
+}
+
 } // namespace
