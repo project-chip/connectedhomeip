@@ -3857,7 +3857,14 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
         break;
     }
 
-    NSDictionary<NSString *, id> * value = [self _attributeValueDictionaryForAttributePath:attributePath];
+    NSDictionary<NSString *, id> * value;
+    {
+        std::lock_guard lock(_lock);
+        // Report any expected value that has expired before resolving the read, so
+        // the lookup below does not drop it without telling the delegates it reverted.
+        [self _checkExpiredExpectedValues];
+        value = [self _lockedAttributeValueDictionaryForAttributePath:attributePath];
+    }
     if (value == nil) {
         [waiter callWithValues:nil error:[MTRError errorForCHIPErrorCode:CHIP_ERROR_SCHEMA_MISMATCH]];
         return;

@@ -306,6 +306,69 @@ static char kCallbackQueueKey;
     [self assertRecord:record hasValue:[self booleanValue:YES] forPath:[self onOffPath]];
 }
 
+- (void)testExpectedValueExpiringDuringReadThroughStillReportsTheReversion
+{
+    [self useDelegateWithSubscriptionAbleToReport:NO];
+    [self inject:[self booleanValue:NO] forPath:[self onOffPath]];
+
+    // The delegate must hear that the attribute went back to its real value once the
+    // expected value expires, however the read that is in flight at the time resolves.
+    XCTestExpectation * reversionReported = [self expectationWithDescription:@"expired expected value reported as reverted"];
+    MTRAttributePath * onOffPath = [self onOffPath];
+    NSDictionary<NSString *, id> * expectedValue = [self booleanValue:YES];
+    NSDictionary<NSString *, id> * realValue = [self booleanValue:NO];
+    _delegate.onAttributeDataReceived = ^(NSArray<NSDictionary<NSString *, id> *> * data) {
+        for (NSDictionary<NSString *, id> * report in data) {
+            if ([report[MTRAttributePathKey] isEqual:onOffPath] && [report[MTRDataKey] isEqual:realValue] &&
+                [report[MTRPreviousDataKey] isEqual:expectedValue]) {
+                [reversionReported fulfill];
+            }
+        }
+    };
+
+    XCTestExpectation * readThroughStarted = [self expectationWithDescription:@"read-through started"];
+    __block MTRDeviceResponseHandler heldCompletion;
+    [self answerReadThroughsWith:^(NSArray<MTRAttributeRequestPath *> * paths, MTRDeviceResponseHandler completion) {
+        heldCompletion = completion;
+        [readThroughStarted fulfill];
+    }];
+
+    const NSTimeInterval expectedValueInterval = 1;
+    NSDate * expectedValueExpiry = [NSDate dateWithTimeIntervalSinceNow:expectedValueInterval];
+    uint64_t expectedValueID = 0;
+    [_device setExpectedValues:@[ @{ MTRAttributePathKey : onOffPath, MTRDataKey : expectedValue } ]
+         expectedValueInterval:@(expectedValueInterval * 1000)
+               expectedValueID:&expectedValueID];
+
+    XCTestExpectation * completed = [self expectationWithDescription:@"read completed"];
+    MTRAsyncReadRecord * record = [self readAsync:onOffPath params:nil fulfilling:completed];
+    [self waitForExpectations:@[ readThroughStarted ] timeout:5];
+
+    // The read-through's response and the expiry timer both run on the device queue. Hold
+    // that queue, deliver the response, then let the expected value expire: the response is
+    // queued ahead of the timer, so the read resolves the expired value before the timer runs.
+    dispatch_semaphore_t deviceQueueHeld = dispatch_semaphore_create(0);
+    dispatch_semaphore_t releaseDeviceQueue = dispatch_semaphore_create(0);
+    MTRDevice * device = _device;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+        [device unitTestSyncRunOnDeviceQueue:^{
+            dispatch_semaphore_signal(deviceQueueHeld);
+            dispatch_semaphore_wait(releaseDeviceQueue, DISPATCH_TIME_FOREVER);
+        }];
+    });
+    XCTAssertEqual(dispatch_semaphore_wait(deviceQueueHeld, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)), 0);
+    heldCompletion(@[ @{ MTRAttributePathKey : onOffPath, MTRDataKey : realValue } ], nil);
+    XCTAssertGreaterThan(expectedValueExpiry.timeIntervalSinceNow, 0, @"the expected value expired before the response was queued");
+    [NSThread sleepForTimeInterval:expectedValueExpiry.timeIntervalSinceNow + 0.5];
+    dispatch_semaphore_signal(releaseDeviceQueue);
+
+    [self waitForExpectations:@[ completed ] timeout:5];
+    [self assertCalledOnceOnGivenQueue:record];
+    [self assertRecord:record hasValue:realValue forPath:onOffPath];
+
+    [self waitForExpectations:@[ reversionReported ] timeout:5];
+}
+
 - (void)testChangesOmittedAttributeIsFetchedEvenWhenSubscriptionCanReport
 {
     [self useDelegateWithSubscriptionAbleToReport:YES];
