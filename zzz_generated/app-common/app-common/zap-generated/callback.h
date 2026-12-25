@@ -7808,18 +7808,6 @@ bool emberAfLevelControlClusterMoveToClosestFrequencyCallback(
     chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
     const chip::app::Clusters::LevelControl::Commands::MoveToClosestFrequency::DecodableType & commandData);
 /**
- * @brief Messages Cluster PresentMessagesRequest Command callback (from client)
- */
-bool emberAfMessagesClusterPresentMessagesRequestCallback(
-    chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
-    const chip::app::Clusters::Messages::Commands::PresentMessagesRequest::DecodableType & commandData);
-/**
- * @brief Messages Cluster CancelMessagesRequest Command callback (from client)
- */
-bool emberAfMessagesClusterCancelMessagesRequestCallback(
-    chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
-    const chip::app::Clusters::Messages::Commands::CancelMessagesRequest::DecodableType & commandData);
-/**
  * @brief Door Lock Cluster LockDoor Command callback (from client)
  */
 bool emberAfDoorLockClusterLockDoorCallback(chip::app::CommandHandler * commandObj,
