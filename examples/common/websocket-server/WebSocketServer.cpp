@@ -198,6 +198,10 @@ CHIP_ERROR WebSocketServer::Run(chip::Optional<uint16_t> port, WebSocketServerDe
     };
     info.retry_and_idle_policy = &retry;
 
+    ChipLogError(chipTool,
+                 "WARNING: This tool is for development and testing only. Its WebSocket server has no access control, so use it "
+                 "only on a trusted network.");
+
     mContext = lws_create_context(&info);
     VerifyOrReturnError(mContext != nullptr, CHIP_ERROR_INTERNAL);
 
