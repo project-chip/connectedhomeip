@@ -1033,6 +1033,11 @@ typedef BOOL (^CommissioningSessionHandler)(NSError * _Nullable error);
                                                                               queue:callbackQueue];
 
     [sController suspend];
+    // Resume even if a failure ends the test early, so the tests after it do
+    // not run against a suspended controller. Resuming twice does nothing.
+    [self addTeardownBlock:^{
+        [sController resume];
+    }];
     [restarted startWithController:sController];
     [self waitForExpectations:@[ earlyFailure ] timeout:kPairingTimeoutInSeconds];
     [sController resume];
