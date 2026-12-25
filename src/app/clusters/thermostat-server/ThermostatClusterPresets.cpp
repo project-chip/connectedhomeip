@@ -259,6 +259,32 @@ bool PresetTypeSupportsNames(ThermostatPresets::Delegate & delegate, PresetScena
 
 } // namespace
 
+CHIP_ERROR ThermostatPresets::Startup()
+{
+    for (uint8_t i = 0; true; i++)
+    {
+        PresetTypeStruct::Type presetType;
+        CHIP_ERROR err = mDelegate.GetPresetTypeAtIndex(i, presetType);
+        if (err == CHIP_ERROR_PROVIDER_LIST_EXHAUSTED)
+        {
+            return CHIP_NO_ERROR;
+        }
+        ReturnErrorOnFailure(err);
+
+        for (uint8_t j = 0; j < i; j++)
+        {
+            PresetTypeStruct::Type otherType;
+            ReturnErrorOnFailure(mDelegate.GetPresetTypeAtIndex(j, otherType));
+            if (presetType.presetScenario == otherType.presetScenario)
+            {
+                ChipLogError(Zcl, "PresetTypes has more than one entry for PresetScenario %u",
+                             to_underlying(presetType.presetScenario));
+                return CHIP_ERROR_DUPLICATE_KEY_ID;
+            }
+        }
+    }
+}
+
 std::optional<DataModel::ActionReturnStatus> ThermostatPresets::ReadAttribute(const DataModel::ReadAttributeRequest & request,
                                                                               AttributeValueEncoder & encoder)
 {

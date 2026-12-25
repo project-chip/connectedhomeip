@@ -116,6 +116,14 @@ public:
         {
             ReturnErrorOnFailure(mHold.Startup(context));
         }
+        if constexpr (kHasPresets)
+        {
+            ReturnErrorOnFailure(mPresets.Startup());
+        }
+        if constexpr (kHasSchedules)
+        {
+            ReturnErrorOnFailure(mSchedules.Startup());
+        }
         return CHIP_NO_ERROR;
     }
 
