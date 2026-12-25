@@ -46,14 +46,14 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kMatch))
         {
             err = DataModel::Decode(reader, match);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace ChangeChannel
@@ -108,7 +108,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kMajorNumber))
         {
@@ -119,7 +119,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
             err = DataModel::Decode(reader, minorNumber);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace ChangeChannelByNumber
@@ -140,14 +140,14 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kCount))
         {
             err = DataModel::Decode(reader, count);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace SkipChannel
@@ -174,7 +174,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kStartTime))
         {
@@ -205,7 +205,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
             err = DataModel::Decode(reader, data);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace GetProgramGuide
@@ -262,7 +262,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kProgramIdentifier))
         {
@@ -281,7 +281,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
             err = DataModel::Decode(reader, data);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace RecordProgram
@@ -305,7 +305,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kProgramIdentifier))
         {
@@ -324,7 +324,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
             err = DataModel::Decode(reader, data);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace CancelRecordProgram

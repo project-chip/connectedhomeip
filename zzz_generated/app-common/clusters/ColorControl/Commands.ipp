@@ -50,7 +50,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kHue))
         {
@@ -73,7 +73,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
             err = DataModel::Decode(reader, optionsOverride);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace MoveToHue
@@ -97,7 +97,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kMoveMode))
         {
@@ -116,7 +116,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
             err = DataModel::Decode(reader, optionsOverride);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace MoveHue
@@ -141,7 +141,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kStepMode))
         {
@@ -164,7 +164,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
             err = DataModel::Decode(reader, optionsOverride);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace StepHue
@@ -188,7 +188,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kSaturation))
         {
@@ -207,7 +207,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
             err = DataModel::Decode(reader, optionsOverride);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace MoveToSaturation
@@ -231,7 +231,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kMoveMode))
         {
@@ -250,7 +250,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
             err = DataModel::Decode(reader, optionsOverride);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace MoveSaturation
@@ -275,7 +275,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kStepMode))
         {
@@ -298,7 +298,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
             err = DataModel::Decode(reader, optionsOverride);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace StepSaturation
@@ -323,7 +323,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kHue))
         {
@@ -346,7 +346,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
             err = DataModel::Decode(reader, optionsOverride);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace MoveToHueAndSaturation
@@ -371,7 +371,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kColorX))
         {
@@ -394,7 +394,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
             err = DataModel::Decode(reader, optionsOverride);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace MoveToColor
@@ -418,7 +418,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kRateX))
         {
@@ -437,7 +437,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
             err = DataModel::Decode(reader, optionsOverride);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace MoveColor
@@ -462,7 +462,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kStepX))
         {
@@ -485,7 +485,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
             err = DataModel::Decode(reader, optionsOverride);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace StepColor
@@ -509,7 +509,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kColorTemperatureMireds))
         {
@@ -528,7 +528,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
             err = DataModel::Decode(reader, optionsOverride);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace MoveToColorTemperature
@@ -553,7 +553,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kEnhancedHue))
         {
@@ -576,7 +576,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
             err = DataModel::Decode(reader, optionsOverride);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace EnhancedMoveToHue
@@ -600,7 +600,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kMoveMode))
         {
@@ -619,7 +619,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
             err = DataModel::Decode(reader, optionsOverride);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace EnhancedMoveHue
@@ -644,7 +644,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kStepMode))
         {
@@ -667,7 +667,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
             err = DataModel::Decode(reader, optionsOverride);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace EnhancedStepHue
@@ -692,7 +692,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kEnhancedHue))
         {
@@ -715,7 +715,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
             err = DataModel::Decode(reader, optionsOverride);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace EnhancedMoveToHueAndSaturation
@@ -742,7 +742,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kUpdateFlags))
         {
@@ -773,7 +773,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
             err = DataModel::Decode(reader, optionsOverride);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace ColorLoopSet
@@ -795,7 +795,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kOptionsMask))
         {
@@ -806,7 +806,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
             err = DataModel::Decode(reader, optionsOverride);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace StopMoveStep
@@ -832,7 +832,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kMoveMode))
         {
@@ -859,7 +859,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
             err = DataModel::Decode(reader, optionsOverride);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace MoveColorTemperature
@@ -886,7 +886,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kStepMode))
         {
@@ -917,7 +917,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
             err = DataModel::Decode(reader, optionsOverride);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace StepColorTemperature

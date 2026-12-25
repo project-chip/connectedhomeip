@@ -49,7 +49,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kWebRTCSessionID))
         {
@@ -68,7 +68,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
             err = DataModel::Decode(reader, ICETransportPolicy);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace Offer
@@ -90,7 +90,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kWebRTCSessionID))
         {
@@ -101,7 +101,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
             err = DataModel::Decode(reader, sdp);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace Answer
@@ -123,7 +123,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kWebRTCSessionID))
         {
@@ -134,7 +134,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
             err = DataModel::Decode(reader, ICECandidates);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace ICECandidates
@@ -156,7 +156,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kWebRTCSessionID))
         {
@@ -167,7 +167,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
             err = DataModel::Decode(reader, reason);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace End

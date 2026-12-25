@@ -46,14 +46,14 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader, FabricIndex aAccessing
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kGroupKeySet))
         {
             err = DataModel::Decode(reader, groupKeySet);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace KeySetWrite
@@ -74,14 +74,14 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader, FabricIndex aAccessing
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kGroupKeySetID))
         {
             err = DataModel::Decode(reader, groupKeySetID);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace KeySetRead
@@ -130,14 +130,14 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader, FabricIndex aAccessing
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kGroupKeySetID))
         {
             err = DataModel::Decode(reader, groupKeySetID);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace KeySetRemove
@@ -157,9 +157,9 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader, FabricIndex aAccessing
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace KeySetReadAllIndices

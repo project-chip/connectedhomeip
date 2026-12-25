@@ -48,7 +48,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kPan))
         {
@@ -63,7 +63,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
             err = DataModel::Decode(reader, zoom);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace MPTZSetPosition
@@ -86,7 +86,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kPanDelta))
         {
@@ -101,7 +101,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
             err = DataModel::Decode(reader, zoomDelta);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace MPTZRelativeMove
@@ -122,14 +122,14 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kPresetID))
         {
             err = DataModel::Decode(reader, presetID);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace MPTZMoveToPreset
@@ -151,7 +151,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kPresetID))
         {
@@ -162,7 +162,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
             err = DataModel::Decode(reader, name);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace MPTZSavePreset
@@ -183,14 +183,14 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kPresetID))
         {
             err = DataModel::Decode(reader, presetID);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace MPTZRemovePreset
@@ -212,7 +212,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kVideoStreamID))
         {
@@ -223,7 +223,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
             err = DataModel::Decode(reader, viewport);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace DPTZSetViewport
@@ -247,7 +247,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         uint8_t __context_tag = 0;
         CHIP_ERROR err        = __iterator.Next(__context_tag);
         VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
 
         if (__context_tag == to_underlying(Fields::kVideoStreamID))
         {
@@ -266,7 +266,7 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
             err = DataModel::Decode(reader, zoomDelta);
         }
 
-        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
     }
 }
 } // namespace DPTZRelativeMove
