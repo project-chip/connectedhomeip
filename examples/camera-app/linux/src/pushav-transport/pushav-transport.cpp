@@ -21,6 +21,7 @@
 #include <ctime>
 #include <filesystem>
 #include <lib/support/CHIPMem.h>
+#include <lib/support/CharSpanToStdString.h>
 #include <lib/support/DefaultStorageKeyAllocator.h>
 #include <limits>
 #include <platform/KeyValueStoreManager.h>
@@ -238,7 +239,7 @@ CHIP_ERROR PushAVTransport::ConfigureRecorderSettings(const TransportOptionsStru
     if (transportOptions.containerOptions.CMAFContainerOptions.HasValue())
     {
         const auto & cmafOptions     = transportOptions.containerOptions.CMAFContainerOptions.Value();
-        mClipInfo.mTrackName         = std::string(cmafOptions.trackName.Value().data(), cmafOptions.trackName.Value().size());
+        mClipInfo.mTrackName         = chip::CharSpanToStdString(cmafOptions.trackName.ValueOr(chip::CharSpan()));
         mClipInfo.mChunkDurationMs   = cmafOptions.chunkDuration;
         mClipInfo.mSegmentDurationMs = cmafOptions.segmentDuration;
         mClipInfo.mUploadManifest    = cmafOptions.CMAFInterface != CMAFInterfaceEnum::kInterface1;
