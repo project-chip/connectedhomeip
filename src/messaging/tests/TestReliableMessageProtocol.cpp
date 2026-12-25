@@ -2408,6 +2408,89 @@ TEST_F(TestReliableMessageProtocol, CheckResponseWaitShortenedWhenRetransmitsRun
     loopback.mDroppedMessageCount = 0;
 }
 
+TEST_F(TestReliableMessageProtocol, CheckShortenedWaitCoversPeerThatOnlyGotOurFirstTransmit)
+{
+    // Our active threshold outlasts our own retransmissions, but the peer got only our first transmission, so by the time
+    // it responds it counts us as idle and spaces its retransmissions of the response on our 1 s idle interval.
+    OverrideLocalMRPConfig(1000_ms32, 20_ms32, 1000_ms32);
+    auto clearMRPConfigOverride = MakeDefer([]() { ClearLocalMRPConfigOverride(); });
+
+    // Make sure we are using CASE sessions, because there is no defunct-marking for PASE.
+    ExpireSessionBobToAlice();
+    ExpireSessionAliceToBob();
+    EXPECT_SUCCESS(CreateCASESessionBobToAlice());
+    EXPECT_SUCCESS(CreateCASESessionAliceToBob());
+
+    MockAppDelegate mockReceiver(*this);
+    EXPECT_SUCCESS(GetExchangeManager().RegisterUnsolicitedMessageHandlerForType(Echo::MsgType::EchoRequest, &mockReceiver));
+    mockReceiver.mRetainExchange = true;
+
+    MockAppDelegate mockSender(*this);
+    ExchangeContext * exchange = NewExchangeToAlice(&mockSender);
+    ASSERT_NE(exchange, nullptr);
+
+    ReliableMessageMgr * rm = GetExchangeManager().GetReliableMessageMgr();
+    ASSERT_NE(rm, nullptr);
+
+    exchange->GetSessionHandle()->AsSecureSession()->SetRemoteSessionParameters(ReliableMessageProtocolConfig({
+        100_ms32, // CHIP_CONFIG_MRP_LOCAL_IDLE_RETRY_INTERVAL
+        100_ms32, // CHIP_CONFIG_MRP_LOCAL_ACTIVE_RETRY_INTERVAL
+    }));
+
+    // The peer gets our first transmission, but its ack is lost.
+    auto & loopback               = GetLoopback();
+    loopback.mSentMessageCount    = 0;
+    loopback.mNumMessagesToDrop   = 0;
+    loopback.mDroppedMessageCount = 0;
+    mockReceiver.SetDropAckResponse(true);
+
+    chip::System::PacketBufferHandle buffer = chip::MessagePacketBuffer::NewWithData(PAYLOAD, sizeof(PAYLOAD));
+    ASSERT_FALSE(buffer.IsNull());
+    exchange->SetShortenResponseWaitOnRetransmitFailure(true);
+    exchange->SetResponseTimeout(System::Clock::Seconds16(30));
+    EXPECT_SUCCESS(exchange->SendMessage(Echo::MsgType::EchoRequest, std::move(buffer), SendMessageFlags::kExpectResponse));
+    DrainAndServiceIO();
+    ASSERT_TRUE(mockReceiver.IsOnMessageReceivedCalled);
+    ASSERT_NE(mockReceiver.mExchange, nullptr);
+    mockReceiver.mExchange->GetSessionHandle()->AsSecureSession()->SetRemoteSessionParameters(
+        ReliableMessageProtocolConfig(1000_ms32, 20_ms32, System::Clock::Milliseconds16(1000)));
+
+    // All our retransmissions are lost, and MRP gives up on the request.  The peer's ack was already taken, so turning
+    // ack dropping off now only restarts the retransmit timer.
+    loopback.mNumMessagesToDrop = UINT32_MAX;
+    mockReceiver.SetDropAckResponse(false);
+    GetIOContext().DriveIOUntil(5000_ms32, [&] { return rm->TestGetCountRetransTable() == 0; });
+    EXPECT_EQ(rm->TestGetCountRetransTable(), 0);
+    EXPECT_FALSE(mockSender.mResponseTimedOut);
+
+    // The peer responds now.  Its first transmission is lost, and its first retransmission gets through.
+    loopback.mNumMessagesToDrop   = 1;
+    loopback.mDroppedMessageCount = 0;
+    buffer                        = chip::MessagePacketBuffer::NewWithData(PAYLOAD, sizeof(PAYLOAD));
+    ASSERT_FALSE(buffer.IsNull());
+    EXPECT_SUCCESS(mockReceiver.mExchange->SendMessage(Echo::MsgType::EchoResponse, std::move(buffer)));
+    DrainAndServiceIO();
+    EXPECT_EQ(loopback.mDroppedMessageCount, 1u);
+
+    GetIOContext().DriveIOUntil(5000_ms32, [&] { return mockSender.IsOnMessageReceivedCalled || mockSender.mResponseTimedOut; });
+    EXPECT_TRUE(mockSender.IsOnMessageReceivedCalled);
+    EXPECT_FALSE(mockSender.mResponseTimedOut);
+
+    GetIOContext().DriveIOUntil(5000_ms32, [&] { return rm->TestGetCountRetransTable() == 0; });
+    loopback.mNumMessagesToDrop   = 0;
+    loopback.mDroppedMessageCount = 0;
+
+    // Reset our sessions, so other tests get the usual PASE session
+    ExpireSessionBobToAlice();
+    ExpireSessionAliceToBob();
+    EXPECT_SUCCESS(CreateSessionBobToAlice());
+    EXPECT_SUCCESS(CreateSessionAliceToBob());
+
+    Messaging::UnsolicitedMessageHandler * removedHandler = nullptr;
+    EXPECT_SUCCESS(GetExchangeManager().UnregisterUnsolicitedMessageHandlerForType(Echo::MsgType::EchoRequest, &removedHandler));
+    EXPECT_EQ(removedHandler, &mockReceiver);
+}
+
 TEST_F(TestReliableMessageProtocol, CheckApplicationResponseNeverComes)
 {
     CHIP_ERROR err = CHIP_NO_ERROR;

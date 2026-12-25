@@ -491,17 +491,10 @@ void ExchangeContext::OnRetransmitFailure()
     VerifyOrReturn(lSystemLayer != nullptr);
 
     // The peer may have received the message and lost only our acks: its response can still arrive on its own
-    // retransmissions, so keep waiting for as long as those could take.  The peer spaces them on our MRP intervals, and
-    // with our retransmissions over it counts us as idle once our Session Active Threshold has passed since the last
-    // message it could have had from us, so count from our last activity on the session.  Without one, assume idle
-    // throughout, which gives the longest wait.
-    System::Clock::Timestamp ourLastActivity = System::Clock::kZero;
-    if (mSession->IsSecureSession())
-    {
-        ourLastActivity = mSession->AsSecureSession()->GetLastActivityTime();
-    }
+    // retransmissions, spaced on our MRP intervals.  The peer may have received only our first transmission and count
+    // us as idle since then, so assume idle throughout, which gives the longest wait.
     System::Clock::Timeout lateResponseWait =
-        mSession->GetMessageReceiptTimeout(ourLastActivity, /* isFirstMessageOnExchange = */ true);
+        mSession->GetMessageReceiptTimeout(System::Clock::kZero, /* isFirstMessageOnExchange = */ true);
 
     // A remaining time of zero means no response timer is running, so there is nothing to shorten.
     System::Clock::Timeout remaining = lSystemLayer->GetRemainingTime(HandleResponseTimeout, this);
