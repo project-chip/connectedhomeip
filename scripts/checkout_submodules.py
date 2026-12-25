@@ -50,6 +50,7 @@ ALL_PLATFORMS = {
     'cc13xx_26xx',
     'cc32xx',
     'darwin',
+    'senscomm',
     'silabs',
     'esp32',
     'infineon',

@@ -40,8 +40,11 @@
 
 #include <algorithm>
 
-#if CHIP_DEVICE_CONFIG_ENABLE_THREAD_MESHCOP
+#if CHIP_DEVICE_CONFIG_ENABLE_THREAD_MESHCOP || (defined(CHIP_SENSCOMM_FAILSAFE_DNSSD_RETRY) && CHIP_SENSCOMM_FAILSAFE_DNSSD_RETRY)
 #include <app/server/Server.h>
+#endif
+
+#if CHIP_DEVICE_CONFIG_ENABLE_THREAD_MESHCOP
 #include <app/server/ThreadRendezvousAnnouncement.h> // nogncheck
 #endif
 
@@ -50,28 +53,83 @@ using namespace chip::DeviceLayer;
 
 namespace chip {
 namespace app {
+#if defined(CHIP_SENSCOMM_FAILSAFE_DNSSD_RETRY) && CHIP_SENSCOMM_FAILSAFE_DNSSD_RETRY
 namespace {
+constexpr FabricIndex kFailSafeRetryFabric = 2;
+constexpr uint8_t kMaxFailSafeRetries      = 3;
+constexpr System::Clock::Seconds16 kFailSafeRetryDelay(4);
+} // namespace
+#endif
 
-void OnPlatformEvent(const DeviceLayer::ChipDeviceEvent * event)
+void DnssdServer::OnPlatformEventWrapper(const DeviceLayer::ChipDeviceEvent * event, intptr_t arg)
 {
+    (void) arg;
+    auto & server = Instance();
     switch (event->Type)
     {
     case DeviceLayer::DeviceEventType::kDnssdInitialized:
     case DeviceLayer::DeviceEventType::kDnssdRestartNeeded:
-        app::DnssdServer::Instance().StartServer();
+        server.StartServer();
         break;
+#if defined(CHIP_SENSCOMM_FAILSAFE_DNSSD_RETRY) && CHIP_SENSCOMM_FAILSAFE_DNSSD_RETRY
+    case DeviceLayer::DeviceEventType::kCommissioningComplete:
+    case DeviceLayer::DeviceEventType::kFailSafeTimerExpired:
+        if (!server.ShouldRetryForFailSafeFabric())
+        {
+            server.CancelFailSafeRetry();
+        }
+        break;
+#endif
     default:
         break;
     }
 }
 
-void OnPlatformEventWrapper(const DeviceLayer::ChipDeviceEvent * event, intptr_t arg)
+#if defined(CHIP_SENSCOMM_FAILSAFE_DNSSD_RETRY) && CHIP_SENSCOMM_FAILSAFE_DNSSD_RETRY
+bool DnssdServer::ShouldRetryForFailSafeFabric() const
 {
-    (void) arg;
-    OnPlatformEvent(event);
+    const auto * fabric = mFabricTable == nullptr ? nullptr : mFabricTable->FindFabricWithIndex(kFailSafeRetryFabric);
+    return fabric != nullptr && fabric->ShouldAdvertiseIdentity() &&
+        Server::GetInstance().GetFailSafeContext().IsFailSafeArmed(kFailSafeRetryFabric);
 }
 
-} // namespace
+void DnssdServer::CancelFailSafeRetry()
+{
+    DeviceLayer::SystemLayer().CancelTimer(HandleFailSafeRetry, this);
+    mFailSafeRetryAttempts = 0;
+}
+
+void DnssdServer::UpdateFailSafeRetry()
+{
+    if (!ShouldRetryForFailSafeFabric())
+    {
+        CancelFailSafeRetry();
+        return;
+    }
+
+    auto & layer = DeviceLayer::SystemLayer();
+    if (mFailSafeRetryAttempts < kMaxFailSafeRetries && !layer.IsTimerActive(HandleFailSafeRetry, this))
+    {
+        SuccessOrLog(layer.StartTimer(kFailSafeRetryDelay, HandleFailSafeRetry, this), Discovery,
+                     "Failed to schedule fail-safe DNS-SD retry");
+    }
+}
+
+void DnssdServer::HandleFailSafeRetry(System::Layer * layer, void * context)
+{
+    (void) layer;
+    auto & server = *static_cast<DnssdServer *>(context);
+    if (server.ShouldRetryForFailSafeFabric() && server.mFailSafeRetryAttempts < kMaxFailSafeRetries)
+    {
+        ++server.mFailSafeRetryAttempts;
+        server.StartServer();
+    }
+    else
+    {
+        server.CancelFailSafeRetry();
+    }
+}
+#endif
 
 constexpr System::Clock::Timestamp DnssdServer::kTimeoutCleared;
 
@@ -453,6 +511,10 @@ void DnssdServer::StartServer()
 
 void DnssdServer::StopServer()
 {
+#if defined(CHIP_SENSCOMM_FAILSAFE_DNSSD_RETRY) && CHIP_SENSCOMM_FAILSAFE_DNSSD_RETRY
+    CancelFailSafeRetry();
+#endif
+
     // Make sure we don't hold on to a dangling fabric table pointer.
     mFabricTable = nullptr;
 
@@ -528,6 +590,9 @@ void DnssdServer::StartServer(Dnssd::CommissioningMode mode)
 #endif // CHIP_DEVICE_CONFIG_ENABLE_COMMISSIONER_DISCOVERY
 
     SuccessOrLog(Dnssd::ServiceAdvertiser::Instance().FinalizeServiceUpdate(), Discovery, "Failed to finalize service update");
+#if defined(CHIP_SENSCOMM_FAILSAFE_DNSSD_RETRY) && CHIP_SENSCOMM_FAILSAFE_DNSSD_RETRY
+    UpdateFailSafeRetry();
+#endif
 }
 
 #if CHIP_ENABLE_ROTATING_DEVICE_ID && defined(CHIP_DEVICE_CONFIG_ROTATING_DEVICE_ID_UNIQUE_ID)

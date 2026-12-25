@@ -102,6 +102,10 @@ template("chip_data_model") {
       "app/static-cluster-config/{{server_cluster_name}}.h",
     ]
 
+    if (defined(invoker.external_cluster_callback_config)) {
+      public_configs = [ invoker.external_cluster_callback_config ]
+    }
+
     if (!defined(deps)) {
       deps = []
     }
@@ -177,6 +181,7 @@ template("chip_data_model") {
                              "zap_file",
                              "is_server",
                              "external_clusters",
+                             "external_cluster_callback_config",
                            ])
 
     if (!defined(sources)) {

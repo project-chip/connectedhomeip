@@ -956,13 +956,19 @@ extern const char CHIP_NON_PRODUCTION_MARKER[];
 #define CHIP_IM_MAX_REPORTS_IN_FLIGHT 4
 #endif
 
+/** Extra shared subscription path capacity excluded from CapabilityMinima. */
+#ifndef CHIP_IM_SERVER_SUBSCRIPTION_PATH_GROUP_HEADROOM
+#define CHIP_IM_SERVER_SUBSCRIPTION_PATH_GROUP_HEADROOM 0
+#endif
+
 /**
  * @def CHIP_IM_SERVER_MAX_NUM_PATH_GROUPS_FOR_SUBSCRIPTIONS
  *
  * @brief The maximum number of path objects for subscriptions, limits the number of attributes being subscribed at the same time.
  */
 #ifndef CHIP_IM_SERVER_MAX_NUM_PATH_GROUPS_FOR_SUBSCRIPTIONS
-#define CHIP_IM_SERVER_MAX_NUM_PATH_GROUPS_FOR_SUBSCRIPTIONS (CHIP_IM_MAX_NUM_SUBSCRIPTIONS * 3)
+#define CHIP_IM_SERVER_MAX_NUM_PATH_GROUPS_FOR_SUBSCRIPTIONS                                                                         \
+    (CHIP_IM_MAX_NUM_SUBSCRIPTIONS * 3 + CHIP_IM_SERVER_SUBSCRIPTION_PATH_GROUP_HEADROOM)
 #endif
 
 /**

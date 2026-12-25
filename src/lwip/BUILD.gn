@@ -34,7 +34,7 @@ assert(lwip_platform == "external" || lwip_platform == "standalone" ||
            lwip_platform == "cyw30739" || lwip_platform == "bl602" ||
            lwip_platform == "bl616" || lwip_platform == "bl702" ||
            lwip_platform == "bl702l" || lwip_platform == "mt793x" ||
-           lwip_platform == "asr",
+           lwip_platform == "asr" || lwip_platform == "scm1612s",
        "Unsupported lwIP platform: ${lwip_platform}")
 
 if (lwip_platform != "external") {
@@ -53,6 +53,8 @@ if (lwip_platform == "cc13xx_26xx") {
 } else if (lwip_platform == "qpg") {
   import("//build_overrides/qpg_sdk.gni")
   import("${qpg_sdk_build_root}/qpg_sdk.gni")
+} else if (lwip_platform == "scm1612s") {
+  import("//build_overrides/scm1612s.gni")
 } else if (lwip_platform == "psoc6") {
   import("//build_overrides/psoc6.gni")
 } else if (lwip_platform == "cyw30739") {
@@ -106,6 +108,14 @@ if (current_os == "zephyr") {
 
   group("all") {
     deps = [ ":lwip" ]
+  }
+} else if (lwip_platform == "scm1612s") {
+  group("lwip") {
+    public_deps = [
+      ":lwip_buildconfig",
+      "${scm1612s_sdk_build_root}:scm1612s_build",
+    ]
+    public_configs = [ "${chip_root}/src:includes" ]
   }
 } else if (lwip_platform == "psoc6") {
   group("lwip") {

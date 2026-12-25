@@ -1,0 +1,192 @@
+# Copyright (c) 2023 Project CHIP Authors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import("//build_overrides/scm1612s.gni")
+import("${scm1612s_sdk_build_root}/scm1612s_sdk.gni")
+
+# Add exclusion paths
+exclude_dirs = [
+  "${scm1612s_sdk_root}/prebuilt",
+]
+# Add exclusion *.a patterns
+exclude_pattern = [
+  "iperf3",
+  "mdns",
+  "sntp",
+  "examples",
+  "wise",
+  "spiffs",
+  "dhcps",
+  "http_parser",
+  "http_server",
+  # very special, because we need hal-drivers-wlan-senscomm-prv.a
+  "hal-drivers-wlan-senscomm.a",
+  "hal-soc-scm2010-rom.a",
+  "hal-soc-scm2010-freertos-V10.2.1.a",
+  "app.a",
+]
+
+_script_args = [
+  rebase_path("${scm1612s_sdk_root}"),
+]
+
+if (exclude_dirs != []) {
+  _script_args += [ "--exclude-dirs" ]
+  foreach(dir, exclude_dirs) {
+    _script_args += [ rebase_path(dir) ]
+  }
+}
+
+if (exclude_pattern != []) {
+  _script_args += [ "--exclude-patterns" ]
+  foreach(pattern, exclude_pattern) {
+    _script_args += [ pattern ]
+  }
+}
+
+# Use relative Path
+_script_args += [ "--relative", "--objects" ]
+# GN treats json as a whole string, parse line by line
+#_script_args += [ "--json" ]
+
+_wise_sdk_libs = exec_script(
+            "${scm1612s_sdk_build_root}/find_libs.py",
+            _script_args,
+            "list lines")
+
+_config_libs = []
+foreach(lib, _wise_sdk_libs) {
+  if (lib != "") {
+    _config_libs += [ "${scm1612s_sdk_root}/${lib}" ]
+  }
+}
+
+declare_args() {
+  # Build target to use for scm1612s SDK. Use this to set global SDK defines.
+  scm1612s_target_project = ""
+}
+
+assert(scm1612s_target_project != "", "scm1612s_target_project must be specified")
+
+crtbegin_dir = exec_script("find_gcc_lib_dir.py", [ "riscv32-elf-gcc" ], "value")
+crtbegin_o = "${crtbegin_dir}/crtbegin.o"
+crtend_o = "${crtbegin_dir}/crtend.o"
+
+# Add includes, cflags, asmflags, etc in config
+config("scm1612s_sdk_config") {
+    include_dirs = [
+      "${scm1612s_sdk_root}/api/include",
+      "${scm1612s_sdk_root}/include",
+      "${scm1612s_sdk_root}/include/generated",
+      "${scm1612s_sdk_root}/include/hal/ndsv5",
+      "${scm1612s_sdk_root}/include/cli",
+      "${scm1612s_sdk_root}/include/freebsd",
+      "${scm1612s_sdk_root}/include/FreeRTOS",
+      "${scm1612s_sdk_root}/hal/soc/scm2010",
+      "${scm1612s_sdk_root}/hal/soc/scm2010/freertos",
+      "${scm1612s_sdk_root}/hal/soc/scm2010/freertos/V10.2.1",
+      "${scm1612s_sdk_root}/lib/lwip/src/include",
+      "${scm1612s_sdk_root}/lib/lwip/ports/freertos/include",
+      "${scm1612s_sdk_root}/lib/mbedtls-2.28.10/include",
+      "${scm1612s_sdk_root}/lib/ble/nimble/mynewt-nimble/nimble/include",
+      "${scm1612s_sdk_root}/lib/ble/nimble/mynewt-nimble/nimble/host/include",
+      "${scm1612s_sdk_root}/lib/ble/nimble/mynewt-nimble/nimble/host/util/include",
+      "${scm1612s_sdk_root}/lib/ble/nimble/mynewt-nimble/nimble/transport/include",
+      "${scm1612s_sdk_root}/lib/ble/nimble/mynewt-nimble/porting/nimble/include",
+      "${scm1612s_sdk_root}/lib/ble/nimble/mynewt-nimble/porting/npl/wise/include",
+      "${scm1612s_sdk_root}/lib/ble/nimble/mynewt-nimble/nimble/host/services/gap/include",
+      "${scm1612s_sdk_root}/lib/ble/nimble/mynewt-nimble/nimble/host/services/gatt/include",
+      "${scm1612s_sdk_root}/lib/tinycrypt/lib/include",
+      "${scm1612s_sdk_root}/lib/scm_mcuboot/mcuboot/boot/wise/include",
+      "${scm1612s_sdk_root}/lib/scm_mcuboot/mcuboot/boot/bootutil/include",
+      "${scm1612s_sdk_root}/lib/scm_mcuboot/mcuboot/boot/wise/include/sysflash",
+      # treat ayla components as wise basic features
+      "${scm1612s_sdk_root}/app/ayla/components/ada",
+      "${scm1612s_sdk_root}/app/ayla/components/ada/include",
+      "${scm1612s_sdk_root}/app/ayla/components/al/include",
+      "${scm1612s_sdk_root}/app/ayla/components/ayla/include",
+      "${scm1612s_sdk_root}/app/ayla/components/al/wise/include",
+      "${scm1612s_sdk_root}/app/ayla/components/adb/include",
+    ]
+
+    cflags = [
+      "-matomic",
+      "-mno-execit",
+      "-mcmodel=medany",
+      "-fno-builtin",
+      "--specs=nosys.specs",
+      #"-v", #debug
+      "-Wno-error=absolute-value",
+      "-Wno-unused-but-set-variable",
+      "-Wno-unused-variable",
+      "-Wno-unused-function",
+      "-Wno-conversion",
+      "-Wno-sign-compare",
+      "-Wno-clobbered",
+      "-Wno-implicit-fallthrough",
+      "-fno-optimize-strlen",
+      "-Wno-format-nonliteral",
+      "-Wno-error=shadow",
+      "-Wno-error=type-limits",
+      "-D__WISE__",
+      "-D__USE_NATIVE_HEADER__", # Don't refer to standard headers within wise-sdk
+      "-DSCM2010",
+      "-DNIMBLE_CFG_CONTROLLER",
+      "-DAYLA_BLUETOOTH_SUPPORT",
+      "-DNIMBLE_CFG_HOST",
+      "-include" + rebase_path("${scm1612s_sdk_root}/include/generated/autoconf.h", root_build_dir),
+      "-include" + rebase_path("${scm1612s_sdk_root}/include/rom/fixedconf.h", root_build_dir),
+    ]
+
+    ldflags = [
+      #"-v", #debug
+      "-T" + rebase_path("${scm1612s_sdk_root}/wise.lds", root_build_dir),
+      "-T" + rebase_path("${scm1612s_sdk_root}/hal/soc/scm2010/wise.rom_v2.ld", root_build_dir),
+      #"-Wl,-nostdlib",
+      "-nostartfiles",
+      "-Wl,--mno-execit",
+      "-Wl,--no-relax",
+      "-Wl,-Bstatic",
+      "-matomic",
+      "-Wl,--no-dynamic-linker",
+      # Link options that provide a replacement for dynamic memory operations in standard
+      # library with the FreeRTOS malloc in platform code.
+      "-Wl,--wrap=malloc",
+      "-Wl,--wrap=free",
+      "-Wl,--wrap=realloc",
+      "-Wl,--wrap=calloc",
+      "-Wl,--wrap=zalloc",
+      "-Wl,--wrap=vsnprintf",
+      "-Wl,--wrap=vsprintf",
+      "-Wl,--wrap=printf",
+      "-Wl,--wrap=vprintf",
+      "-Wl,--wrap=sprintf",
+      "-Wl,--wrap=remove",
+      "-Wl," + crtbegin_o,
+      "-Wl," + crtend_o,
+    ]
+
+    # Link the SDK compiler outputs directly.
+    libs = _config_libs
+}
+
+#source_set("syscalls_stub") {
+#  sources = [ "syscalls_stubs.cpp" ]
+#}
+
+group("scm1612s_build") {
+  public_configs = [ ":scm1612s_sdk_config" ]
+  public_deps = [ scm1612s_target_project ]
+#  deps = [ ":syscalls_stub" ]
+}

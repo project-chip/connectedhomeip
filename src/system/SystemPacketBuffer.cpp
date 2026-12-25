@@ -54,7 +54,8 @@
 #endif
 #endif // CHIP_SYSTEM_CONFIG_USE_LWIP
 
-#if CHIP_SYSTEM_PACKETBUFFER_FROM_CHIP_HEAP
+#if CHIP_SYSTEM_PACKETBUFFER_FROM_CHIP_HEAP || \
+    (CHIP_SYSTEM_CONFIG_USE_LWIP && defined(CHIP_SYSTEM_CONFIG_LWIP_HEAP_LARGE_PACKETBUFFER))
 #include <lib/support/CHIPMem.h>
 #endif
 
@@ -283,9 +284,60 @@ uint16_t PacketBuffer::ReservedSize() const
     return static_cast<uint16_t>(Start() - ReserveStart());
 }
 
+#if CHIP_SYSTEM_CONFIG_USE_LWIP && defined(CHIP_SYSTEM_CONFIG_LWIP_HEAP_LARGE_PACKETBUFFER)
+namespace {
+struct HeapPbuf
+{
+    pbuf_custom buffer;
+    uint16_t capacity;
+};
+
+constexpr size_t kHeapPbufHeaderSize = LWIP_MEM_ALIGN_SIZE(sizeof(HeapPbuf));
+
+void FreeHeapPbuf(pbuf * buffer)
+{
+    Platform::MemoryFree(reinterpret_cast<HeapPbuf *>(buffer));
+}
+
+pbuf * AllocateHeapPbuf(uint16_t capacity)
+{
+    auto * allocation = static_cast<HeapPbuf *>(Platform::MemoryAlloc(kHeapPbufHeaderSize + capacity));
+    if (allocation == nullptr)
+    {
+        return nullptr;
+    }
+    allocation->capacity                    = capacity;
+    allocation->buffer.custom_free_function = FreeHeapPbuf;
+    auto * storage = reinterpret_cast<uint8_t *>(allocation) + kHeapPbufHeaderSize;
+    pbuf * buffer = pbuf_alloced_custom(PBUF_RAW, capacity, PBUF_RAM, &allocation->buffer, storage, capacity);
+    if (buffer == nullptr)
+    {
+        Platform::MemoryFree(allocation);
+    }
+    return buffer;
+}
+} // namespace
+
+size_t PacketBuffer::GetLwipHeapAllocSize() const
+{
+    if ((this->flags & PBUF_FLAG_IS_CUSTOM) == 0)
+    {
+        return 0;
+    }
+    const auto * allocation = reinterpret_cast<const HeapPbuf *>(this);
+    return allocation->buffer.custom_free_function == FreeHeapPbuf ? allocation->capacity : 0;
+}
+#endif
+
 uint8_t * PacketBuffer::ReserveStart()
 {
 #if CHIP_SYSTEM_CONFIG_USE_LWIP
+#if defined(CHIP_SYSTEM_CONFIG_LWIP_HEAP_LARGE_PACKETBUFFER)
+    if (GetLwipHeapAllocSize() != 0)
+    {
+        return reinterpret_cast<uint8_t *>(this) + kHeapPbufHeaderSize;
+    }
+#endif
     if (!(PBUF_STRUCT_DATA_CONTIGUOUS(this)))
     {
         return reinterpret_cast<uint8_t *>(this->Start());
@@ -297,6 +349,12 @@ uint8_t * PacketBuffer::ReserveStart()
 const uint8_t * PacketBuffer::ReserveStart() const
 {
 #if CHIP_SYSTEM_CONFIG_USE_LWIP
+#if defined(CHIP_SYSTEM_CONFIG_LWIP_HEAP_LARGE_PACKETBUFFER)
+    if (GetLwipHeapAllocSize() != 0)
+    {
+        return reinterpret_cast<const uint8_t *>(this) + kHeapPbufHeaderSize;
+    }
+#endif
     if (!(PBUF_STRUCT_DATA_CONTIGUOUS(this)))
     {
         return reinterpret_cast<const uint8_t *>(this->Start());
@@ -615,8 +673,25 @@ PacketBufferHandle PacketBufferHandle::New(size_t aAvailableSize, uint16_t aRese
 #else
     // This cast is safe because lAllocSize is no larger than
     // kMaxSizeWithoutReserve, which fits in uint16_t.
-    lPacket = static_cast<PacketBuffer *>(
-        pbuf_alloc(PBUF_RAW, static_cast<uint16_t>(lAllocSize), CHIP_SYSTEM_PACKETBUFFER_LWIP_PBUF_TYPE));
+#if defined(CHIP_SYSTEM_CONFIG_LWIP_HEAP_LARGE_PACKETBUFFER)
+    if (lAllocSize > PacketBuffer::kMaxSizeWithoutReserve)
+    {
+        lPacket = static_cast<PacketBuffer *>(AllocateHeapPbuf(static_cast<uint16_t>(lAllocSize)));
+    }
+    else
+#endif
+    {
+        lPacket = static_cast<PacketBuffer *>(
+            pbuf_alloc(PBUF_RAW, static_cast<uint16_t>(lAllocSize), CHIP_SYSTEM_PACKETBUFFER_LWIP_PBUF_TYPE));
+    }
+#if defined(CHIP_SYSTEM_CONFIG_LWIP_HEAP_LARGE_PACKETBUFFER)
+    if (lPacket != nullptr && lPacket->next != nullptr)
+    {
+        ChipLogError(chipSystemLayer, "PacketBuffer: releasing unexpected pbuf chain before initialization");
+        pbuf_free(lPacket);
+        lPacket = nullptr;
+    }
+#endif
 #endif
 
     SYSTEM_STATS_UPDATE_LWIP_PBUF_COUNTS();

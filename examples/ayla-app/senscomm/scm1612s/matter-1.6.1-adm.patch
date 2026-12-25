@@ -1,0 +1,227 @@
+--- a/adm.cpp
++++ b/adm.cpp
+@@ -19,6 +19,7 @@
+ #include <app/server/OnboardingCodesUtil.h>
+ #include <app/server/Dnssd.h>
+ #include <app/server/Server.h>
++#include <data-model-providers/codegen/Instance.h>
+ #include <ayla/utypes.h>
+ #include <ayla/assert.h>
+ #include <ayla/log.h>
+@@ -899,13 +900,13 @@
+ 	uint32_t passcode;
+ 	enum ada_err err;
+ 	CHIP_ERROR chip_err;
+-	Spake2pVerifier verifier;
+-	Spake2pVerifierSerialized serialized_verifier;
++	Crypto::Spake2pVerifier verifier;
++	Crypto::Spake2pVerifierSerialized serialized_verifier;
+ 	MutableByteSpan verifier_span(serialized_verifier);
+ 	u8 hash[ADM_HASH_LEN];
+ 	char salt_b64[BASE64_LEN_EXPAND(ADM_HASH_SALT_LEN) + 1];
+ 	char verifier_b64[
+-	    BASE64_LEN_EXPAND(kSpake2p_VerifierSerialized_Length) + 1];
++	    BASE64_LEN_EXPAND(Crypto::kSpake2p_VerifierSerialized_Length) + 1];
+ 	size_t verifier_b64_len = sizeof(verifier_b64);
+ 
+ 	if (!secret) {
+@@ -1028,6 +1029,8 @@
+ 	chip_err = initParams.InitializeStaticResourcesBeforeServerInit();
+ 	ASSERT(chip_err == CHIP_NO_ERROR);
+ 	initParams.appDelegate = &adm_app_delegate;
++	initParams.dataModelProvider =
++	    CodegenDataModelProviderInstance(initParams.persistentStorageDelegate);
+ 
+ #ifdef CONFIG_TEST_EVENT_TRIGGER_ENABLED
+     initParams.testEventTriggerDelegate = adm_test_event_trigger_delegate;
+@@ -1140,7 +1143,7 @@
+ 	auto* diip =  &chip::DeviceLayer::FactoryDataProvider::GetInstance();
+ 	auto* cdp =  &chip::DeviceLayer::FactoryDataProvider::GetInstance();
+ #endif
+-	uint8_t salt[kSpake2p_Max_PBKDF_Salt_Length] = { 0 };
++	uint8_t salt[Crypto::kSpake2p_Max_PBKDF_Salt_Length] = { 0 };
+ 	u8 salt2[ADM_HASH_SALT_LEN];
+ 	MutableByteSpan saltSpan{ salt };
+ 	u8 hash[ADM_HASH_LEN];
+@@ -1304,50 +1307,30 @@
+ 
+ static void adm_identify_start_cb(Identify *identify)
+ {
+-	u16 identify_time = 0;
+-	Protocols::InteractionModel::Status ret;
++	const auto & cluster = identify->mCluster.Cluster();
+ 	union adm_identify_cb_data data;
+ 
+ 	adm_log(LOG_DEBUG "%s Start callback", __func__);
+ 
+-	ret = Clusters::Identify::Attributes::IdentifyTime::Get(
+-	    identify->mEndpoint, &identify_time);
+-	if (ret != Status::Success)
+-	{
+-		adm_log(LOG_ERR "%s Get IdentifyTime return error 0x%X",
+-		    __func__, ret);
+-		return;
+-	}
+-
+ 	data.time.identify_type = static_cast<u8>(identify->mIdentifyType);
+-	data.time.identify_time = identify_time;
++	data.time.identify_time = cluster.GetIdentifyTime();
+ 
+ 	adm_identify_execute_cb(ADM_IDENTIFY_START,
+-	    identify->mEndpoint, &data);
++	    identify->mCluster.Cluster().GetPaths()[0].mEndpointId, &data);
+ }
+ 
+ static void adm_identify_stop_cb(Identify *identify)
+ {
+-	u16 identify_time = 0;
+-	Protocols::InteractionModel::Status ret;
++	const auto & cluster = identify->mCluster.Cluster();
+ 	union adm_identify_cb_data data;
+ 
+ 	adm_log(LOG_DEBUG "%s Stop callback", __func__);
+ 
+-	ret = Clusters::Identify::Attributes::IdentifyTime::Get(
+-	    identify->mEndpoint, &identify_time);
+-	if (ret != Status::Success)
+-	{
+-		adm_log(LOG_ERR "%s Get IdentifyTime return error 0x%X",
+-		    __func__, ret);
+-		return;
+-	}
+-
+ 	data.time.identify_type = static_cast<u8>(identify->mIdentifyType);
+-	data.time.identify_time = identify_time;
++	data.time.identify_time = cluster.GetIdentifyTime();
+ 
+ 	adm_identify_execute_cb(ADM_IDENTIFY_STOP,
+-	    identify->mEndpoint, &data);
++	    identify->mCluster.Cluster().GetPaths()[0].mEndpointId, &data);
+ }
+ 
+ static void adm_identify_effect_cb(Identify *identify)
+@@ -1360,7 +1343,7 @@
+ 	data.effect.effect_variant = static_cast<u8>(identify->mEffectVariant);
+ 
+ 	adm_identify_execute_cb(ADM_IDENTIFY_EFFECT,
+-	    identify->mEndpoint, &data);
++	    identify->mCluster.Cluster().GetPaths()[0].mEndpointId, &data);
+ }
+ 
+ enum ada_err adm_identify_init(u16 endpoint_id,
+@@ -1471,6 +1454,12 @@
+ 		    ConnectivityManager::kWiFiAPMode_Enabled);
+ 	}
+ 
++	// Both EasyLink Ayla product data models expose Identify on endpoint 1.
++	constexpr EndpointId kAylaIdentifyEndpoint = 1;
++	if (adm_identify_init(kAylaIdentifyEndpoint, ADM_IDENTIFY_TYPE_NONE) != AE_OK) {
++		return;
++	}
++
+ 	PlatformMgr().AddEventHandler(adm_device_event, 0);
+ 
+ 	/*
+@@ -1501,8 +1490,8 @@
+ 		adm_log(LOG_ERR "%s alloc failed", __func__);
+ 		return AE_ALLOC;
+ 	}
+-	list->deviceId = device_id;
+-	list->deviceVersion = version;
++	list->deviceTypeId = device_id;
++	list->deviceTypeRevision = version;
+ 
+ 	err = emberAfSetDeviceTypeList(endpoint,
+ 	    Span<const EmberAfDeviceType>(list, 1));
+--- a/ayla-server.cpp
++++ b/ayla-server.cpp
+@@ -11,6 +11,7 @@
+ #include <app/AttributeAccessInterface.h>
+ #include <app/data-model/Nullable.h>
+ #include <app/reporting/reporting.h>
++#include <app/AttributeAccessInterfaceRegistry.h>
+ #include <app/util/af.h>
+ #include <app/util/util.h>
+ #include <ayla/utypes.h>
+@@ -149,5 +150,5 @@
+ 
+ void MatterAylaBasePluginServerInitCallback()
+ {
+-	registerAttributeAccessOverride(&gAylaBaseAttrAccess);
++	chip::app::AttributeAccessInterfaceRegistry::Instance().Register(&gAylaBaseAttrAccess);
+ }
+--- a/ayla-lc-server.cpp
++++ b/ayla-lc-server.cpp
+@@ -13,6 +13,7 @@
+ #include <app/AttributeAccessInterface.h>
+ #include <app/data-model/Nullable.h>
+ #include <app/reporting/reporting.h>
++#include <app/AttributeAccessInterfaceRegistry.h>
+ #include <app/util/af.h>
+ #include <app/util/util.h>
+ #include <ayla/utypes.h>
+@@ -617,7 +618,7 @@
+ 
+ void MatterAylaLocalControlPluginServerInitCallback()
+ {
+-	registerAttributeAccessOverride(&gAylaLocalControlAttrAccess);
++	chip::app::AttributeAccessInterfaceRegistry::Instance().Register(&gAylaLocalControlAttrAccess);
+ }
+ 
+ static int lc_read_outbox(int outbox, uint8_t *buffer, uint16_t maxReadLength)
+--- a/adm_data_provider.cpp
++++ b/adm_data_provider.cpp
+@@ -16,6 +16,8 @@
+  *    See the License for the specific language governing permissions and
+  *    limitations under the License.
+  */
++#include <string>
++
+ #include <crypto/CHIPCryptoPAL.h>
+ #include <credentials/examples/ExampleDACs.h>
+ #include <credentials/examples/ExamplePAI.h>
+@@ -172,7 +174,7 @@
+ {
+ 	size_t len = strlen(str) + 1;	/* include terminator character */
+ 
+-	ReturnErrorCodeIf(bufSize < len, CHIP_ERROR_BUFFER_TOO_SMALL);
++	VerifyOrReturnError(!(bufSize < len), CHIP_ERROR_BUFFER_TOO_SMALL);
+ 	memcpy(buf, str, len);
+ 
+ 	return CHIP_NO_ERROR;
+@@ -477,7 +479,7 @@
+ 
+ 	if (!factory_config_valid && !adm_spake2p_config_check(0)) {
+ 		salt_b64_len = strlen(CHIP_DEVICE_CONFIG_USE_TEST_SPAKE2P_SALT);
+-		ReturnErrorCodeIf(salt_b64_len > sizeof(salt_b64),
++		VerifyOrReturnError(!(salt_b64_len > sizeof(salt_b64)),
+ 		    CHIP_ERROR_BUFFER_TOO_SMALL);
+ 		memcpy(salt_b64, CHIP_DEVICE_CONFIG_USE_TEST_SPAKE2P_SALT,
+ 		    salt_b64_len);
+@@ -490,7 +492,7 @@
+ 	salt_len = chip::Base64Decode32(salt_b64, salt_b64_len,
+ 	    reinterpret_cast<uint8_t *>(salt_b64));
+ 
+-	ReturnErrorCodeIf(salt_len > out_buffer.size(),
++	VerifyOrReturnError(!(salt_len > out_buffer.size()),
+ 	    CHIP_ERROR_BUFFER_TOO_SMALL);
+ 	memcpy(out_buffer.data(), salt_b64, salt_len);
+ 	out_buffer.reduce_size(salt_len);
+@@ -509,7 +511,7 @@
+ 	if (!factory_config_valid && !adm_spake2p_config_check(0)) {
+ 	        verifier_b64_len = strlen(
+ 	            CHIP_DEVICE_CONFIG_USE_TEST_SPAKE2P_VERIFIER);
+-	        ReturnErrorCodeIf(verifier_b64_len > sizeof(verifier_b64),
++	        VerifyOrReturnError(!(verifier_b64_len > sizeof(verifier_b64)),
+ 	            CHIP_ERROR_BUFFER_TOO_SMALL);
+ 	        memcpy(verifier_b64,
+ 	            CHIP_DEVICE_CONFIG_USE_TEST_SPAKE2P_VERIFIER,
+@@ -522,7 +524,7 @@
+ 
+ 	verifier_len = chip::Base64Decode32(verifier_b64, verifier_b64_len,
+ 	    reinterpret_cast<uint8_t *>(verifier_b64));
+-	ReturnErrorCodeIf(verifier_len > verifier_buffer.size(),
++	VerifyOrReturnError(!(verifier_len > verifier_buffer.size()),
+ 	    CHIP_ERROR_BUFFER_TOO_SMALL);
+ 	memcpy(verifier_buffer.data(), verifier_b64, verifier_len);
+ 	verifier_buffer.reduce_size(verifier_len);

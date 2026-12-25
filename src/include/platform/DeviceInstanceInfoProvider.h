@@ -284,15 +284,15 @@ public:
         static_assert(
             CHIP_IM_SERVER_MAX_NUM_PATH_GROUPS_FOR_READS >= 9 && CHIP_IM_SERVER_MAX_NUM_PATH_GROUPS_FOR_READS <= 10000,
             "CHIP_IM_SERVER_MAX_NUM_PATH_GROUPS_FOR_READS must be greater than or equal to 9 and less than or equal to 10000");
-        static_assert(CHIP_IM_SERVER_MAX_NUM_PATH_GROUPS_FOR_SUBSCRIPTIONS >= 3 &&
-                          CHIP_IM_SERVER_MAX_NUM_PATH_GROUPS_FOR_SUBSCRIPTIONS <= 10000,
-                      "CHIP_IM_SERVER_MAX_NUM_PATH_GROUPS_FOR_SUBSCRIPTIONS must be greater than or equal to 3 and less than or "
-                      "equal to 10000");
+        constexpr int kAdvertisedSubscriptionPaths =
+            CHIP_IM_SERVER_MAX_NUM_PATH_GROUPS_FOR_SUBSCRIPTIONS - CHIP_IM_SERVER_SUBSCRIPTION_PATH_GROUP_HEADROOM;
+        static_assert(kAdvertisedSubscriptionPaths >= 3 && kAdvertisedSubscriptionPaths <= 10000,
+                      "SubscribePathsSupported must be between 3 and 10000");
 
         return DeviceInfoCapabilityMinimas{ .simultaneousInvocationsSupported = CHIP_IM_MAX_NUM_COMMAND_HANDLER,
                                             .simultaneousWritesSupported      = CHIP_IM_MAX_NUM_WRITE_HANDLER,
                                             .readPathsSupported               = CHIP_IM_SERVER_MAX_NUM_PATH_GROUPS_FOR_READS,
-                                            .subscribePathsSupported = CHIP_IM_SERVER_MAX_NUM_PATH_GROUPS_FOR_SUBSCRIPTIONS };
+                                            .subscribePathsSupported         = kAdvertisedSubscriptionPaths };
     }
 
 protected:

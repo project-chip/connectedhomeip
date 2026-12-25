@@ -29,6 +29,7 @@ from builders.nuttx import NuttXApp, NuttXBoard, NuttXBuilder
 from builders.nxp import NxpApp, NxpBoard, NxpBoardVariant, NxpBuilder, NxpBuildSystem, NxpLogLevel, NxpOsUsed
 from builders.qpg import QpgApp, QpgBoard, QpgBuilder
 from builders.realtek import RealtekApp, RealtekBoard, RealtekBuilder
+from builders.senscomm import SenscommApp, SenscommBoard, SenscommBuilder
 from builders.stm32 import stm32App, stm32Board, stm32Builder
 from builders.telink import TelinkApp, TelinkBoard, TelinkBuilder, TelinkLogLevel
 from builders.ti import TIApp, TIBoard, TIBuilder
@@ -928,7 +929,20 @@ def BuildRealtekTarget():
     return target
 
 
+def BuildSenscommTarget():
+    target = BuildTarget('senscomm', SenscommBuilder)
+    target.AppendFixedTargets([TargetPart('scm1612s', board=SenscommBoard.EVBQFN40)])
+    target.AppendFixedTargets([
+        TargetPart('light', app=SenscommApp.LIGHT),
+        TargetPart('ayla', app=SenscommApp.AYLA),
+        TargetPart('ayla-plug', app=SenscommApp.AYLA_PLUG),
+        TargetPart('all-clusters', app=SenscommApp.ALL_CLUSTERS),
+    ])
+    return target
+
+
 BUILD_TARGETS = [
+    BuildSenscommTarget(),
     BuildAmebaTarget(),
     BuildASRTarget(),
     BuildAndroidTarget(),

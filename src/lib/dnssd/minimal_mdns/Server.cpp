@@ -23,6 +23,11 @@
 #include <lib/dnssd/minimal_mdns/core/DnsHeader.h>
 #include <platform/CHIPDeviceLayer.h>
 
+#if defined(CHIP_SENSCOMM_MDNS_MULTICAST_CHECK) && CHIP_SENSCOMM_MDNS_MULTICAST_CHECK && \
+    CHIP_SYSTEM_CONFIG_USE_LWIP && !CHIP_SYSTEM_CONFIG_USE_OPENTHREAD_ENDPOINT
+#include <lwip/netif.h>
+#endif
+
 namespace mdns {
 namespace Minimal {
 namespace {
@@ -207,6 +212,19 @@ CHIP_ERROR ServerBase::Listen(chip::Inet::EndPointManager<chip::Inet::UDPEndPoin
 
     while (it->Next(&interfaceId, &addressType))
     {
+#if defined(CHIP_SENSCOMM_MDNS_MULTICAST_CHECK) && CHIP_SENSCOMM_MDNS_MULTICAST_CHECK && \
+    CHIP_SYSTEM_CONFIG_USE_LWIP && !CHIP_SYSTEM_CONFIG_USE_OPENTHREAD_ENDPOINT
+        const struct netif * interface = interfaceId.GetPlatformInterface();
+        if (interface != nullptr &&
+            ((addressType == chip::Inet::IPAddressType::kIPv6 && (interface->flags & NETIF_FLAG_MLD6) == 0)
+#if INET_CONFIG_ENABLE_IPV4
+             || (addressType == chip::Inet::IPAddressType::kIPv4 && (interface->flags & NETIF_FLAG_IGMP) == 0)
+#endif
+             ))
+        {
+            continue;
+        }
+#endif
         chip::Inet::UDPEndPointHandle listenUdp;
         ReturnErrorOnFailure(udpEndPointManager->NewEndPoint(listenUdp));
 

@@ -166,7 +166,14 @@ CHIP_ERROR GenericPlatformManagerImpl_FreeRTOS<ImplClass>::_PostEvent(const Chip
     BaseType_t status = xQueueSend(mChipEventQueue, event, 1);
     if (status != pdTRUE)
     {
+#if defined(CHIP_SENSCOMM_EVENT_QUEUE_DIAGNOSTIC_LOGGING) && CHIP_SENSCOMM_EVENT_QUEUE_DIAGNOSTIC_LOGGING
+        ChipLogError(DeviceLayer, "CHIP event enqueue failed: type=%u status=%ld pending=%u capacity=%u",
+                     static_cast<unsigned>(event->Type), static_cast<long>(status),
+                     static_cast<unsigned>(uxQueueMessagesWaiting(mChipEventQueue)),
+                     static_cast<unsigned>(CHIP_DEVICE_CONFIG_MAX_EVENT_QUEUE_SIZE));
+#else
         ChipLogError(DeviceLayer, "Failed to post event to CHIP Platform event queue");
+#endif
         return CHIP_ERROR(chip::ChipError::Range::kOS, status);
     }
     return CHIP_NO_ERROR;

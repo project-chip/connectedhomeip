@@ -158,6 +158,15 @@ public:
     void OnEnterIdleMode() override{};
 
 private:
+    static void OnPlatformEventWrapper(const DeviceLayer::ChipDeviceEvent * event, intptr_t arg);
+#if defined(CHIP_SENSCOMM_FAILSAFE_DNSSD_RETRY) && CHIP_SENSCOMM_FAILSAFE_DNSSD_RETRY
+    static void HandleFailSafeRetry(System::Layer * layer, void * context);
+    void UpdateFailSafeRetry();
+    void CancelFailSafeRetry();
+    bool ShouldRetryForFailSafeFabric() const;
+    uint8_t mFailSafeRetryAttempts = 0;
+#endif
+
     /// Overloaded utility method for commissioner and commissionable advertisement
     /// This method is used for both commissioner discovery and commissionable node discovery since
     /// they share many fields.

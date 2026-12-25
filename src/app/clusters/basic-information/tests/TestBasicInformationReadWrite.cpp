@@ -486,7 +486,8 @@ TEST_F(TestBasicInformationReadWrite, TestAllAttributesSpecCompliance)
         EXPECT_GE(val.readPathsSupported.Value(), CHIP_IM_SERVER_MAX_NUM_PATH_GROUPS_FOR_READS);
 
         ASSERT_TRUE(val.subscribePathsSupported.HasValue());
-        EXPECT_GE(val.subscribePathsSupported.Value(), CHIP_IM_SERVER_MAX_NUM_PATH_GROUPS_FOR_SUBSCRIPTIONS);
+        EXPECT_GE(val.subscribePathsSupported.Value(),
+                  CHIP_IM_SERVER_MAX_NUM_PATH_GROUPS_FOR_SUBSCRIPTIONS - CHIP_IM_SERVER_SUBSCRIPTION_PATH_GROUP_HEADROOM);
     }
 }
 

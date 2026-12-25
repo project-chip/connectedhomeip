@@ -168,6 +168,12 @@ public:
      */
     size_t AllocSize() const
     {
+#if CHIP_SYSTEM_CONFIG_USE_LWIP && defined(CHIP_SYSTEM_CONFIG_LWIP_HEAP_LARGE_PACKETBUFFER)
+        if (const size_t heapSize = GetLwipHeapAllocSize(); heapSize != 0)
+        {
+            return heapSize;
+        }
+#endif
 #if CHIP_SYSTEM_PACKETBUFFER_FROM_LWIP_STANDARD_POOL || CHIP_SYSTEM_PACKETBUFFER_FROM_CHIP_POOL
         return kMaxSizeWithoutReserve;
 #elif CHIP_SYSTEM_PACKETBUFFER_FROM_CHIP_HEAP
@@ -408,6 +414,9 @@ private:
      * payload).  The actual reserved space is the ReservedSize() bytes starting
      * at this pointer.
      */
+#if CHIP_SYSTEM_CONFIG_USE_LWIP && defined(CHIP_SYSTEM_CONFIG_LWIP_HEAP_LARGE_PACKETBUFFER)
+    size_t GetLwipHeapAllocSize() const;
+#endif
     uint8_t * ReserveStart();
     const uint8_t * ReserveStart() const;
 

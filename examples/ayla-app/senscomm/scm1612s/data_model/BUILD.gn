@@ -1,0 +1,44 @@
+# Copyright (c) 2021 Project CHIP Authors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import("//build_overrides/chip.gni")
+import("//build_overrides/scm1612s.gni")
+import("${chip_root}/src/app/chip_data_model.gni")
+import("../product.gni")
+
+config("ayla_cluster_callbacks") {
+  # Match the C linkage declared by the EasyLink SCM cluster headers.
+  defines = [ "AYLA_SCM_SUPPORT" ]
+
+  ayla_components = "${scm1612s_sdk_root}/app/ayla/components"
+  include_dirs = [
+    "${ayla_components}/ada/include",
+    "${ayla_components}/adm/include",
+    "${ayla_components}/al/include",
+    "${ayla_components}/ayla/include",
+  ]
+  cflags_cc = [
+    "-include",
+    rebase_path("plug/cluster-callbacks.h", root_build_dir),
+  ]
+}
+
+chip_data_model("ayla-demo") {
+  zap_file = "${ayla_product_class}/ayla_demo.zap"
+  if (ayla_product_class == "plug") {
+    external_clusters = [ "AYLA_LOCAL_CONTROL_CLUSTER", "AYLA_BASE_CLUSTER" ]
+    external_cluster_callback_config = ":ayla_cluster_callbacks"
+  }
+  is_server = true
+}
