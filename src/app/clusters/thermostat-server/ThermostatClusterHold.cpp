@@ -91,7 +91,8 @@ std::optional<DataModel::ActionReturnStatus> ThermostatHold::WriteAttribute(cons
         {
             mCluster.NotifyAttributeChanged(TemperatureSetpointHold::Id);
         }
-        return UpdateSetpointHoldExpiryTimestamp();
+        UpdateSetpointHoldExpiryTimestamp();
+        return Status::Success;
     }
     case TemperatureSetpointHoldDuration::Id: {
         DataModel::Nullable<uint16_t> requestedTemperatureSetpointHoldDuration;
@@ -111,7 +112,8 @@ std::optional<DataModel::ActionReturnStatus> ThermostatHold::WriteAttribute(cons
         {
             mCluster.NotifyAttributeChanged(TemperatureSetpointHoldDuration::Id);
         }
-        return UpdateSetpointHoldExpiryTimestamp();
+        UpdateSetpointHoldExpiryTimestamp();
+        return Status::Success;
     }
     case SetpointHoldExpiryTimestamp::Id: {
         DataModel::Nullable<uint32_t> setpointHoldExpiryTimestamp;
@@ -132,9 +134,9 @@ std::optional<DataModel::ActionReturnStatus> ThermostatHold::WriteAttribute(cons
     }
 }
 
-Status ThermostatHold::UpdateSetpointHoldExpiryTimestamp()
+void ThermostatHold::UpdateSetpointHoldExpiryTimestamp()
 {
-    VerifyOrReturnValue(mCluster.GetOptionalAttributes().SetpointHoldExpiryTimestamp, Status::Success);
+    VerifyOrReturn(mCluster.GetOptionalAttributes().SetpointHoldExpiryTimestamp);
 
     DataModel::Nullable<uint32_t> expiryTimestamp;
     const DataModel::Nullable<uint16_t> durationMinutes = mDelegate.GetTemperatureSetpointHoldDuration();
@@ -148,13 +150,13 @@ Status ThermostatHold::UpdateSetpointHoldExpiryTimestamp()
     bool changed = false;
     if (auto status = mDelegate.SetSetpointHoldExpiryTimestamp(expiryTimestamp, changed); status != Status::Success)
     {
-        return status;
+        ChipLogError(Zcl, "Failed to update SetpointHoldExpiryTimestamp: 0x%02x", to_underlying(status));
+        return;
     }
     if (changed)
     {
         mCluster.NotifyAttributeChanged(SetpointHoldExpiryTimestamp::Id);
     }
-    return Status::Success;
 }
 
 CHIP_ERROR ThermostatHold::Attributes(const ConcreteClusterPath & path, ReadOnlyBufferBuilder<DataModel::AttributeEntry> & builder)

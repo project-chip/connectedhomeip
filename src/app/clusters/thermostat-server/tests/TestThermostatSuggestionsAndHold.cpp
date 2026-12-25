@@ -215,6 +215,32 @@ TEST_F(ThermostatTestFixture, TestHoldExpiryTimestampIsNullWhenTimeIsUnknown)
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
 
+TEST_F(ThermostatTestFixture, TestHoldWritesSucceedWhenExpiryTimestampUpdateFails)
+{
+    mOptionalAttributes.TemperatureSetpointHold         = true;
+    mOptionalAttributes.TemperatureSetpointHoldDuration = true;
+    mOptionalAttributes.SetpointHoldExpiryTimestamp     = true;
+    mHoldDelegate.mSetExpiryStatus                      = Status::Failure;
+
+    ThermostatCluster cluster(kTestEndpointId, BitFlags<Feature>(Feature::kHeating, Feature::kCooling), MakeConfig(),
+                              mThermostatDelegate, mHeatingDelegate, mCoolingDelegate, mHoldDelegate);
+    ClusterTester tester(cluster);
+    SetupTesterSubject(tester);
+    ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+
+    EXPECT_EQ(tester.WriteAttribute(TemperatureSetpointHold::Id, TemperatureSetpointHoldEnum::kSetpointHoldOn), Status::Success);
+    EXPECT_EQ(mHoldDelegate.mHold, TemperatureSetpointHoldEnum::kSetpointHoldOn);
+    EXPECT_TRUE(tester.IsAttributeDirty(TemperatureSetpointHold::Id));
+
+    EXPECT_EQ(tester.WriteAttribute(TemperatureSetpointHoldDuration::Id, DataModel::MakeNullable<uint16_t>(30)), Status::Success);
+    EXPECT_EQ(mHoldDelegate.mDuration, DataModel::MakeNullable<uint16_t>(30));
+    EXPECT_TRUE(tester.IsAttributeDirty(TemperatureSetpointHoldDuration::Id));
+
+    EXPECT_FALSE(tester.IsAttributeDirty(SetpointHoldExpiryTimestamp::Id));
+
+    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
 TEST_F(ThermostatTestFixture, TestHoldExpiryTimestampUntouchedWhenUnsupported)
 {
     mOptionalAttributes.TemperatureSetpointHold = true;

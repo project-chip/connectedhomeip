@@ -74,8 +74,9 @@ private:
      * @brief Sets SetpointHoldExpiryTimestamp, if supported, from the current hold state and duration.
      *
      * The value is null when the hold is off, has no duration, or when the current UTC time is unknown.
+     * A failure is only logged: the hold or duration write that triggered the update is already committed.
      */
-    Protocols::InteractionModel::Status UpdateSetpointHoldExpiryTimestamp();
+    void UpdateSetpointHoldExpiryTimestamp();
 
     ThermostatClusterBase & mCluster;
     Delegate & mDelegate;
