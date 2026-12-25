@@ -28,6 +28,19 @@ constexpr TLV::TLVType kAttributeDataIBType         = TLV::kTLVType_Structure;
 
 } // anonymous namespace
 
+CHIP_ERROR AttributeValueEncoder::OpenAttributeReportIB()
+{
+    mHasOpenAttributeReportIB = true;
+    return AttributeReportBuilder().PrepareAttribute(mAttributeReportIBsBuilder, mPath, mDataVersion);
+}
+
+CHIP_ERROR AttributeValueEncoder::CloseAttributeReportIB()
+{
+    ReturnErrorOnFailure(AttributeReportBuilder().FinishAttribute(mAttributeReportIBsBuilder));
+    mHasOpenAttributeReportIB = false;
+    return CHIP_NO_ERROR;
+}
+
 CHIP_ERROR AttributeValueEncoder::EnsureListStarted()
 {
     VerifyOrDie(mCurrentEncodingListIndex == kInvalidListIndex);
@@ -40,10 +53,8 @@ CHIP_ERROR AttributeValueEncoder::EnsureListStarted()
         // next time is ok.
         mEncodeState.SetAllowPartialData(false);
 
-        AttributeReportBuilder builder;
-
         mPath.mListOp = ConcreteDataAttributePath::ListOperation::ReplaceAll;
-        ReturnErrorOnFailure(builder.PrepareAttribute(mAttributeReportIBsBuilder, mPath, mDataVersion));
+        ReturnErrorOnFailure(OpenAttributeReportIB());
 
         auto * attributeDataWriter = mAttributeReportIBsBuilder.GetAttributeReport().GetAttributeData().GetWriter();
         TLV::TLVType outerType;
@@ -92,8 +103,7 @@ void AttributeValueEncoder::EnsureListEnded()
     SuccessOrDie(attributeDataWriter->UnreserveBuffer(kEndOfListByteCount + kEndOfAttributeReportIBByteCount));
     SuccessOrDie(attributeDataWriter->EndContainer(kAttributeDataIBType));
 
-    AttributeReportBuilder builder;
-    SuccessOrDie(builder.FinishAttribute(mAttributeReportIBsBuilder));
+    SuccessOrDie(CloseAttributeReportIB());
 
     if (!mEncodedAtLeastOneListItem)
     {
@@ -130,6 +140,8 @@ void AttributeValueEncoder::PostEncodeListItem(CHIP_ERROR aEncodeStatus, const T
     if (aEncodeStatus != CHIP_NO_ERROR)
     {
         mAttributeReportIBsBuilder.Rollback(aCheckpoint);
+        // The AttributeReportIB of an initial list stays open until EnsureListEnded().
+        mHasOpenAttributeReportIB = mEncodingInitialList;
         return;
     }
 
