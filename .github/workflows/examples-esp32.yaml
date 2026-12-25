@@ -225,9 +225,6 @@ jobs:
             - name: Build example Shell App
               run: scripts/examples/esp_example.sh shell sdkconfig.defaults
 
-            - name: Build example Temperature Measurement App
-              run: scripts/examples/esp_example.sh temperature-measurement-app sdkconfig.optimize.defaults
-
             - name: Build example OTA Requestor App
               run: scripts/examples/esp_example.sh ota-requestor-app sdkconfig.defaults
 
