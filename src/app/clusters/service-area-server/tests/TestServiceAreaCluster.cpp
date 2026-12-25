@@ -778,6 +778,42 @@ TEST_F(ServiceAreaClusterTest, SkipAreaCommandIsAcceptedWhenProgressIsEnabled)
     EXPECT_TRUE(hasSkipArea);
 }
 
+TEST_F(ServiceAreaClusterTest, SelectAreasResponseIsAlwaysGenerated)
+{
+    ReadOnlyBufferBuilder<CommandId> builder;
+    EXPECT_EQ(mCluster->GeneratedCommands(mCluster->GetPaths()[0], builder), CHIP_NO_ERROR);
+    auto list = builder.TakeBuffer();
+
+    ASSERT_EQ(list.size(), 1u);
+    EXPECT_EQ(list[0], Commands::SelectAreasResponse::Id);
+}
+
+TEST_F(ServiceAreaClusterTest, SkipAreaResponseIsGeneratedWhenCurrentAreaIsEnabled)
+{
+    CreateCluster(ClusterConfigWithCurrentArea());
+
+    ReadOnlyBufferBuilder<CommandId> builder;
+    EXPECT_EQ(mCluster->GeneratedCommands(mCluster->GetPaths()[0], builder), CHIP_NO_ERROR);
+    auto list = builder.TakeBuffer();
+
+    ASSERT_EQ(list.size(), 2u);
+    EXPECT_EQ(list[0], Commands::SelectAreasResponse::Id);
+    EXPECT_EQ(list[1], Commands::SkipAreaResponse::Id);
+}
+
+TEST_F(ServiceAreaClusterTest, SkipAreaResponseIsGeneratedWhenProgressIsEnabled)
+{
+    CreateCluster(ClusterConfigWithProgress());
+
+    ReadOnlyBufferBuilder<CommandId> builder;
+    EXPECT_EQ(mCluster->GeneratedCommands(mCluster->GetPaths()[0], builder), CHIP_NO_ERROR);
+    auto list = builder.TakeBuffer();
+
+    ASSERT_EQ(list.size(), 2u);
+    EXPECT_EQ(list[0], Commands::SelectAreasResponse::Id);
+    EXPECT_EQ(list[1], Commands::SkipAreaResponse::Id);
+}
+
 //*****************************************************************************
 // SupportedAreas attribute
 

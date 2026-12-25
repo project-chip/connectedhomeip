@@ -80,7 +80,7 @@ jobs:
         runs-on: ubuntu-latest
 
         container:
-            image: ghcr.io/project-chip/chip-build:215
+            image: ghcr.io/project-chip/chip-build:224
             # The tests run the app in a chroot in its own mount namespace.
             options: >-
                 --privileged
