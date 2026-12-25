@@ -249,7 +249,7 @@ TEST_F(ThermostatTestFixture, TestPresetNamesUniqueWithinScenario)
     const AttributeId attributeIds[] = { Presets::Id };
     beginRequest.attributeRequests   = DataModel::List<const AttributeId>(attributeIds);
     beginRequest.timeout             = MakeOptional<uint16_t>(static_cast<uint16_t>(5000));
-    ASSERT_TRUE(tester.Invoke(beginRequest).IsSuccess());
+    EXPECT_TRUE(tester.Invoke(beginRequest).IsSuccess());
 
     using PresetName = Optional<DataModel::Nullable<CharSpan>>;
     const PresetName omitted;
