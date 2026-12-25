@@ -547,9 +547,13 @@ private:
      * not -- the tracking entry is only cleared once that persist actually succeeds, so a failure there
      * keeps denying (and retrying the persist) on every subsequent attempt instead of reverting to "first
      * use" and granting again.
+     *
+     * @param accessingFabricIndex fabric of the command that triggered this check, recorded as the modifier of the user
+     * @param sourceNodeId         node of the command that triggered this check, reported in the LockUserChange event
      */
     bool checkExpiringUserAccess(chip::EndpointId endpointId, EmberAfDoorLockEndpointContext * endpointContext, uint16_t userIndex,
-                                 chip::FabricIndex creatorFabricIndex, chip::System::Clock::Timestamp currentTime);
+                                 chip::FabricIndex accessingFabricIndex, chip::NodeId sourceNodeId,
+                                 chip::System::Clock::Timestamp currentTime);
 
     /** Clears any pending ExpiringUser first-use tracking for a user slot that is being freed or reused. */
     void clearExpiringUserTracking(EmberAfDoorLockEndpointContext * endpointContext, uint16_t userIndex);
@@ -574,6 +578,10 @@ private:
      * @param pinCode       pin code passed by client
      * @return true         if locking/unlocking was successful
      * @return false        if error happened during lock/unlock
+     *
+     * Known limitation: the first-use time of an ExpiringUser is only kept in RAM. If the device reboots before an
+     * access attempt made after ExpiringUserTimeout disables the user, the next access counts as a new first use and
+     * starts a new timeout.
      */
     bool HandleRemoteLockOperation(chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
                                    LockOperationTypeEnum opType, RemoteLockOpHandler opHandler,

@@ -344,7 +344,7 @@ void DoorLockServer::clearExpiringUserTracking(EmberAfDoorLockEndpointContext * 
 }
 
 bool DoorLockServer::checkExpiringUserAccess(chip::EndpointId endpointId, EmberAfDoorLockEndpointContext * endpointContext,
-                                             uint16_t userIndex, chip::FabricIndex creatorFabricIndex,
+                                             uint16_t userIndex, chip::FabricIndex accessingFabricIndex, chip::NodeId sourceNodeId,
                                              chip::System::Clock::Timestamp currentTime)
 {
     ExpiringUserFirstUseEntry * entry    = nullptr;
@@ -414,7 +414,7 @@ bool DoorLockServer::checkExpiringUserAccess(chip::EndpointId endpointId, EmberA
     // fails, access must keep being denied on every subsequent attempt (this entry staying valid and
     // already past expiresAt guarantees that), and the next attempt will retry the persist rather than
     // silently reverting to "first use" and granting access again.
-    auto modifyStatus = modifyUser(endpointId, creatorFabricIndex, chip::kUndefinedNodeId, userIndex, NullNullable, NullNullable,
+    auto modifyStatus = modifyUser(endpointId, accessingFabricIndex, sourceNodeId, userIndex, NullNullable, NullNullable,
                                    MakeNullable(UserStatusEnum::kOccupiedDisabled), NullNullable, NullNullable);
     if (Status::Success != modifyStatus)
     {
@@ -3854,13 +3854,15 @@ bool DoorLockServer::HandleRemoteLockOperation(chip::app::CommandHandler * comma
         // the first use of their credential, after which they SHALL be treated as OccupiedDisabled.
         if (UserTypeEnum::kExpiringUser == user.userType)
         {
-            VerifyOrExit(checkExpiringUserAccess(endpoint, endpointContext, userIdx, user.createdBy, currentTime), {
-                reason = OperationErrorEnum::kDisabledUserDenied;
-                ChipLogProgress(Zcl,
-                                "Unable to perform remote lock operation: ExpiringUser timeout elapsed "
-                                "[endpoint=%d, lock_op=%d, userIndex=%d]",
-                                endpoint, to_underlying(opType), userIdx);
-            });
+            VerifyOrExit(checkExpiringUserAccess(endpoint, endpointContext, userIdx, getFabricIndex(commandObj),
+                                                 getNodeId(commandObj), currentTime),
+                         {
+                             reason = OperationErrorEnum::kDisabledUserDenied;
+                             ChipLogProgress(Zcl,
+                                             "Unable to perform remote lock operation: ExpiringUser timeout elapsed "
+                                             "[endpoint=%d, lock_op=%d, userIndex=%d]",
+                                             endpoint, to_underlying(opType), userIdx);
+                         });
         }
     }
     else
