@@ -214,6 +214,39 @@ namespace app {
 namespace Clusters {
 namespace WebRTCTransportProvider {
 
+void WebRTCSessionStorage::Assign(const WebRTCSessionStruct & session)
+{
+    // Copy the lists first: session may be this object or reference its vectors (e.g. re-offer).
+    std::vector<uint16_t> videoStreamsCopy;
+    std::vector<uint16_t> audioStreamsCopy;
+    if (session.videoStreams.HasValue())
+    {
+        videoStreamsCopy.assign(session.videoStreams.Value().begin(), session.videoStreams.Value().end());
+    }
+    if (session.audioStreams.HasValue())
+    {
+        audioStreamsCopy.assign(session.audioStreams.Value().begin(), session.audioStreams.Value().end());
+    }
+
+    static_cast<WebRTCSessionStruct &>(*this) = session;
+    mVideoStreams                             = std::move(videoStreamsCopy);
+    mAudioStreams                             = std::move(audioStreamsCopy);
+
+    RebindStreamListsToOurStorage();
+}
+
+void WebRTCSessionStorage::RebindStreamListsToOurStorage() noexcept
+{
+    if (videoStreams.HasValue())
+    {
+        videoStreams.SetValue(DataModel::List<const uint16_t>(mVideoStreams.data(), mVideoStreams.size()));
+    }
+    if (audioStreams.HasValue())
+    {
+        audioStreams.SetValue(DataModel::List<const uint16_t>(mAudioStreams.data(), mAudioStreams.size()));
+    }
+}
+
 WebRTCTransportProviderCluster::WebRTCTransportProviderCluster(EndpointId endpointId, WebRTCTransportProvider::Delegate & delegate,
                                                                FabricTable & fabricTable) :
     DefaultServerCluster({ endpointId, Id }),
@@ -223,7 +256,13 @@ WebRTCTransportProviderCluster::WebRTCTransportProviderCluster(EndpointId endpoi
 CHIP_ERROR WebRTCTransportProviderCluster::Startup(ServerClusterContext & context)
 {
     ReturnErrorOnFailure(DefaultServerCluster::Startup(context));
-    return mFabricTable.AddFabricDelegate(this);
+    CHIP_ERROR err = mFabricTable.AddFabricDelegate(this);
+    if (err != CHIP_NO_ERROR)
+    {
+        DefaultServerCluster::Shutdown(ClusterShutdownType::kClusterShutdown);
+        return err;
+    }
+    return CHIP_NO_ERROR;
 }
 
 void WebRTCTransportProviderCluster::Shutdown(ClusterShutdownType shutdownType)
@@ -262,7 +301,7 @@ DataModel::ActionReturnStatus WebRTCTransportProviderCluster::ReadAttribute(cons
     {
     case CurrentSessions::Id:
         return encoder.EncodeList([this](const auto & listEncoder) -> CHIP_ERROR {
-            for (auto & session : mCurrentSessions)
+            for (const WebRTCSessionStruct & session : mCurrentSessions)
             {
                 ReturnErrorOnFailure(listEncoder.Encode(session));
             }
@@ -356,7 +395,7 @@ WebRTCTransportProviderCluster::UpsertResultEnum WebRTCTransportProviderCluster:
     }
     else
     {
-        mCurrentSessions.push_back(session);
+        mCurrentSessions.emplace_back(session);
         result = UpsertResultEnum::kInserted;
     }
 
@@ -984,6 +1023,35 @@ WebRTCTransportProviderCluster::HandleProvideOffer(CommandHandler & commandHandl
                 streams.push_back(req.audioStreamID.Value().Value());
             }
             audioStreams.SetValue(std::move(streams));
+        }
+
+        // A re-offer can also name its streams through the VideoStreams and AudioStreams lists. For a stream type it does not
+        // name, the session keeps its current streams, so the delegate keeps using, and counting, the same streams.
+        if (!videoStreams.HasValue())
+        {
+            Status status = ValidateStreams("HandleProvideOffer", req.videoStreams, videoStreams, StreamType::kVideo);
+            if (status != Status::Success)
+            {
+                return status;
+            }
+        }
+        if (!audioStreams.HasValue())
+        {
+            Status status = ValidateStreams("HandleProvideOffer", req.audioStreams, audioStreams, StreamType::kAudio);
+            if (status != Status::Success)
+            {
+                return status;
+            }
+        }
+        if (!videoStreams.HasValue() && existingSession->videoStreams.HasValue())
+        {
+            const auto & current = existingSession->videoStreams.Value();
+            videoStreams.SetValue(std::vector<uint16_t>(current.begin(), current.end()));
+        }
+        if (!audioStreams.HasValue() && existingSession->audioStreams.HasValue())
+        {
+            const auto & current = existingSession->audioStreams.Value();
+            audioStreams.SetValue(std::vector<uint16_t>(current.begin(), current.end()));
         }
     }
     else

@@ -30,6 +30,7 @@
 #include <device/types/air-quality-sensor/AirQualitySensor.h>
 #include <device/types/air-quality-sensor/impl/SimulatedAirQualitySensor.h>
 #include <device/types/ambient-context-sensor/impl/LoggingAmbientContextSensor.h>
+#include <device/types/basic-video-player/impl/SimulatedBasicVideoPlayer.h>
 #include <device/types/battery-storage/impl/SimulatedBatteryStorage.h>
 #include <device/types/boolean-state-sensor/BooleanStateSensor.h>
 #include <device/types/bridged-node/BridgedNode.h>
@@ -37,11 +38,13 @@
 #include <device/types/closure-controller/ClosureController.h>
 #include <device/types/closure/impl/ClosureVariants.h>
 #include <device/types/closure/impl/SimulatedClosure.h>
+#include <device/types/color-dimmer-switch/ColorDimmerSwitch.h>
 #include <device/types/color-temperature-light/impl/LoggingColorTemperatureLight.h>
 #include <device/types/cooktop/impl/LoggingCooktop.h>
 #include <device/types/device-energy-management/EnergyManagement.h>
 #include <device/types/dimmable-light/impl/LoggingDimmableLight.h>
 #include <device/types/dimmable-plug-in-unit/impl/LoggingDimmablePlugInUnit.h>
+#include <device/types/dimmer-switch/DimmerSwitch.h>
 #include <device/types/dishwasher/impl/EmulatedDishwasher.h>
 #include <device/types/doorbell/Doorbell.h>
 #include <device/types/electrical-energy-tariff/impl/SimulatedElectricalEnergyTariff.h>
@@ -91,6 +94,7 @@
 #include <device/types/speaker/impl/LoggingSpeaker.h>
 #include <device/types/temperature-sensor/TemperatureSensor.h>
 #include <device/types/temperature-sensor/impl/IncreasingTemperatureSensor.h>
+#include <device/types/thermostat-controller/ThermostatController.h>
 #include <device/types/thermostat/impl/LoggingThermostat.h>
 #include <device/types/thread-border-router/impl/SimulatedThreadBorderRouter.h>
 #include <device/types/water-heater/impl/SimulatedWaterHeater.h>
@@ -359,20 +363,21 @@ public:
         return mRegistry.find(deviceTypeArg) != mRegistry.end() || mAliases.find(deviceTypeArg) != mAliases.end();
     }
 
-    DeviceRegistrationEntryOfConcreteType<BridgedNode> CreateBridgedNode(const std::string & nodeLabel = "") const
+    DeviceRegistrationEntryOfConcreteType<BridgedNode> CreateBridgedNode(const std::string & nodeLabel = "")
     {
         VerifyOrDie(mContext.has_value());
         static int sBridgedNodeCount = 0;
         sBridgedNodeCount++;
         std::string label = nodeLabel.empty() ? "Bridged Node " + std::to_string(sBridgedNodeCount) : nodeLabel;
         return MakeDevice<BridgedNode, chip::app::DeviceRegistrationEntryOfConcreteType<BridgedNode>>(
-            mContext->timerDelegate, "bridged-node-unique-id-" + std::to_string(sBridgedNodeCount), label);
+            mContext->timerDelegate, mBridgedNodeDelegate, "bridged-node-unique-id-" + std::to_string(sBridgedNodeCount), label);
     }
 
     DeviceRegistrationEntryOfConcreteType<Aggregator> CreateAggregator() const
     {
         VerifyOrDie(mContext.has_value());
-        return MakeDevice<Aggregator, chip::app::DeviceRegistrationEntryOfConcreteType<Aggregator>>(mContext->timerDelegate);
+        return MakeDevice<Aggregator, chip::app::DeviceRegistrationEntryOfConcreteType<Aggregator>>(
+            Aggregator::Config{ .timerDelegate = mContext->timerDelegate, .identifyDelegate = mContext->identifyDelegate });
     }
 
     DeviceRegistrationEntry Create(const std::string & deviceTypeArg, const std::string & nodeLabel = "") const
@@ -408,6 +413,10 @@ private:
     std::optional<Context> mContext;
     std::string mDefaultDevice;
 
+    // Bridged nodes are created on demand and nothing in the app reacts to their
+    // NodeLabel writes, so one default delegate serves all of them.
+    Clusters::BridgedDeviceBasicInformationDelegate mBridgedNodeDelegate;
+
     DeviceFactory()
     {
         // NOTE: context is set in `::Init`, so each lambda checks its
@@ -423,8 +432,8 @@ private:
                 VerifyOrDie(mContext.has_value());
                 return MakeDevice<LoggingAirPurifier>(LoggingAirPurifier::Context{
                     .groupDataProvider = mContext->groupDataProvider,
-                    .fabricTable       = mContext->fabricTable,
                     .timerDelegate     = mContext->timerDelegate,
+                    .fanControl        = FanLoad::FanControlConfig::Defaults(),
                 });
             });
         }
@@ -470,7 +479,7 @@ private:
                 VerifyOrDie(mContext.has_value());
                 static const Clusters::Globals::Structs::SemanticTagStruct::Type kAirQualityTag = {
                     .mfgCode     = DataModel::NullNullable,
-                    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
                     .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kTop),
                 };
                 return MakeDevice<AirQualitySensorCo2>(mContext->timerDelegate, mContext->identifyDelegate, kAirQualityTag);
@@ -479,7 +488,7 @@ private:
                 VerifyOrDie(mContext.has_value());
                 static const Clusters::Globals::Structs::SemanticTagStruct::Type kAirQualitySimulatedTag = {
                     .mfgCode     = DataModel::NullNullable,
-                    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
                     .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kLeft),
                 };
                 return MakeDevice<SimulatedAirQualitySensorCo2>(mContext->timerDelegate, mContext->identifyDelegate,
@@ -489,7 +498,7 @@ private:
                 VerifyOrDie(mContext.has_value());
                 static const Clusters::Globals::Structs::SemanticTagStruct::Type kAirQualityFullTag = {
                     .mfgCode     = DataModel::NullNullable,
-                    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
                     .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kBottom),
                 };
                 return MakeDevice<AirQualitySensorFullType>(mContext->timerDelegate, mContext->identifyDelegate,
@@ -499,7 +508,7 @@ private:
                 VerifyOrDie(mContext.has_value());
                 static const Clusters::Globals::Structs::SemanticTagStruct::Type kAirQualityFullSimulatedTag = {
                     .mfgCode     = DataModel::NullNullable,
-                    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
                     .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kRight),
                 };
                 return MakeDevice<SimulatedAirQualitySensorFullType>(mContext->timerDelegate, mContext->identifyDelegate,
@@ -511,6 +520,13 @@ private:
             RegisterCreator("ambient-context-sensor", [this]() {
                 VerifyOrDie(mContext.has_value());
                 return MakeDevice<Clusters::AmbientContextSensing::LoggingAmbientContextSensor>(mContext->timerDelegate);
+            });
+        }
+        if constexpr (ALL_DEVICES_ENABLE_BASIC_VIDEO_PLAYER)
+        {
+            RegisterCreator("basic-video-player", [this]() {
+                VerifyOrDie(mContext.has_value());
+                return MakeDevice<SimulatedBasicVideoPlayer>(BasicVideoPlayer::Context{ .timerDelegate = mContext->timerDelegate });
             });
         }
         if constexpr (ALL_DEVICES_ENABLE_BATTERY_STORAGE)
@@ -584,6 +600,19 @@ private:
                 return MakeDevice<LoggingOccupancySensor>(mContext->timerDelegate);
             });
         }
+        if constexpr (ALL_DEVICES_ENABLE_COLOR_DIMMER_SWITCH)
+        {
+            RegisterCreator("color-dimmer-switch", [this]() {
+                VerifyOrDie(mContext.has_value());
+                return MakeDevice<ColorDimmerSwitch>(ColorDimmerSwitch::Config{
+                    .timerDelegate   = mContext->timerDelegate,
+                    .platformManager = mContext->platformManager,
+                    .bindingTable    = mContext->bindingTable,
+                    .bindingManager  = mContext->bindingManager,
+                    .bindingHandler  = mContext->bindingHandler,
+                });
+            });
+        }
         if constexpr (ALL_DEVICES_ENABLE_COLOR_TEMPERATURE_LIGHT)
         {
             RegisterCreator("color-temperature-light", [this]() {
@@ -614,10 +643,14 @@ private:
         {
             RegisterCreator("device-energy-management", [this]() {
                 VerifyOrDie(mContext.has_value());
-                return MakeDevice<EnergyManagement>(EnergyManagement::Context{
-                    .timerDelegate            = mContext->timerDelegate,
-                    .testEventTriggerDelegate = mContext->testEventTriggerDelegate,
-                });
+                return MakeDevice<EnergyManagement>(
+                    EnergyManagement::Context{
+                        .timerDelegate            = mContext->timerDelegate,
+                        .testEventTriggerDelegate = mContext->testEventTriggerDelegate,
+                    },
+                    EnergyManagement::Config{
+                        .featureFlags = BitMask<EnergyManagement::Feature>(EnergyManagement::Feature::kPowerAdjustment),
+                    });
             });
         }
         if constexpr (ALL_DEVICES_ENABLE_DIMMABLE_LIGHT)
@@ -647,6 +680,19 @@ private:
                         .identifyDelegate  = mContext->identifyDelegate,
                     },
                     LoggingDimmablePlugInUnit::Config{ .levelControl = DimmableLoad::LevelControlConfig::CiPicsDefaults() });
+            });
+        }
+        if constexpr (ALL_DEVICES_ENABLE_DIMMER_SWITCH)
+        {
+            RegisterCreator("dimmer-switch", [this]() {
+                VerifyOrDie(mContext.has_value());
+                return MakeDevice<DimmerSwitch>(DimmerSwitch::Config{
+                    .timerDelegate   = mContext->timerDelegate,
+                    .platformManager = mContext->platformManager,
+                    .bindingTable    = mContext->bindingTable,
+                    .bindingManager  = mContext->bindingManager,
+                    .bindingHandler  = mContext->bindingHandler,
+                });
             });
         }
         if constexpr (ALL_DEVICES_ENABLE_DISHWASHER)
@@ -759,7 +805,7 @@ private:
                 // Tagged with PositionTag::kTop to disambiguate from on-off-plug-with-sensors under wildcard allocation (*).
                 static const Clusters::Globals::Structs::SemanticTagStruct::Type kPlugTag = {
                     .mfgCode     = DataModel::NullNullable,
-                    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
                     .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kTop),
                 };
                 return MakeDevice<LoggingOnOffPlugInUnit>(LoggingOnOffPlugInUnit::Context{
@@ -779,7 +825,7 @@ private:
                 // allocation (*).
                 static const Clusters::Globals::Structs::SemanticTagStruct::Type kPlugWithSensorsTag = {
                     .mfgCode     = DataModel::NullNullable,
-                    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
                     .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kBottom),
                 };
                 return MakeDevice<OnOffPlugWithSensors>(OnOffPlugWithSensors::Context{
@@ -813,7 +859,7 @@ private:
                 // Distinguish the two RAC variants when both are included by --device '*'.
                 const EndpointComposition::SemanticTag tag = {
                     .mfgCode     = DataModel::NullNullable,
-                    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
                     .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kTop),
                 };
                 return MakeDevice<LoggingRoomAirConditioner>(mContext->timerDelegate, mContext->fabricTable, tag);
@@ -822,7 +868,7 @@ private:
                 VerifyOrDie(mContext.has_value());
                 const EndpointComposition::SemanticTag tag = {
                     .mfgCode     = DataModel::NullNullable,
-                    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
                     .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kBottom),
                 };
                 return MakeDevice<LoggingRoomAirConditionerWithSensors>(mContext->timerDelegate, mContext->fabricTable, tag);
@@ -842,7 +888,7 @@ private:
                 // Tagged with PositionTag::kTop to disambiguate from oven-2 under wildcard allocation (*).
                 static const Clusters::Globals::Structs::SemanticTagStruct::Type kOvenTag = {
                     .mfgCode     = DataModel::NullNullable,
-                    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
                     .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kTop),
                 };
                 return MakeDevice<LoggingOven>(mContext->timerDelegate,
@@ -856,7 +902,7 @@ private:
                 // Tagged with PositionTag::kBottom to disambiguate from oven (see comment above).
                 static const Clusters::Globals::Structs::SemanticTagStruct::Type kOven2Tag = {
                     .mfgCode     = DataModel::NullNullable,
-                    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
                     .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kBottom),
                 };
                 return MakeDevice<LoggingOven>(mContext->timerDelegate,
@@ -873,7 +919,7 @@ private:
                 // Tagged with PositionTag::kTop to disambiguate from refrigerator-2 under wildcard allocation (*).
                 static const Clusters::Globals::Structs::SemanticTagStruct::Type kRefrigeratorTag = {
                     .mfgCode     = DataModel::NullNullable,
-                    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
                     .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kTop),
                 };
                 return MakeDevice<LoggingRefrigerator>(mContext->timerDelegate,
@@ -886,7 +932,7 @@ private:
                 // Tagged with PositionTag::kBottom to disambiguate from refrigerator (see comment above).
                 static const Clusters::Globals::Structs::SemanticTagStruct::Type kRefrigerator2Tag = {
                     .mfgCode     = DataModel::NullNullable,
-                    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
                     .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kBottom),
                 };
                 return MakeDevice<LoggingRefrigerator>(mContext->timerDelegate,
@@ -924,12 +970,12 @@ private:
 
             static const Clusters::Globals::Structs::SemanticTagStruct::Type kSoilSensorTag = {
                 .mfgCode     = DataModel::NullNullable,
-                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
                 .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kTop),
             };
             static const Clusters::Globals::Structs::SemanticTagStruct::Type kSoilSensorSimulatedTag = {
                 .mfgCode     = DataModel::NullNullable,
-                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
                 .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kBottom),
             };
 
@@ -977,12 +1023,12 @@ private:
 
             static const Clusters::Globals::Structs::SemanticTagStruct::Type kTemperatureSensorTag = {
                 .mfgCode     = DataModel::NullNullable,
-                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
                 .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kTop),
             };
             static const Clusters::Globals::Structs::SemanticTagStruct::Type kTemperatureSensorSimulatedTag = {
                 .mfgCode     = DataModel::NullNullable,
-                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
                 .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kBottom),
             };
 
@@ -1006,6 +1052,21 @@ private:
                     .fabricTable       = mContext->fabricTable,
                     .groupDataProvider = mContext->groupDataProvider,
                     .timerDelegate     = mContext->timerDelegate,
+                });
+            });
+        }
+        if constexpr (ALL_DEVICES_ENABLE_THERMOSTAT_CONTROLLER)
+        {
+            RegisterCreator("thermostat-controller", [this]() {
+                VerifyOrDie(mContext.has_value());
+                return MakeDevice<ThermostatController>(ThermostatController::Config{
+                    .bindingTable               = mContext->bindingTable,
+                    .bindingManager             = mContext->bindingManager,
+                    .platformManager            = mContext->platformManager,
+                    .bindingHandler             = mContext->bindingHandler,
+                    .withIdentifyClient         = true,
+                    .withGroupsClient           = true,
+                    .withScenesManagementClient = true,
                 });
             });
         }
@@ -1038,7 +1099,7 @@ private:
                 // Tagged with PositionTag::kTop to disambiguate from on-off-plug-with-sensors under wildcard allocation (*).
                 static const Clusters::Globals::Structs::SemanticTagStruct::Type kElectricalSensorTag = {
                     .mfgCode     = DataModel::NullNullable,
-                    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
                     .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kTop),
                 };
                 return MakeDevice<SimulatedElectricalSensor>(mContext->timerDelegate, mContext->testEventTriggerDelegate,
@@ -1065,9 +1126,14 @@ private:
                 VerifyOrDie(mContext.has_value());
                 return MakeDevice<LoggingExtractorHood>(LoggingExtractorHood::Context{
                     .groupDataProvider   = mContext->groupDataProvider,
-                    .fabricTable         = mContext->fabricTable,
                     .timerDelegate       = mContext->timerDelegate,
                     .includeOnOffCluster = true,
+                    .fanControl =
+                        FanLoad::FanControlConfig{
+                            .fanModeSequence = Clusters::FanControl::FanModeSequenceEnum::kOffLowHigh,
+                            .speedMax        = 10,
+                            .step            = true,
+                        },
                 });
             });
         }
@@ -1085,14 +1151,14 @@ private:
                 // Tagged with PositionTag::kTop to disambiguate from fan-no-onoff under wildcard allocation (*).
                 static const Clusters::Globals::Structs::SemanticTagStruct::Type kFanTag = {
                     .mfgCode     = DataModel::NullNullable,
-                    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
                     .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kTop),
                 };
                 return MakeDevice<LoggingFan>(FanLoad::Context{
                     .groupDataProvider   = mContext->groupDataProvider,
-                    .fabricTable         = mContext->fabricTable,
                     .timerDelegate       = mContext->timerDelegate,
                     .includeOnOffCluster = true,
+                    .fanControl          = FanLoad::FanControlConfig::Defaults(),
                     .tagList             = Span(&kFanTag, 1),
                 });
             });
@@ -1101,14 +1167,14 @@ private:
                 // Tagged with PositionTag::kBottom to disambiguate from fan (see comments above).
                 static const Clusters::Globals::Structs::SemanticTagStruct::Type kFanNoOnOffTag = {
                     .mfgCode     = DataModel::NullNullable,
-                    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                    .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
                     .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kBottom),
                 };
                 return MakeDevice<LoggingFan>(FanLoad::Context{
                     .groupDataProvider   = mContext->groupDataProvider,
-                    .fabricTable         = mContext->fabricTable,
                     .timerDelegate       = mContext->timerDelegate,
                     .includeOnOffCluster = false,
+                    .fanControl          = FanLoad::FanControlConfig::Defaults(),
                     .tagList             = Span(&kFanNoOnOffTag, 1),
                 });
             });
@@ -1134,12 +1200,12 @@ private:
             // so all top-level Power Source endpoints remain distinct under wildcard allocation (*).
             static const Clusters::Globals::Structs::SemanticTagStruct::Type kPowerSourceTag = {
                 .mfgCode     = DataModel::NullNullable,
-                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
                 .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kTop),
             };
             static const Clusters::Globals::Structs::SemanticTagStruct::Type kPowerSourceSimulatedTag = {
                 .mfgCode     = DataModel::NullNullable,
-                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
                 .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kBottom),
             };
 
@@ -1159,7 +1225,7 @@ private:
             // power-source-simulated (kBottom) above under wildcard allocation (*).
             static const Clusters::Globals::Structs::SemanticTagStruct::Type kSmokeCoPowerSourceTag = {
                 .mfgCode     = DataModel::NullNullable,
-                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
                 .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kMiddle),
             };
 
@@ -1236,12 +1302,12 @@ private:
             // Tagged with distinct Position tags to disambiguate the two variants under wildcard allocation (*).
             static const EndpointComposition::SemanticTag kHeatPumpTag = {
                 .mfgCode     = DataModel::NullNullable,
-                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
                 .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kTop),
             };
             static const EndpointComposition::SemanticTag kHeatPumpThermostatClientTag = {
                 .mfgCode     = DataModel::NullNullable,
-                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
                 .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kBottom),
             };
             auto makeHeatPump = [this](SimulatedHeatPump::ThermostatControl thermostatControl,
@@ -1288,12 +1354,12 @@ private:
 
             static const Clusters::Globals::Structs::SemanticTagStruct::Type kHumiditySensorTag = {
                 .mfgCode     = DataModel::NullNullable,
-                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
                 .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kTop),
             };
             static const Clusters::Globals::Structs::SemanticTagStruct::Type kHumiditySensorSimulatedTag = {
                 .mfgCode     = DataModel::NullNullable,
-                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
                 .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kBottom),
             };
 
@@ -1345,12 +1411,12 @@ private:
 
             static const Clusters::Globals::Structs::SemanticTagStruct::Type kLightSensorTag = {
                 .mfgCode     = DataModel::NullNullable,
-                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
                 .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kTop),
             };
             static const Clusters::Globals::Structs::SemanticTagStruct::Type kLightSensorSimulatedTag = {
                 .mfgCode     = DataModel::NullNullable,
-                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
                 .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kBottom),
             };
 
@@ -1395,12 +1461,12 @@ private:
 
             static const Clusters::Globals::Structs::SemanticTagStruct::Type kPressureSensorTag = {
                 .mfgCode     = DataModel::NullNullable,
-                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
                 .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kTop),
             };
             static const Clusters::Globals::Structs::SemanticTagStruct::Type kPressureSensorSimulatedTag = {
                 .mfgCode     = DataModel::NullNullable,
-                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
                 .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kBottom),
             };
 
@@ -1427,12 +1493,12 @@ private:
 
             static const Clusters::Globals::Structs::SemanticTagStruct::Type kFlowSensorTag = {
                 .mfgCode     = DataModel::NullNullable,
-                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
                 .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kTop),
             };
             static const Clusters::Globals::Structs::SemanticTagStruct::Type kFlowSensorSimulatedTag = {
                 .mfgCode     = DataModel::NullNullable,
-                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceId::kPosition),
+                .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPosition),
                 .tag         = static_cast<uint8_t>(Clusters::Globals::PositionTag::kBottom),
             };
 
@@ -1452,6 +1518,7 @@ private:
                 VerifyOrDie(mContext.has_value());
                 return MakeDevice<SimulatedRoboticVacuumCleaner>(SimulatedRoboticVacuumCleaner::Context{
                     .timerDelegate          = mContext->timerDelegate,
+                    .identifyDelegate       = mContext->identifyDelegate,
                     .diagnosticDataProvider = mContext->diagnosticDataProvider,
                 });
             });

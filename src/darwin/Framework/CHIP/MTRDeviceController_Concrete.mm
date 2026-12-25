@@ -46,7 +46,7 @@
 #import "MTRP256KeypairBridge.h"
 #import "MTRPersistentStorageDelegateBridge.h"
 #import "MTRServerEndpoint_Internal.h"
-#import "MTRSetupPayload.h"
+#import "MTRSetupPayload_Internal.h"
 #import "MTRTimeUtils.h"
 #import "MTRUnfairLock.h"
 #import "MTRUtilities.h"
@@ -388,19 +388,24 @@ typedef void (^CommissionDeviceBlock)(MTRCommissioningParameters *);
     });
 }
 
-- (BOOL)matchesPendingShutdownControllerWithOperationalCertificate:(nullable MTRCertificateDERBytes)operationalCertificate andRootCertificate:(nullable MTRCertificateDERBytes)rootCertificate
+- (BOOL)claimPendingShutdownWithOperationalCertificate:(nullable MTRCertificateDERBytes)operationalCertificate andRootCertificate:(nullable MTRCertificateDERBytes)rootCertificate
 {
     if (!operationalCertificate || !rootCertificate) {
-        return FALSE;
+        return NO;
     }
     NSNumber * nodeID = [MTRDeviceControllerParameters nodeIDFromNOC:operationalCertificate];
     NSNumber * fabricID = [MTRDeviceControllerParameters fabricIDFromNOC:operationalCertificate];
     NSData * publicKey = [MTRDeviceControllerParameters publicKeyFromCertificate:rootCertificate];
+    // MTREqualObjects treats two nils as equal, so an identity that failed to parse must not match.
+    VerifyOrReturnValue(nodeID != nil && fabricID != nil && publicKey != nil, NO);
 
     std::lock_guard lock(_assertionLock);
 
-    // If any of the local above are nil, the return will be false since MTREqualObjects handles them correctly
-    return _keepRunningAssertionCounter > 0 && _shutdownPending && MTREqualObjects(nodeID, self.nodeID) && MTREqualObjects(fabricID, self.fabricID) && MTREqualObjects(publicKey, self.rootPublicKey);
+    VerifyOrReturnValue(_keepRunningAssertionCounter > 0 && _shutdownPending, NO);
+    // A run assertion can only be held once startup has finished, so our identity is only safe to read after this check.
+    VerifyOrReturnValue(MTREqualObjects(nodeID, self.nodeID) && MTREqualObjects(fabricID, self.fabricID) && MTREqualObjects(publicKey, self.rootPublicKey), NO);
+    _shutdownPending = NO;
+    return YES;
 }
 
 - (void)addRunAssertion
@@ -427,12 +432,6 @@ typedef void (^CommissionDeviceBlock)(MTRCommissioningParameters *);
             [self finalShutdown];
         }
     }
-}
-
-- (void)clearPendingShutdown
-{
-    std::lock_guard lock(_assertionLock);
-    _shutdownPending = NO;
 }
 
 - (void)shutdown
@@ -586,11 +585,21 @@ typedef void (^CommissionDeviceBlock)(MTRCommissioningParameters *);
     }
 }
 
-- (BOOL)startup:(MTRDeviceControllerStartupParamsInternal *)startupParams
+static void SetStartupError(NSError * __autoreleasing * error, CHIP_ERROR errorCode)
+{
+    if (error != nil) {
+        *error = [MTRError errorForCHIPErrorCode:(errorCode == CHIP_NO_ERROR ? CHIP_ERROR_INTERNAL : errorCode)];
+    }
+}
+
+- (BOOL)startup:(MTRDeviceControllerStartupParamsInternal *)startupParams error:(NSError * __autoreleasing *)error
 {
     __block BOOL commissionerInitialized = NO;
+    __block CHIP_ERROR errorCode = CHIP_ERROR_INTERNAL;
+
     if ([self isRunning]) {
         MTR_LOG_ERROR("%@ Unexpected duplicate call to startup", self);
+        SetStartupError(error, errorCode);
         return NO;
     }
 
@@ -598,6 +607,8 @@ typedef void (^CommissionDeviceBlock)(MTRCommissioningParameters *);
         if ([self isRunning]) {
             return;
         }
+
+        errorCode = CHIP_ERROR_INVALID_ARGUMENT;
 
         if (startupParams.vendorID == nil || [startupParams.vendorID unsignedShortValue] == chip::VendorId::Common) {
             // Shouldn't be using the "standard" vendor ID for actual devices.
@@ -622,7 +633,7 @@ typedef void (^CommissionDeviceBlock)(MTRCommissioningParameters *);
             return;
         }
 
-        CHIP_ERROR errorCode = CHIP_ERROR_INCORRECT_STATE;
+        errorCode = CHIP_ERROR_INCORRECT_STATE;
 
         // create a MTRP256KeypairBridge here and pass it to the operationalCredentialsDelegate
         chip::Crypto::P256Keypair * signingKeypair = nullptr;
@@ -751,10 +762,7 @@ typedef void (^CommissionDeviceBlock)(MTRCommissioningParameters *);
             }
 
             for (NSData * cdSigningCert in startupParams.certificationDeclarationCertificates) {
-                errorCode = cdTrustStore->AddTrustedKey(AsByteSpan(cdSigningCert));
-                if ([self checkForStartError:errorCode logMsg:kDeviceControllerErrorCDCertStoreInit]) {
-                    return;
-                }
+                RETURN_SAFELY_IGNORED cdTrustStore->AddTrustedKey(AsByteSpan(cdSigningCert));
             }
         }
 
@@ -806,6 +814,7 @@ typedef void (^CommissionDeviceBlock)(MTRCommissioningParameters *);
     if (commissionerInitialized == NO) {
         MTR_LOG_ERROR("%@ startup failed", self);
         [self cleanupAfterStartup];
+        SetStartupError(error, errorCode);
         return NO;
     }
 
@@ -813,10 +822,18 @@ typedef void (^CommissionDeviceBlock)(MTRCommissioningParameters *);
     // we can just move the internals of
     // setOperationalCertificateIssuer into the sync-dispatched block
     // above.
-    if (![self setOperationalCertificateIssuer:startupParams.operationalCertificateIssuer
-                                         queue:startupParams.operationalCertificateIssuerQueue]) {
+    if ((startupParams.operationalCertificateIssuer == nil) != (startupParams.operationalCertificateIssuerQueue == nil)) {
         MTR_LOG_ERROR("%@ operationalCertificateIssuer and operationalCertificateIssuerQueue must both be nil or both be non-nil", self);
         [self cleanupAfterStartup];
+        SetStartupError(error, CHIP_ERROR_INVALID_ARGUMENT);
+        return NO;
+    }
+
+    if (![self setOperationalCertificateIssuer:startupParams.operationalCertificateIssuer
+                                         queue:startupParams.operationalCertificateIssuerQueue]) {
+        MTR_LOG_ERROR("%@ failed to set the operational certificate issuer", self);
+        [self cleanupAfterStartup];
+        SetStartupError(error, CHIP_ERROR_INTERNAL);
         return NO;
     }
 
@@ -1384,8 +1401,9 @@ static inline void emitMetricForSetupPayload(MTRSetupPayload * payload)
             // OnCommissioningComplete notification ourselves.
             MTR_LOG("%@ Notifying commissioning complete manually because %@ is being canceled while waiting after PASE establishment",
                 self, commissioning);
-            self->_deviceControllerDelegateBridge->OnCommissioningComplete(nodeID.unsignedLongLongValue,
-                CHIP_ERROR_CANCELLED);
+            chip::Controller::CompletionStatus completionStatus;
+            completionStatus.err = CHIP_ERROR_CANCELLED;
+            self->_deviceControllerDelegateBridge->NotifyCommissioningComplete(nodeID.unsignedLongLongValue, &completionStatus);
         }
         return ok;
     };
@@ -1526,6 +1544,28 @@ static inline void emitMetricForSetupPayload(MTRSetupPayload * payload)
     return count;
 }
 
+- (void)unitTestReportCommissioningFailureForNodeID:(NSNumber *)nodeID
+                         networkCommissioningStatus:(nullable NSNumber *)networkCommissioningStatus
+                           connectNetworkErrorValue:(nullable NSNumber *)connectNetworkErrorValue
+                                          debugText:(nullable NSString *)debugText
+{
+    [self syncRunOnWorkQueue:^{
+        chip::Controller::CompletionStatus completionStatus;
+        completionStatus.err = CHIP_ERROR_INTERNAL;
+        if (networkCommissioningStatus != nil) {
+            completionStatus.networkCommissioningStatus.SetValue(
+                static_cast<chip::app::Clusters::NetworkCommissioning::NetworkCommissioningStatusEnum>(networkCommissioningStatus.unsignedCharValue));
+        }
+        if (connectNetworkErrorValue != nil) {
+            completionStatus.connectNetworkErrorValue.SetValue(connectNetworkErrorValue.intValue);
+        }
+        if (debugText != nil) {
+            completionStatus.networkCommissioningDebugText = debugText.UTF8String;
+        }
+        self->_deviceControllerDelegateBridge->OnCommissioningFailure(chip::PeerId(self->_cppCommissioner->GetCompressedFabricId(), nodeID.unsignedLongLongValue), completionStatus);
+    } error:nil];
+}
+
 - (NSDictionary<NSNumber *, NSNumber *> *)unitTestGetDeviceAttributeCounts
 {
     std::lock_guard lock(*self.deviceMapLock);
@@ -1612,7 +1652,7 @@ static inline void emitMetricForSetupPayload(MTRSetupPayload * payload)
 
     [self asyncDispatchToMatterQueue:^() {
         [self->_serverEndpoints addObject:endpoint];
-        [endpoint registerMatterEndpoint];
+        [endpoint registerMatterEndpointWithProvider:*self->_factory.dataModelProvider];
         MTR_LOG("%@ Added server endpoint %u to controller %@", self, static_cast<chip::EndpointId>(endpoint.endpointID.unsignedLongLongValue),
             self.uniqueIdentifier);
     }
@@ -1983,6 +2023,18 @@ static inline void emitMetricForSetupPayload(MTRSetupPayload * payload)
     });
 }
 
+- (void)asyncGetOperationalCredentialsDelegateOnMatterQueue:(void (^)(MTROperationalCredentialsDelegate *,
+                                                                chip::Controller::DeviceCommissioner *))block
+{
+    dispatch_async(_chipWorkQueue, ^{
+        // Shutdown clears _cppCommissioner and then deletes the delegate, both on this queue.
+        if (![self isRunning] || self->_operationalCredentialsDelegate == nullptr) {
+            return;
+        }
+        block(self->_operationalCredentialsDelegate, self->_cppCommissioner);
+    });
+}
+
 - (void)asyncDispatchToMatterQueue:(dispatch_block_t)block errorHandler:(nullable MTRDeviceErrorHandler)errorHandler
 {
     auto adapter = ^(chip::Controller::DeviceCommissioner *) {
@@ -2134,29 +2186,6 @@ static inline void emitMetricForSetupPayload(MTRSetupPayload * payload)
 
     // Nothing matched, no grants.
     return @[];
-}
-
-- (nullable NSNumber *)neededReadPrivilegeForClusterID:(NSNumber *)clusterID attributeID:(NSNumber *)attributeID
-{
-    assertChipStackLockedByCurrentThread();
-
-    for (MTRServerEndpoint * endpoint in _serverEndpoints) {
-        for (MTRServerCluster * cluster in endpoint.serverClusters) {
-            if (![cluster.clusterID isEqual:clusterID]) {
-                continue;
-            }
-
-            for (MTRServerAttribute * attr in cluster.attributes) {
-                if (![attr.attributeID isEqual:attributeID]) {
-                    continue;
-                }
-
-                return @(attr.requiredReadPrivilege);
-            }
-        }
-    }
-
-    return nil;
 }
 
 - (NSArray<NSNumber *> *)nodesWithStoredData
@@ -2476,11 +2505,8 @@ static inline void emitMetricForSetupPayload(MTRSetupPayload * payload)
 
 - (BOOL)pairDevice:(uint64_t)deviceID onboardingPayload:(NSString *)onboardingPayload error:(NSError * __autoreleasing *)error
 {
-    auto * setupPayload = [[MTRSetupPayload alloc] initWithPayload:onboardingPayload];
+    auto * setupPayload = [[MTRSetupPayload alloc] initWithPayload:onboardingPayload error:error];
     if (!setupPayload) {
-        if (error) {
-            *error = [MTRError errorForCHIPErrorCode:CHIP_ERROR_INVALID_ARGUMENT];
-        }
         return NO;
     }
 

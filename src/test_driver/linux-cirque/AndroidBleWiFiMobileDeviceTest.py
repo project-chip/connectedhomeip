@@ -68,9 +68,10 @@ __all__ = [
 #     VirtualWiFiServer AP authenticator, not the container's wlan0 (see
 #     cirque/virtual_wifi/docker_wifi_bridge.py SIMULATION-DISCLOSURE). The
 #     emulator's Wi-Fi is bridged onto cirque_tap0.
-#   - CHIPEndDevice addressing: eth0 is flushed and downed, global IPv6 and
-#     router advertisements on wlan0 are suppressed by a background loop,
-#     and avahi-daemon is restricted to wlan0 over IPv4.
+#   - CHIPEndDevice addressing: eth0 is flushed and downed, IPv6 router
+#     advertisements and autoconf are disabled at container creation via
+#     wifi_accept_ra=False (with a fallback background guard loop), and
+#     avahi-daemon is restricted to wlan0 over IPv4.
 
 DEVICE_CONFIG = {
     'device0': {
@@ -89,6 +90,7 @@ DEVICE_CONFIG = {
         'use_virtual_bt_tcp': True,
         'use_virtual_wifi_tcp': True,
         'wifi_auto_connect': False,
+        'wifi_accept_ra': False,
         'docker_network': 'Ipv6',
         'traffic_control': {'latencyMs': 10},
         'mount_pairs': [[CHIP_REPO_STR, CHIP_REPO_STR]],
@@ -268,6 +270,8 @@ class TestAndroidBleWiFiMobileDevice(AndroidCirqueTestBase):
             commissioned=comm_ok,
             toggled=toggle_read.toggle_ok,
             read_verified=toggle_read.read_ok,
+            commissioning_marker_observed=getattr(self, '_commissioning_marker_observed', False),
+            commissioning_error_observed=getattr(self, '_commissioning_error_observed', None),
         )
 
     def _assert_ble_wifi_device_logs(self, server_ids):

@@ -33,7 +33,6 @@ class TelinkLogLevel(Enum):
 
 
 class TelinkApp(Enum):
-    AIR_QUALITY_SENSOR = auto()
     ALL_CLUSTERS = auto()
     ALL_CLUSTERS_MINIMAL = auto()
     ALL_DEVICES = auto()
@@ -48,12 +47,9 @@ class TelinkApp(Enum):
     PUMP_CONTROLLER = auto()
     SHELL = auto()
     SMOKE_CO_ALARM = auto()
-    TEMPERATURE_MEASUREMENT = auto()
     THERMOSTAT = auto()
 
     def ExampleName(self):
-        if self == TelinkApp.AIR_QUALITY_SENSOR:
-            return 'air-quality-sensor-app'
         if self == TelinkApp.ALL_CLUSTERS:
             return 'all-clusters-app'
         if self == TelinkApp.ALL_CLUSTERS_MINIMAL:
@@ -82,15 +78,11 @@ class TelinkApp(Enum):
             return 'shell'
         if self == TelinkApp.SMOKE_CO_ALARM:
             return 'smoke-co-alarm-app'
-        if self == TelinkApp.TEMPERATURE_MEASUREMENT:
-            return 'temperature-measurement-app'
         if self == TelinkApp.THERMOSTAT:
             return 'thermostat'
         raise Exception(f'Unknown app type: {self!r}')
 
     def AppNamePrefix(self):
-        if self == TelinkApp.AIR_QUALITY_SENSOR:
-            return 'chip-telink-air-quality-sensor-example'
         if self == TelinkApp.ALL_CLUSTERS:
             return 'chip-telink-all-clusters-example'
         if self == TelinkApp.ALL_CLUSTERS_MINIMAL:
@@ -121,8 +113,6 @@ class TelinkApp(Enum):
             return 'chip-telink-shell-example'
         if self == TelinkApp.SMOKE_CO_ALARM:
             return 'chip-telink-smoke-co-alarm-example'
-        if self == TelinkApp.TEMPERATURE_MEASUREMENT:
-            return 'chip-telink-temperature-measurement-example'
         if self == TelinkApp.THERMOSTAT:
             return 'chip-telink-thermostat-example'
         raise Exception(f'Unknown app type: {self!r}')

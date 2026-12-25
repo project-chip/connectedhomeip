@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+
+#
+# Copyright (c) 2026 Project CHIP Authors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+
+"""Runs the OpenWrt build of matter-network-manager-app inside an OpenWrt rootfs chroot.
+
+Usage: netman-openwrt-app ROOTFS [APP ARGS...]
+
+Runs the app as the matter user, as its init script does, and relays its syslog
+output to stdout. The app keeps its state in /etc/matter, which this script points
+at STATE_DIR, so that the test runner's factory reset removes it, and so that the
+app doesn't share the default /tmp/chip_*.ini files with the controller. ubusd must be running (see environment.py); the app exits if
+it can't connect at startup. Forwards SIGTERM / SIGINT to the app and exits with
+its exit status.
+"""
+
+import os
+import pathlib
+import re
+import select
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+RUN_IN_ROOTFS = pathlib.Path(__file__).resolve().parent / "run-in-rootfs"
+APP = "/usr/sbin/matter-network-manager-app"
+UBUS_SOCKET = pathlib.Path("/tmp/run/ubus/ubus.sock")  # /tmp is shared with the chroot, see run-in-rootfs
+UBUS_SOCKET_TIMEOUT_S = 10
+STATE_DIR = pathlib.Path("/tmp/chip-netman-openwrt")  # Removed by the runner on a factory reset
+# Linked to from the rootfs's /dev/log. Not in the rootfs itself, which would make the path too long for some rootfs
+# locations (sun_path is 108 bytes). /tmp is shared with the chroot.
+SYSLOG_SOCKET = pathlib.Path("/tmp/chip-netman-openwrt-syslog")
+
+# musl's syslog() sends "<PRI>Mmm dd hh:mm:ss ident[pid]: message"
+SYSLOG_PREFIX = re.compile(rb"^<\d+>(?:\w{3} [ \d]\d \d\d:\d\d:\d\d )?")
+
+
+def matter_ids(rootfs: pathlib.Path) -> tuple[int, int]:
+    for line in (rootfs / "etc/passwd").read_text().splitlines():
+        fields = line.split(":")
+        if fields[0] == "matter":
+            return int(fields[2]), int(fields[3])
+    raise RuntimeError("no matter user in rootfs")
+
+
+def prepare_state(rootfs: pathlib.Path, uid: int, gid: int) -> None:
+    (STATE_DIR / "data").mkdir(parents=True, exist_ok=True)
+    for path in (STATE_DIR, STATE_DIR / "data"):
+        if os.getuid() == 0:
+            os.chown(path, uid, gid)
+        else:
+            # matter's uid is a subordinate one (see run-in-rootfs), and the runner's factory
+            # reset must still be able to remove the app's files.
+            path.chmod(0o777)
+    conf = rootfs / "etc/matter"
+    if conf.is_symlink():
+        conf.unlink()
+    elif conf.exists():
+        shutil.rmtree(conf)
+    conf.symlink_to(STATE_DIR)
+
+
+def wait_for_ubus() -> None:
+    deadline = time.monotonic() + UBUS_SOCKET_TIMEOUT_S
+    while not UBUS_SOCKET.is_socket():
+        if time.monotonic() > deadline:
+            sys.exit(f"{UBUS_SOCKET} did not appear within {UBUS_SOCKET_TIMEOUT_S} s, is ubusd running?")
+        time.sleep(0.1)
+
+
+def open_syslog(rootfs: pathlib.Path) -> socket.socket:
+    SYSLOG_SOCKET.unlink(missing_ok=True)
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    sock.bind(str(SYSLOG_SOCKET))
+    SYSLOG_SOCKET.chmod(0o666)
+    link = rootfs / "dev/log"
+    link.unlink(missing_ok=True)
+    link.symlink_to(SYSLOG_SOCKET)
+    return sock
+
+
+def relay(sock: socket.socket) -> None:
+    while True:
+        try:
+            msg = sock.recv(65536, socket.MSG_DONTWAIT)
+        except BlockingIOError:
+            return
+        sys.stdout.buffer.write(SYSLOG_PREFIX.sub(b"", msg).rstrip(b"\n") + b"\n")
+        sys.stdout.buffer.flush()
+
+
+def main() -> int:
+    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
+        print(__doc__, file=sys.stderr)
+        return 2
+    rootfs = pathlib.Path(sys.argv[1]).resolve()
+    app_args = sys.argv[2:]
+
+    uid, gid = matter_ids(rootfs)
+    prepare_state(rootfs, uid, gid)
+    wait_for_ubus()
+    sock = open_syslog(rootfs)
+
+    env = dict(os.environ, RUN_IN_ROOTFS_USERSPEC=f"{uid}:{gid}")
+    app = subprocess.Popen([str(RUN_IN_ROOTFS), str(rootfs), APP, *app_args], env=env)
+
+    def forward(signum, frame):
+        app.send_signal(signum)
+    signal.signal(signal.SIGTERM, forward)
+    signal.signal(signal.SIGINT, forward)
+
+    while app.poll() is None:
+        readable, _, _ = select.select([sock], [], [], 0.5)
+        if readable:
+            relay(sock)
+    relay(sock)
+    return app.returncode if app.returncode >= 0 else 128 - app.returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main())

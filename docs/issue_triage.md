@@ -91,7 +91,6 @@ types or functionality) as well as individual examples.
 
 | Example path                                   | Contact                      | Note(s)      |
 | ---------------------------------------------- | ---------------------------- | ------------ |
-| `examples/air-quality-sensor-app`              |                              | UNMAINTAINED |
 | `examples/all-clusters-app`                    |                              | UNMAINTAINED |
 | `examples/all-clusters-minimal-app`            |                              | UNMAINTAINED |
 | `examples/all-devices-app`                     | Andrei Litvin, Sergio Soares |              |
@@ -134,7 +133,6 @@ types or functionality) as well as individual examples.
 | `examples/refrigerator-app`                    |                              | UNMAINTAINED |
 | `examples/resource-monitoring-app`             |                              | UNMAINTAINED |
 | `examples/smoke-co-alarm-app`                  |                              | UNMAINTAINED |
-| `examples/temperature-measurement-app`         |                              | UNMAINTAINED |
 | `examples/terms-and-conditions-app`            | James Swan                   |              |
 | `examples/thermostat`                          |                              | UNMAINTAINED |
 | `examples/thread-br-app`                       |                              | UNMAINTAINED |

@@ -38,6 +38,8 @@ ANDROID_RUNNER_IMAGE = DEFAULT_ANDROID_RUNNER_IMAGE
 DEFAULT_BOOT_TIMEOUT_SEC = float(os.environ.get('CIRQUE_ANDROID_BOOT_TIMEOUT', '420'))
 DEFAULT_COMMISSION_TIMEOUT_SEC = float(os.environ.get('CIRQUE_ANDROID_COMMISSION_TIMEOUT', '180'))
 ANDROID_COMMISSION_TIMEOUT_SEC = DEFAULT_COMMISSION_TIMEOUT_SEC
+REST_COMMISSION_LOGCAT_PROBE_TIMEOUT_SEC = 20.0
+EMULATOR_DIAG_CMD_TIMEOUT_SEC = 15.0
 
 CHIPTOOL_LOGCAT_FILTER_CMD = (
     'timeout 15 adb shell "logcat -d | grep -E \'CTL|ChipTool|CHIP|DeviceProvisioningFragment|OnOffClientFragment|'
@@ -45,14 +47,17 @@ CHIPTOOL_LOGCAT_FILTER_CMD = (
     'Commissioning completed|Commissioning failed|Commissioning complete|Toggle|attribute|value\' || true"'
 )
 CHIPTOOL_FULL_LOGCAT_DUMP_CMD = 'adb shell "logcat -d"'
+BLE_SCANNER_UNAVAILABLE_MARKER = 'No bluetooth scanner found'
 COMMISSION_LOGCAT_POLL_CMD = (
     'timeout 15 adb shell "logcat -d | grep -E \'onCommissioningComplete|'
     'onCommissioningStatusUpdate|onPairingComplete|'
     'Device commissioning completed|Commissioning completed|'
-    'Commissioning failed|Commissioning complete\' || true"'
+    'Commissioning failed|Commissioning complete|'
+    f'{BLE_SCANNER_UNAVAILABLE_MARKER}\' || true"'
 )
 ON_OFF_VALUE_RE = re.compile(r'On/Off attribute value:\s*(true|1|false|0)\b', re.IGNORECASE)
 TOGGLE_SUCCESS_RE = re.compile(r'Toggle command success|command 2, Code : 0')
+ONOFF_READ_ERROR_RE = re.compile(r'Error reading onOff attribute|JNI IM Read Error', re.IGNORECASE)
 COMMISSION_ERROR_CODE_RE = re.compile(
     r'\bonCommissioningComplete\b'
     r'(?:[^\r\n]*?\berrorCode\s*[:=]\s*|\s+for\s+nodeId\s+\S+\s*:\s*)'
@@ -126,18 +131,19 @@ GMS_BLE_SCAN_SERVICES = (
     f'{GMS_PACKAGE_NAME}/.nearby.sharing.ReceiveSurfaceService',
 )
 EMULATOR_DIAG_CMDS = (
-    'adb devices -l',
-    'sh -c "ls -l /dev/kvm; nproc; free -m"',
-    'sh -c "cat /proc/loadavg; uptime"',
-    'sh -c "tail -n 200 /tmp/emulator.log 2>/dev/null"',
+    'timeout 10 adb devices -l',
+    'timeout 10 sh -c "ls -l /dev/kvm; nproc; free -m"',
+    'timeout 10 sh -c "cat /proc/loadavg; uptime"',
+    'timeout 10 sh -c "tail -n 200 /tmp/emulator.log 2>/dev/null"',
 )
 UI_DUMP_CMD = (
     'timeout 20 adb shell "uiautomator dump /data/local/tmp/ui.xml >/dev/null 2>&1'
     ' && cat /data/local/tmp/ui.xml 2>/dev/null || true"'
 )
 BOUNDED_EMULATOR_DIAG_SPECS = (
-    ('adb logcat -d -t 2000', 'logcat-tail.log'),
+    ('timeout 15 adb logcat -d -t 2000', 'logcat-tail.log'),
     ('sh -c "cat /tmp/emulator.log 2>/dev/null || true"', 'emulator.log'),
+    ('timeout 15 adb shell "cat /data/local/tmp/pty_bridge.log 2>/dev/null || true"', 'pty-bridge.log'),
 )
 
 
@@ -168,10 +174,17 @@ class CommissioningInteractionResult:
     commissioned: bool
     toggled: bool
     read_verified: bool
+    commissioning_marker_observed: bool = False
+    commissioning_error_observed: str | None = None
 
     @property
     def succeeded(self) -> bool:
-        return self.commissioned and self.toggled and self.read_verified
+        return (
+            self.commissioned
+            and self.toggled
+            and self.read_verified
+            and self.commissioning_error_observed is None
+        )
 
     def __iter__(self) -> Iterator[bool]:
         yield self.commissioned
@@ -542,7 +555,16 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
 
     def _dump_emulator_diagnostics(self, req_device_id: str) -> None:
         for cmd in EMULATOR_DIAG_CMDS:
-            self.execute_device_cmd(req_device_id, cmd)
+            try:
+                self.execute_device_cmd(req_device_id, cmd, timeout=EMULATOR_DIAG_CMD_TIMEOUT_SEC)
+            except Exception as exc:
+                if getattr(self, 'logger', None) is not None:
+                    self.logger.warning(
+                        'Emulator diagnostic command %r failed on %s: %s',
+                        cmd,
+                        req_device_id,
+                        exc,
+                    )
 
     def _configure_emulator_logcat_buffer(self, req_device_id: str) -> None:
         try:
@@ -582,10 +604,38 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
     def _is_rest_endpoint_not_found(exc: Exception) -> bool:
         response = getattr(exc, 'response', None)
         if response is not None:
-            return getattr(response, 'status_code', None) == 404
-        if getattr(exc, 'status_code', None) == 404 or getattr(exc, 'code', None) == 404:
-            return True
-        return bool(re.search(r'\b404\b', str(exc)))
+            if getattr(response, 'status_code', None) != 404:
+                return False
+            headers = getattr(response, 'headers', None) or {}
+            content_type = ''
+            if hasattr(headers, 'get'):
+                content_type = str(headers.get('Content-Type') or headers.get('content-type') or '').lower()
+            if 'application/json' in content_type:
+                return False
+            json_fn = getattr(response, 'json', None)
+            if callable(json_fn):
+                # Catch JSONDecodeError (which also subclasses RequestException) as non-JSON before
+                # failing closed on transport/stream errors such as StreamConsumedError (also a TypeError).
+                try:
+                    payload = json_fn()
+                except requests.exceptions.JSONDecodeError:
+                    payload = None
+                except requests.exceptions.RequestException:
+                    return False
+                except (ValueError, TypeError):
+                    payload = None
+                if isinstance(payload, dict) and (
+                    payload.get('status') == 'failed' or 'home not found' in str(payload.get('error', '')).lower()
+                ):
+                    return False
+            try:
+                body_text = str(getattr(response, 'text', '') or '').lower()
+            except requests.exceptions.RequestException:
+                return False
+            except (ValueError, TypeError):
+                body_text = ''
+            return 'home not found' not in body_text
+        return getattr(exc, 'status_code', None) == 404 or getattr(exc, 'code', None) == 404
 
     @staticmethod
     def _is_read_timeout_conn_exc(exc: Exception) -> bool:
@@ -599,9 +649,43 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
             return True
         return any(isinstance(getattr(exc, attr, None), timeout_types) for attr in ('__context__', '__cause__'))
 
+    def _record_commissioning_logcat_evidence(self, out: str, source: str) -> bool:
+        err = find_nonzero_commissioning_error(out)
+        if err is not None:
+            if getattr(self, 'logger', None) is not None:
+                self.logger.warning('%s observed non-zero error: %s', source, err)
+            self._commissioning_error_observed = err
+            self._commissioning_marker_observed = False
+            return True
+        if getattr(self, '_commissioning_error_observed', None) is None and has_commissioning_complete_marker(out):
+            self._commissioning_marker_observed = True
+            return True
+        return False
+
+    def _probe_rest_commissioning_marker(self, req_device_id: str) -> None:
+        if not callable(getattr(self, 'execute_device_cmd', None)):
+            return
+        try:
+            probe_res = self.execute_device_cmd(
+                req_device_id,
+                COMMISSION_LOGCAT_POLL_CMD,
+                timeout=REST_COMMISSION_LOGCAT_PROBE_TIMEOUT_SEC,
+            )
+        except Exception as exc:
+            if getattr(self, 'logger', None) is not None:
+                self.logger.debug('Post-REST commissioning logcat probe failed: %s', exc)
+            return
+        rc = probe_res.get('return_code') if isinstance(probe_res, dict) else None
+        if rc is not None and str(rc) != '0':
+            return
+        out = self._cmd_output_str(probe_res)
+        self._record_commissioning_logcat_evidence(out, 'Post-REST commissioning logcat probe')
+
     def _try_rest_commission_chiptool(
         self, req_device_id: str, video_name: str, params: dict
     ) -> tuple[bool, bool]:
+        self._commissioning_marker_observed = False
+        self._commissioning_error_observed = None
         commissioned = False
         endpoint_available = False
         comm_timeout = float(params.get('timeout', DEFAULT_COMMISSION_TIMEOUT_SEC))
@@ -617,6 +701,12 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
             if isinstance(comm_res, dict) and comm_res.get('status') == 'success':
                 self.logger.info('Commissioning via REST API succeeded: %s', comm_res)
                 commissioned = True
+                snapshot = comm_res.get('logcat')
+                if not (
+                    isinstance(snapshot, str)
+                    and self._record_commissioning_logcat_evidence(snapshot, 'REST commission_chiptool snapshot')
+                ):
+                    self._probe_rest_commissioning_marker(req_device_id)
             else:
                 self.logger.error('REST commission_chiptool failed: %s', comm_res)
         except Exception as exc:
@@ -839,12 +929,26 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
     def _poll_commissioning_logcat(
         self, req_device_id: str, timeout_sec: float = ANDROID_COMMISSION_TIMEOUT_SEC
     ) -> bool:
+        self._commissioning_marker_observed = False
+        self._commissioning_error_observed = None
         deadline = time.monotonic() + timeout_sec
         while time.monotonic() < deadline:
             out = self._cmd_output_str(self.execute_device_cmd(req_device_id, COMMISSION_LOGCAT_POLL_CMD))
-            if find_nonzero_commissioning_error(out) is not None:
+            err = find_nonzero_commissioning_error(out)
+            if err is not None:
+                self._commissioning_error_observed = err
+                return False
+            if BLE_SCANNER_UNAVAILABLE_MARKER in out:
+                if getattr(self, 'logger', None) is not None:
+                    self.logger.error(
+                        'Fail-fast: CHIPTool logged %r on %s; Android BLE scanner is unavailable',
+                        BLE_SCANNER_UNAVAILABLE_MARKER,
+                        req_device_id,
+                    )
+                self._commissioning_error_observed = BLE_SCANNER_UNAVAILABLE_MARKER
                 return False
             if has_commissioning_complete_marker(out):
+                self._commissioning_marker_observed = True
                 return True
             time.sleep(1.0)
         return False
@@ -997,7 +1101,12 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
             toggle_ok=skip_toggle,
             read_ok=False,
         )
-        for _ in range(5):
+        seen_read_errors = 0
+        read_retries = 0
+        poll_budget = 5
+        poll_idx = 0
+        while poll_idx < poll_budget:
+            poll_idx += 1
             time.sleep(2.0)
             logcat_out = self._cmd_output_str(self.execute_device_cmd(req_device_id, logcat_cmd))
             delta_out = _extract_logcat_delta(before_out, logcat_out)
@@ -1008,6 +1117,22 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
             )
             if result.toggle_ok and result.read_ok:
                 return result
+            post_toggle = delta_out
+            if not skip_toggle:
+                toggle_matches = list(TOGGLE_SUCCESS_RE.finditer(delta_out))
+                post_toggle = delta_out[toggle_matches[-1].end():] if toggle_matches else ''
+            cur_read_errors = len(ONOFF_READ_ERROR_RE.findall(post_toggle))
+            if cur_read_errors > seen_read_errors and read_retries < 2:
+                seen_read_errors = cur_read_errors
+                read_retries += 1
+                poll_budget += 1
+                if self.logger is not None:
+                    self.logger.warning(
+                        'Transient CHIPTool On/Off Read error on %s; retrying Read UI tap (%d/2)',
+                        req_device_id,
+                        read_retries,
+                    )
+                self.execute_device_cmd(req_device_id, f'adb shell input tap {read_center[0]} {read_center[1]}')
         return result
 
     def _trigger_ui_toggle_and_read(
@@ -1100,8 +1225,17 @@ class AndroidCirqueTestBase(CHIPVirtualHome):
         self.assertTrue(interaction.commissioned, 'Commissioning did not succeed')
         self.assertTrue(interaction.toggled, 'Toggle command was not observed in logcat')
         self.assertTrue(interaction.read_verified, 'Read command was not observed in logcat')
+        self.assertTrue(
+            interaction.commissioning_error_observed is None,
+            'Commissioning logcat probe observed a non-zero errorCode: '
+            f'{interaction.commissioning_error_observed}',
+        )
         nonzero_err = find_nonzero_commissioning_error(logcat_out)
         self.assertTrue(nonzero_err is None, f'onCommissioningComplete returned a non-zero errorCode: {nonzero_err}')
+        self.assertTrue(
+            interaction.commissioning_marker_observed or has_commissioning_complete_marker(logcat_out),
+            'CHIPTool logcat missing positive zero-code commissioning completion marker',
+        )
 
     def _assert_emulator_radio_path(self, req_device_id: str) -> None:
         ps_out = self._cmd_output_str(self.execute_device_cmd(req_device_id, 'ps -ef'))

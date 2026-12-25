@@ -84,12 +84,12 @@ jobs:
             - name: Clean output
               run: rm -rf ./out
 
-            - name: Build some M5Stack variations with pregen
+            - name: Build All Clusters Minimal App with pregen
               run: |
                   ./scripts/run_in_build_env.sh \
                      "./scripts/build/build_examples.py \
                         --enable-flashbundle \
-                        --target esp32-m5stack-all-clusters-minimal \
+                        --target esp32-devkitc-all-clusters-minimal \
                         --pregen-dir ./zzz_pregenerated \
                         build \
                         --copy-artifacts-to out/artifacts \
@@ -102,7 +102,7 @@ jobs:
                   mv scripts/tools/zap/generate.py.renamed scripts/tools/zap/generate.py
 
             - name: Remove built artifacts for all-clusters-minimal
-              run: rm -rf out/esp32-m5stack-all-clusters-minimal examples/all-clusters-minimal-app/esp32/managed_components
+              run: rm -rf out/esp32-devkitc-all-clusters-minimal examples/all-clusters-minimal-app/esp32/managed_components
 
             - name: Check for changed paths
               uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
@@ -224,9 +224,6 @@ jobs:
 
             - name: Build example Shell App
               run: scripts/examples/esp_example.sh shell sdkconfig.defaults
-
-            - name: Build example Temperature Measurement App
-              run: scripts/examples/esp_example.sh temperature-measurement-app sdkconfig.optimize.defaults
 
             - name: Build example OTA Requestor App
               run: scripts/examples/esp_example.sh ota-requestor-app sdkconfig.defaults

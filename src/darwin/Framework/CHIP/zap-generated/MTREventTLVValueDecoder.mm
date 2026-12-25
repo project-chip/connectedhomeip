@@ -6390,12 +6390,12 @@ static id _Nullable DecodeEventPayloadForAVAnalysisCluster(EventId aEventId, TLV
         } while (0);
         do {
             NSNumber * _Nullable memberValue;
-            if (cppValue.sourceNodeId.HasValue()) {
-                memberValue = [NSNumber numberWithUnsignedLongLong:cppValue.sourceNodeId.Value()];
+            if (cppValue.sourceNodeID.HasValue()) {
+                memberValue = [NSNumber numberWithUnsignedLongLong:cppValue.sourceNodeID.Value()];
             } else {
                 memberValue = nil;
             }
-            value.sourceNodeId = memberValue;
+            value.sourceNodeID = memberValue;
         } while (0);
         do {
             NSArray * _Nullable memberValue;
@@ -6440,12 +6440,12 @@ static id _Nullable DecodeEventPayloadForAVAnalysisCluster(EventId aEventId, TLV
         } while (0);
         do {
             NSNumber * _Nullable memberValue;
-            if (cppValue.sourceNodeId.HasValue()) {
-                memberValue = [NSNumber numberWithUnsignedLongLong:cppValue.sourceNodeId.Value()];
+            if (cppValue.sourceNodeID.HasValue()) {
+                memberValue = [NSNumber numberWithUnsignedLongLong:cppValue.sourceNodeID.Value()];
             } else {
                 memberValue = nil;
             }
-            value.sourceNodeId = memberValue;
+            value.sourceNodeID = memberValue;
         } while (0);
 
         return value;
@@ -6466,12 +6466,12 @@ static id _Nullable DecodeEventPayloadForAVAnalysisCluster(EventId aEventId, TLV
         } while (0);
         do {
             NSNumber * _Nullable memberValue;
-            if (cppValue.sourceNodeId.HasValue()) {
-                memberValue = [NSNumber numberWithUnsignedLongLong:cppValue.sourceNodeId.Value()];
+            if (cppValue.sourceNodeID.HasValue()) {
+                memberValue = [NSNumber numberWithUnsignedLongLong:cppValue.sourceNodeID.Value()];
             } else {
                 memberValue = nil;
             }
-            value.sourceNodeId = memberValue;
+            value.sourceNodeID = memberValue;
         } while (0);
         do {
             NSNumber * _Nullable memberValue;
@@ -6490,8 +6490,8 @@ static id _Nullable DecodeEventPayloadForAVAnalysisCluster(EventId aEventId, TLV
                     auto iter_1 = cppValue.newIdentifiedContexts.Value().begin();
                     while (iter_1.Next()) {
                         auto & entry_1 = iter_1.GetValue();
-                        MTRAVAnalysisClusterTrackedContext * newElement_1;
-                        newElement_1 = [MTRAVAnalysisClusterTrackedContext new];
+                        MTRAVAnalysisClusterTrackedContextStruct * newElement_1;
+                        newElement_1 = [MTRAVAnalysisClusterTrackedContextStruct new];
 #if MTR_ENABLE_PROVISIONAL
                         newElement_1.identifiedContextID = [NSNumber numberWithUnsignedShort:entry_1.identifiedContextID];
 #endif // MTR_ENABLE_PROVISIONAL
@@ -6581,8 +6581,8 @@ static id _Nullable DecodeEventPayloadForAVAnalysisCluster(EventId aEventId, TLV
                     auto iter_1 = cppValue.currentIdentifiedContexts.Value().begin();
                     while (iter_1.Next()) {
                         auto & entry_1 = iter_1.GetValue();
-                        MTRAVAnalysisClusterTrackedContext * newElement_1;
-                        newElement_1 = [MTRAVAnalysisClusterTrackedContext new];
+                        MTRAVAnalysisClusterTrackedContextStruct * newElement_1;
+                        newElement_1 = [MTRAVAnalysisClusterTrackedContextStruct new];
 #if MTR_ENABLE_PROVISIONAL
                         newElement_1.identifiedContextID = [NSNumber numberWithUnsignedShort:entry_1.identifiedContextID];
 #endif // MTR_ENABLE_PROVISIONAL
@@ -6672,8 +6672,8 @@ static id _Nullable DecodeEventPayloadForAVAnalysisCluster(EventId aEventId, TLV
                     auto iter_1 = cppValue.expiredContexts.Value().begin();
                     while (iter_1.Next()) {
                         auto & entry_1 = iter_1.GetValue();
-                        MTRAVAnalysisClusterTrackedContext * newElement_1;
-                        newElement_1 = [MTRAVAnalysisClusterTrackedContext new];
+                        MTRAVAnalysisClusterTrackedContextStruct * newElement_1;
+                        newElement_1 = [MTRAVAnalysisClusterTrackedContextStruct new];
 #if MTR_ENABLE_PROVISIONAL
                         newElement_1.identifiedContextID = [NSNumber numberWithUnsignedShort:entry_1.identifiedContextID];
 #endif // MTR_ENABLE_PROVISIONAL
@@ -7103,19 +7103,6 @@ static id _Nullable DecodeEventPayloadForSampleMEICluster(EventId aEventId, TLV:
     }
     default: {
         // Not a known SampleMEI event.
-        break;
-    }
-    }
-
-    *aError = CHIP_ERROR_IM_MALFORMED_EVENT_PATH_IB;
-    return nil;
-}
-static id _Nullable DecodeEventPayloadForTestHiddenManufacturerSpecificCluster(EventId aEventId, TLV::TLVReader & aReader, CHIP_ERROR * aError)
-{
-    using namespace Clusters::TestHiddenManufacturerSpecific;
-    switch (aEventId) {
-    default: {
-        // Not a known TestHiddenManufacturerSpecific event.
         break;
     }
     }
@@ -7585,9 +7572,6 @@ id _Nullable MTRDecodeEventPayload(const ConcreteEventPath & aPath, TLV::TLVRead
     }
     case Clusters::SampleMei::Id: {
         return DecodeEventPayloadForSampleMEICluster(aPath.mEventId, aReader, aError);
-    }
-    case Clusters::TestHiddenManufacturerSpecific::Id: {
-        return DecodeEventPayloadForTestHiddenManufacturerSpecificCluster(aPath.mEventId, aReader, aError);
     }
     default: {
         break;

@@ -38,6 +38,8 @@
 #include <credentials/FabricTable.h>
 #include <lib/core/DataModelTypes.h>
 
+class MTROperationalCredentialsDelegate;
+
 NS_ASSUME_NONNULL_BEGIN
 
 @interface MTRDeviceController_Concrete : MTRDeviceController <MTRCommissioningDelegate, MTRCommissioningDelegate_Internal>
@@ -61,14 +63,14 @@ NS_ASSUME_NONNULL_BEGIN
 /**
  * Start a new controller.  Returns whether startup succeeded.  If this fails,
  * it guarantees that it has called controllerShuttingDown on the
- * MTRDeviceControllerFactory.
+ * MTRDeviceControllerFactory, and sets error to the reason startup failed.
  *
  * The return value will always match [controller isRunning] for this
  * controller.
  *
  * Only MTRDeviceControllerFactory should be calling this.
  */
-- (BOOL)startup:(MTRDeviceControllerStartupParamsInternal *)startupParams;
+- (BOOL)startup:(MTRDeviceControllerStartupParamsInternal *)startupParams error:(NSError * __autoreleasing *)error;
 
 /**
  * Shut down the underlying C++ controller.  Must be called on the Matter work
@@ -117,14 +119,13 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)removeRunAssertion;
 
 /**
- * This method returns TRUE if this controller matches the fabric reference and node ID as listed in the parameters.
+ * If this controller has a pending shutdown and its node ID, fabric ID and root public key match the given
+ * certificates, cancel the pending shutdown and return YES. At most one caller gets YES for a given pending
+ * shutdown. If a shutdown of this controller is in progress, waits for it to finish and returns NO.
+ *
+ * Only MTRDeviceControllerFactory should be calling this.
  */
-- (BOOL)matchesPendingShutdownControllerWithOperationalCertificate:(nullable MTRCertificateDERBytes)operationalCertificate andRootCertificate:(nullable MTRCertificateDERBytes)rootCertificate;
-
-/**
- * Clear any pending shutdown request.
- */
-- (void)clearPendingShutdown;
+- (BOOL)claimPendingShutdownWithOperationalCertificate:(nullable MTRCertificateDERBytes)operationalCertificate andRootCertificate:(nullable MTRCertificateDERBytes)rootCertificate;
 
 /**
  * Ensure we have a CASE session to the given node ID and then call the provided
@@ -189,18 +190,6 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSArray<MTRAccessGrant *> *)accessGrantsForClusterPath:(MTRClusterPath *)clusterPath;
 
 /**
- * Get the privilege level needed to read the given attribute.  There's no
- * endpoint provided because the expectation is that this information is the
- * same for all cluster instances.
- *
- * Returns nil if we have no such attribute defined on any endpoint, otherwise
- * one of MTRAccessControlEntry* constants wrapped in NSNumber.
- *
- * Only called on the Matter queue.
- */
-- (nullable NSNumber *)neededReadPrivilegeForClusterID:(NSNumber *)clusterID attributeID:(NSNumber *)attributeID;
-
-/**
  * Try to asynchronously dispatch the given block on the Matter queue.  If the
  * controller is not running either at call time or when the block would be
  * about to run, the provided error handler will be called with an error.  Note
@@ -214,6 +203,14 @@ NS_ASSUME_NONNULL_BEGIN
  */
 - (void)asyncGetCommissionerOnMatterQueue:(void (^)(chip::Controller::DeviceCommissioner *))block
                              errorHandler:(nullable MTRDeviceErrorHandler)errorHandler;
+
+/**
+ * Runs the block on the Matter queue with this controller's operational credentials delegate and commissioner, if the
+ * controller is still running when the block would run; otherwise does nothing. Both are torn down on the Matter queue
+ * at shutdown, so they are valid only for the synchronous duration of the block.
+ */
+- (void)asyncGetOperationalCredentialsDelegateOnMatterQueue:(void (^)(MTROperationalCredentialsDelegate *,
+                                                                chip::Controller::DeviceCommissioner *))block;
 
 /**
  * Returns the transport used by the current session with the given device,
