@@ -154,6 +154,23 @@ CHIP_ERROR ServiceAreaCluster::AcceptedCommands(const ConcreteClusterPath & path
     return builder.ReferenceExisting(Span(kCommands));
 }
 
+CHIP_ERROR ServiceAreaCluster::GeneratedCommands(const ConcreteClusterPath & path, ReadOnlyBufferBuilder<CommandId> & builder)
+{
+    if (SupportsSkipArea())
+    {
+        static constexpr CommandId kCommands[] = {
+            ServiceArea::Commands::SelectAreasResponse::Id,
+            ServiceArea::Commands::SkipAreaResponse::Id,
+        };
+        return builder.ReferenceExisting(Span(kCommands));
+    }
+
+    static constexpr CommandId kCommands[] = {
+        ServiceArea::Commands::SelectAreasResponse::Id,
+    };
+    return builder.ReferenceExisting(Span(kCommands));
+}
+
 //*************************************************************************
 // attribute readers
 
