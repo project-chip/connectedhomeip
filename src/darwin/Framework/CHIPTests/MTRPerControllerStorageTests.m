@@ -4486,6 +4486,13 @@ static MTRServerEndpoint * ServerTestEndpoint(NSNumber * endpointID, NSNumber * 
     NSNumber * deviceID = @(22);
     certificateIssuer.nextNodeID = deviceID;
     [self commissionWithController:controller newNodeID:deviceID];
+    __weak __auto_type weakSelf = self;
+    [self addTeardownBlock:^{
+        __auto_type * baseDevice = [MTRBaseDevice deviceWithNodeID:deviceID controller:controller];
+        ResetCommissionee(baseDevice, queue, weakSelf, kTimeoutInSeconds);
+        [controller shutdown];
+        XCTAssertFalse([controller isRunning]);
+    }];
 
     __auto_type * device = [MTRDevice deviceWithNodeID:deviceID controller:controller];
     __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
@@ -4529,13 +4536,6 @@ static MTRServerEndpoint * ServerTestEndpoint(NSNumber * endpointID, NSNumber * 
     os_unfair_lock_unlock(&linesLock);
     XCTAssertGreaterThan(detailCount, 0);
     XCTAssertEqualObjects(otherLinesCopy, @[]);
-
-    // Reset our commissionee.
-    __auto_type * baseDevice = [MTRBaseDevice deviceWithNodeID:deviceID controller:controller];
-    ResetCommissionee(baseDevice, queue, self, kTimeoutInSeconds);
-
-    [controller shutdown];
-    XCTAssertFalse([controller isRunning]);
 }
 
 - (void)testMTRDeviceResetSubscription
