@@ -124,12 +124,110 @@ TEST_F(ThermostatTestFixture, TestHoldAttributesReadWrite)
               Status::InvalidValue);
 
     // Read & Write SetpointHoldExpiryTimestamp
+    mHoldDelegate.mExpiryTimestamp          = 1234u;
     DataModel::Nullable<uint32_t> timestamp = 0;
     EXPECT_EQ(tester.ReadAttribute(SetpointHoldExpiryTimestamp::Id, timestamp), Status::Success);
-    EXPECT_EQ(timestamp.Value(), 0u);
+    EXPECT_EQ(timestamp, DataModel::MakeNullable<uint32_t>(1234));
 
     EXPECT_EQ(tester.WriteAttribute(SetpointHoldExpiryTimestamp::Id, DataModel::MakeNullable<uint32_t>(12345678)), Status::Success);
     EXPECT_EQ(mHoldDelegate.mExpiryTimestamp.Value(), 12345678u);
+
+    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
+TEST_F(ThermostatTestFixture, TestHoldExpiryTimestampFollowsHoldAndDuration)
+{
+    System::Clock::Internal::RAIIMockClock mockClock;
+    ASSERT_EQ(mockClock.SetClock_RealTime(Microseconds64(kValidRealTimeMicroseconds)), CHIP_NO_ERROR);
+    uint32_t now = 0;
+    ASSERT_EQ(GetClock_MatterEpochS(now), CHIP_NO_ERROR);
+
+    mOptionalAttributes.TemperatureSetpointHold         = true;
+    mOptionalAttributes.TemperatureSetpointHoldDuration = true;
+    mOptionalAttributes.SetpointHoldExpiryTimestamp     = true;
+    mHoldDelegate.mDuration.SetNull();
+    mHoldDelegate.mExpiryTimestamp.SetNull();
+
+    ThermostatCluster cluster(kTestEndpointId, BitFlags<Feature>(Feature::kHeating, Feature::kCooling), MakeConfig(),
+                              mThermostatDelegate, mHeatingDelegate, mCoolingDelegate, mHoldDelegate);
+    ClusterTester tester(cluster);
+    SetupTesterSubject(tester);
+    ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+
+    auto writeHold     = [&](TemperatureSetpointHoldEnum hold) { return tester.WriteAttribute(TemperatureSetpointHold::Id, hold); };
+    auto writeDuration = [&](DataModel::Nullable<uint16_t> duration) {
+        return tester.WriteAttribute(TemperatureSetpointHoldDuration::Id, duration);
+    };
+
+    // Hold on without a duration: no known expiry.
+    EXPECT_EQ(writeHold(TemperatureSetpointHoldEnum::kSetpointHoldOn), Status::Success);
+    EXPECT_TRUE(mHoldDelegate.mExpiryTimestamp.IsNull());
+    EXPECT_FALSE(tester.IsAttributeDirty(SetpointHoldExpiryTimestamp::Id));
+
+    // Setting the duration while the hold is on.
+    EXPECT_EQ(writeDuration(DataModel::MakeNullable<uint16_t>(30)), Status::Success);
+    EXPECT_EQ(mHoldDelegate.mExpiryTimestamp, DataModel::MakeNullable(now + 30 * 60));
+    EXPECT_TRUE(tester.IsAttributeDirty(SetpointHoldExpiryTimestamp::Id));
+
+    // Writing the same duration again restarts the hold period.
+    mockClock.AdvanceRealTime(Milliseconds64(10000));
+    EXPECT_EQ(writeDuration(DataModel::MakeNullable<uint16_t>(30)), Status::Success);
+    EXPECT_EQ(mHoldDelegate.mExpiryTimestamp, DataModel::MakeNullable(now + 10 + 30 * 60));
+
+    EXPECT_EQ(writeDuration(DataModel::NullNullable), Status::Success);
+    EXPECT_TRUE(mHoldDelegate.mExpiryTimestamp.IsNull());
+
+    // Setting the duration while the hold is off, then turning the hold on and off.
+    EXPECT_EQ(writeHold(TemperatureSetpointHoldEnum::kSetpointHoldOff), Status::Success);
+    EXPECT_EQ(writeDuration(DataModel::MakeNullable<uint16_t>(1440)), Status::Success);
+    EXPECT_TRUE(mHoldDelegate.mExpiryTimestamp.IsNull());
+    EXPECT_EQ(writeHold(TemperatureSetpointHoldEnum::kSetpointHoldOn), Status::Success);
+    EXPECT_EQ(mHoldDelegate.mExpiryTimestamp, DataModel::MakeNullable(now + 10 + 1440 * 60));
+    EXPECT_EQ(writeHold(TemperatureSetpointHoldEnum::kSetpointHoldOff), Status::Success);
+    EXPECT_TRUE(mHoldDelegate.mExpiryTimestamp.IsNull());
+
+    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
+TEST_F(ThermostatTestFixture, TestHoldExpiryTimestampIsNullWhenTimeIsUnknown)
+{
+    class NotSyncedClock : public System::Clock::Internal::RAIIMockClock
+    {
+        CHIP_ERROR GetClock_RealTime(Microseconds64 &) override { return CHIP_ERROR_REAL_TIME_NOT_SYNCED; }
+        CHIP_ERROR GetClock_RealTimeMS(Milliseconds64 &) override { return CHIP_ERROR_REAL_TIME_NOT_SYNCED; }
+    };
+    NotSyncedClock notSyncedClock;
+
+    mOptionalAttributes.TemperatureSetpointHold         = true;
+    mOptionalAttributes.TemperatureSetpointHoldDuration = true;
+    mOptionalAttributes.SetpointHoldExpiryTimestamp     = true;
+    mHoldDelegate.mExpiryTimestamp                      = 1234u;
+
+    ThermostatCluster cluster(kTestEndpointId, BitFlags<Feature>(Feature::kHeating, Feature::kCooling), MakeConfig(),
+                              mThermostatDelegate, mHeatingDelegate, mCoolingDelegate, mHoldDelegate);
+    ClusterTester tester(cluster);
+    SetupTesterSubject(tester);
+    ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+
+    EXPECT_EQ(tester.WriteAttribute(TemperatureSetpointHold::Id, TemperatureSetpointHoldEnum::kSetpointHoldOn), Status::Success);
+    EXPECT_TRUE(mHoldDelegate.mExpiryTimestamp.IsNull());
+
+    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
+TEST_F(ThermostatTestFixture, TestHoldExpiryTimestampUntouchedWhenUnsupported)
+{
+    mOptionalAttributes.TemperatureSetpointHold = true;
+    mHoldDelegate.mExpiryTimestamp              = 1234u;
+
+    ThermostatCluster cluster(kTestEndpointId, BitFlags<Feature>(Feature::kHeating, Feature::kCooling), MakeConfig(),
+                              mThermostatDelegate, mHeatingDelegate, mCoolingDelegate, mHoldDelegate);
+    ClusterTester tester(cluster);
+    SetupTesterSubject(tester);
+    ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+
+    EXPECT_EQ(tester.WriteAttribute(TemperatureSetpointHold::Id, TemperatureSetpointHoldEnum::kSetpointHoldOn), Status::Success);
+    EXPECT_EQ(mHoldDelegate.mExpiryTimestamp, DataModel::MakeNullable<uint32_t>(1234));
 
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }

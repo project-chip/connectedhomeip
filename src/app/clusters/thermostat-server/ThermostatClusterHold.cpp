@@ -22,6 +22,7 @@
 #include <app/server-cluster/AttributeListBuilder.h>
 #include <clusters/Thermostat/Metadata.h>
 #include <optional>
+#include <system/SystemClock.h>
 
 using namespace chip;
 using namespace chip::app;
@@ -90,7 +91,7 @@ std::optional<DataModel::ActionReturnStatus> ThermostatHold::WriteAttribute(cons
         {
             mCluster.NotifyAttributeChanged(TemperatureSetpointHold::Id);
         }
-        return Status::Success;
+        return UpdateSetpointHoldExpiryTimestamp();
     }
     case TemperatureSetpointHoldDuration::Id: {
         DataModel::Nullable<uint16_t> requestedTemperatureSetpointHoldDuration;
@@ -110,7 +111,7 @@ std::optional<DataModel::ActionReturnStatus> ThermostatHold::WriteAttribute(cons
         {
             mCluster.NotifyAttributeChanged(TemperatureSetpointHoldDuration::Id);
         }
-        return Status::Success;
+        return UpdateSetpointHoldExpiryTimestamp();
     }
     case SetpointHoldExpiryTimestamp::Id: {
         DataModel::Nullable<uint32_t> setpointHoldExpiryTimestamp;
@@ -129,6 +130,31 @@ std::optional<DataModel::ActionReturnStatus> ThermostatHold::WriteAttribute(cons
     default:
         return std::nullopt;
     }
+}
+
+Status ThermostatHold::UpdateSetpointHoldExpiryTimestamp()
+{
+    VerifyOrReturnValue(mCluster.GetOptionalAttributes().SetpointHoldExpiryTimestamp, Status::Success);
+
+    DataModel::Nullable<uint32_t> expiryTimestamp;
+    const DataModel::Nullable<uint16_t> durationMinutes = mDelegate.GetTemperatureSetpointHoldDuration();
+    uint32_t now                                        = 0;
+    if (mDelegate.GetTemperatureSetpointHold() == TemperatureSetpointHoldEnum::kSetpointHoldOn && !durationMinutes.IsNull() &&
+        System::Clock::GetClock_MatterEpochS(now) == CHIP_NO_ERROR)
+    {
+        expiryTimestamp.SetNonNull(now + durationMinutes.Value() * 60u);
+    }
+
+    bool changed = false;
+    if (auto status = mDelegate.SetSetpointHoldExpiryTimestamp(expiryTimestamp, changed); status != Status::Success)
+    {
+        return status;
+    }
+    if (changed)
+    {
+        mCluster.NotifyAttributeChanged(SetpointHoldExpiryTimestamp::Id);
+    }
+    return Status::Success;
 }
 
 CHIP_ERROR ThermostatHold::Attributes(const ConcreteClusterPath & path, ReadOnlyBufferBuilder<DataModel::AttributeEntry> & builder)
