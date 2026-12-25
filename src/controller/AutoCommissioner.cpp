@@ -1064,7 +1064,12 @@ CHIP_ERROR AutoCommissioner::CommissioningStepFinished(CHIP_ERROR err, Commissio
         {
             ChipLogError(Controller, "Primary network failed on step '%s': '%s'; trying the secondary network",
                          StageToString(completionStatus.failedStage.Value()), err.AsString());
-            mPrimaryNetworkFailure = completionStatus;
+            // A cancellation says nothing about the primary network, so it is never reported in place of a
+            // secondary failure.
+            if (err != CHIP_ERROR_CANCELLED)
+            {
+                mPrimaryNetworkFailure = completionStatus;
+            }
 
             // Primary network failed, disable primary network interface and try secondary network interface.
             TrySecondaryNetwork();

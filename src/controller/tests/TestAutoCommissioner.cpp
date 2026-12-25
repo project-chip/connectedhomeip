@@ -1238,6 +1238,21 @@ TEST_F(AutoCommissionerFailoverCompletionStatusTest, CancelDuringSecondaryNetwor
     EXPECT_EQ(Status().failedStage.Value(), kThreadNetworkSetup);
 }
 
+TEST_F(AutoCommissionerFailoverCompletionStatusTest, CancelledPrimaryThenSecondarySetupFailsReportsSecondaryFailure)
+{
+    ConfigureDualInterface(kRootEndpointId, /* threadEndpoint = */ 1);
+    ASSERT_EQ(StartNetworkSetup(), kWiFiNetworkSetup);
+    CompleteStage(kWiFiNetworkSetup);
+    CompleteStage(kFailsafeBeforeWiFiEnable);
+    FailStage(kWiFiNetworkEnable, CHIP_ERROR_CANCELLED);
+    CompleteStage(kRemoveWiFiNetworkConfig);
+    FailStage(kThreadNetworkSetup, CHIP_IM_GLOBAL_STATUS(UnsupportedCommand));
+
+    EXPECT_EQ(Status().err, CHIP_IM_GLOBAL_STATUS(UnsupportedCommand));
+    ASSERT_TRUE(Status().failedStage.HasValue());
+    EXPECT_EQ(Status().failedStage.Value(), kThreadNetworkSetup);
+}
+
 TEST_F(AutoCommissionerFailoverCompletionStatusTest, SingleWiFiNetworkFailureIsReported)
 {
     const uint8_t ssid[]       = { 's', 's', 'i', 'd' };
