@@ -761,6 +761,141 @@ static void OnBrowse(DNSServiceRef serviceRef, DNSServiceFlags flags, uint32_t i
     XCTAssertFalse([controller isRunning]);
 }
 
+// Make sure that we don't deadlock due to different orderings of controllers taking
+// their own lock and the factory's lock during startup and shutdown.
+//
+// This runs a start and a shutdown on two threads, but the factory is still not safe to use
+// concurrently: this covers only this one lock ordering. The second controller uses the same
+// identity so that its start also depends on the first shutdown finishing.
+- (void)testShutdownWhileStartingControllerDoesNotDeadlock
+{
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+
+    __auto_type * operationalKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(operationalKeys);
+
+    __auto_type * storageDelegate = [[MTRTestPerControllerStorage alloc] initWithControllerID:[NSUUID UUID]];
+
+    NSNumber * nodeID = @(123);
+    NSNumber * fabricID = @(456);
+
+    NSError * error;
+    MTRDeviceController * controller = [self startControllerWithRootKeys:rootKeys
+                                                         operationalKeys:operationalKeys
+                                                                fabricID:fabricID
+                                                                  nodeID:nodeID
+                                                                 storage:storageDelegate
+                                                                   error:&error];
+    XCTAssertNil(error);
+    XCTAssertNotNil(controller);
+    XCTAssertTrue([controller isRunning]);
+
+    // The shutdown flushes storage synchronously on the storage queue before it tells the factory, so suspending that
+    // queue holds the shutdown there with the controller's lock held.
+    dispatch_queue_t storageQueue = _storageQueue;
+    dispatch_suspend(storageQueue);
+    __block BOOL storageQueueSuspended = YES;
+    [self addTeardownBlock:^{
+        if (storageQueueSuspended) {
+            dispatch_resume(storageQueue);
+        }
+    }];
+
+    XCTestExpectation * shutdownReturned = [self expectationWithDescription:@"shutdown returned"];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+        [controller shutdown];
+        [shutdownReturned fulfill];
+    });
+    // Nothing reports that the shutdown has reached the flush, so allow it time to get there.
+    [NSThread sleepForTimeInterval:1];
+
+    XCTestExpectation * startReturned = [self expectationWithDescription:@"start returned"];
+    __block MTRDeviceController * secondController;
+    __block NSError * startError;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+        NSError * error;
+        secondController = [self startControllerWithRootKeys:rootKeys
+                                             operationalKeys:operationalKeys
+                                                    fabricID:fabricID
+                                                      nodeID:nodeID
+                                                     storage:storageDelegate
+                                                       error:&error];
+        startError = error;
+        [startReturned fulfill];
+    });
+    // Allow the start time to look for a controller pending shutdown while the shutdown is still held.
+    [NSThread sleepForTimeInterval:1];
+
+    storageQueueSuspended = NO;
+    dispatch_resume(storageQueue);
+
+    [self waitForExpectations:@[ shutdownReturned, startReturned ] timeout:10];
+    XCTAssertFalse([controller isRunning]);
+    XCTAssertNil(startError);
+    XCTAssertNotNil(secondController);
+    XCTAssertTrue([secondController isRunning]);
+    [secondController shutdown];
+}
+
+// A controller whose shutdown is pending because of a run assertion is reused by a start with the same identity.
+// Two concurrent starts should not both be able to claim it.
+- (void)testPendingShutdownControllerIsClaimedOnce
+{
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+
+    __auto_type * operationalKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(operationalKeys);
+
+    __auto_type * storageDelegate = [[MTRTestPerControllerStorage alloc] initWithControllerID:[NSUUID UUID]];
+
+    NSNumber * nodeID = @(123);
+    NSNumber * fabricID = @(456);
+
+    NSError * error;
+    MTRDeviceController * controller = [self startControllerWithRootKeys:rootKeys
+                                                         operationalKeys:operationalKeys
+                                                                fabricID:fabricID
+                                                                  nodeID:nodeID
+                                                                 storage:storageDelegate
+                                                                   error:&error];
+    XCTAssertNil(error);
+    XCTAssertNotNil(controller);
+
+    [controller addRunAssertion];
+    // If the test stops early, drop the assertion so the pending shutdown completes before the factory stops.
+    [self addTeardownBlock:^{
+        [controller removeRunAssertion];
+    }];
+    [controller shutdown];
+    XCTAssertTrue([controller isRunning]);
+
+    MTRDeviceController * reused = [self startControllerWithRootKeys:rootKeys
+                                                     operationalKeys:operationalKeys
+                                                            fabricID:fabricID
+                                                              nodeID:nodeID
+                                                             storage:storageDelegate
+                                                               error:&error];
+    XCTAssertNil(error);
+    XCTAssertEqual(reused, controller);
+
+    // The pending shutdown was claimed, so this fails as in test002_TryStartingTwoControllersWithSameNodeID.
+    MTRDeviceController * other = [self startControllerWithRootKeys:rootKeys
+                                                    operationalKeys:operationalKeys
+                                                           fabricID:fabricID
+                                                             nodeID:nodeID
+                                                            storage:storageDelegate
+                                                              error:&error];
+    XCTAssertNil(other);
+    XCTAssertNotNil(error);
+
+    [controller removeRunAssertion];
+    XCTAssertTrue([controller isRunning]);
+    [controller shutdown];
+    XCTAssertFalse([controller isRunning]);
+}
+
 - (void)test002_TryStartingTwoControllersWithSameNodeID
 {
     __auto_type * rootKeys = [[MTRTestKeys alloc] init];

@@ -21,7 +21,7 @@ namespace chip::app {
 // LoggingCookSurfacePart
 
 LoggingCookSurfacePart::LoggingCookSurfacePart(TimerDelegate & timerDelegate, const char * name) :
-    CookSurfacePart(timerDelegate, *this, *this), mName(name)
+    CookSurfacePart(timerDelegate, *this), mName(name)
 {}
 
 void LoggingCookSurfacePart::OnOnOffChanged(bool on)
@@ -32,21 +32,6 @@ void LoggingCookSurfacePart::OnOnOffChanged(bool on)
 void LoggingCookSurfacePart::OnOffStartup(bool on)
 {
     ChipLogProgress(DeviceLayer, "CookSurface (%s): OnOffStartup -> %s", mName, on ? "ON" : "OFF");
-}
-
-void LoggingCookSurfacePart::OnIdentifyStart(Clusters::IdentifyCluster & cluster)
-{
-    ChipLogProgress(DeviceLayer, "CookSurface (%s): OnIdentifyStart", mName);
-}
-
-void LoggingCookSurfacePart::OnIdentifyStop(Clusters::IdentifyCluster & cluster)
-{
-    ChipLogProgress(DeviceLayer, "CookSurface (%s): OnIdentifyStop", mName);
-}
-
-void LoggingCookSurfacePart::OnTriggerEffect(Clusters::IdentifyCluster & cluster)
-{
-    ChipLogProgress(DeviceLayer, "CookSurface (%s): OnTriggerEffect", mName);
 }
 
 namespace {
