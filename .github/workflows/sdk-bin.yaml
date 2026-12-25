@@ -28,7 +28,7 @@ jobs:
         target: ${{ fromJSON(needs.load-targets-as-output.outputs.targets) }}
     runs-on: ubuntu-24.04-arm
     container:
-      image: ghcr.io/project-chip/chip-build:222
+      image: ghcr.io/project-chip/chip-build:224
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -136,7 +136,7 @@ jobs:
             app: chip-all-clusters-app
     runs-on: ubuntu-24.04-arm
     container:
-      image: ghcr.io/project-chip/chip-build:222
+      image: ghcr.io/project-chip/chip-build:224
     env:
       CHIP_OPENSSL_ROOT: /opt/matter/openssl
       CHIP_OPENSSL_STATIC: "true"
@@ -189,7 +189,7 @@ jobs:
   build-python:
     runs-on: ubuntu-24.04-arm
     container:
-      image: ghcr.io/project-chip/chip-build:222
+      image: ghcr.io/project-chip/chip-build:224
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

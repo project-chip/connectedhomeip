@@ -64,7 +64,7 @@ private:
         mInitComplete = true;
     }
 
-    static int OnOtCliOutput(void * context, const char * format, va_list arguments)
+    [[gnu::format(printf, 2, 0)]] static int OnOtCliOutput(void * context, const char * format, va_list arguments)
     {
         OtCli * ot_cli = reinterpret_cast<OtCli *>(context);
         if (ot_cli->rpc_writer)
