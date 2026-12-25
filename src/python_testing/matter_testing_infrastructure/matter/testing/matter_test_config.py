@@ -112,6 +112,11 @@ class MatterTestConfig:
     # ``--no-wildcard-subscription`` remains for backward compatibility and local overrides.
     no_wildcard_subscription: bool = False
 
+    # When True, MatterTestCommissionedDevice and MatterTestUncommissionedDevice skip their
+    # setup_class check of the DUT's commissioning state. Set by MockTestRunner, whose DUT is
+    # simulated, so the check's DNS-SD and CASE probes would only add time or fail.
+    skip_commissioning_precondition: bool = False
+
     # Restart flag file for rebooting the DUT during test runs
     restart_flag_file: pathlib.Path | None = None
 
