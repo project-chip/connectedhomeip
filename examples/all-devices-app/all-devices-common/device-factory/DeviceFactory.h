@@ -1127,7 +1127,7 @@ private:
                 return MakeDevice<LoggingExtractorHood>(LoggingExtractorHood::Context{
                     .groupDataProvider   = mContext->groupDataProvider,
                     .timerDelegate       = mContext->timerDelegate,
-                    .includeOnOffCluster = true,
+                    .includeOnOffCluster = false,
                     .fanControl =
                         FanLoad::FanControlConfig{
                             .fanModeSequence = Clusters::FanControl::FanModeSequenceEnum::kOffLowHigh,
