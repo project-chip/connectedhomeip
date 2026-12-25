@@ -46,13 +46,16 @@ CHIP_ERROR FanLoad::Register(chip::EndpointId endpoint, CodeDrivenDataModelProvi
     ReturnErrorOnFailure(provider.AddCluster(mIdentifyCluster.Registration()));
 
     // Groups
-    mGroupsCluster.Create(endpoint,
-                          GroupsCluster::Context{
-                              .groupDataProvider   = mContext.groupDataProvider,
-                              .scenesIntegration   = nullptr,
-                              .identifyIntegration = &mIdentifyCluster.Cluster(),
-                          });
-    ReturnErrorOnFailure(provider.AddCluster(mGroupsCluster.Registration()));
+    if (mContext.includeGroupsCluster)
+    {
+        mGroupsCluster.Create(endpoint,
+                              GroupsCluster::Context{
+                                  .groupDataProvider   = mContext.groupDataProvider,
+                                  .scenesIntegration   = nullptr,
+                                  .identifyIntegration = &mIdentifyCluster.Cluster(),
+                              });
+        ReturnErrorOnFailure(provider.AddCluster(mGroupsCluster.Registration()));
+    }
 
     // Fan
     FanControlCluster::Config fanConfig(endpoint, mFanDelegate);
