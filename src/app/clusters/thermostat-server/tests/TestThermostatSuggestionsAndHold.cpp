@@ -154,8 +154,13 @@ TEST_F(ThermostatTestFixture, TestHoldExpiryTimestampFollowsHoldAndDuration)
     SetupTesterSubject(tester);
     ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
 
-    auto writeHold     = [&](TemperatureSetpointHoldEnum hold) { return tester.WriteAttribute(TemperatureSetpointHold::Id, hold); };
+    // Each write starts with an empty dirty list, so that the checks below only see its own notifications.
+    auto writeHold = [&](TemperatureSetpointHoldEnum hold) {
+        tester.GetDirtyList().clear();
+        return tester.WriteAttribute(TemperatureSetpointHold::Id, hold);
+    };
     auto writeDuration = [&](DataModel::Nullable<uint16_t> duration) {
+        tester.GetDirtyList().clear();
         return tester.WriteAttribute(TemperatureSetpointHoldDuration::Id, duration);
     };
 
@@ -173,18 +178,28 @@ TEST_F(ThermostatTestFixture, TestHoldExpiryTimestampFollowsHoldAndDuration)
     mockClock.AdvanceRealTime(Milliseconds64(10000));
     EXPECT_EQ(writeDuration(DataModel::MakeNullable<uint16_t>(30)), Status::Success);
     EXPECT_EQ(mHoldDelegate.mExpiryTimestamp, DataModel::MakeNullable(now + 10 + 30 * 60));
+    EXPECT_TRUE(tester.IsAttributeDirty(SetpointHoldExpiryTimestamp::Id));
+
+    // Writing hold on again also restarts the hold period.
+    mockClock.AdvanceRealTime(Milliseconds64(10000));
+    EXPECT_EQ(writeHold(TemperatureSetpointHoldEnum::kSetpointHoldOn), Status::Success);
+    EXPECT_EQ(mHoldDelegate.mExpiryTimestamp, DataModel::MakeNullable(now + 20 + 30 * 60));
+    EXPECT_TRUE(tester.IsAttributeDirty(SetpointHoldExpiryTimestamp::Id));
 
     EXPECT_EQ(writeDuration(DataModel::NullNullable), Status::Success);
     EXPECT_TRUE(mHoldDelegate.mExpiryTimestamp.IsNull());
+    EXPECT_TRUE(tester.IsAttributeDirty(SetpointHoldExpiryTimestamp::Id));
 
     // Setting the duration while the hold is off, then turning the hold on and off.
     EXPECT_EQ(writeHold(TemperatureSetpointHoldEnum::kSetpointHoldOff), Status::Success);
     EXPECT_EQ(writeDuration(DataModel::MakeNullable<uint16_t>(1440)), Status::Success);
     EXPECT_TRUE(mHoldDelegate.mExpiryTimestamp.IsNull());
     EXPECT_EQ(writeHold(TemperatureSetpointHoldEnum::kSetpointHoldOn), Status::Success);
-    EXPECT_EQ(mHoldDelegate.mExpiryTimestamp, DataModel::MakeNullable(now + 10 + 1440 * 60));
+    EXPECT_EQ(mHoldDelegate.mExpiryTimestamp, DataModel::MakeNullable(now + 20 + 1440 * 60));
+    EXPECT_TRUE(tester.IsAttributeDirty(SetpointHoldExpiryTimestamp::Id));
     EXPECT_EQ(writeHold(TemperatureSetpointHoldEnum::kSetpointHoldOff), Status::Success);
     EXPECT_TRUE(mHoldDelegate.mExpiryTimestamp.IsNull());
+    EXPECT_TRUE(tester.IsAttributeDirty(SetpointHoldExpiryTimestamp::Id));
 
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
