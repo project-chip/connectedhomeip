@@ -112,8 +112,8 @@ void OTAImageProcessorImpl::HandlePrepareDownload(intptr_t context)
 
     if (OTA_GetImgState() == OtaImgState_Acquiring)
     {
-	    imageProcessor->AbortAllProcessors();
-	    imageProcessor->Clear();
+        imageProcessor->AbortAllProcessors();
+        imageProcessor->Clear();
     }
     GetRequestorInstance()->GetProviderLocation(imageProcessor->mBackupProviderLocation);
 
