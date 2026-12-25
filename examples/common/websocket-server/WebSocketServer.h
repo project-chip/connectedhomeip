@@ -25,6 +25,9 @@
 
 #include <string>
 
+/// WebSocket server that supports one client at a time.
+///
+/// A new connection replaces the current client, even if the earlier one stays connected.
 class WebSocketServer : public WebSocketServerDelegate
 {
 public:
