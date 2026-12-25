@@ -17,6 +17,7 @@
 #pragma once
 
 #include <lib/core/CHIPError.h>
+#include <lib/core/DataModelTypes.h>
 #include <lib/core/TLVReader.h>
 
 #include <cstdint>
@@ -75,11 +76,22 @@ private:
     TLV::TLVReader & mReader;
 };
 
-/// Converts an error from decoding the fields of a request command into the error its decoder returns.
+/// Decodes one field of a request command.
 ///
-/// The spec requires INVALID_COMMAND for fields that cannot be decoded. Interaction Model statuses, such as
-/// ConstraintError, are returned unchanged.
-CHIP_ERROR RequestDecodeError(CHIP_ERROR err);
+/// `self` is the object passed to `DecodeRequestFields` and `reader` is positioned on the field. Returns
+/// CHIP_NO_ERROR for an unknown `contextTag`.
+using RequestFieldDecoder = CHIP_ERROR (*)(void * self, TLV::TLVReader & reader, uint8_t contextTag,
+                                           FabricIndex accessingFabricIndex);
+
+/// Calls `decodeField` for every context-tagged field of the request command that `reader` is positioned on.
+/// `decodeField` is nullptr for commands without fields.
+///
+/// The spec requires INVALID_COMMAND for fields that cannot be decoded, so decoding errors are returned as that
+/// status. Interaction Model statuses, such as ConstraintError, are returned unchanged.
+///
+/// The loop is shared by all generated request decoders to reduce flash size.
+CHIP_ERROR DecodeRequestFields(TLV::TLVReader & reader, void * self, FabricIndex accessingFabricIndex,
+                               RequestFieldDecoder decodeField);
 
 } // namespace detail
 } // namespace Clusters

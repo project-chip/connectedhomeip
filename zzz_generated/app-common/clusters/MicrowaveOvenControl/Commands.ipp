@@ -44,37 +44,35 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kCookMode))
-        {
-            err = DataModel::Decode(reader, cookMode);
-        }
-        else if (__context_tag == to_underlying(Fields::kCookTime))
-        {
-            err = DataModel::Decode(reader, cookTime);
-        }
-        else if (__context_tag == to_underlying(Fields::kPowerSetting))
-        {
-            err = DataModel::Decode(reader, powerSetting);
-        }
-        else if (__context_tag == to_underlying(Fields::kWattSettingIndex))
-        {
-            err = DataModel::Decode(reader, wattSettingIndex);
-        }
-        else if (__context_tag == to_underlying(Fields::kStartAfterSetting))
-        {
-            err = DataModel::Decode(reader, startAfterSetting);
-        }
+            if (contextTag == to_underlying(Fields::kCookMode))
+            {
+                err = DataModel::Decode(fieldReader, request.cookMode);
+            }
+            else if (contextTag == to_underlying(Fields::kCookTime))
+            {
+                err = DataModel::Decode(fieldReader, request.cookTime);
+            }
+            else if (contextTag == to_underlying(Fields::kPowerSetting))
+            {
+                err = DataModel::Decode(fieldReader, request.powerSetting);
+            }
+            else if (contextTag == to_underlying(Fields::kWattSettingIndex))
+            {
+                err = DataModel::Decode(fieldReader, request.wattSettingIndex);
+            }
+            else if (contextTag == to_underlying(Fields::kStartAfterSetting))
+            {
+                err = DataModel::Decode(fieldReader, request.startAfterSetting);
+            }
 
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
-    }
+            return err;
+        });
 }
 } // namespace SetCookingParameters
 namespace AddMoreTime {
@@ -88,21 +86,19 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kTimeToAdd))
-        {
-            err = DataModel::Decode(reader, timeToAdd);
-        }
+            if (contextTag == to_underlying(Fields::kTimeToAdd))
+            {
+                err = DataModel::Decode(fieldReader, request.timeToAdd);
+            }
 
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
-    }
+            return err;
+        });
 }
 } // namespace AddMoreTime
 } // namespace Commands

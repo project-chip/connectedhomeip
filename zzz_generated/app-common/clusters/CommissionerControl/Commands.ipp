@@ -43,33 +43,31 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kRequestID))
-        {
-            err = DataModel::Decode(reader, requestID);
-        }
-        else if (__context_tag == to_underlying(Fields::kVendorID))
-        {
-            err = DataModel::Decode(reader, vendorID);
-        }
-        else if (__context_tag == to_underlying(Fields::kProductID))
-        {
-            err = DataModel::Decode(reader, productID);
-        }
-        else if (__context_tag == to_underlying(Fields::kLabel))
-        {
-            err = DataModel::Decode(reader, label);
-        }
+            if (contextTag == to_underlying(Fields::kRequestID))
+            {
+                err = DataModel::Decode(fieldReader, request.requestID);
+            }
+            else if (contextTag == to_underlying(Fields::kVendorID))
+            {
+                err = DataModel::Decode(fieldReader, request.vendorID);
+            }
+            else if (contextTag == to_underlying(Fields::kProductID))
+            {
+                err = DataModel::Decode(fieldReader, request.productID);
+            }
+            else if (contextTag == to_underlying(Fields::kLabel))
+            {
+                err = DataModel::Decode(fieldReader, request.label);
+            }
 
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
-    }
+            return err;
+        });
 }
 } // namespace RequestCommissioningApproval
 namespace CommissionNode {
@@ -84,25 +82,23 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kRequestID))
-        {
-            err = DataModel::Decode(reader, requestID);
-        }
-        else if (__context_tag == to_underlying(Fields::kResponseTimeoutSeconds))
-        {
-            err = DataModel::Decode(reader, responseTimeoutSeconds);
-        }
+            if (contextTag == to_underlying(Fields::kRequestID))
+            {
+                err = DataModel::Decode(fieldReader, request.requestID);
+            }
+            else if (contextTag == to_underlying(Fields::kResponseTimeoutSeconds))
+            {
+                err = DataModel::Decode(fieldReader, request.responseTimeoutSeconds);
+            }
 
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
-    }
+            return err;
+        });
 }
 } // namespace CommissionNode
 namespace ReverseOpenCommissioningWindow {

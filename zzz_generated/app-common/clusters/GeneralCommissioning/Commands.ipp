@@ -41,25 +41,23 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kExpiryLengthSeconds))
-        {
-            err = DataModel::Decode(reader, expiryLengthSeconds);
-        }
-        else if (__context_tag == to_underlying(Fields::kBreadcrumb))
-        {
-            err = DataModel::Decode(reader, breadcrumb);
-        }
+            if (contextTag == to_underlying(Fields::kExpiryLengthSeconds))
+            {
+                err = DataModel::Decode(fieldReader, request.expiryLengthSeconds);
+            }
+            else if (contextTag == to_underlying(Fields::kBreadcrumb))
+            {
+                err = DataModel::Decode(fieldReader, request.breadcrumb);
+            }
 
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
-    }
+            return err;
+        });
 }
 } // namespace ArmFailSafe
 namespace ArmFailSafeResponse {
@@ -108,29 +106,27 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kNewRegulatoryConfig))
-        {
-            err = DataModel::Decode(reader, newRegulatoryConfig);
-        }
-        else if (__context_tag == to_underlying(Fields::kCountryCode))
-        {
-            err = DataModel::Decode(reader, countryCode);
-        }
-        else if (__context_tag == to_underlying(Fields::kBreadcrumb))
-        {
-            err = DataModel::Decode(reader, breadcrumb);
-        }
+            if (contextTag == to_underlying(Fields::kNewRegulatoryConfig))
+            {
+                err = DataModel::Decode(fieldReader, request.newRegulatoryConfig);
+            }
+            else if (contextTag == to_underlying(Fields::kCountryCode))
+            {
+                err = DataModel::Decode(fieldReader, request.countryCode);
+            }
+            else if (contextTag == to_underlying(Fields::kBreadcrumb))
+            {
+                err = DataModel::Decode(fieldReader, request.breadcrumb);
+            }
 
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
-    }
+            return err;
+        });
 }
 } // namespace SetRegulatoryConfig
 namespace SetRegulatoryConfigResponse {
@@ -176,16 +172,7 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader, FabricIndex aAccessingFabricIndex)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
-
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
-    }
+    return detail::DecodeRequestFields(reader, this, aAccessingFabricIndex, nullptr);
 }
 } // namespace CommissioningComplete
 namespace CommissioningCompleteResponse {
@@ -233,25 +220,23 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kTCVersion))
-        {
-            err = DataModel::Decode(reader, TCVersion);
-        }
-        else if (__context_tag == to_underlying(Fields::kTCUserResponse))
-        {
-            err = DataModel::Decode(reader, TCUserResponse);
-        }
+            if (contextTag == to_underlying(Fields::kTCVersion))
+            {
+                err = DataModel::Decode(fieldReader, request.TCVersion);
+            }
+            else if (contextTag == to_underlying(Fields::kTCUserResponse))
+            {
+                err = DataModel::Decode(fieldReader, request.TCUserResponse);
+            }
 
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
-    }
+            return err;
+        });
 }
 } // namespace SetTCAcknowledgements
 namespace SetTCAcknowledgementsResponse {

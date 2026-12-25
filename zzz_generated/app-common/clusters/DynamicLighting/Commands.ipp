@@ -43,33 +43,31 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kEffectID))
-        {
-            err = DataModel::Decode(reader, effectID);
-        }
-        else if (__context_tag == to_underlying(Fields::kSpeed))
-        {
-            err = DataModel::Decode(reader, speed);
-        }
-        else if (__context_tag == to_underlying(Fields::kColorMode))
-        {
-            err = DataModel::Decode(reader, colorMode);
-        }
-        else if (__context_tag == to_underlying(Fields::kColorPalette))
-        {
-            err = DataModel::Decode(reader, colorPalette);
-        }
+            if (contextTag == to_underlying(Fields::kEffectID))
+            {
+                err = DataModel::Decode(fieldReader, request.effectID);
+            }
+            else if (contextTag == to_underlying(Fields::kSpeed))
+            {
+                err = DataModel::Decode(fieldReader, request.speed);
+            }
+            else if (contextTag == to_underlying(Fields::kColorMode))
+            {
+                err = DataModel::Decode(fieldReader, request.colorMode);
+            }
+            else if (contextTag == to_underlying(Fields::kColorPalette))
+            {
+                err = DataModel::Decode(fieldReader, request.colorPalette);
+            }
 
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
-    }
+            return err;
+        });
 }
 } // namespace StartEffect
 namespace StopEffect {
@@ -82,16 +80,7 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
-
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
-    }
+    return detail::DecodeRequestFields(reader, this, kUndefinedFabricIndex, nullptr);
 }
 } // namespace StopEffect
 } // namespace Commands

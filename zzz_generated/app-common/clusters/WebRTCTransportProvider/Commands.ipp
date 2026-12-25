@@ -49,57 +49,55 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader, FabricIndex aAccessingFabricIndex)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
+    return detail::DecodeRequestFields(
+        reader, this, aAccessingFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kStreamUsage))
-        {
-            err = DataModel::Decode(reader, streamUsage);
-        }
-        else if (__context_tag == to_underlying(Fields::kOriginatingEndpointID))
-        {
-            err = DataModel::Decode(reader, originatingEndpointID);
-        }
-        else if (__context_tag == to_underlying(Fields::kVideoStreamID))
-        {
-            err = DataModel::Decode(reader, videoStreamID);
-        }
-        else if (__context_tag == to_underlying(Fields::kAudioStreamID))
-        {
-            err = DataModel::Decode(reader, audioStreamID);
-        }
-        else if (__context_tag == to_underlying(Fields::kICEServers))
-        {
-            err = DataModel::Decode(reader, ICEServers);
-        }
-        else if (__context_tag == to_underlying(Fields::kICETransportPolicy))
-        {
-            err = DataModel::Decode(reader, ICETransportPolicy);
-        }
-        else if (__context_tag == to_underlying(Fields::kMetadataEnabled))
-        {
-            err = DataModel::Decode(reader, metadataEnabled);
-        }
-        else if (__context_tag == to_underlying(Fields::kSFrameConfig))
-        {
-            err = DataModel::Decode(reader, SFrameConfig);
-        }
-        else if (__context_tag == to_underlying(Fields::kVideoStreams))
-        {
-            err = DataModel::Decode(reader, videoStreams);
-        }
-        else if (__context_tag == to_underlying(Fields::kAudioStreams))
-        {
-            err = DataModel::Decode(reader, audioStreams);
-        }
+            if (contextTag == to_underlying(Fields::kStreamUsage))
+            {
+                err = DataModel::Decode(fieldReader, request.streamUsage);
+            }
+            else if (contextTag == to_underlying(Fields::kOriginatingEndpointID))
+            {
+                err = DataModel::Decode(fieldReader, request.originatingEndpointID);
+            }
+            else if (contextTag == to_underlying(Fields::kVideoStreamID))
+            {
+                err = DataModel::Decode(fieldReader, request.videoStreamID);
+            }
+            else if (contextTag == to_underlying(Fields::kAudioStreamID))
+            {
+                err = DataModel::Decode(fieldReader, request.audioStreamID);
+            }
+            else if (contextTag == to_underlying(Fields::kICEServers))
+            {
+                err = DataModel::Decode(fieldReader, request.ICEServers);
+            }
+            else if (contextTag == to_underlying(Fields::kICETransportPolicy))
+            {
+                err = DataModel::Decode(fieldReader, request.ICETransportPolicy);
+            }
+            else if (contextTag == to_underlying(Fields::kMetadataEnabled))
+            {
+                err = DataModel::Decode(fieldReader, request.metadataEnabled);
+            }
+            else if (contextTag == to_underlying(Fields::kSFrameConfig))
+            {
+                err = DataModel::Decode(fieldReader, request.SFrameConfig);
+            }
+            else if (contextTag == to_underlying(Fields::kVideoStreams))
+            {
+                err = DataModel::Decode(fieldReader, request.videoStreams);
+            }
+            else if (contextTag == to_underlying(Fields::kAudioStreams))
+            {
+                err = DataModel::Decode(fieldReader, request.audioStreams);
+            }
 
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
-    }
+            return err;
+        });
 }
 } // namespace SolicitOffer
 namespace SolicitOfferResponse {
@@ -167,65 +165,63 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader, FabricIndex aAccessingFabricIndex)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
+    return detail::DecodeRequestFields(
+        reader, this, aAccessingFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kWebRTCSessionID))
-        {
-            err = DataModel::Decode(reader, webRTCSessionID);
-        }
-        else if (__context_tag == to_underlying(Fields::kSdp))
-        {
-            err = DataModel::Decode(reader, sdp);
-        }
-        else if (__context_tag == to_underlying(Fields::kStreamUsage))
-        {
-            err = DataModel::Decode(reader, streamUsage);
-        }
-        else if (__context_tag == to_underlying(Fields::kOriginatingEndpointID))
-        {
-            err = DataModel::Decode(reader, originatingEndpointID);
-        }
-        else if (__context_tag == to_underlying(Fields::kVideoStreamID))
-        {
-            err = DataModel::Decode(reader, videoStreamID);
-        }
-        else if (__context_tag == to_underlying(Fields::kAudioStreamID))
-        {
-            err = DataModel::Decode(reader, audioStreamID);
-        }
-        else if (__context_tag == to_underlying(Fields::kICEServers))
-        {
-            err = DataModel::Decode(reader, ICEServers);
-        }
-        else if (__context_tag == to_underlying(Fields::kICETransportPolicy))
-        {
-            err = DataModel::Decode(reader, ICETransportPolicy);
-        }
-        else if (__context_tag == to_underlying(Fields::kMetadataEnabled))
-        {
-            err = DataModel::Decode(reader, metadataEnabled);
-        }
-        else if (__context_tag == to_underlying(Fields::kSFrameConfig))
-        {
-            err = DataModel::Decode(reader, SFrameConfig);
-        }
-        else if (__context_tag == to_underlying(Fields::kVideoStreams))
-        {
-            err = DataModel::Decode(reader, videoStreams);
-        }
-        else if (__context_tag == to_underlying(Fields::kAudioStreams))
-        {
-            err = DataModel::Decode(reader, audioStreams);
-        }
+            if (contextTag == to_underlying(Fields::kWebRTCSessionID))
+            {
+                err = DataModel::Decode(fieldReader, request.webRTCSessionID);
+            }
+            else if (contextTag == to_underlying(Fields::kSdp))
+            {
+                err = DataModel::Decode(fieldReader, request.sdp);
+            }
+            else if (contextTag == to_underlying(Fields::kStreamUsage))
+            {
+                err = DataModel::Decode(fieldReader, request.streamUsage);
+            }
+            else if (contextTag == to_underlying(Fields::kOriginatingEndpointID))
+            {
+                err = DataModel::Decode(fieldReader, request.originatingEndpointID);
+            }
+            else if (contextTag == to_underlying(Fields::kVideoStreamID))
+            {
+                err = DataModel::Decode(fieldReader, request.videoStreamID);
+            }
+            else if (contextTag == to_underlying(Fields::kAudioStreamID))
+            {
+                err = DataModel::Decode(fieldReader, request.audioStreamID);
+            }
+            else if (contextTag == to_underlying(Fields::kICEServers))
+            {
+                err = DataModel::Decode(fieldReader, request.ICEServers);
+            }
+            else if (contextTag == to_underlying(Fields::kICETransportPolicy))
+            {
+                err = DataModel::Decode(fieldReader, request.ICETransportPolicy);
+            }
+            else if (contextTag == to_underlying(Fields::kMetadataEnabled))
+            {
+                err = DataModel::Decode(fieldReader, request.metadataEnabled);
+            }
+            else if (contextTag == to_underlying(Fields::kSFrameConfig))
+            {
+                err = DataModel::Decode(fieldReader, request.SFrameConfig);
+            }
+            else if (contextTag == to_underlying(Fields::kVideoStreams))
+            {
+                err = DataModel::Decode(fieldReader, request.videoStreams);
+            }
+            else if (contextTag == to_underlying(Fields::kAudioStreams))
+            {
+                err = DataModel::Decode(fieldReader, request.audioStreams);
+            }
 
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
-    }
+            return err;
+        });
 }
 } // namespace ProvideOffer
 namespace ProvideOfferResponse {
@@ -278,25 +274,23 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader, FabricIndex aAccessingFabricIndex)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
+    return detail::DecodeRequestFields(
+        reader, this, aAccessingFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kWebRTCSessionID))
-        {
-            err = DataModel::Decode(reader, webRTCSessionID);
-        }
-        else if (__context_tag == to_underlying(Fields::kSdp))
-        {
-            err = DataModel::Decode(reader, sdp);
-        }
+            if (contextTag == to_underlying(Fields::kWebRTCSessionID))
+            {
+                err = DataModel::Decode(fieldReader, request.webRTCSessionID);
+            }
+            else if (contextTag == to_underlying(Fields::kSdp))
+            {
+                err = DataModel::Decode(fieldReader, request.sdp);
+            }
 
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
-    }
+            return err;
+        });
 }
 } // namespace ProvideAnswer
 namespace ProvideICECandidates {
@@ -311,25 +305,23 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader, FabricIndex aAccessingFabricIndex)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
+    return detail::DecodeRequestFields(
+        reader, this, aAccessingFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kWebRTCSessionID))
-        {
-            err = DataModel::Decode(reader, webRTCSessionID);
-        }
-        else if (__context_tag == to_underlying(Fields::kICECandidates))
-        {
-            err = DataModel::Decode(reader, ICECandidates);
-        }
+            if (contextTag == to_underlying(Fields::kWebRTCSessionID))
+            {
+                err = DataModel::Decode(fieldReader, request.webRTCSessionID);
+            }
+            else if (contextTag == to_underlying(Fields::kICECandidates))
+            {
+                err = DataModel::Decode(fieldReader, request.ICECandidates);
+            }
 
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
-    }
+            return err;
+        });
 }
 } // namespace ProvideICECandidates
 namespace EndSession {
@@ -344,25 +336,23 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader, FabricIndex aAccessingFabricIndex)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
+    return detail::DecodeRequestFields(
+        reader, this, aAccessingFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kWebRTCSessionID))
-        {
-            err = DataModel::Decode(reader, webRTCSessionID);
-        }
-        else if (__context_tag == to_underlying(Fields::kReason))
-        {
-            err = DataModel::Decode(reader, reason);
-        }
+            if (contextTag == to_underlying(Fields::kWebRTCSessionID))
+            {
+                err = DataModel::Decode(fieldReader, request.webRTCSessionID);
+            }
+            else if (contextTag == to_underlying(Fields::kReason))
+            {
+                err = DataModel::Decode(fieldReader, request.reason);
+            }
 
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
-    }
+            return err;
+        });
 }
 } // namespace EndSession
 } // namespace Commands

@@ -60,11 +60,28 @@ CHIP_ERROR StructDecodeIterator::Next(uint8_t & context_tag)
     return CHIP_ERROR_END_OF_TLV;
 }
 
-CHIP_ERROR RequestDecodeError(CHIP_ERROR err)
+CHIP_ERROR DecodeRequestFields(TLV::TLVReader & reader, void * self, FabricIndex accessingFabricIndex,
+                               RequestFieldDecoder decodeField)
 {
-    VerifyOrReturnError(!err.IsIMStatus(), err);
-    ChipLogError(DataManagement, "Failed to decode command fields: %" CHIP_ERROR_FORMAT, err.Format());
-    return CHIP_IM_GLOBAL_STATUS(InvalidCommand);
+    StructDecodeIterator iterator(reader);
+    while (true)
+    {
+        uint8_t contextTag = 0;
+        CHIP_ERROR err     = iterator.Next(contextTag);
+        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
+
+        if (err == CHIP_NO_ERROR && decodeField != nullptr)
+        {
+            err = decodeField(self, reader, contextTag, accessingFabricIndex);
+        }
+
+        if (err != CHIP_NO_ERROR)
+        {
+            VerifyOrReturnError(!err.IsIMStatus(), err);
+            ChipLogError(DataManagement, "Failed to decode command fields: %" CHIP_ERROR_FORMAT, err.Format());
+            return CHIP_IM_GLOBAL_STATUS(InvalidCommand);
+        }
+    }
 }
 
 } // namespace detail

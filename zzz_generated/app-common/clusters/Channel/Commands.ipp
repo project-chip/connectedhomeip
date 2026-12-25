@@ -40,21 +40,19 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kMatch))
-        {
-            err = DataModel::Decode(reader, match);
-        }
+            if (contextTag == to_underlying(Fields::kMatch))
+            {
+                err = DataModel::Decode(fieldReader, request.match);
+            }
 
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
-    }
+            return err;
+        });
 }
 } // namespace ChangeChannel
 namespace ChangeChannelResponse {
@@ -102,25 +100,23 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kMajorNumber))
-        {
-            err = DataModel::Decode(reader, majorNumber);
-        }
-        else if (__context_tag == to_underlying(Fields::kMinorNumber))
-        {
-            err = DataModel::Decode(reader, minorNumber);
-        }
+            if (contextTag == to_underlying(Fields::kMajorNumber))
+            {
+                err = DataModel::Decode(fieldReader, request.majorNumber);
+            }
+            else if (contextTag == to_underlying(Fields::kMinorNumber))
+            {
+                err = DataModel::Decode(fieldReader, request.minorNumber);
+            }
 
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
-    }
+            return err;
+        });
 }
 } // namespace ChangeChannelByNumber
 namespace SkipChannel {
@@ -134,21 +130,19 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kCount))
-        {
-            err = DataModel::Decode(reader, count);
-        }
+            if (contextTag == to_underlying(Fields::kCount))
+            {
+                err = DataModel::Decode(fieldReader, request.count);
+            }
 
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
-    }
+            return err;
+        });
 }
 } // namespace SkipChannel
 namespace GetProgramGuide {
@@ -168,45 +162,43 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kStartTime))
-        {
-            err = DataModel::Decode(reader, startTime);
-        }
-        else if (__context_tag == to_underlying(Fields::kEndTime))
-        {
-            err = DataModel::Decode(reader, endTime);
-        }
-        else if (__context_tag == to_underlying(Fields::kChannelList))
-        {
-            err = DataModel::Decode(reader, channelList);
-        }
-        else if (__context_tag == to_underlying(Fields::kPageToken))
-        {
-            err = DataModel::Decode(reader, pageToken);
-        }
-        else if (__context_tag == to_underlying(Fields::kRecordingFlag))
-        {
-            err = DataModel::Decode(reader, recordingFlag);
-        }
-        else if (__context_tag == to_underlying(Fields::kExternalIDList))
-        {
-            err = DataModel::Decode(reader, externalIDList);
-        }
-        else if (__context_tag == to_underlying(Fields::kData))
-        {
-            err = DataModel::Decode(reader, data);
-        }
+            if (contextTag == to_underlying(Fields::kStartTime))
+            {
+                err = DataModel::Decode(fieldReader, request.startTime);
+            }
+            else if (contextTag == to_underlying(Fields::kEndTime))
+            {
+                err = DataModel::Decode(fieldReader, request.endTime);
+            }
+            else if (contextTag == to_underlying(Fields::kChannelList))
+            {
+                err = DataModel::Decode(fieldReader, request.channelList);
+            }
+            else if (contextTag == to_underlying(Fields::kPageToken))
+            {
+                err = DataModel::Decode(fieldReader, request.pageToken);
+            }
+            else if (contextTag == to_underlying(Fields::kRecordingFlag))
+            {
+                err = DataModel::Decode(fieldReader, request.recordingFlag);
+            }
+            else if (contextTag == to_underlying(Fields::kExternalIDList))
+            {
+                err = DataModel::Decode(fieldReader, request.externalIDList);
+            }
+            else if (contextTag == to_underlying(Fields::kData))
+            {
+                err = DataModel::Decode(fieldReader, request.data);
+            }
 
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
-    }
+            return err;
+        });
 }
 } // namespace GetProgramGuide
 namespace ProgramGuideResponse {
@@ -256,33 +248,31 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kProgramIdentifier))
-        {
-            err = DataModel::Decode(reader, programIdentifier);
-        }
-        else if (__context_tag == to_underlying(Fields::kShouldRecordSeries))
-        {
-            err = DataModel::Decode(reader, shouldRecordSeries);
-        }
-        else if (__context_tag == to_underlying(Fields::kExternalIDList))
-        {
-            err = DataModel::Decode(reader, externalIDList);
-        }
-        else if (__context_tag == to_underlying(Fields::kData))
-        {
-            err = DataModel::Decode(reader, data);
-        }
+            if (contextTag == to_underlying(Fields::kProgramIdentifier))
+            {
+                err = DataModel::Decode(fieldReader, request.programIdentifier);
+            }
+            else if (contextTag == to_underlying(Fields::kShouldRecordSeries))
+            {
+                err = DataModel::Decode(fieldReader, request.shouldRecordSeries);
+            }
+            else if (contextTag == to_underlying(Fields::kExternalIDList))
+            {
+                err = DataModel::Decode(fieldReader, request.externalIDList);
+            }
+            else if (contextTag == to_underlying(Fields::kData))
+            {
+                err = DataModel::Decode(fieldReader, request.data);
+            }
 
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
-    }
+            return err;
+        });
 }
 } // namespace RecordProgram
 namespace CancelRecordProgram {
@@ -299,33 +289,31 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kProgramIdentifier))
-        {
-            err = DataModel::Decode(reader, programIdentifier);
-        }
-        else if (__context_tag == to_underlying(Fields::kShouldRecordSeries))
-        {
-            err = DataModel::Decode(reader, shouldRecordSeries);
-        }
-        else if (__context_tag == to_underlying(Fields::kExternalIDList))
-        {
-            err = DataModel::Decode(reader, externalIDList);
-        }
-        else if (__context_tag == to_underlying(Fields::kData))
-        {
-            err = DataModel::Decode(reader, data);
-        }
+            if (contextTag == to_underlying(Fields::kProgramIdentifier))
+            {
+                err = DataModel::Decode(fieldReader, request.programIdentifier);
+            }
+            else if (contextTag == to_underlying(Fields::kShouldRecordSeries))
+            {
+                err = DataModel::Decode(fieldReader, request.shouldRecordSeries);
+            }
+            else if (contextTag == to_underlying(Fields::kExternalIDList))
+            {
+                err = DataModel::Decode(fieldReader, request.externalIDList);
+            }
+            else if (contextTag == to_underlying(Fields::kData))
+            {
+                err = DataModel::Decode(fieldReader, request.data);
+            }
 
-        VerifyOrReturnError(err == CHIP_NO_ERROR, detail::RequestDecodeError(err));
-    }
+            return err;
+        });
 }
 } // namespace CancelRecordProgram
 } // namespace Commands
