@@ -60,6 +60,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) MTRAsyncWorkQueue<MTRDeviceController *> * concurrentSubscriptionPool;
 @property (nonatomic, readonly) MTRAsyncWorkQueue<MTRDeviceController *> * sessionAttemptPool;
 @property (nonatomic, readonly, nullable) NSNumber * compressedFabricID;
+- (void)addRunAssertion;
+- (void)removeRunAssertion;
 @end
 
 MTR_TESTABLE_DIRECT_MEMBERS

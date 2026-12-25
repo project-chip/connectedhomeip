@@ -1,6 +1,6 @@
 /*
  *
- *    Copyright (c) 2023 Project CHIP Authors
+ *    Copyright (c) 2026 Project CHIP Authors
  *    All rights reserved.
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
@@ -16,25 +16,10 @@
  *    limitations under the License.
  */
 
-#pragma once
+#include <PlatformCommissioningProxyOverride.h>
 
-#include "AppTaskCommon.h"
+namespace chip::app {
 
-class AppTask : public AppTaskCommon
-{
-private:
-    friend AppTask & GetAppTask(void);
-    friend class AppTaskCommon;
+void RegisterCommissioningProxyOverride(PosixDeviceFactory & factory, TimerDelegate & timerDelegate, FabricTable & fabricTable) {}
 
-    CHIP_ERROR Init(void);
-
-    static void TemperatureMeasurementUpdateTimerTimeoutCallback(k_timer * timer);
-    static void TemperatureMeasurementUpdateTimerEventHandler(AppEvent * aEvent);
-
-    static AppTask sAppTask;
-};
-
-inline AppTask & GetAppTask(void)
-{
-    return AppTask::sAppTask;
-}
+} // namespace chip::app
