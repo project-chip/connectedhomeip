@@ -93,8 +93,6 @@ CameraApp::CameraApp(chip::EndpointId aClustersEndpoint, CameraDeviceInterface *
     mZoneMgmtServerPtr = std::make_unique<ZoneMgmtServer>(mCameraDevice->GetZoneManagementDelegate(), mEndpoint, zoneMgmtFeatures,
                                                           appMaxUserDefinedZones, appMaxZones, sensitivityMax, appTwoDCartesianMax);
 
-    TEMPORARY_RETURN_IGNORED mZoneMgmtServerPtr->SetSensitivity(mCameraDevice->GetCameraHALInterface().GetDetectionSensitivity());
-
     // Fetch all initialization paramaters for the AV Analysis Server
     BitFlags<AvAnalysis::Feature, uint32_t> avAnalysisFeatures;
     uint8_t maxAnalysisStreams = 0;
