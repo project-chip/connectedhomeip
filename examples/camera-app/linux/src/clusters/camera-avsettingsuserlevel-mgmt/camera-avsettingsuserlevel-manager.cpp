@@ -174,13 +174,21 @@ Status CameraAVSettingsUserLevelManager::DPTZSetViewport(uint16_t aVideoStreamID
     {
         if (stream.videoStreamParams.videoStreamID == aVideoStreamID && stream.isAllocated)
         {
+            // Validate coordinate ordering and sensor bounds before subtracting coordinates.
+            VideoSensorParamsStruct sensorParms = mCameraDeviceHAL->GetCameraHALInterface().GetVideoSensorParams();
+            if (aViewport.x1 >= aViewport.x2 || aViewport.y1 >= aViewport.y2 || aViewport.x2 > sensorParms.sensorWidth ||
+                aViewport.y2 > sensorParms.sensorHeight)
+            {
+                ChipLogError(Camera, "CameraApp: DPTZSetViewport with invalid or out-of-bounds viewport coordinates");
+                return Status::ConstraintError;
+            }
+
             // Validate the received viewport dimensions against the minimum and maximum sizes
             // for the stream's aspect ratio.
             //
             uint16_t requestedWidth             = aViewport.x2 - aViewport.x1;
             uint16_t requestedHeight            = aViewport.y2 - aViewport.y1;
             VideoResolutionStruct minResolution = mCameraDeviceHAL->GetCameraHALInterface().GetMinViewport();
-            VideoSensorParamsStruct sensorParms = mCameraDeviceHAL->GetCameraHALInterface().GetVideoSensorParams();
             const ViewportLimits limits = GetViewportLimits(stream.videoStreamParams.maxResolution, minResolution, sensorParms);
             if ((requestedWidth < limits.minWidth) || (requestedHeight < limits.minHeight) || (requestedWidth > limits.maxWidth) ||
                 (requestedHeight > limits.maxHeight))
