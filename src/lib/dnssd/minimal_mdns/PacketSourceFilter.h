@@ -22,6 +22,10 @@
 #include <inet/InetConfig.h>
 #include <lib/core/CHIPError.h>
 
+#if CHIP_SYSTEM_CONFIG_USE_ZEPHYR_NET_IF
+#include <lib/dnssd/minimal_mdns/PacketSourceFilterZephyr.h>
+#endif // CHIP_SYSTEM_CONFIG_USE_ZEPHYR_NET_IF
+
 namespace mdns {
 namespace Minimal {
 
@@ -85,6 +89,27 @@ bool IsFromAttachedSubnet(const chip::Inet::IPPacketInfo & info, AddressIterator
     }
     return false;
 }
+
+#if CHIP_SYSTEM_CONFIG_USE_ZEPHYR_NET_IF
+/// Zephyr version of IsFromAttachedSubnet(). The Zephyr InterfaceAddressIterator reports no
+/// IPv4 addresses and /128 for IPv6 addresses without an on-link prefix, so it cannot be used.
+inline bool IsFromZephyrOnLinkSubnet(const chip::Inet::IPPacketInfo & info)
+{
+    const int interfaceIndex = info.Interface.IsPresent() ? info.Interface.GetPlatformInterface() : 0;
+
+#if INET_CONFIG_ENABLE_IPV4
+    if (info.SrcAddress.IsIPv4())
+    {
+        const in_addr source = info.SrcAddress.ToIPv4();
+        return IsOnLinkForZephyrInterface(interfaceIndex,
+                                          chip::ByteSpan(reinterpret_cast<const uint8_t *>(&source), sizeof(source)));
+    }
+#endif // INET_CONFIG_ENABLE_IPV4
+
+    const in6_addr source = info.SrcAddress.ToIPv6();
+    return IsOnLinkForZephyrInterface(interfaceIndex, chip::ByteSpan(reinterpret_cast<const uint8_t *>(&source), sizeof(source)));
+}
+#endif // CHIP_SYSTEM_CONFIG_USE_ZEPHYR_NET_IF
 
 } // namespace Minimal
 } // namespace mdns
