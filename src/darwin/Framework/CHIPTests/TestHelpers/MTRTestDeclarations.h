@@ -84,6 +84,7 @@ MTR_TESTABLE_DIRECT_MEMBERS
 
 @interface MTRDevice (Test)
 - (BOOL)_attributeReadNeedsReadThroughForPath:(MTRAttributePath *)attributePath params:(MTRReadParams * _Nullable)params;
+- (NSDictionary<NSString *, id> * _Nullable)_attributeValueDictionaryForAttributePath:(MTRAttributePath *)attributePath;
 - (NSMutableArray<NSNumber *> *)arrayOfNumbersFromAttributeValue:(MTRDeviceDataValueDictionary)dataDictionary;
 - (void)setStorageBehaviorConfiguration:(MTRDeviceStorageBehaviorConfiguration *)storageBehaviorConfiguration;
 - (void)_deviceMayBeReachable;

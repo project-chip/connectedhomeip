@@ -6571,12 +6571,10 @@ static MTRCommandWithRequiredResponse * MTRTestOnCommandExpectingOn(NSNumber * e
     return command;
 }
 
+// Returns the expected or cached value without scheduling a read-through, so no read result can change it.
 static NSDictionary<NSString *, id> * _Nullable MTRTestReadOnOff(MTRDevice * device, NSNumber * endpointID)
 {
-    return [device readAttributeWithEndpointID:endpointID
-                                     clusterID:@(MTRClusterIDTypeOnOffID)
-                                   attributeID:@(MTRAttributeIDTypeClusterOnOffAttributeOnOffID)
-                                        params:nil];
+    return [device _attributeValueDictionaryForAttributePath:MTRTestOnOffAttributePath(endpointID)];
 }
 
 - (void)test045k_MTRDeviceInvokeGroupSetsExpectedValues
