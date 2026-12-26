@@ -688,4 +688,71 @@
     XCTAssertEqual([workQueue itemCount], 0, @"Queue should be empty after all items complete");
 }
 
+#ifdef DEBUG
+// Starts a work item that never completes, then enqueues two more behind it, and returns how many times the queue logged the
+// stuck item as long-running.
+- (NSUInteger)_longRunningLogCountWithThreshold:(NSTimeInterval)threshold waitBeforeEnqueue:(NSTimeInterval)wait
+{
+    [MTRAsyncWorkQueue setRunningWorkItemLogThresholdForTesting:threshold];
+
+    __block os_unfair_lock linesLock = OS_UNFAIR_LOCK_INIT;
+    NSMutableArray<NSString *> * lines = [NSMutableArray array];
+    MTRSetLogCallback(MTRLogTypeDetail, ^(MTRLogType type, NSString * moduleName, NSString * message) {
+        if ([message containsString:@" running for "]) {
+            os_unfair_lock_lock(&linesLock);
+            [lines addObject:message];
+            os_unfair_lock_unlock(&linesLock);
+        }
+    });
+    [self addTeardownBlock:^{
+        MTRSetLogCallback(MTRLogTypeError, nil);
+        [MTRAsyncWorkQueue setRunningWorkItemLogThresholdForTesting:0];
+    }];
+
+    id context = [[NSObject alloc] init];
+    MTRAsyncWorkQueue * workQueue = [[MTRAsyncWorkQueue alloc] initWithContext:context];
+
+    XCTestExpectation * started = [self expectationWithDescription:@"Stuck work item started"];
+    MTRAsyncWorkItem * stuckItem = [[MTRAsyncWorkItem alloc] initWithQueue:self.backgroundQueue];
+    stuckItem.readyHandler = ^(id handlerContext, NSInteger retryCount, MTRAsyncWorkCompletionBlock completion) {
+        [started fulfill];
+        // Never calls completion.
+    };
+    [workQueue enqueueWorkItem:stuckItem description:@"stuck item"];
+    [self waitForExpectations:@[ started ] timeout:5];
+
+    [NSThread sleepForTimeInterval:wait];
+    for (NSString * description in @[ @"second item", @"third item" ]) {
+        MTRAsyncWorkItem * item = [[MTRAsyncWorkItem alloc] initWithQueue:self.backgroundQueue];
+        item.readyHandler = ^(id handlerContext, NSInteger retryCount, MTRAsyncWorkCompletionBlock completion) {
+            completion(MTRAsyncWorkComplete);
+        };
+        [workQueue enqueueWorkItem:item description:description];
+    }
+    [NSThread sleepForTimeInterval:0.5];
+    [workQueue invalidate];
+
+    NSString * expected = [NSString stringWithFormat:@"work item [%llu] running for ", stuckItem.uniqueID];
+    os_unfair_lock_lock(&linesLock);
+    NSUInteger count = 0;
+    for (NSString * line in lines) {
+        if ([line containsString:expected] && [line hasSuffix:@"waiting: stuck item"]) {
+            count++;
+        }
+    }
+    os_unfair_lock_unlock(&linesLock);
+    return count;
+}
+
+- (void)testLongRunningItemLoggedOnceWhenWorkQueuesBehindIt
+{
+    XCTAssertEqual([self _longRunningLogCountWithThreshold:0.2 waitBeforeEnqueue:0.4], 1u);
+}
+
+- (void)testItemBelowThresholdNotLogged
+{
+    XCTAssertEqual([self _longRunningLogCountWithThreshold:30 waitBeforeEnqueue:0.4], 0u);
+}
+#endif // DEBUG
+
 @end
