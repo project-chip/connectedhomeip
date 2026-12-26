@@ -120,7 +120,7 @@ public:
 
     System::Clock::Timeout GetTimeout();
     // If True, there's been a timeout in the transfer as measured by no download progress after 'mTimeout' seconds.
-    // If False, there's been progress in the transfer.
+    // If False, there's been progress in the transfer: a block query was sent or a block was received.
     bool HasTransferTimedOut();
 
 private:
@@ -154,8 +154,10 @@ private:
     // Timeout value in seconds to abort the download if there's no progress in the transfer session.
     System::Clock::Timeout mTimeout = System::Clock::kZero;
     // Tracks the last block counter used during the transfer session as of the previous check.
-    uint32_t mPrevBlockCounter   = 0;
-    FinalizeState mFinalizeState = FinalizeState::kNone;
+    uint32_t mPrevBlockCounter = 0;
+    // Set when a block is received, and cleared by the progress check.
+    bool mBlockReceivedSinceCheck = false;
+    FinalizeState mFinalizeState  = FinalizeState::kNone;
     std::optional<uint32_t> mImageVersion;
     ScopedNodeId mImageProvider;
     // SHA-256 over the version, provider and file designator of the image the processor holds data of; empty if unknown.
