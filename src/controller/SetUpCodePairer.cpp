@@ -69,7 +69,10 @@ CHIP_ERROR SetUpCodePairer::PairDevice(NodeId remoteId, const char * setUpCode, 
             mDiscoveryType == discoveryType)
         {
             // Not passing a discriminator is ok, since we have only one payload.
+            auto successesBefore = mPASESuccessCount;
             NotifyCommissionableDeviceDiscovered(resolutionData.Value(), /* matchedLongDiscriminator = */ std::nullopt);
+            VerifyOrReturnError(mWaitingForPASE || DiscoveryInProgress() || mPASESuccessCount != successesBefore,
+                                NoPASEInFlightError());
             return CHIP_NO_ERROR;
         }
     }
@@ -85,7 +88,9 @@ CHIP_ERROR SetUpCodePairer::PairDevice(NodeId remoteId, const char * setUpCode, 
     {
         // No need to pass in a discriminator if we have only one payload, which
         // is good because we don't have a full discriminator here anyway.
+        auto successesBefore = mPASESuccessCount;
         NotifyCommissionableDeviceDiscovered(resolutionData.Value(), /* matchedLongDiscriminator = */ std::nullopt);
+        VerifyOrReturnError(mWaitingForPASE || mPASESuccessCount != successesBefore, NoPASEInFlightError());
         return CHIP_NO_ERROR;
     }
 
@@ -555,6 +560,7 @@ bool SetUpCodePairer::ConnectToDiscoveredDevice()
         }
 
         // Failed to start establishing PASE.  Move on to the next item.
+        mLastPASEStartError = err;
         mCurrentPASEParameters.ClearValue();
         mCurrentPASEPayload.reset();
         PASEEstablishmentComplete();
@@ -875,11 +881,25 @@ void SetUpCodePairer::ResetDiscoveryState()
 
     mDiscoveredParameters.clear();
     mCurrentPASEParameters.ClearValue();
-    mLastPASEError = CHIP_NO_ERROR;
+    mLastPASEError      = CHIP_NO_ERROR;
+    mLastPASEStartError = CHIP_NO_ERROR;
 
     mSetupPayloads.clear();
 
     mSystemLayer->CancelTimer(OnDeviceDiscoveredTimeoutCallback, this);
+}
+
+CHIP_ERROR SetUpCodePairer::NoPASEInFlightError() const
+{
+    if (mLastPASEError != CHIP_NO_ERROR)
+    {
+        return mLastPASEError;
+    }
+    if (mLastPASEStartError != CHIP_NO_ERROR)
+    {
+        return mLastPASEStartError;
+    }
+    return CHIP_ERROR_INCORRECT_STATE;
 }
 
 void SetUpCodePairer::ExpectPASEEstablishment()
@@ -949,6 +969,7 @@ void SetUpCodePairer::OnPairingComplete(CHIP_ERROR error, const std::optional<Re
         ChipLogProgress(Controller, "PASE session established with commissionee. Stopping discovery.");
         ResetDiscoveryState();
         mRemoteId = kUndefinedNodeId;
+        ++mPASESuccessCount;
         MATTER_LOG_METRIC_END(kMetricSetupCodePairerPairDevice, error);
         if (pairingDelegate != nullptr)
         {
@@ -981,10 +1002,10 @@ void SetUpCodePairer::OnPairingComplete(CHIP_ERROR error, const std::optional<Re
 
     // We failed to establish PASE.  Try the next thing we have discovered, if
     // any.
+    mLastPASEError = error;
     if (TryNextRendezvousParameters())
     {
         // Keep waiting until that finishes.  Don't call OnPairingComplete yet.
-        mLastPASEError = error;
         return;
     }
 

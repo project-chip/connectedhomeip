@@ -524,6 +524,7 @@ typedef void (^CommissionDeviceBlock)(MTRCommissioningParameters *);
         // _cppCommissioner, so we're not in a state where we claim to be
         // running but are actually partially shut down.
         _cppCommissioner = nullptr;
+        [_deviceControllerDelegateBridge->CommissioningActivityTracker() endAllWithOutcome:MTRCommissioningActivityOutcomeCancelled];
         commissionerToShutDown->Shutdown();
         // Don't clear out our fabric index association until controller
         // shutdown completes, in case it wants to write to storage as it
@@ -949,7 +950,10 @@ static inline void emitMetricForSetupPayload(MTRSetupPayload * payload)
         self->_operationalCredentialsDelegate->SetDeviceID(deviceID);
 
         MATTER_LOG_METRIC_BEGIN(kMetricSetupPASESession);
+        auto * activityTracker = self->_deviceControllerDelegateBridge->CommissioningActivityTracker();
+        [activityTracker willEstablishPASEForNodeID:deviceID];
         errorCode = self->_cppCommissioner->EstablishPASEConnection(deviceID, commissioning.setupPayload.UTF8String);
+        [activityTracker didEstablishPASEForNodeID:deviceID succeeded:(errorCode == CHIP_NO_ERROR) parameters:commissioning.parameters];
         if (CHIP_NO_ERROR == errorCode) {
             self->_deviceControllerDelegateBridge->SetDeviceNodeID(commissioningID.unsignedLongLongValue);
             self->_deviceControllerDelegateBridge->setDelegate(self, commissioning, self->_commissioningQueue);
@@ -1054,7 +1058,10 @@ static inline void emitMetricForSetupPayload(MTRSetupPayload * payload)
             params.Value().SetSetupPINCode(pinCode);
 
             MATTER_LOG_METRIC_BEGIN(kMetricSetupPASESession);
+            auto * activityTracker = self->_deviceControllerDelegateBridge->CommissioningActivityTracker();
+            [activityTracker willEstablishPASEForNodeID:nodeId];
             errorCode = self->_cppCommissioner->EstablishPASEConnection(nodeId, params.Value());
+            [activityTracker didEstablishPASEForNodeID:nodeId succeeded:(errorCode == CHIP_NO_ERROR) parameters:nil];
             if (CHIP_NO_ERROR == errorCode) {
                 self->_deviceControllerDelegateBridge->SetDeviceNodeID(nodeId);
             } else {
@@ -1072,6 +1079,9 @@ static inline void emitMetricForSetupPayload(MTRSetupPayload * payload)
                 return ![MTRDeviceController_Concrete checkForError:errorCode logMsg:kDeviceControllerErrorSetupCodeGen error:error];
             }
 
+            auto * activityTracker = self->_deviceControllerDelegateBridge->CommissioningActivityTracker();
+            [activityTracker willEstablishPASEForNodeID:nodeId];
+            BOOL anyPASEStarted = NO;
             for (id key in discoveredDevice.interfaces) {
                 auto resolutionData = discoveredDevice.interfaces[key].resolutionData;
                 if (!resolutionData.HasValue()) {
@@ -1081,13 +1091,22 @@ static inline void emitMetricForSetupPayload(MTRSetupPayload * payload)
                 MATTER_LOG_METRIC_BEGIN(kMetricSetupPASESession);
                 errorCode = self->_cppCommissioner->EstablishPASEConnection(
                     nodeId, [pairingCode UTF8String], chip::Controller::DiscoveryType::kDiscoveryNetworkOnly, resolutionData);
+                // A setup-code EstablishPASEConnection can succeed without starting PASE for this node (for example while
+                // another node's PASE is pending), and a session begun for it would never end.
+                chip::CommissioneeDeviceProxy * deviceProxy = nullptr;
+                if (CHIP_NO_ERROR == errorCode && CHIP_NO_ERROR != self->_cppCommissioner->GetDeviceBeingCommissioned(nodeId, &deviceProxy)) {
+                    errorCode = CHIP_ERROR_INCORRECT_STATE;
+                }
                 if (CHIP_NO_ERROR == errorCode) {
+                    anyPASEStarted = YES;
                     self->_deviceControllerDelegateBridge->SetDeviceNodeID(nodeId);
                 } else {
                     MATTER_LOG_METRIC_END(kMetricSetupPASESession, errorCode);
                     break;
                 }
             }
+            // A PASE attempt started by an earlier interface keeps running after a later one fails.
+            [activityTracker didEstablishPASEForNodeID:nodeId succeeded:anyPASEStarted parameters:nil];
         }
 
         return ![MTRDeviceController_Concrete checkForError:errorCode logMsg:kDeviceControllerErrorPairDevice error:error];
@@ -1142,7 +1161,14 @@ static inline void emitMetricForSetupPayload(MTRSetupPayload * payload)
         return NO;
     }
 
-    return [self _commissionNodeWithID:commissioningID commissioningParams:commissioningParams error:error];
+    BOOL ok = [self _commissionNodeWithID:commissioningID commissioningParams:commissioningParams error:error];
+    if (!ok) {
+        // The operation reports this failure to its client as the end of the attempt.
+        [self syncRunOnWorkQueue:^{
+            [self->_deviceControllerDelegateBridge->CommissioningActivityTracker() endForNodeID:commissioningID.unsignedLongLongValue outcome:MTRCommissioningActivityOutcomeFailed];
+        } error:nil];
+    }
+    return ok;
 }
 
 - (BOOL)_commissionNodeWithID:(NSNumber *)nodeID
@@ -1390,6 +1416,8 @@ static inline void emitMetricForSetupPayload(MTRSetupPayload * payload)
     BOOL isWaitingAfterPASEEstablished = commissioning.isWaitingAfterPASEEstablished;
     auto block = ^BOOL {
         self->_operationalCredentialsDelegate->ResetDeviceID();
+        // The session ends as cancelled even when the commissioner then reports this node's pairing as failed.
+        [self->_deviceControllerDelegateBridge->CommissioningActivityTracker() endForNodeID:nodeID.unsignedLongLongValue outcome:MTRCommissioningActivityOutcomeCancelled];
         auto errorCode = self->_cppCommissioner->StopPairing([nodeID unsignedLongLongValue]);
         // Emit metric on status of cancel
         MATTER_LOG_METRIC(kMetricCancelCommissioning, errorCode);
@@ -2486,7 +2514,10 @@ static inline void emitMetricForSetupPayload(MTRSetupPayload * payload)
         auto params = chip::RendezvousParameters().SetSetupPINCode(setupPINCode).SetPeerAddress(peerAddress);
 
         MATTER_LOG_METRIC_BEGIN(kMetricSetupPASESession);
+        auto * activityTracker = self->_deviceControllerDelegateBridge->CommissioningActivityTracker();
+        [activityTracker willEstablishPASEForNodeID:deviceID];
         errorCode = self->_cppCommissioner->EstablishPASEConnection(deviceID, params);
+        [activityTracker didEstablishPASEForNodeID:deviceID succeeded:(errorCode == CHIP_NO_ERROR) parameters:nil];
         if (CHIP_NO_ERROR == errorCode) {
             self->_deviceControllerDelegateBridge->SetDeviceNodeID(deviceID);
         } else {

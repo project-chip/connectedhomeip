@@ -34,6 +34,8 @@ NS_ASSUME_NONNULL_BEGIN
                           delegate:(id<MTRCommissioningDelegate>)delegate
                              queue:(dispatch_queue_t)queue;
 
+@property (nonatomic, readonly) MTRCommissioningParameters * parameters;
+
 @property (nonatomic, readonly, copy) NSString * setupPayload;
 
 @property (nonatomic, readonly, assign) BOOL isInternallyCreated;

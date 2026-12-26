@@ -58,6 +58,26 @@ using namespace chip::Tracing::DarwinFramework;
 @implementation MTRCommissionableBrowserResult
 @end
 
+#ifdef DEBUG
+void MTRCommissionableBrowserResultSetLocalResolutionForTesting(MTRCommissionableBrowserResult * result, uint16_t port, NSUInteger interfaceCount)
+{
+    assertChipStackLockedByCurrentThread();
+
+    CommonResolutionData resolutionData;
+    resolutionData.numIPs = 1;
+    resolutionData.ipAddress[0] = chip::Inet::IPAddress::Loopback(chip::Inet::IPAddressType::kIPv6);
+    resolutionData.port = port;
+
+    auto * interfaces = [[NSMutableDictionary<NSNumber *, MTRCommissionableBrowserResultInterfaces *> alloc] init];
+    for (NSUInteger index = 1; index <= interfaceCount; ++index) {
+        auto * interface = [[MTRCommissionableBrowserResultInterfaces alloc] init];
+        interface.resolutionData = chip::MakeOptional(resolutionData);
+        interfaces[@(index)] = interface;
+    }
+    result.interfaces = interfaces;
+}
+#endif // DEBUG
+
 class CommissionableBrowserInternal : public DiscoverNodeDelegate,
                                       public DnssdBrowseDelegate
 #if CONFIG_NETWORK_LAYER_BLE

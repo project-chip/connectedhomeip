@@ -15,6 +15,7 @@
  *    limitations under the License.
  */
 
+#import "MTRCommissioningActivity.h"
 #import "MTRCommissioningParameters.h"
 #import "MTRDeviceControllerDelegate.h"
 #import "MTRDeviceControllerDelegate_Internal.h"
@@ -64,6 +65,8 @@ public:
 
     void SetCommissioningParameters(MTRCommissioningParameters * commissioningParameters);
 
+    MTRCommissioningActivityTracker * CommissioningActivityTracker() { return mCommissioningActivityTracker; }
+
 private:
     MTRDeviceController * __weak mController;
     _Nullable id<MTRDeviceControllerDelegate> __weak mDelegate;
@@ -79,6 +82,8 @@ private:
     chip::BitMask<chip::app::Clusters::NetworkCommissioning::Feature> mRootEndpointNetworkCommissioningFeatureMap;
 
     MTRCommissioningParameters * mCommissioningParameters;
+
+    MTRCommissioningActivityTracker * mCommissioningActivityTracker;
 
     MTRCommissioningStatus MapStatus(chip::Controller::DevicePairingDelegate::Status status);
 };
