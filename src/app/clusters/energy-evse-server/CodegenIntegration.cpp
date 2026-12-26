@@ -14,7 +14,9 @@
  *    limitations under the License.
  */
 
+#include <app/SafeAttributePersistenceProvider.h>
 #include <app/clusters/energy-evse-server/CodegenIntegration.h>
+#include <app/clusters/energy-evse-server/MigrateEnergyEvseServerStorage.h>
 
 #include <app/util/generic-callbacks.h>
 #include <clusters/EnergyEvse/Metadata.h>
@@ -25,6 +27,17 @@ namespace chip {
 namespace app {
 namespace Clusters {
 namespace EnergyEvse {
+
+CHIP_ERROR CodegenEnergyEvseCluster::Startup(ServerClusterContext & context)
+{
+    SafeAttributePersistenceProvider * srcProvider = GetSafeAttributePersistenceProvider();
+    if (srcProvider != nullptr)
+    {
+        LogErrorOnFailure(MigrateEnergyEvseServerStorage(mPath.mEndpointId, *srcProvider, context.attributeStorage));
+    }
+
+    return EnergyEvseCluster::Startup(context);
+}
 
 Instance::Instance(EndpointId aEndpointId, Delegate & aDelegate, Feature aFeature, OptionalAttributes aOptionalAttrs,
                    EnergyEvseCluster::OptionalCommandSet aOptionalCmds) :
