@@ -45,6 +45,8 @@ static_library("telink") {
     "ConnectivityManagerImpl.h",
     "InetPlatformConfig.h",
     "KeyValueStoreManagerImpl.h",
+    "NFCDevice.c",
+    "NFCDevice.h",
     "PlatformManagerImpl.h",
     "Reboot.cpp",
     "Reboot.h",
@@ -119,6 +121,17 @@ static_library("telink") {
     sources += [
       "NFCOnboardingPayloadManagerImpl.cpp",
       "NFCOnboardingPayloadManagerImpl.h",
+    ]
+  }
+
+  if (chip_enable_nfc_based_commissioning) {
+    sources += [
+      "NFCCommissioningManagerImpl.cpp",
+      "NFCCommissioningManagerImpl.h",
+    ]
+    deps += [
+      "${chip_root}/src/setup_payload",
+      "${chip_root}/src/transport/raw:nfc-application-delegate",
     ]
   }
 
