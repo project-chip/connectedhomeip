@@ -55,10 +55,11 @@ CHIP_ERROR ToChipError(Protocols::InteractionModel::Status status)
 ElectricalProtectionAlarmCluster::ElectricalProtectionAlarmCluster(EndpointId endpointId, const StartupConfiguration & config) :
     AlarmBaseCluster(endpointId, { ElectricalProtectionAlarm::Id, ElectricalProtectionAlarm::kRevision },
                      MakeAlarmBaseConfig(config)),
-    mFeatureMap(config.featureMap), mArcCause(config.arcCause), mOverLoadRating(config.overLoadRating),
-    mOverVoltageRating(config.overVoltageRating), mSurgeProtectionRating(config.surgeProtectionRating),
-    mShortCircuitRating(config.shortCircuitRating), mResidualCurrentRating(config.residualCurrentRating),
-    mArcFaultRating(config.arcFaultRating)
+    mFeatureMap(config.featureMap),
+    mArcCause(config.featureMap.Has(Feature::kArcFault) ? config.arcCause : ArcCause::TypeInfo::Type{}),
+    mOverLoadRating(config.overLoadRating), mOverVoltageRating(config.overVoltageRating),
+    mSurgeProtectionRating(config.surgeProtectionRating), mShortCircuitRating(config.shortCircuitRating),
+    mResidualCurrentRating(config.residualCurrentRating), mArcFaultRating(config.arcFaultRating)
 {
     const AlarmBitmask mask = config.mask & config.supported;
     VerifyOrDie(AlarmBaseCluster::SetMask(AlarmBase::AlarmMap(mask.Raw())) == Protocols::InteractionModel::Status::Success);
@@ -126,6 +127,17 @@ CHIP_ERROR ElectricalProtectionAlarmCluster::DeactivateAlarms(AlarmBitmask alarm
 CHIP_ERROR ElectricalProtectionAlarmCluster::ClearAllAlarms()
 {
     return ToChipError(AlarmBaseCluster::SetState(AlarmBase::AlarmMap{}));
+}
+
+CHIP_ERROR ElectricalProtectionAlarmCluster::SetArcCause(const ArcCause::TypeInfo::Type & arcCause)
+{
+    VerifyOrReturnError(mFeatureMap.Has(Feature::kArcFault), CHIP_ERROR_UNSUPPORTED_CHIP_FEATURE);
+    VerifyOrReturnError(arcCause.IsNull() ||
+                            arcCause.Value().HasOnly(ArcCauseBitmap::kSeries, ArcCauseBitmap::kParallelToNeutral,
+                                                     ArcCauseBitmap::kParallelToGround),
+                        CHIP_ERROR_INVALID_ARGUMENT);
+    SetAttributeValue(mArcCause, arcCause, ArcCause::Id);
+    return CHIP_NO_ERROR;
 }
 
 void ElectricalProtectionAlarmCluster::SendNotifyEvent(AlarmBase::AlarmMap becameActive, AlarmBase::AlarmMap becameInactive,
