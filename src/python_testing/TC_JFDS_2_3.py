@@ -279,7 +279,11 @@ class TC_JFDS_2_3(MatterTestCommissioner):
                 nodeId=self.jfadmin_fabric_a_node_id,
                 attributes=[(jfds_endpoint, Clusters.JointFabricDatastore.Attributes.GroupList)],
                 returnClusterObject=True)
-            groupList = response[jfds_endpoint][Clusters.JointFabricDatastore].groupList
+            # Until the JFA has added its Anchor and Administrator entries, the read fails with UNSUPPORTED_ACCESS.
+            cluster = response.get(jfds_endpoint, {}).get(Clusters.JointFabricDatastore)
+            groupList = getattr(cluster, "groupList", None)
+            if not isinstance(groupList, list):
+                groupList = []
             admin_cat_group_id = None
             anchor_cat_group_id = None
             for entry in groupList:
