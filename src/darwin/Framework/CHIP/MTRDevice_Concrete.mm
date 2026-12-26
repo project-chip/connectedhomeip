@@ -489,6 +489,10 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     NSDate * _Nullable _lastSubscriptionFailureTime;
     // Bumped each time a reattempt is scheduled; a timer whose captured value no longer matches was superseded.
     NSUInteger _subscriptionReattemptGeneration;
+    // When the device last answered Busy, the end of the wait it asked for, in
+    // nanoseconds on the monotonic clock dispatch timers use.  0 if it has not
+    // answered Busy.
+    uint64_t _busyWaitEndUptimeNs;
     MTRDeviceConnectivityMonitor * _connectivityMonitor;
 
     // This boolean keeps track of any device configuration changes received in an attribute report.
@@ -1558,6 +1562,27 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     [self _doHandleSubscriptionError:error];
 }
 
+// Called on the Matter queue when getting a CASE session for a subscription fails.
+- (void)_handleSessionError:(NSError *)error retryDelay:(nullable NSNumber *)retryDelay
+{
+    assertChipStackLockedByCurrentThread();
+
+    if (retryDelay != nil) {
+        // The device answered Busy, so it is reachable; it only asked us to
+        // wait before trying again.  Do not report it as unreachable while we
+        // wait out the delay it asked for.
+        std::lock_guard lock(_lock);
+        _busyWaitEndUptimeNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + static_cast<uint64_t>(retryDelay.doubleValue * NSEC_PER_SEC);
+        [self _changeInternalState:MTRInternalDeviceStateUnsubscribed];
+        _unreportedEvents = nil;
+        [self _doHandleSubscriptionReset:retryDelay];
+        return;
+    }
+
+    [self _handleSubscriptionError:error];
+    [self _handleSubscriptionReset:retryDelay];
+}
+
 - (void)_doHandleSubscriptionError:(nullable NSError *)error
 {
     assertChipStackLockedByCurrentThread();
@@ -2058,6 +2083,24 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
         std::lock_guard lock(self->_lock);
 
         if (HadSubscriptionEstablishedOnce(self->_internalDeviceState)) {
+            return;
+        }
+
+        // A device that answered Busy is reachable until the wait it asked
+        // for is over.
+        uint64_t nowUptimeNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+        if (self->_busyWaitEndUptimeNs > nowUptimeNs) {
+            NSTimeInterval busyWaitRemaining = static_cast<NSTimeInterval>(self->_busyWaitEndUptimeNs - nowUptimeNs) / NSEC_PER_SEC;
+            MTR_LOG("%@ still not subscribed, but waiting %f more seconds as the device asked; not marking it unreachable", self, busyWaitRemaining);
+            // Check again when the wait is over, unless a subscription is up by then.
+            mtr_weakify(self);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(busyWaitRemaining * NSEC_PER_SEC)), self.queue, ^{
+                mtr_strongify(self);
+                VerifyOrReturn(self, MTR_LOG_DEBUG("_markDeviceAsUnreachableIfNeverSubscribed busy-wait recheck called back with nil MTRDevice"));
+
+                // The check on the Matter queue reads the subscription state under the lock.
+                [self _markDeviceAsUnreachableIfNeverSubscribed];
+            });
             return;
         }
 
@@ -3329,8 +3372,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
                                    mtr_strongify(self);
                                    VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason asyncDispatchToMatterQueue called back with nil MTRDevice"));
 
-                                   [self _handleSubscriptionError:error];
-                                   [self _handleSubscriptionReset:retryDelay];
+                                   [self _handleSessionError:error retryDelay:retryDelay];
                                } errorHandler:nil];
                                return;
                            }
