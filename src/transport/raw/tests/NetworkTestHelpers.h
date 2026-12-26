@@ -68,6 +68,11 @@ public:
     // This is called even if the message is subsequently rejected or dropped.
     virtual void WillSendMessage(const Transport::PeerAddress & peer, const System::PacketBufferHandle & message) {}
 
+    // Called by the loopback transport when a message is cloned for the receive
+    // queue; message is the delivery copy and may be modified before it is
+    // queued. Not called for messages that fail to send or are dropped.
+    virtual void WillQueueMessage(const Transport::PeerAddress & peer, System::PacketBufferHandle & message) {}
+
     // Called by the loopback transport when it drops one of a configurable number of messages (mDroppedMessageCount) after a
     // configurable allowed number of messages (mNumMessagesToAllowBeforeDropping)
     virtual void OnMessageDropped() {}
@@ -163,6 +168,10 @@ public:
 
         System::PacketBufferHandle receivedMessage = msgBuf.CloneData();
         VerifyOrReturnError(!receivedMessage.IsNull(), CHIP_ERROR_NO_MEMORY);
+        if (mDelegate != nullptr)
+        {
+            mDelegate->WillQueueMessage(address, receivedMessage);
+        }
         mPendingMessageQueue.push(PendingMessageItem(address, std::move(receivedMessage)));
         return mSystemLayer->ScheduleWork(OnMessageReceived, this);
     }
