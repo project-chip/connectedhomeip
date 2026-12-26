@@ -309,9 +309,13 @@ public:
             {
                 // The cooling setpoints are already saved at this point, so their change is still reported.
                 SetpointAttributes savedAttributes = changedAttributes;
-                savedAttributes.Clear(Attributes::OccupiedHeatingSetpoint::Id);
+                savedAttributes.Clear(Attributes::OccupiedHeatingSetpoint::Id)
+                    .Clear(Attributes::UnoccupiedHeatingSetpoint::Id)
+                    .Clear(Attributes::MinHeatSetpointLimit::Id)
+                    .Clear(Attributes::MaxHeatSetpointLimit::Id);
                 UpdateSetpointChangeAttributes(currentSetpoints, setpoints, savedAttributes, initiatedByOperationalSetpointWrite,
                                                initiatingAttributeId);
+                NotifyAttributesChanged(savedAttributes);
                 return status.GetStatusCode().GetStatus();
             }
         }

@@ -435,6 +435,8 @@ TEST_F(ThermostatTestFixture, TestHeatingSaveFailureStillReportsSavedCoolingChan
     // heating fails, and it must still be reported.
     EXPECT_NE(tester.WriteAttribute(OccupiedCoolingSetpoint::Id, static_cast<temperature>(2050)), Status::Success);
     EXPECT_EQ(mCoolingDelegate.mOccupiedCoolingSetpoint, 2050);
+    EXPECT_TRUE(tester.IsAttributeDirty(OccupiedCoolingSetpoint::Id));
+    EXPECT_FALSE(tester.IsAttributeDirty(OccupiedHeatingSetpoint::Id));
 
     DataModel::Nullable<int16_t> amount;
     EXPECT_EQ(tester.ReadAttribute(SetpointChangeAmount::Id, amount), Status::Success);
