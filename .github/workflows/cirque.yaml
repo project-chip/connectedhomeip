@@ -222,6 +222,8 @@ jobs:
 
         env:
             GITHUB_CACHE_PATH: /tmp/cirque-cache
+            CIRQUE_CONTAINER_RUNTIME: podman
+            CONTAINER_CLI: podman
 
         runs-on: ubuntu-latest
         timeout-minutes: 60
@@ -232,18 +234,6 @@ jobs:
             matrix:
                 shard: [1, 2, 3]
 
-        # need to run with privilege, which isn't supported by job.XXX.contaner
-        #  https://github.com/actions/container-action/issues/2
-        #         container:
-        #             image: ghcr.io/project-chip/chip-build-cirque:<VERSION_HERE>
-        #             volumes:
-        #                 - "/tmp:/tmp"
-        #                 - "/dev/pts:/dev/pts"
-        #             env:
-        #                 LOG_DIR: /tmp/cirque_test_output/
-        #                 CLEANUP_DOCKER_FOR_CI: 1
-        #             options: "--privileged"
-
         steps:
             - name: Checkout
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -253,6 +243,96 @@ jobs:
               uses: ./.github/actions/checkout-submodules
               with:
                 platform: linux
+
+            - name: Install Podman and host dependencies
+              run: |
+                  missing=()
+                  for spec in podman:podman crun:crun newuidmap:uidmap killall:psmisc cmake:cmake ninja:ninja-build; do
+                    if ! command -v "${spec%%:*}" >/dev/null 2>&1; then
+                      missing+=("${spec#*:}")
+                    fi
+                  done
+                  for pkg in python3-venv python3-dbus python3-gi; do
+                    if ! dpkg -s "$pkg" >/dev/null 2>&1; then
+                      missing+=("$pkg")
+                    fi
+                  done
+                  if ((${#missing[@]} > 0)); then
+                    for attempt in 1 2 3; do
+                      if sudo apt-get -o Acquire::Retries=3 update \
+                        && sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 \
+                          install -y --no-install-recommends --no-upgrade "${missing[@]}"; then
+                        break
+                      fi
+                      if [ "$attempt" -eq 3 ]; then
+                        echo "Failed to install host dependencies after 3 attempts: ${missing[*]}" >&2
+                        exit 1
+                      fi
+                      sleep $((attempt * 10))
+                    done
+                  fi
+
+            - name: Start rootless Podman Docker-compatible socket
+              run: |
+                  # On Ubuntu 24.04/26.04 runners, the default AppArmor pasta profile
+                  # blocks rootless Podman from signaling the pasta network helper on
+                  # container teardown ("rootless netns: kill network process: permission
+                  # denied"). Unload the pasta profile when present.
+                  for profile in /etc/apparmor.d/pasta /etc/apparmor.d/usr.bin.pasta; do
+                    if [ -f "${profile}" ]; then
+                      sudo ln -sf "${profile}" /etc/apparmor.d/disable/ || true
+                      sudo apparmor_parser -R "${profile}" 2>/dev/null || true
+                    fi
+                  done
+                  # Ensure >=131072 non-overlapping subordinate UIDs/GIDs so images with high UIDs
+                  # (e.g. UID 71663 in chip-cirque-device-base) unpack without lchown errors.
+                  # Rewrite entries directly rather than calling `usermod --del-subuids`, which
+                  # fails when the current runner user already has active processes.
+                  uid_user="$(id -un)"
+                  uid_num="$(id -u)"
+                  trap 'rm -f "${tmp:-}"' EXIT
+                  for f in /etc/subuid /etc/subgid; do
+                    tmp="$(mktemp)"
+                    src="${f}"; [ -f "${src}" ] || src=/dev/null
+                    awk -F: -v u="${uid_user}" -v n="${uid_num}" '
+                      BEGIN { max = 100000 }
+                      /^[[:space:]]*#/ { print; next }
+                      $1 == u || $1 == n { next }
+                      $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ && $2 + $3 > max { max = $2 + $3 }
+                      { print }
+                      END { printf "%s:%.0f:131072\n", u, max }
+                    ' "${src}" > "${tmp}"
+                    sudo install -m 0644 "${tmp}" "${f}"
+                    rm -f "${tmp}"
+                  done
+                  mkdir -p "${HOME}/.config/containers"
+                  cat <<'EOF' > "${HOME}/.config/containers/storage.conf"
+                  [storage]
+                  driver = "overlay"
+                  [storage.options]
+                  ignore_chown_errors = "true"
+                  [storage.options.overlay]
+                  ignore_chown_errors = "true"
+                  EOF
+                  cat <<'EOF' > "${HOME}/.config/containers/containers.conf"
+                  [engine]
+                  runtime = "crun"
+                  exit_command_delay = 10
+                  EOF
+                  podman system migrate
+                  podman unshare cat /proc/self/uid_map
+                  XDG_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+                  SOCK="${XDG_DIR}/podman/podman.sock"
+                  mkdir -p "${XDG_DIR}/podman"
+                  nohup podman system service --time=0 "unix://${SOCK}" >/tmp/podman-service.log 2>&1 &
+                  for i in $(seq 1 30); do
+                    if [ -S "${SOCK}" ] && podman --url "unix://${SOCK}" info >/dev/null 2>&1; then
+                      break
+                    fi
+                    sleep 0.5
+                  done
+                  podman --url "unix://${SOCK}" info --format '{{.Host.OCIRuntime.Name}} {{.Host.Security.Rootless}}'
+                  echo "DOCKER_HOST=unix://${SOCK}" >> "$GITHUB_ENV"
 
             - name: Get Cirque Bootstrap cache key
               id: cirque-bootstrap-cache-key
@@ -267,19 +347,15 @@ jobs:
                 attempt_limit: 3
                 attempt_delay: 2000
                 with: |
-                  key: ${{ runner.os }}-cirque-${{ steps.cirque-bootstrap-cache-key.outputs.val }}
-                  restore-keys: ${{ runner.os }}-cirque-
+                  key: ${{ runner.os }}-cirque-podman-${{ steps.cirque-bootstrap-cache-key.outputs.val }}
+                  restore-keys: ${{ runner.os }}-cirque-podman-
                   path: ${{ env.GITHUB_CACHE_PATH }}
-            - name: Cirque Bootstrap
+            - name: Cirque Bootstrap (Rootless Podman)
+              env:
+                GITHUB_ACTION_RUN: '1'
               run: |
-                  integrations/docker/images/stage-2/chip-build-cirque/run.sh \
-                    --env GITHUB_ACTION_RUN=1 \
-                    --env GITHUB_CACHE_PATH=${{ env.GITHUB_CACHE_PATH }} \
-                    --volume /tmp:/tmp \
-                    -- sh -c " \
-                       git config --global --add safe.directory '*' \
-                       && scripts/tests/cirque_tests.sh bootstrap \
-                      "
+                  git config --global --add safe.directory '*'
+                  scripts/tests/cirque_tests.sh bootstrap
 
             - name: Artifact suffix
               id: outsuffix
@@ -320,32 +396,73 @@ jobs:
             - name: Build Binaries (Local ACT fallback)
               if: ${{ env.ACT }}
               run: |
-                  integrations/docker/images/stage-2/chip-build-cirque/run.sh \
-                    --env GITHUB_ACTION_RUN=1 \
-                    -- sh -c " \
-                       git config --global --add safe.directory '*' \
-                       && bash scripts/bootstrap.sh \
-                       && scripts/build/gn_gen_cirque.sh \
+                  if compgen -G "/tmp/cirque-linux-artifacts/cirque-linux-*.tar" > /dev/null; then
+                    for archive in /tmp/cirque-linux-artifacts/cirque-linux-*.tar; do
+                      tar -xf "$archive"
+                    done
+                  fi
+                  EXPECTED_BINS=(
+                    out/debug/linux_x64_gcc/chip-echo-requester
+                    out/debug/linux_x64_gcc/chip-echo-responder
+                    out/debug/linux_x64_gcc/chip-im-initiator
+                    out/debug/linux_x64_gcc/chip-im-responder
+                    out/debug/lit_icd/lit-icd-app
+                    out/debug/standalone/chip-all-clusters-app
+                    out/debug/tv-app/chip-tv-app
+                    out/debug/tv-casting-app/chip-tv-casting-app
+                  )
+                  CONTROLLER_WHEEL_GLOB="out/debug/linux_x64_gcc/obj/src/controller/python/matter-controller-wheels/*.whl"
+                  TESTING_WHEEL_GLOB="out/debug/linux_x64_gcc/obj/src/python_testing/matter_testing_infrastructure/matter-testing._build_wheel/matter_testing-*.whl"
+                  need_build=0
+                  for bin in "${EXPECTED_BINS[@]}"; do
+                    if [[ ! -x "$bin" ]]; then
+                      need_build=1
+                      break
+                    fi
+                  done
+                  if ! compgen -G "$CONTROLLER_WHEEL_GLOB" > /dev/null || ! compgen -G "$TESTING_WHEEL_GLOB" > /dev/null; then
+                    need_build=1
+                  fi
+                  if [[ "$need_build" -ne 0 ]]; then
+                    BUILD_IMAGE="ghcr.io/project-chip/chip-build-cirque:222"
+                    podman_userns=()
+                    if [[ "$(id -u)" -ne 0 ]]; then
+                      podman_userns=(--userns=keep-id)
+                    fi
+                    podman image inspect "$BUILD_IMAGE" >/dev/null 2>&1 || podman pull "$BUILD_IMAGE"
+                    podman run --rm "${podman_userns[@]}" \
+                      -e GITHUB_ACTION_RUN=1 \
+                      -e HOME=/tmp \
+                      -w "$PWD" \
+                      -v "$PWD:$PWD" \
+                      "$BUILD_IMAGE" \
+                      sh -c " \
+                        set -e \
+                        && git config --global --add safe.directory '*' \
+                        && rm -rf .environment \
+                        && bash scripts/bootstrap.sh \
+                        && scripts/build/gn_gen_cirque.sh \
+                        && rm -rf .environment \
                       "
-            - name: Run Tests
+                  fi
+                  for bin in "${EXPECTED_BINS[@]}"; do
+                    test -x "$bin"
+                  done
+                  compgen -G "$CONTROLLER_WHEEL_GLOB" > /dev/null
+                  compgen -G "$TESTING_WHEEL_GLOB" > /dev/null
+                  ls -lh \
+                    out/debug/linux_x64_gcc/obj/src/controller/python/matter-controller-wheels/*.whl \
+                    out/debug/linux_x64_gcc/obj/src/python_testing/matter_testing_infrastructure/matter-testing._build_wheel/matter_testing-*.whl
+            - name: Run Tests (Rootless Podman)
               env:
+                LOG_DIR: /tmp/cirque_test_output
+                CLEANUP_DOCKER_FOR_CI: '1'
+                GITHUB_ACTION_RUN: '1'
                 CIRQUE_SHARD: ${{ matrix.shard }}
               run: |
-                  integrations/docker/images/stage-2/chip-build-cirque/run.sh \
-                     --env LOG_DIR=/tmp/cirque_test_output \
-                     --env CLEANUP_DOCKER_FOR_CI=1 \
-                     --env GITHUB_ACTION_RUN=1 \
-                     --env CIRQUE_SHARD="$CIRQUE_SHARD" \
-                     --privileged \
-                     --volume /tmp:/tmp \
-                     --volume /dev/pts:/dev/pts \
-                     -- sh -c " \
-                       trap 'chmod -R a+rX /tmp/cirque_test_output 2>/dev/null || true' EXIT; \
-                       git config --global --add safe.directory '*' \
-                       && scripts/tests/cirque_tests.sh run_all_tests --shard \"\$CIRQUE_SHARD/3\" \
-                      "
+                  scripts/tests/cirque_tests.sh run_all_tests --shard "$CIRQUE_SHARD/3"
 
-            - name: Uploading Binaries
+            - name: Uploading Logs
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
               if: ${{ always() && !env.ACT }}
               with:
@@ -548,6 +665,8 @@ jobs:
                   integrations/docker/images/stage-2/chip-build-cirque/run.sh \
                     --env GITHUB_ACTION_RUN=1 \
                     --env GITHUB_CACHE_PATH=${{ env.GITHUB_CACHE_PATH }} \
+                    --env CIRQUE_CONTAINER_RUNTIME=docker \
+                    --env CONTAINER_CLI=docker \
                     --volume /tmp:/tmp \
                     -- sh -c " \
                        git config --global --add safe.directory '*' \
@@ -674,6 +793,8 @@ jobs:
                      --env LOG_DIR=/tmp/cirque_test_output \
                      --env CLEANUP_DOCKER_FOR_CI=1 \
                      --env GITHUB_ACTION_RUN=1 \
+                     --env CIRQUE_CONTAINER_RUNTIME=docker \
+                     --env CONTAINER_CLI=docker \
                      --env ANDROID_HOME="$ANDROID_HOME" \
                      --env ANDROID_SDK_ROOT="$ANDROID_HOME" \
                      --env ANDROID_AVD_HOME="$HOME/.android/avd" \
@@ -685,7 +806,9 @@ jobs:
                      -- sh -c " \
                        trap 'chmod -R a+rX /tmp/cirque_test_output 2>/dev/null || true' EXIT; \
                        git config --global --add safe.directory '*' \
-                       && scripts/tests/cirque_tests.sh run_android_tests \
+                       && { rc=0; scripts/tests/cirque_tests.sh run_android_tests || rc=\$?; \
+                            if [ -d /tmp/cirque_test_output ]; then chown -RP $(id -u):$(id -g) /tmp/cirque_test_output || true; fi; \
+                            exit \"\$rc\"; } \
                       "
 
             - name: Uploading Logs
