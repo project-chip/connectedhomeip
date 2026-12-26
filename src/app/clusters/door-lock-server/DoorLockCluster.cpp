@@ -56,7 +56,13 @@ DataModel::Nullable<FabricIndex> GetOperationFabric(const DataModel::InvokeReque
 }
 
 /// Wildcard index for the clear-all variant of ClearUser.
-constexpr uint16_t kDoorLockAllUsersIndex                   = 0xFFFE;
+constexpr uint16_t kDoorLockAllUsersIndex = 0xFFFE;
+// Wildcard index for the clear-all variants of the schedule "clear"
+// commands (the wire range ends at 0xFD).
+constexpr uint8_t kDoorLockAllSchedulesIndex                = 0xFE;
+constexpr uint16_t kDoorLockAllSchedulesEventIndex          = 0xFFFE;
+constexpr uint8_t kDoorLockScheduleMaxHour                  = 23;
+constexpr uint8_t kDoorLockScheduleMaxMinute                = 59;
 constexpr uint8_t DOOR_LOCK_ALIRO_CREDENTIAL_SIZE           = 65;
 constexpr uint8_t DOOR_LOCK_ALIRO_UNCOMPRESSED_POINT_PREFIX = 0x04;
 
@@ -219,6 +225,21 @@ CHIP_ERROR DoorLockCluster::AcceptedCommands(const ConcreteClusterPath & path,
     static constexpr DataModel::AcceptedCommandEntry kUnboltCommand[] = {
         Commands::UnboltDoor::kMetadataEntry,
     };
+    static constexpr DataModel::AcceptedCommandEntry kWeekDayScheduleCommands[] = {
+        Commands::SetWeekDaySchedule::kMetadataEntry,
+        Commands::GetWeekDaySchedule::kMetadataEntry,
+        Commands::ClearWeekDaySchedule::kMetadataEntry,
+    };
+    static constexpr DataModel::AcceptedCommandEntry kYearDayScheduleCommands[] = {
+        Commands::SetYearDaySchedule::kMetadataEntry,
+        Commands::GetYearDaySchedule::kMetadataEntry,
+        Commands::ClearYearDaySchedule::kMetadataEntry,
+    };
+    static constexpr DataModel::AcceptedCommandEntry kHolidayScheduleCommands[] = {
+        Commands::SetHolidaySchedule::kMetadataEntry,
+        Commands::GetHolidaySchedule::kMetadataEntry,
+        Commands::ClearHolidaySchedule::kMetadataEntry,
+    };
     static constexpr DataModel::AcceptedCommandEntry kUserCommands[] = {
         Commands::SetUser::kMetadataEntry,
         Commands::GetUser::kMetadataEntry,
@@ -229,6 +250,10 @@ CHIP_ERROR DoorLockCluster::AcceptedCommands(const ConcreteClusterPath & path,
         Commands::GetCredentialStatus::kMetadataEntry,
         Commands::ClearCredential::kMetadataEntry,
     };
+    static constexpr DataModel::AcceptedCommandEntry kAliroCommands[] = {
+        Commands::SetAliroReaderConfig::kMetadataEntry,
+        Commands::ClearAliroReaderConfig::kMetadataEntry,
+    };
     // clang-format on
 
     // The credential commands require USR (per the cluster model), so the
@@ -238,17 +263,49 @@ CHIP_ERROR DoorLockCluster::AcceptedCommands(const ConcreteClusterPath & path,
     {
         ReturnErrorOnFailure(builder.AppendElements(Span(kUnboltCommand)));
     }
+    if (SupportsWeekDaySchedules())
+    {
+        ReturnErrorOnFailure(builder.AppendElements(Span(kWeekDayScheduleCommands)));
+    }
+    if (SupportsYearDaySchedules())
+    {
+        ReturnErrorOnFailure(builder.AppendElements(Span(kYearDayScheduleCommands)));
+    }
+    if (SupportsHolidaySchedules())
+    {
+        ReturnErrorOnFailure(builder.AppendElements(Span(kHolidayScheduleCommands)));
+    }
     if (SupportsUSR())
     {
         ReturnErrorOnFailure(builder.AppendElements(Span(kUserCommands)));
         ReturnErrorOnFailure(builder.AppendElements(Span(kCredentialCommands)));
+    }
+    if (SupportsAliroProvisioning())
+    {
+        ReturnErrorOnFailure(builder.AppendElements(Span(kAliroCommands)));
     }
     return CHIP_NO_ERROR;
 }
 
 CHIP_ERROR DoorLockCluster::GeneratedCommands(const ConcreteClusterPath & path, ReadOnlyBufferBuilder<CommandId> & builder)
 {
-    // Only USR-enabled endpoints carry the commands with responses.
+    // Only endpoints with the corresponding feature carry the responses.
+    static constexpr CommandId kWeekDayScheduleGenerated[] = { Commands::GetWeekDayScheduleResponse::Id };
+    static constexpr CommandId kYearDayScheduleGenerated[] = { Commands::GetYearDayScheduleResponse::Id };
+    static constexpr CommandId kHolidayScheduleGenerated[] = { Commands::GetHolidayScheduleResponse::Id };
+    if (SupportsWeekDaySchedules())
+    {
+        ReturnErrorOnFailure(builder.AppendElements(Span(kWeekDayScheduleGenerated)));
+    }
+    if (SupportsYearDaySchedules())
+    {
+        ReturnErrorOnFailure(builder.AppendElements(Span(kYearDayScheduleGenerated)));
+    }
+    if (SupportsHolidaySchedules())
+    {
+        ReturnErrorOnFailure(builder.AppendElements(Span(kHolidayScheduleGenerated)));
+    }
+
     static constexpr CommandId kUserGeneratedCommands[] = {
         Commands::GetUserResponse::Id,
         Commands::SetCredentialResponse::Id,
@@ -633,6 +690,71 @@ std::optional<DataModel::ActionReturnStatus> DoorLockCluster::InvokeCommand(cons
         ReturnErrorOnFailure(commandData.Decode(input_arguments));
         return HandleClearCredential(request, commandData);
     }
+    case Commands::SetWeekDaySchedule::Id: {
+        Commands::SetWeekDaySchedule::DecodableType commandData;
+        ReturnErrorOnFailure(commandData.Decode(input_arguments));
+        return HandleSetWeekDaySchedule(request, ScheduleIndex::FromOneBased(commandData.weekDayIndex),
+                                        UserIndex::FromOneBased(commandData.userIndex), commandData.daysMask, commandData.startHour,
+                                        commandData.startMinute, commandData.endHour, commandData.endMinute);
+    }
+    case Commands::GetWeekDaySchedule::Id: {
+        Commands::GetWeekDaySchedule::DecodableType commandData;
+        ReturnErrorOnFailure(commandData.Decode(input_arguments));
+        return HandleGetWeekDaySchedule(ScheduleIndex::FromOneBased(commandData.weekDayIndex),
+                                        UserIndex::FromOneBased(commandData.userIndex), handler, request.path);
+    }
+    case Commands::ClearWeekDaySchedule::Id: {
+        Commands::ClearWeekDaySchedule::DecodableType commandData;
+        ReturnErrorOnFailure(commandData.Decode(input_arguments));
+        return HandleClearWeekDaySchedule(request, ScheduleIndex::FromOneBased(commandData.weekDayIndex),
+                                          UserIndex::FromOneBased(commandData.userIndex));
+    }
+    case Commands::SetYearDaySchedule::Id: {
+        Commands::SetYearDaySchedule::DecodableType commandData;
+        ReturnErrorOnFailure(commandData.Decode(input_arguments));
+        return HandleSetYearDaySchedule(request, ScheduleIndex::FromOneBased(commandData.yearDayIndex),
+                                        UserIndex::FromOneBased(commandData.userIndex), commandData.localStartTime,
+                                        commandData.localEndTime);
+    }
+    case Commands::GetYearDaySchedule::Id: {
+        Commands::GetYearDaySchedule::DecodableType commandData;
+        ReturnErrorOnFailure(commandData.Decode(input_arguments));
+        return HandleGetYearDaySchedule(ScheduleIndex::FromOneBased(commandData.yearDayIndex),
+                                        UserIndex::FromOneBased(commandData.userIndex), handler, request.path);
+    }
+    case Commands::ClearYearDaySchedule::Id: {
+        Commands::ClearYearDaySchedule::DecodableType commandData;
+        ReturnErrorOnFailure(commandData.Decode(input_arguments));
+        return HandleClearYearDaySchedule(request, ScheduleIndex::FromOneBased(commandData.yearDayIndex),
+                                          UserIndex::FromOneBased(commandData.userIndex));
+    }
+    case Commands::SetHolidaySchedule::Id: {
+        Commands::SetHolidaySchedule::DecodableType commandData;
+        ReturnErrorOnFailure(commandData.Decode(input_arguments));
+        return HandleSetHolidaySchedule(ScheduleIndex::FromOneBased(commandData.holidayIndex), commandData.localStartTime,
+                                        commandData.localEndTime, commandData.operatingMode);
+    }
+    case Commands::GetHolidaySchedule::Id: {
+        Commands::GetHolidaySchedule::DecodableType commandData;
+        ReturnErrorOnFailure(commandData.Decode(input_arguments));
+        return HandleGetHolidaySchedule(ScheduleIndex::FromOneBased(commandData.holidayIndex), handler, request.path);
+    }
+    case Commands::ClearHolidaySchedule::Id: {
+        Commands::ClearHolidaySchedule::DecodableType commandData;
+        ReturnErrorOnFailure(commandData.Decode(input_arguments));
+        return HandleClearHolidaySchedule(ScheduleIndex::FromOneBased(commandData.holidayIndex));
+    }
+    case Commands::SetAliroReaderConfig::Id: {
+        Commands::SetAliroReaderConfig::DecodableType commandData;
+        ReturnErrorOnFailure(commandData.Decode(input_arguments));
+        return HandleSetAliroReaderConfig(commandData.signingKey, commandData.verificationKey, commandData.groupIdentifier,
+                                          commandData.groupResolvingKey);
+    }
+    case Commands::ClearAliroReaderConfig::Id: {
+        Commands::ClearAliroReaderConfig::DecodableType commandData;
+        ReturnErrorOnFailure(commandData.Decode(input_arguments));
+        return HandleClearAliroReaderConfig();
+    }
     default:
         return Protocols::InteractionModel::Status::UnsupportedCommand;
     }
@@ -974,6 +1096,7 @@ CHIP_ERROR DoorLockCluster::Startup(ServerClusterContext & context)
     // user command handlers verify the capacity as well.
     VerifyOrReturnError(UserCapacityValid(), CHIP_ERROR_INVALID_ARGUMENT);
     VerifyOrReturnError(CredentialCapacityValid(), CHIP_ERROR_INVALID_ARGUMENT);
+    VerifyOrReturnError(ScheduleCapacityValid(), CHIP_ERROR_INVALID_ARGUMENT);
     ReturnErrorOnFailure(DefaultServerCluster::Startup(context));
 
     LoadPersistentAttributes(context);
@@ -1071,6 +1194,14 @@ bool DoorLockCluster::UserCapacityValid() const
     return mNumberOfTotalUsersSupported < kDoorLockAllUsersIndex;
 }
 
+bool DoorLockCluster::ScheduleCapacityValid() const
+{
+    // 0xFE is the clear-all schedule index sentinel; the wire max is 0xFD.
+    return mNumberOfWeekDaySchedulesPerUser < kDoorLockAllSchedulesIndex &&
+        mNumberOfYearDaySchedulesPerUser < kDoorLockAllSchedulesIndex &&
+        mNumberOfHolidaySchedulesSupported < kDoorLockAllSchedulesIndex;
+}
+
 bool DoorLockCluster::CredentialCapacityValid() const
 {
     // 0xFFFE is the "clear all" credential index sentinel: capacities at or
@@ -1103,6 +1234,122 @@ bool DoorLockCluster::UserIndexValid(UserIndex userIndex) const
 {
     uint16_t maxNumberOfUsers;
     return UserIndexValid(userIndex, maxNumberOfUsers);
+}
+
+CHIP_ERROR DoorLockCluster::UserExists(UserIndex userIndex, bool & exists) const
+{
+    UserInfo user;
+    exists = false;
+    if (!mDelegate.GetUser(userIndex, user))
+    {
+        ChipLogError(Zcl, "[UserExists] Unable to get the user - internal error [endpointId=%d,userIndex=%d]", mPath.mEndpointId,
+                     userIndex.OneBased());
+        return CHIP_ERROR_INTERNAL;
+    }
+    exists = UserStatusEnum::kAvailable != user.userStatus;
+    return CHIP_NO_ERROR;
+}
+
+bool DoorLockCluster::WeekDayIndexValid(ScheduleIndex weekDayIndex) const
+{
+    // appclusters, 5.2.4.14-17: weekday index changes from 1 to the schedule capacity
+    return weekDayIndex.IsWithin(mNumberOfWeekDaySchedulesPerUser);
+}
+
+bool DoorLockCluster::YearDayIndexValid(ScheduleIndex yearDayIndex) const
+{
+    // appclusters, 5.2.4.18-21: year day index changes from 1 to the schedule capacity
+    return yearDayIndex.IsWithin(mNumberOfYearDaySchedulesPerUser);
+}
+
+bool DoorLockCluster::HolidayIndexValid(ScheduleIndex holidayIndex) const
+{
+    // appclusters, 5.2.4.22-25: holiday index changes from 1 to the schedule capacity
+    return holidayIndex.IsWithin(mNumberOfHolidaySchedulesSupported);
+}
+
+DlStatus DoorLockCluster::ClearWeekDaySchedule(UserIndex userIndex, ScheduleIndex weekDayIndex) const
+{
+    auto status =
+        mDelegate.SetSchedule(weekDayIndex, userIndex, DlScheduleStatus::kAvailable, chip::BitMask<DaysMaskMap>(0), 0, 0, 0, 0);
+    if (DlStatus::kSuccess != status && DlStatus::kNotFound != status)
+    {
+        ChipLogError(Zcl,
+                     "[ClearWeekDaySchedule] Unable to clear the schedule - internal error "
+                     "[endpointId=%d,userIndex=%d,scheduleIndex=%d,status=%u]",
+                     mPath.mEndpointId, userIndex.OneBased(), weekDayIndex.OneBased(), to_underlying(status));
+        return status;
+    }
+    // Clearing an already-empty slot is a successful no-op (legacy behavior).
+    return DlStatus::kSuccess;
+}
+
+DlStatus DoorLockCluster::ClearWeekDaySchedules(UserIndex userIndex) const
+{
+    for (uint16_t i = 1; i <= mNumberOfWeekDaySchedulesPerUser; ++i)
+    {
+        auto status = ClearWeekDaySchedule(userIndex, ScheduleIndex::FromOneBased(static_cast<uint8_t>(i)));
+        if (DlStatus::kSuccess != status)
+        {
+            return status;
+        }
+    }
+    return DlStatus::kSuccess;
+}
+
+DlStatus DoorLockCluster::ClearYearDaySchedule(UserIndex userIndex, ScheduleIndex yearDayIndex) const
+{
+    auto status = mDelegate.SetSchedule(yearDayIndex, userIndex, DlScheduleStatus::kAvailable, 0, 0);
+    if (DlStatus::kSuccess != status && DlStatus::kNotFound != status)
+    {
+        ChipLogError(Zcl,
+                     "[ClearYearDaySchedule] Unable to clear the schedule - internal error "
+                     "[endpointId=%d,userIndex=%d,scheduleIndex=%d,status=%u]",
+                     mPath.mEndpointId, userIndex.OneBased(), yearDayIndex.OneBased(), to_underlying(status));
+        return status;
+    }
+    // Clearing an already-empty slot is a successful no-op (legacy behavior).
+    return DlStatus::kSuccess;
+}
+
+DlStatus DoorLockCluster::ClearYearDaySchedules(UserIndex userIndex) const
+{
+    for (uint16_t i = 1; i <= mNumberOfYearDaySchedulesPerUser; ++i)
+    {
+        auto status = ClearYearDaySchedule(userIndex, ScheduleIndex::FromOneBased(static_cast<uint8_t>(i)));
+        if (DlStatus::kSuccess != status)
+        {
+            return status;
+        }
+    }
+    return DlStatus::kSuccess;
+}
+
+DlStatus DoorLockCluster::ClearHolidaySchedule(ScheduleIndex holidayIndex) const
+{
+    auto status = mDelegate.SetSchedule(holidayIndex, DlScheduleStatus::kAvailable, 0, 0, OperatingModeEnum::kNormal);
+    if (DlStatus::kSuccess != status && DlStatus::kNotFound != status)
+    {
+        ChipLogError(Zcl,
+                     "[ClearHolidaySchedule] Unable to clear the schedule - internal error "
+                     "[endpointId=%d,scheduleIndex=%d,status=%u]",
+                     mPath.mEndpointId, holidayIndex.OneBased(), to_underlying(status));
+        return status;
+    }
+    return DlStatus::kSuccess;
+}
+
+DlStatus DoorLockCluster::ClearHolidaySchedules() const
+{
+    for (uint16_t i = 1; i <= mNumberOfHolidaySchedulesSupported; ++i)
+    {
+        auto status = ClearHolidaySchedule(ScheduleIndex::FromOneBased(static_cast<uint8_t>(i)));
+        if (DlStatus::kSuccess != status)
+        {
+            return status;
+        }
+    }
+    return DlStatus::kSuccess;
 }
 
 CHIP_ERROR DoorLockCluster::FindOccupiedUserSlot(UserIndex startIndex, UserIndex & userIndex) const
@@ -1770,6 +2017,713 @@ void DoorLockCluster::OnFabricRemoved(FabricIndex fabricIndex)
         ClearFabricFromCredentials(fabricIndex);
     }
     mDelegate.OnFabricRemoved(fabricIndex);
+}
+
+// =============================================================================
+// Schedule command handlers
+// =============================================================================
+
+Protocols::InteractionModel::Status DoorLockCluster::HandleSetWeekDaySchedule(const DataModel::InvokeRequest & request,
+                                                                              ScheduleIndex weekDayIndex, UserIndex userIndex,
+                                                                              chip::BitMask<DaysMaskMap> daysMask,
+                                                                              uint8_t startHour, uint8_t startMinute,
+                                                                              uint8_t endHour, uint8_t endMinute)
+{
+    ChipLogProgress(Zcl, "[SetWeekDaySchedule] Incoming command [endpointId=%d]", mPath.mEndpointId);
+    VerifyOrReturnError(UserCapacityValid(), Status::Failure);
+    VerifyOrReturnError(ScheduleCapacityValid(), Status::Failure);
+
+    auto fabricIdx = CommandFabricIndex(request);
+    if (kUndefinedFabricIndex == fabricIdx)
+    {
+        ChipLogError(Zcl, "[SetWeekDaySchedule] Unable to get the fabric IDX [endpointId=%d]", mPath.mEndpointId);
+        return Status::Failure;
+    }
+
+    auto sourceNodeId = CommandNodeId(request);
+    if (kUndefinedNodeId == sourceNodeId)
+    {
+        ChipLogError(Zcl, "[SetWeekDaySchedule] Unable to get the source node index [endpointId=%d]", mPath.mEndpointId);
+        return Status::Failure;
+    }
+
+    if (!WeekDayIndexValid(weekDayIndex) || !UserIndexValid(userIndex))
+    {
+        ChipLogProgress(
+            Zcl, "[SetWeekDaySchedule] Unable to add schedule - index out of range [endpointId=%d,weekDayIndex=%d,userIndex=%d]",
+            mPath.mEndpointId, weekDayIndex.OneBased(), userIndex.OneBased());
+        return Status::InvalidCommand;
+    }
+
+    bool userExists       = false;
+    CHIP_ERROR userLookup = UserExists(userIndex, userExists);
+    if (userLookup != CHIP_NO_ERROR)
+    {
+        ChipLogProgress(Zcl,
+                        "[SetWeekDaySchedule] Unable to check the user: app error "
+                        "[endpointId=%d,weekDayIndex=%d,userIndex=%d]",
+                        mPath.mEndpointId, weekDayIndex.OneBased(), userIndex.OneBased());
+        return Status::Failure;
+    }
+    if (!userExists)
+    {
+        ChipLogProgress(Zcl,
+                        "[SetWeekDaySchedule] Unable to add schedule - user does not exist "
+                        "[endpointId=%d,weekDayIndex=%d,userIndex=%d]",
+                        mPath.mEndpointId, weekDayIndex.OneBased(), userIndex.OneBased());
+        return Status::Failure;
+    }
+
+    uint8_t rawDaysMask = daysMask.Raw();
+
+    // Check that bits are within range
+    if ((0 == rawDaysMask) || (rawDaysMask & 0x80))
+    {
+        ChipLogProgress(Zcl,
+                        "[SetWeekDaySchedule] Unable to add schedule - daysMask is out of range "
+                        "[endpointId=%d,weekDayIndex=%d,userIndex=%d,daysMask=%x]",
+                        mPath.mEndpointId, weekDayIndex.OneBased(), userIndex.OneBased(), daysMask.Raw());
+        return Status::InvalidCommand;
+    }
+
+    if (startHour > kDoorLockScheduleMaxHour || startMinute > kDoorLockScheduleMaxMinute || endHour > kDoorLockScheduleMaxHour ||
+        endMinute > kDoorLockScheduleMaxMinute)
+    {
+        ChipLogProgress(Zcl,
+                        "[SetWeekDaySchedule] Unable to add schedule - start time out of range "
+                        "[endpointId=%d,weekDayIndex=%d,userIndex=%d,startTime=\"%u:%u\",endTime=\"%u:%u\"]",
+                        mPath.mEndpointId, weekDayIndex.OneBased(), userIndex.OneBased(), startHour, startMinute, endHour,
+                        endMinute);
+        return Status::InvalidCommand;
+    }
+
+    if (startHour > endHour || (startHour == endHour && startMinute >= endMinute))
+    {
+        ChipLogProgress(Zcl,
+                        "[SetWeekDaySchedule] Unable to add schedule - invalid time "
+                        "[endpointId=%d,weekDayIndex=%d,userIndex=%d,startTime=\"%u:%u\",endTime=\"%u:%u\"]",
+                        mPath.mEndpointId, weekDayIndex.OneBased(), userIndex.OneBased(), startHour, startMinute, endHour,
+                        endMinute);
+        return Status::InvalidCommand;
+    }
+
+    auto status = mDelegate.SetSchedule(weekDayIndex, userIndex, DlScheduleStatus::kOccupied, daysMask, startHour, startMinute,
+                                        endHour, endMinute);
+    if (DlStatus::kSuccess != status)
+    {
+        ChipLogError(Zcl,
+                     "[SetWeekDaySchedule] Unable to add schedule - internal error "
+                     "[endpointId=%d,weekDayIndex=%d,userIndex=%d,status=%u]",
+                     mPath.mEndpointId, weekDayIndex.OneBased(), userIndex.OneBased(), to_underlying(status));
+        return Status::Failure;
+    }
+
+    ChipLogProgress(Zcl,
+                    "[SetWeekDaySchedule] Successfully created new schedule "
+                    "[endpointId=%d,weekDayIndex=%d,userIndex=%d,daysMask=%d,startTime=\"%u:%u\",endTime=\"%u:%u\"]",
+                    mPath.mEndpointId, weekDayIndex.OneBased(), userIndex.OneBased(), daysMask.Raw(), startHour, startMinute,
+                    endHour, endMinute);
+
+    SendRemoteLockUserChange(LockDataTypeEnum::kWeekDaySchedule, DataOperationTypeEnum::kAdd, sourceNodeId, fabricIdx,
+                             userIndex.OneBased(), weekDayIndex.OneBased());
+
+    return Status::Success;
+}
+
+std::optional<DataModel::ActionReturnStatus> DoorLockCluster::HandleGetWeekDaySchedule(ScheduleIndex weekDayIndex,
+                                                                                       UserIndex userIndex,
+                                                                                       CommandHandler * handler,
+                                                                                       const ConcreteCommandPath & path)
+{
+    ChipLogProgress(Zcl, "[GetWeekDaySchedule] Incoming command [endpointId=%d]", mPath.mEndpointId);
+    VerifyOrReturnError(UserCapacityValid(), Status::Failure);
+    VerifyOrReturnError(ScheduleCapacityValid(), Status::Failure);
+
+    if (!WeekDayIndexValid(weekDayIndex) || !UserIndexValid(userIndex))
+    {
+        ChipLogProgress(
+            Zcl, "[GetWeekDaySchedule] Unable to get schedule - index out of range [endpointId=%d,weekDayIndex=%d,userIndex=%d]",
+            mPath.mEndpointId, weekDayIndex.OneBased(), userIndex.OneBased());
+        SendGetWeekDayScheduleResponse(handler, path, weekDayIndex.OneBased(), userIndex.OneBased(), DlStatus::kInvalidField,
+                                       chip::BitMask<DaysMaskMap>(0), 0, 0, 0, 0);
+        return std::nullopt;
+    }
+
+    bool userExists       = false;
+    CHIP_ERROR userLookup = UserExists(userIndex, userExists);
+    if (userLookup != CHIP_NO_ERROR)
+    {
+        ChipLogProgress(Zcl,
+                        "[GetWeekDaySchedule] Unable to check the user: app error [endpointId=%d,weekDayIndex=%d,userIndex=%d]",
+                        mPath.mEndpointId, weekDayIndex.OneBased(), userIndex.OneBased());
+        SendGetWeekDayScheduleResponse(handler, path, weekDayIndex.OneBased(), userIndex.OneBased(), DlStatus::kFailure,
+                                       chip::BitMask<DaysMaskMap>(0), 0, 0, 0, 0);
+        return std::nullopt;
+    }
+    if (!userExists)
+    {
+        ChipLogProgress(Zcl, "[GetWeekDaySchedule] User does not exist [endpointId=%d,weekDayIndex=%d,userIndex=%d]",
+                        mPath.mEndpointId, weekDayIndex.OneBased(), userIndex.OneBased());
+        SendGetWeekDayScheduleResponse(handler, path, weekDayIndex.OneBased(), userIndex.OneBased(), DlStatus::kNotFound,
+                                       chip::BitMask<DaysMaskMap>(0), 0, 0, 0, 0);
+        return std::nullopt;
+    }
+
+    WeekDaySchedule scheduleInfo{ DaysMaskMap(0) };
+    auto status = mDelegate.GetSchedule(weekDayIndex, userIndex, scheduleInfo);
+    if (DlStatus::kSuccess != status)
+    {
+        SendGetWeekDayScheduleResponse(handler, path, weekDayIndex.OneBased(), userIndex.OneBased(), status,
+                                       chip::BitMask<DaysMaskMap>(0), 0, 0, 0, 0);
+        return std::nullopt;
+    }
+
+    SendGetWeekDayScheduleResponse(handler, path, weekDayIndex.OneBased(), userIndex.OneBased(), DlStatus::kSuccess,
+                                   scheduleInfo.daysMask, scheduleInfo.startHour, scheduleInfo.startMinute, scheduleInfo.endHour,
+                                   scheduleInfo.endMinute);
+    return std::nullopt;
+}
+
+Protocols::InteractionModel::Status DoorLockCluster::HandleClearWeekDaySchedule(const DataModel::InvokeRequest & request,
+                                                                                ScheduleIndex weekDayIndex, UserIndex userIndex)
+{
+    ChipLogProgress(Zcl, "[ClearWeekDaySchedule] Incoming command [endpointId=%d]", mPath.mEndpointId);
+    VerifyOrReturnError(UserCapacityValid(), Status::Failure);
+    VerifyOrReturnError(ScheduleCapacityValid(), Status::Failure);
+
+    auto fabricIdx = CommandFabricIndex(request);
+    if (kUndefinedFabricIndex == fabricIdx)
+    {
+        ChipLogError(Zcl, "[ClearWeekDaySchedule] Unable to get the fabric IDX [endpointId=%d]", mPath.mEndpointId);
+        return Status::Failure;
+    }
+
+    auto sourceNodeId = CommandNodeId(request);
+    if (kUndefinedNodeId == sourceNodeId)
+    {
+        ChipLogError(Zcl, "[ClearWeekDaySchedule] Unable to get the source node index [endpointId=%d]", mPath.mEndpointId);
+        return Status::Failure;
+    }
+
+    if (!UserIndexValid(userIndex) || (!WeekDayIndexValid(weekDayIndex) && kDoorLockAllSchedulesIndex != weekDayIndex.OneBased()))
+    {
+        ChipLogProgress(Zcl,
+                        "[ClearWeekDaySchedule] User or WeekDay index is out of range [endpointId=%d,weekDayIndex=%d,userIndex=%d]",
+                        mPath.mEndpointId, weekDayIndex.OneBased(), userIndex.OneBased());
+        return Status::InvalidCommand;
+    }
+
+    bool userExists       = false;
+    CHIP_ERROR userLookup = UserExists(userIndex, userExists);
+    if (userLookup != CHIP_NO_ERROR)
+    {
+        ChipLogProgress(Zcl,
+                        "[ClearWeekDaySchedule] Unable to check the user: app error "
+                        "[endpointId=%d,weekDayIndex=%d,userIndex=%d]",
+                        mPath.mEndpointId, weekDayIndex.OneBased(), userIndex.OneBased());
+        return Status::Failure;
+    }
+    if (!userExists)
+    {
+        ChipLogProgress(Zcl, "[ClearWeekDaySchedule] User does not exist [endpointId=%d,weekDayIndex=%d,userIndex=%d]",
+                        mPath.mEndpointId, weekDayIndex.OneBased(), userIndex.OneBased());
+        return Status::Failure;
+    }
+
+    const bool clearAll  = kDoorLockAllSchedulesIndex == weekDayIndex.OneBased();
+    DlStatus clearStatus = DlStatus::kSuccess;
+    if (clearAll)
+    {
+        ChipLogProgress(Zcl, "[ClearWeekDaySchedule] Clearing all schedules for a single user [endpointId=%d,userIndex=%d]",
+                        mPath.mEndpointId, userIndex.OneBased());
+        clearStatus = ClearWeekDaySchedules(userIndex);
+    }
+    else
+    {
+        ChipLogProgress(Zcl, "[ClearWeekDaySchedule] Clearing a single schedule [endpointId=%d,weekDayIndex=%d,userIndex=%d]",
+                        mPath.mEndpointId, weekDayIndex.OneBased(), userIndex.OneBased());
+        clearStatus = ClearWeekDaySchedule(userIndex, weekDayIndex);
+    }
+
+    if (DlStatus::kSuccess != clearStatus)
+    {
+        ChipLogProgress(Zcl,
+                        "[ClearWeekDaySchedule] Unable to clear the user schedules - app error "
+                        "[endpointId=%d,userIndex=%d,status=%u]",
+                        mPath.mEndpointId, userIndex.OneBased(), to_underlying(clearStatus));
+        return Status::Failure;
+    }
+
+    SendRemoteLockUserChange(LockDataTypeEnum::kWeekDaySchedule, DataOperationTypeEnum::kClear, sourceNodeId, fabricIdx,
+                             userIndex.OneBased(), clearAll ? kDoorLockAllSchedulesEventIndex : weekDayIndex.OneBased());
+
+    return Status::Success;
+    ChipLogProgress(Zcl, "[ClearWeekDaySchedule] Clearing a single schedule [endpointId=%d,weekDayIndex=%d,userIndex=%d]",
+                    mPath.mEndpointId, weekDayIndex.OneBased(), userIndex.OneBased());
+    clearStatus = ClearWeekDaySchedule(userIndex, weekDayIndex);
+    if (DlStatus::kSuccess != clearStatus)
+    {
+        ChipLogProgress(Zcl,
+                        "[ClearWeekDaySchedule] Unable to clear the user schedules - app error "
+                        "[endpointId=%d,userIndex=%d,status=%u]",
+                        mPath.mEndpointId, userIndex.OneBased(), to_underlying(clearStatus));
+        return Status::Failure;
+    }
+
+    SendRemoteLockUserChange(LockDataTypeEnum::kWeekDaySchedule, DataOperationTypeEnum::kClear, sourceNodeId, fabricIdx,
+                             userIndex.OneBased(), weekDayIndex.OneBased());
+
+    return Status::Success;
+}
+
+Protocols::InteractionModel::Status DoorLockCluster::HandleSetYearDaySchedule(const DataModel::InvokeRequest & request,
+                                                                              ScheduleIndex yearDayIndex, UserIndex userIndex,
+                                                                              uint32_t localStartTime, uint32_t localEndTime)
+{
+    ChipLogProgress(Zcl, "[SetYearDaySchedule] Incoming command [endpointId=%d]", mPath.mEndpointId);
+    VerifyOrReturnError(UserCapacityValid(), Status::Failure);
+    VerifyOrReturnError(ScheduleCapacityValid(), Status::Failure);
+
+    auto fabricIdx = CommandFabricIndex(request);
+    if (kUndefinedFabricIndex == fabricIdx)
+    {
+        ChipLogError(Zcl, "[SetYearDaySchedule] Unable to get the fabric IDX [endpointId=%d]", mPath.mEndpointId);
+        return Status::Failure;
+    }
+
+    auto sourceNodeId = CommandNodeId(request);
+    if (kUndefinedNodeId == sourceNodeId)
+    {
+        ChipLogError(Zcl, "[SetYearDaySchedule] Unable to get the source node index [endpointId=%d]", mPath.mEndpointId);
+        return Status::Failure;
+    }
+
+    if (!YearDayIndexValid(yearDayIndex) || !UserIndexValid(userIndex))
+    {
+        ChipLogProgress(
+            Zcl, "[SetYearDaySchedule] Unable to add schedule - index out of range [endpointId=%d,yearDayIndex=%d,userIndex=%d]",
+            mPath.mEndpointId, yearDayIndex.OneBased(), userIndex.OneBased());
+        return Status::InvalidCommand;
+    }
+
+    bool userExists       = false;
+    CHIP_ERROR userLookup = UserExists(userIndex, userExists);
+    if (userLookup != CHIP_NO_ERROR)
+    {
+        ChipLogProgress(Zcl,
+                        "[SetYearDaySchedule] Unable to check the user: app error "
+                        "[endpointId=%d,yearDayIndex=%d,userIndex=%d]",
+                        mPath.mEndpointId, yearDayIndex.OneBased(), userIndex.OneBased());
+        return Status::Failure;
+    }
+    if (!userExists)
+    {
+        ChipLogProgress(Zcl,
+                        "[SetYearDaySchedule] Unable to add schedule - user does not exist "
+                        "[endpointId=%d,yearDayIndex=%d,userIndex=%d]",
+                        mPath.mEndpointId, yearDayIndex.OneBased(), userIndex.OneBased());
+        return Status::Failure;
+    }
+
+    if (localEndTime <= localStartTime)
+    {
+        ChipLogProgress(Zcl,
+                        "[SetYearDaySchedule] Unable to add schedule - schedule ends earlier than starts"
+                        "[endpointId=%d,yearDayIndex=%d,userIndex=%d,localStartTime=%u,localEndTime=%u]",
+                        mPath.mEndpointId, yearDayIndex.OneBased(), userIndex.OneBased(), static_cast<unsigned>(localStartTime),
+                        static_cast<unsigned>(localEndTime));
+        return Status::InvalidCommand;
+    }
+
+    auto status = mDelegate.SetSchedule(yearDayIndex, userIndex, DlScheduleStatus::kOccupied, localStartTime, localEndTime);
+    if (DlStatus::kSuccess != status)
+    {
+        ChipLogError(Zcl,
+                     "[SetYearDaySchedule] Unable to add schedule - internal error "
+                     "[endpointId=%d,yearDayIndex=%d,userIndex=%d,status=%u]",
+                     mPath.mEndpointId, yearDayIndex.OneBased(), userIndex.OneBased(), to_underlying(status));
+        return Status::Failure;
+    }
+
+    ChipLogProgress(Zcl,
+                    "[SetYearDaySchedule] Successfully created new schedule "
+                    "[endpointId=%d,yearDayIndex=%d,userIndex=%d,localStartTime=%u,endTime=%u]",
+                    mPath.mEndpointId, yearDayIndex.OneBased(), userIndex.OneBased(), static_cast<unsigned>(localStartTime),
+                    static_cast<unsigned>(localEndTime));
+
+    SendRemoteLockUserChange(LockDataTypeEnum::kYearDaySchedule, DataOperationTypeEnum::kAdd, sourceNodeId, fabricIdx,
+                             userIndex.OneBased(), yearDayIndex.OneBased());
+
+    return Status::Success;
+}
+
+std::optional<DataModel::ActionReturnStatus> DoorLockCluster::HandleGetYearDaySchedule(ScheduleIndex yearDayIndex,
+                                                                                       UserIndex userIndex,
+                                                                                       CommandHandler * handler,
+                                                                                       const ConcreteCommandPath & path)
+{
+    VerifyOrReturnError(UserCapacityValid(), Status::Failure);
+    VerifyOrReturnError(ScheduleCapacityValid(), Status::Failure);
+
+    if (!YearDayIndexValid(yearDayIndex) || !UserIndexValid(userIndex))
+    {
+        ChipLogProgress(
+            Zcl, "[GetYearDaySchedule] Unable to get schedule - index out of range [endpointId=%d,yearDayIndex=%d,userIndex=%d]",
+            mPath.mEndpointId, yearDayIndex.OneBased(), userIndex.OneBased());
+        SendGetYearDayScheduleResponse(handler, path, yearDayIndex.OneBased(), userIndex.OneBased(), DlStatus::kInvalidField, 0, 0);
+        return std::nullopt;
+    }
+
+    bool userExists       = false;
+    CHIP_ERROR userLookup = UserExists(userIndex, userExists);
+    if (userLookup != CHIP_NO_ERROR)
+    {
+        ChipLogProgress(Zcl,
+                        "[GetYearDaySchedule] Unable to check the user: app error "
+                        "[endpointId=%d,yearDayIndex=%d,userIndex=%d]",
+                        mPath.mEndpointId, yearDayIndex.OneBased(), userIndex.OneBased());
+        SendGetYearDayScheduleResponse(handler, path, yearDayIndex.OneBased(), userIndex.OneBased(), DlStatus::kFailure, 0, 0);
+        return std::nullopt;
+    }
+    if (!userExists)
+    {
+        ChipLogProgress(Zcl, "[GetYearDaySchedule] User does not exist [endpointId=%d,yearDayIndex=%d,userIndex=%d]",
+                        mPath.mEndpointId, yearDayIndex.OneBased(), userIndex.OneBased());
+        SendGetYearDayScheduleResponse(handler, path, yearDayIndex.OneBased(), userIndex.OneBased(), DlStatus::kNotFound, 0, 0);
+        return std::nullopt;
+    }
+
+    YearDaySchedule scheduleInfo{};
+    auto status = mDelegate.GetSchedule(yearDayIndex, userIndex, scheduleInfo);
+    if (DlStatus::kSuccess != status)
+    {
+        SendGetYearDayScheduleResponse(handler, path, yearDayIndex.OneBased(), userIndex.OneBased(), status, 0, 0);
+        return std::nullopt;
+    }
+
+    SendGetYearDayScheduleResponse(handler, path, yearDayIndex.OneBased(), userIndex.OneBased(), DlStatus::kSuccess,
+                                   scheduleInfo.localStartTime, scheduleInfo.localEndTime);
+    return std::nullopt;
+}
+
+Protocols::InteractionModel::Status DoorLockCluster::HandleClearYearDaySchedule(const DataModel::InvokeRequest & request,
+                                                                                ScheduleIndex yearDayIndex, UserIndex userIndex)
+{
+    VerifyOrReturnError(UserCapacityValid(), Status::Failure);
+    VerifyOrReturnError(ScheduleCapacityValid(), Status::Failure);
+
+    auto fabricIdx = CommandFabricIndex(request);
+    if (kUndefinedFabricIndex == fabricIdx)
+    {
+        ChipLogError(Zcl, "[ClearYearDaySchedule] Unable to get the fabric IDX [endpointId=%d]", mPath.mEndpointId);
+        return Status::Failure;
+    }
+
+    auto sourceNodeId = CommandNodeId(request);
+    if (kUndefinedNodeId == sourceNodeId)
+    {
+        ChipLogError(Zcl, "[ClearYearDaySchedule] Unable to get the source node index [endpointId=%d]", mPath.mEndpointId);
+        return Status::Failure;
+    }
+
+    if (!UserIndexValid(userIndex) || (!YearDayIndexValid(yearDayIndex) && kDoorLockAllSchedulesIndex != yearDayIndex.OneBased()))
+    {
+        ChipLogProgress(Zcl,
+                        "[ClearYearDaySchedule] User or YearDay index is out of range [endpointId=%d,yearDayIndex=%d,userIndex=%d]",
+                        mPath.mEndpointId, yearDayIndex.OneBased(), userIndex.OneBased());
+        return Status::InvalidCommand;
+    }
+
+    bool userExists       = false;
+    CHIP_ERROR userLookup = UserExists(userIndex, userExists);
+    if (userLookup != CHIP_NO_ERROR)
+    {
+        ChipLogProgress(Zcl,
+                        "[ClearYearDaySchedule] Unable to check the user: app error "
+                        "[endpointId=%d,yearDayIndex=%d,userIndex=%d]",
+                        mPath.mEndpointId, yearDayIndex.OneBased(), userIndex.OneBased());
+        return Status::Failure;
+    }
+    if (!userExists)
+    {
+        ChipLogProgress(Zcl, "[ClearYearDaySchedule] User does not exist [endpointId=%d,yearDayIndex=%d,userIndex=%d]",
+                        mPath.mEndpointId, yearDayIndex.OneBased(), userIndex.OneBased());
+        return Status::Failure;
+    }
+
+    const bool clearAll  = kDoorLockAllSchedulesIndex == yearDayIndex.OneBased();
+    DlStatus clearStatus = DlStatus::kSuccess;
+    if (clearAll)
+    {
+        ChipLogProgress(Zcl, "[ClearYearDaySchedule] Clearing all schedules for a single user [endpointId=%d,userIndex=%d]",
+                        mPath.mEndpointId, userIndex.OneBased());
+        clearStatus = ClearYearDaySchedules(userIndex);
+    }
+    else
+    {
+        ChipLogProgress(Zcl, "[ClearYearDaySchedule] Clearing a single schedule [endpointId=%d,yearDayIndex=%d,userIndex=%d]",
+                        mPath.mEndpointId, yearDayIndex.OneBased(), userIndex.OneBased());
+        clearStatus = ClearYearDaySchedule(userIndex, yearDayIndex);
+    }
+
+    if (DlStatus::kSuccess != clearStatus)
+    {
+        ChipLogProgress(Zcl,
+                        "[ClearYearDaySchedule] Unable to clear the user schedules - app error "
+                        "[endpointId=%d,userIndex=%d,status=%u]",
+                        mPath.mEndpointId, userIndex.OneBased(), to_underlying(clearStatus));
+        return Status::Failure;
+    }
+
+    SendRemoteLockUserChange(LockDataTypeEnum::kYearDaySchedule, DataOperationTypeEnum::kClear, sourceNodeId, fabricIdx,
+                             userIndex.OneBased(), clearAll ? kDoorLockAllSchedulesEventIndex : yearDayIndex.OneBased());
+
+    return Status::Success;
+
+    ChipLogProgress(Zcl, "[ClearYearDaySchedule] Clearing a single schedule [endpointId=%d,yearDayIndex=%d,userIndex=%d]",
+                    mPath.mEndpointId, yearDayIndex.OneBased(), userIndex.OneBased());
+    clearStatus = ClearYearDaySchedule(userIndex, yearDayIndex);
+    if (DlStatus::kSuccess != clearStatus)
+    {
+        ChipLogProgress(Zcl,
+                        "[ClearYearDaySchedule] Unable to clear the user schedules - app error "
+                        "[endpointId=%d,userIndex=%d,status=%u]",
+                        mPath.mEndpointId, userIndex.OneBased(), to_underlying(clearStatus));
+        return Status::Failure;
+    }
+
+    SendRemoteLockUserChange(LockDataTypeEnum::kYearDaySchedule, DataOperationTypeEnum::kClear, sourceNodeId, fabricIdx,
+                             userIndex.OneBased(), yearDayIndex.OneBased());
+
+    return Status::Success;
+}
+
+Protocols::InteractionModel::Status DoorLockCluster::HandleSetHolidaySchedule(ScheduleIndex holidayIndex, uint32_t localStartTime,
+                                                                              uint32_t localEndTime,
+                                                                              OperatingModeEnum operatingMode)
+{
+    ChipLogProgress(Zcl, "[SetHolidaySchedule] Incoming command [endpointId=%d]", mPath.mEndpointId);
+    VerifyOrReturnError(ScheduleCapacityValid(), Status::Failure);
+
+    if (!HolidayIndexValid(holidayIndex))
+    {
+        ChipLogProgress(Zcl, "[SetHolidaySchedule] Unable to add schedule - index out of range [endpointId=%d,scheduleIndex=%d]",
+                        mPath.mEndpointId, holidayIndex.OneBased());
+        return Status::InvalidCommand;
+    }
+
+    if (localEndTime <= localStartTime)
+    {
+        ChipLogProgress(Zcl,
+                        "[SetHolidaySchedule] Unable to add schedule - schedule ends earlier than starts"
+                        "[endpointId=%d,scheduleIndex=%d,localStartTime=%u,localEndTime=%u]",
+                        mPath.mEndpointId, holidayIndex.OneBased(), static_cast<unsigned>(localStartTime),
+                        static_cast<unsigned>(localEndTime));
+        return Status::InvalidCommand;
+    }
+
+    if (operatingMode == OperatingModeEnum::kUnknownEnumValue)
+    {
+        ChipLogProgress(Zcl,
+                        "[SetHolidaySchedule] Unable to add schedule - operating mode is unknown"
+                        "[endpointId=%d,scheduleIndex=%d,localStartTime=%u,localEndTime=%u, operatingMode=%d]",
+                        mPath.mEndpointId, holidayIndex.OneBased(), static_cast<unsigned>(localStartTime),
+                        static_cast<unsigned>(localEndTime), to_underlying(operatingMode));
+        return Status::InvalidCommand;
+    }
+
+    auto status = mDelegate.SetSchedule(holidayIndex, DlScheduleStatus::kOccupied, localStartTime, localEndTime, operatingMode);
+    if (DlStatus::kSuccess != status)
+    {
+        ChipLogError(Zcl, "[SetHolidaySchedule] Unable to add schedule - internal error [endpointId=%d,scheduleIndex=%d,status=%u]",
+                     mPath.mEndpointId, holidayIndex.OneBased(), to_underlying(status));
+        return Status::Failure;
+    }
+
+    ChipLogProgress(Zcl,
+                    "[SetHolidaySchedule] Successfully created new schedule "
+                    "[endpointId=%d,scheduleIndex=%d,localStartTime=%u,endTime=%u,operatingMode=%d]",
+                    mPath.mEndpointId, holidayIndex.OneBased(), static_cast<unsigned>(localStartTime),
+                    static_cast<unsigned>(localEndTime), to_underlying(operatingMode));
+
+    // Holiday schedules are node-wide: no LockUserChange event.
+    return Status::Success;
+}
+
+std::optional<DataModel::ActionReturnStatus>
+DoorLockCluster::HandleGetHolidaySchedule(ScheduleIndex holidayIndex, CommandHandler * handler, const ConcreteCommandPath & path)
+{
+    VerifyOrReturnError(ScheduleCapacityValid(), Status::Failure);
+    ChipLogProgress(Zcl, "[GetHolidaySchedule] Incoming command [endpointId=%d,scheduleIndex=%d]", mPath.mEndpointId,
+                    holidayIndex.OneBased());
+
+    if (mNumberOfHolidaySchedulesSupported == 0)
+    {
+        ChipLogError(Zcl, "[GetHolidaySchedule] No holiday schedules supported [endpointId=%d]", mPath.mEndpointId);
+        SendGetHolidayScheduleResponse(handler, path, holidayIndex.OneBased(), DlStatus::kFailure, 0, 0,
+                                       OperatingModeEnum::kNormal);
+        return std::nullopt;
+    }
+
+    if (!HolidayIndexValid(holidayIndex))
+    {
+        ChipLogProgress(Zcl, "[GetHolidaySchedule] Unable to get schedule - index out of range [endpointId=%d,scheduleIndex=%d]",
+                        mPath.mEndpointId, holidayIndex.OneBased());
+        SendGetHolidayScheduleResponse(handler, path, holidayIndex.OneBased(), DlStatus::kInvalidField, 0, 0,
+                                       OperatingModeEnum::kNormal);
+        return std::nullopt;
+    }
+
+    HolidaySchedule scheduleInfo{};
+    auto status = mDelegate.GetSchedule(holidayIndex, scheduleInfo);
+    if (DlStatus::kSuccess != status)
+    {
+        SendGetHolidayScheduleResponse(handler, path, holidayIndex.OneBased(), status, 0, 0, OperatingModeEnum::kNormal);
+        return std::nullopt;
+    }
+    SendGetHolidayScheduleResponse(handler, path, holidayIndex.OneBased(), DlStatus::kSuccess, scheduleInfo.localStartTime,
+                                   scheduleInfo.localEndTime, scheduleInfo.operatingMode);
+    return std::nullopt;
+}
+
+Protocols::InteractionModel::Status DoorLockCluster::HandleClearHolidaySchedule(ScheduleIndex holidayIndex)
+{
+    VerifyOrReturnError(ScheduleCapacityValid(), Status::Failure);
+
+    if (!HolidayIndexValid(holidayIndex) && kDoorLockAllSchedulesIndex != holidayIndex.OneBased())
+    {
+        ChipLogProgress(Zcl, "[ClearHolidaySchedule] Holiday index is out of range [endpointId=%d,scheduleIndex=%d]",
+                        mPath.mEndpointId, holidayIndex.OneBased());
+        return Status::InvalidCommand;
+    }
+
+    DlStatus clearStatus = DlStatus::kSuccess;
+    if (kDoorLockAllSchedulesIndex == holidayIndex.OneBased())
+    {
+        ChipLogProgress(Zcl, "[ClearHolidaySchedule] Clearing all holiday schedules [endpointId=%d]", mPath.mEndpointId);
+        clearStatus = ClearHolidaySchedules();
+    }
+    else
+    {
+        ChipLogProgress(Zcl, "[ClearHolidaySchedule] Clearing a single holiday schedule [endpointId=%d,scheduleIndex=%d]",
+                        mPath.mEndpointId, holidayIndex.OneBased());
+        clearStatus = ClearHolidaySchedule(holidayIndex);
+    }
+
+    if (DlStatus::kSuccess != clearStatus)
+    {
+        ChipLogError(
+            Zcl, "[ClearHolidaySchedule] Unable to clear the user schedules - app error [endpointId=%d,scheduleIndex=%d,status=%u]",
+            mPath.mEndpointId, holidayIndex.OneBased(), to_underlying(clearStatus));
+        return Status::Failure;
+    }
+    // No LockUserChange event: holiday schedules are not user data.
+    return Status::Success;
+}
+
+// =============================================================================
+// Aliro provisioning command handlers
+// =============================================================================
+
+DataModel::ActionReturnStatus DoorLockCluster::HandleSetAliroReaderConfig(const ByteSpan & signingKey,
+                                                                          const ByteSpan & verificationKey,
+                                                                          const ByteSpan & groupIdentifier,
+                                                                          const Optional<ByteSpan> & groupResolvingKey)
+{
+    ChipLogProgress(Zcl, "[SetAliroReaderConfig] Incoming command [endpointId=%d]", mPath.mEndpointId);
+
+    // The GroupResolvingKey must be provided if and only if the Aliro BLE UWB
+    // feature is supported. Otherwise, return INVALID_COMMAND
+    const bool supportsAliroBLEUWB = SupportsAliroBLEUWB();
+    if (supportsAliroBLEUWB != groupResolvingKey.HasValue())
+    {
+        if (supportsAliroBLEUWB)
+        {
+            ChipLogError(Zcl, "[SetAliroReaderConfig] Aliro BLE UWB supported but Group Resolving Key is not provided");
+        }
+        else
+        {
+            ChipLogError(Zcl, "[SetAliroReaderConfig] Aliro BLE UWB not supported but Group Resolving Key is provided");
+        }
+        return Status::InvalidCommand;
+    }
+
+    // Check if the size of the signingKey, verificationKey, groupIdentifier, groupResolvingKey parameters conform to the
+    // spec. Return INVALID_COMMAND if not.
+    if (signingKey.size() != kAliroSigningKeySize || verificationKey.size() != kAliroReaderVerificationKeySize ||
+        groupIdentifier.size() != kAliroReaderGroupIdentifierSize ||
+        (groupResolvingKey.HasValue() && groupResolvingKey.Value().size() != kAliroGroupResolvingKeySize))
+    {
+        ChipLogProgress(Zcl, "[SetAliroReaderConfig] One or more parameters in the command do not meet the size constraint");
+        return Status::ConstraintError;
+    }
+
+    uint8_t buffer[kAliroReaderVerificationKeySize];
+    MutableByteSpan readerVerificationKey(buffer);
+
+    CHIP_ERROR err = mDelegate.GetAliroReaderVerificationKey(readerVerificationKey);
+
+    // If the Aliro reader verification key attribute was not read successfully, return INVALID_IN_STATE. Or if the
+    // verification key was read and is not null (i.e. not empty), we can't set a new reader config without clearing the
+    // previous one, return INVALID_IN_STATE.
+    if (err != CHIP_NO_ERROR || !readerVerificationKey.empty())
+    {
+        ChipLogError(Zcl, "[SetAliroReaderConfig] Aliro reader verification key was not read or is not null.");
+        return Status::InvalidInState;
+    }
+
+    err = mDelegate.SetAliroReaderConfig(signingKey, verificationKey, groupIdentifier, groupResolvingKey);
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogProgress(Zcl, "[SetAliroReaderConfig] Unable to set aliro reader config [endpointId=%d]", mPath.mEndpointId);
+        return err;
+    }
+
+    // Various attributes changed; mark them dirty.
+    NotifyAttributeChanged(AliroReaderVerificationKey::Id);
+    NotifyAttributeChanged(AliroReaderGroupIdentifier::Id);
+    if (SupportsAliroBLEUWB())
+    {
+        NotifyAttributeChanged(AliroGroupResolvingKey::Id);
+    }
+    return err;
+}
+
+DataModel::ActionReturnStatus DoorLockCluster::HandleClearAliroReaderConfig()
+{
+    ChipLogProgress(Zcl, "[ClearAliroReaderConfig] Incoming command [endpointId=%d]", mPath.mEndpointId);
+
+    uint8_t buffer[kAliroReaderVerificationKeySize];
+    MutableByteSpan readerVerificationKey(buffer);
+    CHIP_ERROR err = mDelegate.GetAliroReaderVerificationKey(readerVerificationKey);
+    if (err != CHIP_NO_ERROR)
+    {
+        // A failed read says nothing about the stored configuration: report
+        // the failure instead of assuming the reader is already clear.
+        ChipLogError(Zcl, "[ClearAliroReaderConfig] Unable to read the existing reader config [endpointId=%d]", mPath.mEndpointId);
+        return err;
+    }
+    if (readerVerificationKey.empty())
+    {
+        // No reader config stored: nothing to clear, nothing changed.
+        return Status::Success;
+    }
+
+    err = mDelegate.ClearAliroReaderConfig();
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(Zcl, "[ClearAliroReaderConfig] Unable to clear aliro reader config [endpointId=%d]", mPath.mEndpointId);
+        return err;
+    }
+
+    // Various attributes changed; mark them dirty.
+    NotifyAttributeChanged(AliroReaderVerificationKey::Id);
+    NotifyAttributeChanged(AliroReaderGroupIdentifier::Id);
+    if (SupportsAliroBLEUWB())
+    {
+        NotifyAttributeChanged(AliroGroupResolvingKey::Id);
+    }
+    return err;
 }
 
 // =============================================================================
@@ -2805,6 +3759,59 @@ void DoorLockCluster::SendGetCredentialResponse(CommandHandler * handler, const 
         }
     }
     response.nextCredentialIndex = nextCredentialIndex;
+    handler->AddResponse(path, response);
+}
+
+void DoorLockCluster::SendGetWeekDayScheduleResponse(CommandHandler * handler, const ConcreteCommandPath & path,
+                                                     uint8_t weekDayIndex, uint16_t userIndex, DlStatus status,
+                                                     chip::BitMask<DaysMaskMap> daysMask, uint8_t startHour, uint8_t startMinute,
+                                                     uint8_t endHour, uint8_t endMinute) const
+{
+    Commands::GetWeekDayScheduleResponse::Type response;
+    response.weekDayIndex = weekDayIndex;
+    response.userIndex    = userIndex;
+    response.status       = status;
+    if (DlStatus::kSuccess == status)
+    {
+        response.daysMask    = Optional<chip::BitMask<DaysMaskMap>>(daysMask);
+        response.startHour   = Optional<uint8_t>(startHour);
+        response.startMinute = Optional<uint8_t>(startMinute);
+        response.endHour     = Optional<uint8_t>(endHour);
+        response.endMinute   = Optional<uint8_t>(endMinute);
+    }
+
+    handler->AddResponse(path, response);
+}
+
+void DoorLockCluster::SendGetYearDayScheduleResponse(CommandHandler * handler, const ConcreteCommandPath & path,
+                                                     uint8_t yearDayIndex, uint16_t userIndex, DlStatus status,
+                                                     uint32_t localStartTime, uint32_t localEndTime) const
+{
+    Commands::GetYearDayScheduleResponse::Type response;
+    response.yearDayIndex = yearDayIndex;
+    response.userIndex    = userIndex;
+    response.status       = status;
+    if (DlStatus::kSuccess == status)
+    {
+        response.localStartTime = Optional<uint32_t>(localStartTime);
+        response.localEndTime   = Optional<uint32_t>(localEndTime);
+    }
+
+    handler->AddResponse(path, response);
+}
+
+void DoorLockCluster::SendGetHolidayScheduleResponse(CommandHandler * handler, const ConcreteCommandPath & path,
+                                                     uint8_t holidayIndex, DlStatus status, uint32_t localStartTime,
+                                                     uint32_t localEndTime, OperatingModeEnum operatingMode) const
+{
+    auto response = Commands::GetHolidayScheduleResponse::Type{ holidayIndex, status };
+    if (DlStatus::kSuccess == status)
+    {
+        response.localStartTime = Optional<uint32_t>(localStartTime);
+        response.localEndTime   = Optional<uint32_t>(localEndTime);
+        response.operatingMode  = Optional<OperatingModeEnum>(operatingMode);
+    }
+
     handler->AddResponse(path, response);
 }
 
