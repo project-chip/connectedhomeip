@@ -36,7 +36,7 @@ class BuildProfile(StrEnum):
     DEBUG = "debug"                      # Default debug profile.
     DEBUG_OPTIMIZED = "debug-optimized"  # Debug profile with optimizations enabled.
     RELEASE = "release"                  # Release profile optimized for performance.
-    RELEASE_SIZE = "release-size"        # Release profile optimized for size.
+    RELEASE_SIZE = "release-size"        # Release profile optimized for size, without debug info.
 
 
 log = logging.getLogger(__name__)

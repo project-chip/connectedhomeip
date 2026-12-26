@@ -46,7 +46,7 @@ class GnBuilder(Builder):
             case BuildProfile.RELEASE:
                 args.extend(["is_debug=false", "optimize_for_size=false"])
             case BuildProfile.RELEASE_SIZE:
-                args.extend(["is_debug=false", "optimize_for_size=true"])
+                args.extend(["is_debug=false", "optimize_for_size=true", "symbol_level=0"])
         if self.options.pw_command_launcher:
             args.append(f'pw_command_launcher="{self.options.pw_command_launcher}"')
         if self.options.enable_link_map_file:
