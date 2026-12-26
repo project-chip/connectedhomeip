@@ -4103,6 +4103,53 @@ TEST(JointFabricDatastoreTest, UpdateGroupRejectsReservedCatAndChangesNothing)
     }
 }
 
+// Administrator revocation raises the GroupCATVersion of the Administrator and Anchor CAT groups, which rewrites the
+// CAT subject of their ACL entries. Their GroupCAT, permission and key set can't change, and their version can't go
+// down: a NOC CAT matches an ACL CAT of the same or a lower version, so a lower version would undo the revocation.
+TEST(JointFabricDatastoreTest, UpdateGroupChangesOnlyVersionOfAdminAndAnchorCatGroups)
+{
+    for (const uint16_t cat : { kAdminCATIdentifier, kAnchorCATIdentifier })
+    {
+        StoredDatastore store;
+        TrackingDelegate delegate;
+        ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+        SetUpCatGroup(store);
+        auto & group = const_cast<GroupInfoEntryType &>(store.GetGroupEntries()[0]);
+        group.groupCAT.SetNonNull(cat);
+        group.groupPermission = Privilege::kAdminister;
+        const uint32_t catV1  = (static_cast<uint32_t>(cat) << 16) | 1;
+        SeedAcl(store, 123, 5, Privilege::kAdminister, AuthMode::kCase, { NodeIdFromCASEAuthTag(catV1) }, State::kCommitted);
+
+        EXPECT_EQ(UpdateCatGroup(store, 0x3456, std::nullopt, std::nullopt), CHIP_IM_GLOBAL_STATUS(ConstraintError));
+        EXPECT_EQ(UpdateCatGroup(store, std::nullopt, std::nullopt, Privilege::kManage), CHIP_IM_GLOBAL_STATUS(ConstraintError));
+        JointFabricCluster::Commands::UpdateGroup::DecodableType keySetUpdate;
+        keySetUpdate.groupID = 0x000A;
+        keySetUpdate.groupKeySetID.SetNonNull(static_cast<uint16_t>(5));
+        EXPECT_EQ(store.UpdateGroup(keySetUpdate), CHIP_IM_GLOBAL_STATUS(ConstraintError));
+        EXPECT_TRUE(store.GetGroupEntries()[0].groupCATVersion == static_cast<uint16_t>(1));
+        EXPECT_TRUE(delegate.syncCalls.empty());
+
+        // A command that repeats the group's CAT and permission is a version-only update.
+        EXPECT_EQ(UpdateCatGroup(store, cat, 2, Privilege::kAdminister), CHIP_NO_ERROR);
+
+        EXPECT_TRUE(store.GetGroupEntries()[0].groupCAT == cat);
+        EXPECT_TRUE(store.GetGroupEntries()[0].groupCATVersion == static_cast<uint16_t>(2));
+        const auto * entry = FindAcl(store, 123, 5);
+        ASSERT_NE(entry, nullptr);
+        const uint32_t catV2 = (static_cast<uint32_t>(cat) << 16) | 2;
+        EXPECT_TRUE(entry->ACLEntry.subjects == std::vector<uint64_t>{ NodeIdFromCASEAuthTag(catV2) });
+        EXPECT_EQ(entry->ACLEntry.privilege, Privilege::kAdminister);
+
+        delegate.syncCalls.clear();
+        EXPECT_EQ(UpdateCatGroup(store, std::nullopt, 1, std::nullopt), CHIP_IM_GLOBAL_STATUS(ConstraintError));
+        EXPECT_TRUE(store.GetGroupEntries()[0].groupCATVersion == static_cast<uint16_t>(2));
+        entry = FindAcl(store, 123, 5);
+        ASSERT_NE(entry, nullptr);
+        EXPECT_TRUE(entry->ACLEntry.subjects == std::vector<uint64_t>{ NodeIdFromCASEAuthTag(catV2) });
+        EXPECT_TRUE(delegate.syncCalls.empty());
+    }
+}
+
 // A group can be stored with CAT version 0: ForceAddGroup, which JFAManager uses, stores the group as given. A CAT change
 // that keeps that version would write an invalid CAT into the group's ACL entries.
 TEST(JointFabricDatastoreTest, UpdateGroupRejectsCatChangeKeepingStoredVersionZero)
