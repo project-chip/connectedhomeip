@@ -1780,6 +1780,47 @@ TEST_F(TestCommandInteraction, TestCommandSenderCommandSuccessResponseFlow)
     EXPECT_EQ(GetExchangeManager().GetNumActiveExchanges(), 0u);
 }
 
+// A peer that acknowledges none of the invoke's transmissions has not received it, so no response can follow. The
+// sender reports the timeout once its retransmissions run out instead of waiting out the rest of the response timeout.
+TEST_F(TestCommandInteraction, TestCommandSenderUnacknowledgedInvokeTimesOutWhenRetransmissionsRunOut)
+{
+    mockCommandSenderDelegate.ResetCounter();
+
+    SessionHandle session = GetSessionBobToAlice();
+    SessionParameters peerParameters;
+    peerParameters.SetMRPConfig(
+        ReliableMessageProtocolConfig(System::Clock::Milliseconds32(64), System::Clock::Milliseconds32(64)));
+    session->AsSecureSession()->SetRemoteSessionParameters(peerParameters);
+    System::Clock::Timeout responseTimeout = session->ComputeRoundTripTimeout(app::kExpectedIMProcessingTime, true);
+
+    app::CommandSender commandSender(&mockCommandSenderDelegate, &GetExchangeManager(), std::nullopt);
+    AddInvokeRequestData(&commandSender);
+
+    GetLoopback().mSentMessageCount                 = 0;
+    GetLoopback().mDroppedMessageCount              = 0;
+    GetLoopback().mNumMessagesToAllowBeforeDropping = 0;
+    GetLoopback().mNumMessagesToDrop                = CHIP_CONFIG_RMP_DEFAULT_MAX_RETRANS + 1;
+
+    System::Clock::Timestamp start = System::SystemClock().GetMonotonicTimestamp();
+    EXPECT_EQ(commandSender.SendCommandRequest(session), CHIP_NO_ERROR);
+    GetIOContext().DriveIOUntil(responseTimeout, [&] { return mockCommandSenderDelegate.onErrorCalledTimes > 0; });
+    System::Clock::Timestamp elapsed = System::SystemClock().GetMonotonicTimestamp() - start;
+
+    EXPECT_EQ(GetLoopback().mDroppedMessageCount, static_cast<uint32_t>(CHIP_CONFIG_RMP_DEFAULT_MAX_RETRANS + 1));
+    EXPECT_EQ(mockCommandSenderDelegate.onErrorCalledTimes, 1);
+    EXPECT_EQ(mockCommandSenderDelegate.mError, CHIP_ERROR_TIMEOUT);
+    EXPECT_LT(elapsed, responseTimeout);
+
+    GetLoopback().mNumMessagesToDrop   = 0;
+    GetLoopback().mDroppedMessageCount = 0;
+    peerParameters.SetMRPConfig(GetDefaultMRPConfig());
+    session->AsSecureSession()->SetRemoteSessionParameters(peerParameters);
+    DrainAndServiceIO();
+
+    EXPECT_EQ(GetNumActiveCommandResponderObjects(), 0u);
+    EXPECT_EQ(GetExchangeManager().GetNumActiveExchanges(), 0u);
+}
+
 TEST_F(TestCommandInteraction, TestCommandSenderGroupCommandNoResponseFlow)
 {
     using chip::Revision::kFirstRevisionWithOptionalRequestFlags;

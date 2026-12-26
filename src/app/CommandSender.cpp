@@ -149,6 +149,8 @@ CHIP_ERROR CommandSender::SendCommandRequestInternal(const SessionHandle & sessi
 
     mExchangeCtx->SetResponseTimeout(
         timeout.ValueOr(session->ComputeRoundTripTimeout(app::kExpectedIMProcessingTime, true /*isFirstMessageOnExchange*/)));
+    // A peer that acknowledges none of the request's transmissions has not received it, so no response can follow.
+    mExchangeCtx->SetTimeOutWhenRetransmissionsExhausted(true);
 
     if (mTimedInvokeTimeoutMs.HasValue())
     {
