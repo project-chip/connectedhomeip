@@ -20,9 +20,7 @@
 #include "MediaContentCatalog.h"
 #include "media-playback/MediaPlaybackManager.h"
 #include <app-common/zap-generated/attributes/Accessors.h>
-#include <app/reporting/reporting.h>
 #include <app/util/config.h>
-#include <clusters/ContentLauncher/Metadata.h>
 #include <lib/support/CodeUtils.h>
 #include <lib/support/Span.h>
 #include <protocols/interaction_model/StatusCode.h>
@@ -347,7 +345,10 @@ void ContentLauncherManager::SetMovable(chip::EndpointId endpoint, bool movable)
 {
     VerifyOrReturn(movable != gMovable);
     gMovable = movable;
-    MatterReportingAttributeChangeCallback(endpoint, Id, Attributes::Movable::Id);
+
+    ContentLaunchCluster * cluster = FindClusterOnEndpoint(endpoint);
+    VerifyOrReturn(cluster != nullptr, ChipLogError(Zcl, "ContentLauncherManager::SetMovable no cluster on endpoint %u", endpoint));
+    cluster->NotifyMovableChanged();
 }
 
 CHIP_ERROR ContentLauncherManager::HandleGetPresets(chip::app::AttributeValueEncoder & aEncoder)
@@ -373,23 +374,6 @@ uint32_t ContentLauncherManager::GetFeatureMap(chip::EndpointId endpoint)
     }
 
     uint32_t featureMap = 0;
-    Attributes::FeatureMap::Get(endpoint, &featureMap);
+    Attributes::FeatureMap::GetDefault(endpoint, featureMap);
     return featureMap;
-}
-
-uint16_t ContentLauncherManager::GetClusterRevision(chip::EndpointId endpoint)
-{
-    if (endpoint >= MATTER_DM_CONTENT_LAUNCHER_CLUSTER_SERVER_ENDPOINT_COUNT)
-    {
-        return chip::app::Clusters::ContentLauncher::kRevision;
-    }
-
-    uint16_t clusterRevision = 0;
-    bool success =
-        (Attributes::ClusterRevision::Get(endpoint, &clusterRevision) == chip::Protocols::InteractionModel::Status::Success);
-    if (!success)
-    {
-        ChipLogError(Zcl, "ContentLauncherManager::GetClusterRevision error reading cluster revision");
-    }
-    return clusterRevision;
 }

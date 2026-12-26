@@ -132,8 +132,7 @@ public:
     /// so it must stay constant while the cluster exists. Changes are not reported to subscribers.
     /// Implementations must not read the FeatureMap attribute of the Content Launcher cluster through
     /// the data model, as that read calls back into this method.
-    virtual uint32_t GetFeatureMap(chip::EndpointId endpoint)      = 0;
-    virtual uint16_t GetClusterRevision(chip::EndpointId endpoint) = 0;
+    virtual uint32_t GetFeatureMap(chip::EndpointId endpoint) = 0;
 
     virtual ~Delegate() = default;
 };

@@ -88,8 +88,6 @@ public:
     uint32_t HandleGetSupportedStreamingProtocols() override { return 0; }
 
     uint32_t GetFeatureMap(EndpointId endpoint) override { return kAllFeatures; }
-
-    uint16_t GetClusterRevision(EndpointId endpoint) override { return kRevision; }
 };
 
 class MockContentLauncherDelegate : public ContentLauncher::Delegate
@@ -204,9 +202,6 @@ public:
         lastFeatureMapEndpoint = endpoint;
         return featureMap;
     }
-
-    // The cluster must report the SDK revision and never consult the delegate for it.
-    uint16_t GetClusterRevision(EndpointId endpoint) override { return kRevision + 1; }
 
     // Attribute values
     uint32_t featureMap         = kAllFeatures;
