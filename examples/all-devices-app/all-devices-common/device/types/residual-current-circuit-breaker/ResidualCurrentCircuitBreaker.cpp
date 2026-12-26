@@ -23,8 +23,8 @@ namespace chip::app {
 
 ResidualCurrentCircuitBreaker::ResidualCurrentCircuitBreaker(const Context & context, const Delegates & delegates,
                                                              const Config & config) :
-    SingleEndpoint(Span<const DataModel::DeviceTypeEntry>(&Device::Type::kResidualCurrentCircuitBreaker, 1)), mContext(context),
-    mDelegates(delegates), mConfig(config)
+    SingleEndpoint(Span<const DataModel::DeviceTypeEntry>(&Device::Type::kResidualCurrentCircuitBreaker, 1)),
+    mContext(context), mDelegates(delegates), mConfig(config)
 {}
 
 CHIP_ERROR ResidualCurrentCircuitBreaker::Register(EndpointId endpoint, CodeDrivenDataModelProvider & provider,
