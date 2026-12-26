@@ -1160,8 +1160,8 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
             _initialSubscribeStart = [NSDate now];
         }
         mtr_weakify(self);
-        if ([self _deviceUsesThread]) {
-            MTR_LOG(" => %@ - device is a thread device, scheduling in pool", self);
+        if ([self _shouldUseSubscriptionPool]) {
+            MTR_LOG(" => %@ - device is or may be a thread device, scheduling in pool", self);
             NSString * description = [NSString stringWithFormat:@"MTRDevice setDelegate first subscription / controller resume (%p)", self];
             [self _scheduleSubscriptionPoolWork:^(MTRAsyncWorkCompletionBlock poolWorkCompletion) {
                 mtr_strongify(self);
@@ -1584,6 +1584,15 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 {
     os_unfair_lock_assert_owner(&self->_lock);
 
+    return [self _threadNetworkInterfaceState].value_or(NO);
+}
+
+// Whether this device uses a Thread network interface: YES or NO when the cached attributes say so,
+// std::nullopt when they don't say yet.
+- (std::optional<BOOL>)_threadNetworkInterfaceState
+{
+    os_unfair_lock_assert_owner(&self->_lock);
+
 #ifdef DEBUG
     // Note: This is a hack to allow our unit tests to test the subscription pooling behavior we have implemented for thread, so we mock devices to be a thread device
     __block BOOL pretendThreadEnabled = NO;
@@ -1599,18 +1608,45 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 
     MTRClusterPath * networkCommissioningClusterPath = [MTRClusterPath clusterPathWithEndpointID:@(kRootEndpointId) clusterID:@(MTRClusterIDTypeNetworkCommissioningID)];
     MTRDeviceClusterData * networkCommissioningClusterData = [self _clusterDataForPath:networkCommissioningClusterPath];
-    NSNumber * networkCommissioningClusterFeatureMapValueNumber = networkCommissioningClusterData.attributes[@(MTRClusterGlobalAttributeFeatureMapID)][MTRValueKey];
+    id networkCommissioningClusterFeatureMapValueNumber = networkCommissioningClusterData.attributes[@(MTRClusterGlobalAttributeFeatureMapID)][MTRValueKey];
 
-    if (networkCommissioningClusterFeatureMapValueNumber == nil)
-        return NO;
-    if (![networkCommissioningClusterFeatureMapValueNumber isKindOfClass:[NSNumber class]]) {
-        MTR_LOG_ERROR("%@ Unexpected NetworkCommissioning FeatureMap value %@", self, networkCommissioningClusterFeatureMapValueNumber);
-        return NO;
+    if (networkCommissioningClusterFeatureMapValueNumber != nil) {
+        // We have our network commissioning feature map, so we know whether we're using thread or not.
+        if (![networkCommissioningClusterFeatureMapValueNumber isKindOfClass:[NSNumber class]]) {
+            MTR_LOG_ERROR("%@ Unexpected NetworkCommissioning FeatureMap value %@", self, networkCommissioningClusterFeatureMapValueNumber);
+            return NO;
+        }
+
+        uint32_t networkCommissioningClusterFeatureMapValue = static_cast<uint32_t>([networkCommissioningClusterFeatureMapValueNumber unsignedLongValue]);
+        return (networkCommissioningClusterFeatureMapValue & MTRNetworkCommissioningFeatureThreadNetworkInterface) != 0 ? YES : NO;
     }
 
-    uint32_t networkCommissioningClusterFeatureMapValue = static_cast<uint32_t>(networkCommissioningClusterFeatureMapValueNumber.unsignedLongValue);
+    auto * rootServerListPath = [MTRAttributePath attributePathWithEndpointID:@(kRootEndpointId)
+                                                                    clusterID:@(MTRClusterIDTypeDescriptorID)
+                                                                  attributeID:@(MTRAttributeIDTypeClusterDescriptorAttributeServerListID)];
+    if ([self _cachedAttributeValueForPath:rootServerListPath] == nil) {
+        // We don't have a server list yet, so don't know whether we have a network commissioning cluster.
+        return std::nullopt;
+    }
 
-    return (networkCommissioningClusterFeatureMapValue & MTRNetworkCommissioningFeatureThreadNetworkInterface) != 0 ? YES : NO;
+    if ([[self _serverListForEndpointID:@(kRootEndpointId)] containsObject:@(MTRClusterIDTypeNetworkCommissioningID)]) {
+        // We have a network commissioning cluster but haven't read its feature map yet.
+        return std::nullopt;
+    }
+
+    // We know we don't have a network commissioning cluster, so we can't be on Thread.
+    return NO;
+}
+
+// Whether subscription establishment for this device waits for a slot in the controller's
+// subscription pool. A device whose network interface is not known yet may be on Thread, so it
+// waits too: a controller started with no stored attributes would otherwise start CASE and a
+// priming read to every such Thread device at once.
+- (BOOL)_shouldUseSubscriptionPool
+{
+    os_unfair_lock_assert_owner(&self->_lock);
+
+    return [self _threadNetworkInterfaceState].value_or(YES);
 }
 
 - (void)_clearSubscriptionPoolWork
@@ -1781,7 +1817,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
         std::lock_guard lock(_descriptionLock);
         _lastSubscriptionFailureTimeForDescription = _lastSubscriptionFailureTime;
     }
-    BOOL deviceUsesThread = [self _deviceUsesThread];
+    BOOL usesSubscriptionPool = [self _shouldUseSubscriptionPool];
 
     // If a previous resubscription failed, remove the item from the subscription pool.
     [self _clearSubscriptionPoolWork];
@@ -1821,7 +1857,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     };
 
     int64_t resubscriptionDelayNs = static_cast<int64_t>(resubscriptionDelayMs.unsignedIntValue * NSEC_PER_MSEC);
-    if (deviceUsesThread) {
+    if (usesSubscriptionPool) {
         std::lock_guard lock(_lock);
         // For Thread-enabled devices, schedule the _triggerResubscribeWithReason call to run in the subscription pool
         NSString * description = [NSString stringWithFormat:@"ReadClient resubscription (%p)", self];
@@ -1925,7 +1961,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 
     // Call _reattemptSubscriptionNowIfNeededWithReason when timer fires - if subscription is
     // in a better state at that time this will be a no-op.
-    BOOL deviceUsesThread = [self _deviceUsesThread];
+    BOOL usesSubscriptionPool = [self _shouldUseSubscriptionPool];
     mtr_weakify(self);
     auto resubscriptionBlock = ^(MTRAsyncWorkCompletionBlock _Nullable poolWorkCompletion) {
         mtr_strongify(self);
@@ -1935,7 +1971,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
             std::lock_guard lock(self->_lock);
             if (self->_subscriptionReattemptGeneration != reattemptGeneration) {
                 MTR_LOG("%@ ignoring superseded subscription reattempt timer before dispatch", self);
-                if (deviceUsesThread) {
+                if (usesSubscriptionPool) {
                     // The pool ready handler calls this block right after taking the slot on the device
                     // queue, so the slot is ours or already cleared.
                     [self _clearSubscriptionPoolWorkIfOwnedBy:poolWorkCompletion];
@@ -1979,7 +2015,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     };
 
     int64_t resubscriptionDelayNs = static_cast<int64_t>(secondsToWait * NSEC_PER_SEC);
-    if (deviceUsesThread) {
+    if (usesSubscriptionPool) {
         // For Thread-enabled devices, schedule the _reattemptSubscriptionNowIfNeededWithReason call to run in the subscription pool
         NSString * description = [NSString stringWithFormat:@"MTRDevice resubscription (%p)", self];
         [self _scheduleSubscriptionPoolWork:resubscriptionBlock skipIfResetSince:nil inNanoseconds:resubscriptionDelayNs description:description];
