@@ -645,7 +645,6 @@ CHIP_ERROR ThermostatPresets::AppendPendingPreset(const PresetStruct::Type & new
     // We're going to append this preset, so let's assume a count as though it had already been inserted
     size_t presetCount         = 1;
     size_t presetScenarioCount = 1;
-    bool hasDuplicateName      = false;
     for (uint8_t i = 0; true; i++)
     {
         PresetStructWithOwnedMembers otherPreset;
@@ -663,7 +662,6 @@ CHIP_ERROR ThermostatPresets::AppendPendingPreset(const PresetStruct::Type & new
         if (preset.GetPresetScenario() == otherPreset.GetPresetScenario())
         {
             presetScenarioCount++;
-            hasDuplicateName = hasDuplicateName || PresetNamesMatch(preset, otherPreset);
         }
     }
 
@@ -679,13 +677,6 @@ CHIP_ERROR ThermostatPresets::AppendPendingPreset(const PresetStruct::Type & new
         ChipLogError(Zcl, "Preset scenario count exceeded %u: %u ", static_cast<unsigned>(maximumPresetScenarioCount),
                      static_cast<unsigned>(presetScenarioCount));
         return CHIP_IM_GLOBAL_STATUS(ResourceExhausted);
-    }
-
-    // Per spec, presets that share a PresetScenario must have different names, and null counts as a name.
-    if (hasDuplicateName)
-    {
-        ChipLogError(Zcl, "Another preset with the same scenario has the same name");
-        return CHIP_IM_GLOBAL_STATUS(ConstraintError);
     }
 
     return mDelegate.AppendToPendingPresetList(preset);
@@ -794,6 +785,24 @@ Status ThermostatPresets::PrecommitPresets()
         {
             ChipLogError(Zcl, "PrecommitPresets: GetPendingPresetAtIndex failed with error %" CHIP_ERROR_FORMAT, err.Format());
             return Status::InvalidInState;
+        }
+
+        // Per spec, presets that share a PresetScenario must have different names, and null counts as a name.
+        for (uint8_t j = 0; j < i; j++)
+        {
+            PresetStructWithOwnedMembers otherPreset;
+            err = mDelegate.GetPendingPresetAtIndex(j, otherPreset);
+            if (err != CHIP_NO_ERROR)
+            {
+                ChipLogError(Zcl, "PrecommitPresets: GetPendingPresetAtIndex failed with error %" CHIP_ERROR_FORMAT, err.Format());
+                return Status::InvalidInState;
+            }
+            if (pendingPreset.GetPresetScenario() == otherPreset.GetPresetScenario() &&
+                PresetNamesMatch(pendingPreset, otherPreset))
+            {
+                ChipLogError(Zcl, "PrecommitPresets: two presets with the same scenario have the same name");
+                return Status::ConstraintError;
+            }
         }
 
         // Enforce the Setpoint Limits for both the cooling and heating setpoints in the pending preset.

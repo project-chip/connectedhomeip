@@ -257,38 +257,43 @@ TEST_F(ThermostatTestFixture, TestPresetNamesUniqueWithinScenario)
     const PresetName early = MakeOptional(DataModel::MakeNullable("Early"_span));
     const PresetName late  = MakeOptional(DataModel::MakeNullable("Late"_span));
 
-    const auto writePresets = [&](PresetScenarioEnum firstScenario, const PresetName & firstName, PresetScenarioEnum secondScenario,
-                                  const PresetName & secondName) {
-        Structs::PresetStruct::Type presets[2];
-        presets[0].presetScenario = firstScenario;
-        presets[0].name           = firstName;
-        presets[1].presetScenario = secondScenario;
-        presets[1].name           = secondName;
-        for (auto & preset : presets)
+    using PresetEntry       = std::pair<PresetScenarioEnum, PresetName>;
+    const auto writePresets = [&](std::initializer_list<PresetEntry> entries) {
+        std::vector<Structs::PresetStruct::Type> presets;
+        for (const auto & [scenario, name] : entries)
         {
+            Structs::PresetStruct::Type preset;
+            preset.presetScenario  = scenario;
+            preset.name            = name;
             preset.heatingSetpoint = MakeOptional(static_cast<int16_t>(2000));
             preset.coolingSetpoint = MakeOptional(static_cast<int16_t>(2600));
+            presets.push_back(preset);
         }
-        return tester.WriteAttribute(Presets::Id, DataModel::List<const Structs::PresetStruct::Type>(presets),
+        return tester.WriteAttribute(Presets::Id,
+                                     DataModel::List<const Structs::PresetStruct::Type>(presets.data(), presets.size()),
                                      ListWritingPattern::ReplaceAll);
+    };
+    const auto precommitPresets = [&](const PresetEntry & first, const PresetEntry & second) {
+        EXPECT_EQ(writePresets({ first, second }), Status::Success);
+        return cluster.OnAtomicWritePrecommit(Presets::Id);
     };
 
     constexpr auto kSleep = PresetScenarioEnum::kSleep;
     constexpr auto kWake  = PresetScenarioEnum::kWake;
 
-    EXPECT_EQ(writePresets(kSleep, early, kSleep, early), Status::ConstraintError);
-    EXPECT_EQ(writePresets(kSleep, null, kSleep, null), Status::ConstraintError);
-    EXPECT_EQ(writePresets(kSleep, omitted, kSleep, omitted), Status::ConstraintError);
-    EXPECT_EQ(writePresets(kSleep, omitted, kSleep, null), Status::ConstraintError);
+    EXPECT_EQ(precommitPresets({ kSleep, early }, { kSleep, early }), Status::ConstraintError);
+    EXPECT_EQ(precommitPresets({ kSleep, null }, { kSleep, null }), Status::ConstraintError);
+    EXPECT_EQ(precommitPresets({ kSleep, omitted }, { kSleep, omitted }), Status::ConstraintError);
+    EXPECT_EQ(precommitPresets({ kSleep, omitted }, { kSleep, null }), Status::ConstraintError);
 
-    EXPECT_EQ(writePresets(kSleep, early, kSleep, late), Status::Success);
-    EXPECT_EQ(writePresets(kSleep, early, kSleep, null), Status::Success);
-    EXPECT_EQ(writePresets(kSleep, early, kWake, early), Status::Success);
-    EXPECT_EQ(writePresets(kSleep, omitted, kWake, omitted), Status::Success);
+    EXPECT_EQ(precommitPresets({ kSleep, early }, { kSleep, late }), Status::Success);
+    EXPECT_EQ(precommitPresets({ kSleep, early }, { kSleep, null }), Status::Success);
+    EXPECT_EQ(precommitPresets({ kSleep, early }, { kWake, early }), Status::Success);
+    EXPECT_EQ(precommitPresets({ kSleep, omitted }, { kWake, omitted }), Status::Success);
 
-    // Exceeding the preset count of a scenario is reported as ResourceExhausted, even if the name is also a duplicate.
-    mPresetsDelegate.mPresetTypes[0].numberOfPresets = 1;
-    EXPECT_EQ(writePresets(kSleep, early, kSleep, early), Status::ResourceExhausted);
+    // Exceeding the preset count of a scenario (3) is reported on write, even if earlier entries have duplicate names.
+    const PresetEntry unnamed{ kSleep, omitted };
+    EXPECT_EQ(writePresets({ unnamed, unnamed, unnamed, unnamed }), Status::ResourceExhausted);
 
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
