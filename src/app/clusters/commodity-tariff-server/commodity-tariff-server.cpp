@@ -739,12 +739,10 @@ bool DayIsValid(Structs::DayStruct::Type * aDay)
 }
 
 std::pair<const Structs::DayEntryStruct::Type *, const Structs::DayEntryStruct::Type *>
-FindDayEntry(CurrentTariffAttrsCtx & aCtx, const DataModel::List<const uint32_t> & dayEntryIDs, uint16_t minutesSinceMidnight,
-             uint16_t * newCurrentDayEntryMinutesRemain)
+FindDayEntry(CurrentTariffAttrsCtx & aCtx, const DataModel::List<const uint32_t> & dayEntryIDs, uint16_t minutesSinceMidnight)
 {
     const Structs::DayEntryStruct::Type * currentPtr = nullptr;
     const Structs::DayEntryStruct::Type * nextPtr    = nullptr;
-    *newCurrentDayEntryMinutesRemain                 = 0;
 
     for (size_t i = 0; i < dayEntryIDs.size(); i++)
     {
@@ -789,7 +787,6 @@ FindDayEntry(CurrentTariffAttrsCtx & aCtx, const DataModel::List<const uint32_t>
         // Check if current entry matches the current time
         if (currentPtr->startTime <= minutesSinceMidnight && (currentPtr->startTime + duration) > minutesSinceMidnight)
         {
-            *newCurrentDayEntryMinutesRemain = static_cast<uint16_t>(duration - (minutesSinceMidnight - currentPtr->startTime));
             break;
         }
     }
@@ -995,12 +992,11 @@ CHIP_ERROR Instance::UpdateDayEntryInformation(uint32_t matterEpochNow_s)
         return CHIP_ERROR_INTERNAL;
     }
 
-    const uint16_t minutesSinceMidnight      = static_cast<uint16_t>((matterEpochNow_s % kSecondsPerDay) / 60);
-    uint16_t newCurrentDayEntryMinutesRemain = 0;
-    auto & currentDayEntryIDs                = mCurrentDay.Value().dayEntryIDs;
+    const uint16_t minutesSinceMidnight = static_cast<uint16_t>((matterEpochNow_s % kSecondsPerDay) / 60);
+    auto & currentDayEntryIDs           = mCurrentDay.Value().dayEntryIDs;
 
     auto [newCurrentDayEntry, newNextDayEntry] =
-        Utils::FindDayEntry(mServerTariffAttrsCtx, currentDayEntryIDs, minutesSinceMidnight, &newCurrentDayEntryMinutesRemain);
+        Utils::FindDayEntry(mServerTariffAttrsCtx, currentDayEntryIDs, minutesSinceMidnight);
 
     DataModel::Nullable<Structs::DayEntryStruct::Type> updDayEntry;
     DataModel::Nullable<uint32_t> updDayEntryDate;
@@ -1061,11 +1057,10 @@ CHIP_ERROR Instance::UpdateDayEntryInformation(uint32_t matterEpochNow_s)
     // Calculate next day entry and date
     if (newNextDayEntry != nullptr)
     {
+        const bool startsOnFollowingDay = newNextDayEntry->startTime <= newCurrentDayEntry->startTime;
         updDayEntry.SetNonNull(*newNextDayEntry);
-        if (!mCurrentDayEntryDate.IsNull())
-        {
-            updDayEntryDate.SetNonNull(mCurrentDayEntryDate.Value() + newCurrentDayEntryMinutesRemain * 60);
-        }
+        updDayEntryDate.SetNonNull(mCurrentDay.Value().date + (startsOnFollowingDay ? kSecondsPerDay : 0) +
+                                   (newNextDayEntry->startTime * 60));
     }
     // else both remain null
 
