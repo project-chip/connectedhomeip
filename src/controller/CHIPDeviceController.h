@@ -905,7 +905,8 @@ private:
 
     Optional<System::Clock::Timeout> mCommissioningStepTimeout; // Note: For multi-interaction steps this is per interaction
     CommissioningStage mCommissioningStage = CommissioningStage::kSecurePairing;
-    uint8_t mReadCommissioningInfoProgress = 0; // see ContinueReadingCommissioningInfo()
+    uint8_t mReadCommissioningInfoProgress = 0;                  // see ContinueReadingCommissioningInfo()
+    EndpointId mReadWiFiNetworksEndpoint   = kInvalidEndpointId; // the endpoint kReadWiFiNetworks reads from
 
     // The error OnError reported for the read in flight; OnDone consumes it.
     CHIP_ERROR mReadError = CHIP_NO_ERROR;
@@ -1185,6 +1186,7 @@ private:
     CHIP_ERROR ParseGeneralCommissioningInfo(ReadCommissioningInfo & info);
     CHIP_ERROR ParseBasicInformation(ReadCommissioningInfo & info);
     CHIP_ERROR ParseNetworkCommissioningInfo(ReadCommissioningInfo & info);
+    CHIP_ERROR ParseWiFiNetworks(EndpointId endpoint, WiFiNetworksInfo & networks);
     CHIP_ERROR ParseNetworkCommissioningTimeouts(NetworkClusterInfo & networkInfo, const char * networkType);
     CHIP_ERROR ParseOperationalCredentialsInfo(ReadCommissioningInfo & info);
     CHIP_ERROR ParseFabrics(ReadCommissioningInfo & info);
