@@ -19,6 +19,7 @@
 package matter.onboardingpayload
 
 import com.google.common.truth.Truth.assertThat
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.ceil
 import kotlin.math.log10
@@ -32,6 +33,23 @@ import org.junit.runners.JUnit4
 
 @RunWith(JUnit4::class)
 class ManualCodeTest {
+  @Test
+  fun testManualPairingCodeAcrossLocales() {
+    val parser = OnboardingPayloadParser()
+    val expectedCodes = listOf("34970112332", "749701123309050177298")
+    val payloads = expectedCodes.map { parser.parseManualPairingCode(it) }
+    val original = Locale.getDefault(Locale.Category.FORMAT)
+    try {
+      for (tag in listOf("en-US", "ar-EG", "fa-IR", "ar-EG-u-nu-latn")) {
+        Locale.setDefault(Locale.Category.FORMAT, Locale.forLanguageTag(tag))
+        val codes = payloads.map { parser.getManualPairingCodeFromPayload(it) }
+        assertEquals(tag, expectedCodes, codes)
+      }
+    } finally {
+      Locale.setDefault(Locale.Category.FORMAT, original)
+    }
+  }
+
   private fun checkGenerator(
     payload: OnboardingPayload,
     expectedResult: String,
