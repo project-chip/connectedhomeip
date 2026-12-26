@@ -146,6 +146,14 @@ public:
         mCluster(cluster), mAtomicWriteSession(atomicWriteSession), mDelegate(delegate)
     {}
 
+    /**
+     * @brief Checks that the PresetTypes reported by the delegate are valid.
+     *
+     * @return CHIP_ERROR_DUPLICATE_KEY_ID if two entries have the same PresetScenario, which the spec forbids.
+     * @return Any other error returned by the delegate while reading the list.
+     */
+    CHIP_ERROR Startup();
+
     Delegate & GetDelegate() { return mDelegate; }
 
     std::optional<DataModel::ActionReturnStatus> ReadAttribute(const DataModel::ReadAttributeRequest & request,
