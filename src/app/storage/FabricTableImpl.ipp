@@ -756,7 +756,7 @@ CHIP_ERROR FabricTableImpl<StorageId, StorageData>::RemoveEndpoint()
 
     VerifyOrReturnError(IsInitialized(), CHIP_ERROR_INTERNAL);
 
-    for (FabricIndex fabric_index = kMinValidFabricIndex; fabric_index < kMaxValidFabricIndex; fabric_index++)
+    for (FabricIndex fabric_index = kMinValidFabricIndex; fabric_index <= kMaxValidFabricIndex; fabric_index++)
     {
         TypedFabricEntryData fabric(mEndpointId, fabric_index);
         CHIP_ERROR err = fabric.Load(mStorage);
