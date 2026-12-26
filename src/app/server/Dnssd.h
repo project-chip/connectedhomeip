@@ -114,6 +114,9 @@ public:
     void SetTCPServerEnabled(bool serverEnabled) { mTCPServerEnabled = serverEnabled; };
 #endif // INET_CONFIG_ENABLE_TCP_ENDPOINT
 
+    /// Set Incomplete Commissioning flag for SRP IC subtype handling
+    void SetIncompleteCommissioning(bool isIncomplete) { mIncompleteCommissioning = isIncomplete; };
+
     /// Start operational advertising
     CHIP_ERROR AdvertiseOperational();
 
@@ -263,6 +266,9 @@ private:
     // advertisement if we don't enter commissioning mode.
     Dnssd::CommissioningMode mCurrentCommissioningMode = Dnssd::CommissioningMode::kEnabledBasic;
 #endif // CHIP_DEVICE_CONFIG_ENABLE_EXTENDED_DISCOVERY
+
+    /// Incomplete commissioning private flag
+    bool mIncompleteCommissioning = false;
 };
 
 } // namespace app

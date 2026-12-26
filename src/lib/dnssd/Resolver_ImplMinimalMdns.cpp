@@ -543,7 +543,8 @@ CHIP_ERROR MinMdnsResolver::BuildQuery(QueryBuilder & builder, const ActiveResol
     switch (data.type)
     {
     case DiscoveryType::kOperational:
-        if (data.filter.type == DiscoveryFilterType::kCompressedFabricId)
+        if (data.filter.type == DiscoveryFilterType::kCompressedFabricId ||
+            data.filter.type == DiscoveryFilterType::kIncompleteCommissioning)
         {
             char subtypeStr[Common::kSubTypeMaxLength + 1];
             ReturnErrorOnFailure(MakeServiceSubtype(subtypeStr, sizeof(subtypeStr), data.filter));
