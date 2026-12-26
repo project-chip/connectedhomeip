@@ -51,8 +51,6 @@ public:
                          const CharSpan & displayString, const BrandingInformationType & brandingInformation) override;
     CHIP_ERROR HandleGetAcceptHeaderList(AttributeValueEncoder & aEncoder) override;
     uint32_t HandleGetSupportedStreamingProtocols() override;
-    bool HandleGetMovable() override;
-    CHIP_ERROR HandleGetPresets(chip::app::AttributeValueEncoder & aEncoder) override;
 
     void SetEndpointId(EndpointId epId) { mEndpointId = epId; };
 

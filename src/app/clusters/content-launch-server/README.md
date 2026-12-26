@@ -106,6 +106,12 @@ Use `FindClusterOnEndpoint()` to reach the cluster instance, for example to call
     version of a code-driven cluster.
 -   The attribute and command lists follow the delegate feature map; the
     per-attribute and per-command settings in the `.zap` file are not consulted.
+-   Without a delegate, every command returns `Failure`. The Ember
+    implementation returned `UnsupportedCommand` for `ContentReplicationRequest`
+    and `PlayPreset` in that case.
+-   `LaunchContent` without the `UseCurrentContext` field reaches
+    `HandleLaunchContent` with `useCurrentContext` set to `true`, the default
+    given by the specification. The Ember implementation passed `false`.
 
 ## Applications that construct the cluster directly
 
