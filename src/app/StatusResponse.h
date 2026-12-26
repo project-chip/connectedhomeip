@@ -34,6 +34,12 @@ class StatusResponse
 public:
     static CHIP_ERROR Send(Protocols::InteractionModel::Status aStatus, Messaging::ExchangeContext * apExchangeContext,
                            bool aExpectResponse);
+    /**
+     * Sends a status response and uses @p aResponseTimeout when waiting for a response.
+     * @p aResponseTimeout must be positive.
+     */
+    static CHIP_ERROR Send(Protocols::InteractionModel::Status aStatus, Messaging::ExchangeContext * apExchangeContext,
+                           bool aExpectResponse, System::Clock::Timeout aResponseTimeout);
 
     // The return value indicates whether the StatusResponse was parsed properly, and if it is CHIP_NO_ERROR
     // then aStatus has been set to the actual status, which might be success or failure.

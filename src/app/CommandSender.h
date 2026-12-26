@@ -543,6 +543,23 @@ public:
     //
     CHIP_ERROR SendCommandRequest(const SessionHandle & session, Optional<System::Clock::Timeout> timeout = NullOptional);
 
+    /**
+     * Cancels an active command request. Returns false if the request has not been sent.
+     * OnDone is called without OnError, and no callback runs for a response that arrives later.
+     * When called from OnResponse, OnNoResponse or OnError, OnDone runs after that callback returns.
+     */
+    bool Cancel();
+
+    /**
+     * Ends the request message before a session is available, so that encoding errors are reported before
+     * sending. After a successful call no command can be added, and SendCommandRequest or SendGroupCommandRequest
+     * sends the finalized message.
+     *
+     * @retval CHIP_ERROR_INCORRECT_STATE if no command was added, the message is already finalized, or the timed
+     *         request state is inconsistent.
+     */
+    CHIP_ERROR FinalizeCommandRequest();
+
     // Sends a queued up group command request to the target encapsulated by the secureSession handle.
     // Timed invokes are rejected with CHIP_ERROR_INVALID_ARGUMENT.
     //
@@ -650,6 +667,7 @@ private:
 
     void OnResponseCallback(const ResponseData & aResponseData)
     {
+        mDeliveringCallback = true;
         // mpExtendableCallback and mpCallback are mutually exclusive.
         if (mUseExtendableCallback && mCallbackHandle.extendableCallback)
         {
@@ -659,10 +677,12 @@ private:
         {
             mCallbackHandle.legacyCallback->OnResponse(this, aResponseData.path, aResponseData.statusIB, aResponseData.data);
         }
+        mDeliveringCallback = false;
     }
 
     void OnErrorCallback(CHIP_ERROR aError)
     {
+        mDeliveringCallback = true;
         // mpExtendableCallback and mpCallback are mutually exclusive.
         if (mUseExtendableCallback && mCallbackHandle.extendableCallback)
         {
@@ -673,6 +693,7 @@ private:
         {
             mCallbackHandle.legacyCallback->OnError(this, aError);
         }
+        mDeliveringCallback = false;
     }
 
     void OnDoneCallback()
@@ -689,6 +710,7 @@ private:
     }
 
     Messaging::ExchangeHolder mExchangeCtx;
+    std::optional<System::Clock::Timeout> mResponseTimeoutOverride;
     CallbackHandle mCallbackHandle;
     Messaging::ExchangeManager * mpExchangeMgr = nullptr;
     InvokeRequestMessage::Builder mInvokeRequestBuilder;
@@ -720,6 +742,8 @@ private:
     bool mBufferAllocated       = false;
     bool mBatchCommandsEnabled  = false;
     bool mUseExtendableCallback = false;
+    bool mDeliveringCallback    = false;
+    bool mCancellationRequested = false;
     bool mAllowLargePayload     = false;
     std::optional<InvokeRequestMessage::DelayReportData> mDelayReportData;
 };

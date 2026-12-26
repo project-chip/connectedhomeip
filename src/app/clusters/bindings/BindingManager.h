@@ -53,6 +53,8 @@ public:
 
         /**
          * Called when CASE setup fails or the manager cancels the request. The binding is a copy.
+         * @p error is CHIP_ERROR_NOT_FOUND when the binding is removed from the table, and CHIP_ERROR_CANCELLED
+         * when the manager shuts down or FabricRemoved cancels the request.
          */
         virtual void OnSessionFailure(const TableEntry & binding, CHIP_ERROR error) = 0;
     };
@@ -72,7 +74,7 @@ public:
 private:
     friend class Manager;
 
-    void Start(uint8_t bindingEntryId, const TableEntry & binding);
+    void Start(uint8_t bindingEntryId, const TableEntry & binding, CASESessionManager & caseSessionManager);
     uint8_t GetBindingEntryId() const { return mBindingEntryId; }
     const TableEntry & GetBinding() const { return mBinding; }
     void NotifyReady(Messaging::ExchangeManager & exchangeMgr, const SessionHandle & sessionHandle);
@@ -86,6 +88,7 @@ private:
     Delegate & mDelegate;
     uint8_t mBindingEntryId = 0;
     TableEntry mBinding;
+    CASESessionManager * mCASESessionManager = nullptr;
     Callback::Callback<OnDeviceConnected> mOnConnected;
     Callback::Callback<OnDeviceConnectionFailure> mOnFailure;
 };

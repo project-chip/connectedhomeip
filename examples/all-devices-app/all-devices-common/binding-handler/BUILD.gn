@@ -28,8 +28,12 @@ source_set("binding-handler") {
   ]
 
   public_deps = [
+    "${chip_root}/src/app:interaction-model",
+    "${chip_root}/src/app:paths",
+    "${chip_root}/src/app/MessageDef",
     "${chip_root}/src/app/clusters/bindings:binding-manager",
     "${chip_root}/src/controller:interactions",
+    "${chip_root}/src/lib/core",
     "${chip_root}/src/lib/support",
   ]
 

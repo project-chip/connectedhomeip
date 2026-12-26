@@ -241,6 +241,7 @@ public:
 
     bool IsForAddressUpdate() const { return mPerformingAddressUpdate; }
     bool IsBeingReleased() const { return mIsBeingReleased; }
+    bool HasPendingConnectionCallbacks() { return !mCallbacks.IsEmpty(); }
 
     //////////// SessionEstablishmentDelegate Implementation ///////////////
     void OnSessionEstablished(const SessionHandle & session) override;

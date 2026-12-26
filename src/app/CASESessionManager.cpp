@@ -215,6 +215,15 @@ void CASESessionManager::ReleaseSession(const ScopedNodeId & peerId)
     ReleaseSession(session);
 }
 
+void CASESessionManager::CancelSessionSetupIfUnused(const ScopedNodeId & peerId)
+{
+    OperationalSessionSetup * session = FindExistingSessionSetup(peerId);
+    if (session != nullptr && !session->HasPendingConnectionCallbacks())
+    {
+        ReleaseSession(session);
+    }
+}
+
 void CASESessionManager::ReleaseSession(OperationalSessionSetup * session)
 {
     if (session != nullptr)

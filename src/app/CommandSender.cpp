@@ -134,11 +134,15 @@ CHIP_ERROR CommandSender::AllocateBuffer()
 
 CHIP_ERROR CommandSender::SendCommandRequestInternal(const SessionHandle & session, Optional<System::Clock::Timeout> timeout)
 {
+    mResponseTimeoutOverride = timeout.HasValue() ? std::make_optional(timeout.Value()) : std::nullopt;
     ReturnErrorOnFailure(mRequestSession.CheckSession(session));
     VerifyOrReturnError(mState == State::AddedCommand, CHIP_ERROR_INCORRECT_STATE);
     VerifyOrReturnError(!session->IsGroupSession(), CHIP_ERROR_INVALID_MESSAGE_TYPE);
 
-    ReturnErrorOnFailure(Finalize(mPendingInvokeData));
+    if (mPendingInvokeData.IsNull())
+    {
+        ReturnErrorOnFailure(Finalize(mPendingInvokeData));
+    }
 
     // Create a new exchange context.
     auto exchange = mpExchangeMgr->NewContext(session, this);
@@ -209,7 +213,10 @@ CHIP_ERROR CommandSender::SendGroupCommandRequest(const SessionHandle & session)
     VerifyOrReturnError(session->GetSessionType() == Transport::Session::SessionType::kGroupOutgoing, CHIP_ERROR_INVALID_ARGUMENT);
     VerifyOrReturnError(!mTimedRequest && !mTimedInvokeTimeoutMs.HasValue(), CHIP_ERROR_INVALID_ARGUMENT);
 
-    ReturnErrorOnFailure(Finalize(mPendingInvokeData));
+    if (mPendingInvokeData.IsNull())
+    {
+        ReturnErrorOnFailure(Finalize(mPendingInvokeData));
+    }
 
     // Create a new exchange context.
     auto exchange = mpExchangeMgr->NewContext(session, this);
@@ -222,6 +229,13 @@ CHIP_ERROR CommandSender::SendGroupCommandRequest(const SessionHandle & session)
 
     Close();
     return CHIP_NO_ERROR;
+}
+
+CHIP_ERROR CommandSender::FinalizeCommandRequest()
+{
+    VerifyOrReturnError(mPendingInvokeData.IsNull(), CHIP_ERROR_INCORRECT_STATE);
+    VerifyOrReturnError(mTimedRequest == mTimedInvokeTimeoutMs.HasValue(), CHIP_ERROR_INCORRECT_STATE);
+    return Finalize(mPendingInvokeData);
 }
 
 CHIP_ERROR CommandSender::SendInvokeRequest()
@@ -284,10 +298,30 @@ CHIP_ERROR CommandSender::OnMessageReceived(Messaging::ExchangeContext * apExcha
     {
         mInvokeResponseMessageCount++;
         err = ProcessInvokeResponse(std::move(aPayload), moreChunkedMessages);
+        if (mCancellationRequested)
+        {
+            Close();
+            return CHIP_NO_ERROR;
+        }
         SuccessOrExit(err);
         if (moreChunkedMessages)
         {
-            TEMPORARY_RETURN_IGNORED StatusResponse::Send(Status::Success, apExchangeContext, /*aExpectResponse = */ true);
+            sendStatusResponse = false;
+            if (mResponseTimeoutOverride.has_value() && *mResponseTimeoutOverride > System::Clock::kZero)
+            {
+                err = StatusResponse::Send(Status::Success, apExchangeContext, /*aExpectResponse = */ true,
+                                           *mResponseTimeoutOverride);
+            }
+            else
+            {
+                err = StatusResponse::Send(Status::Success, apExchangeContext, /*aExpectResponse = */ true);
+            }
+            if (err != CHIP_NO_ERROR)
+            {
+                OnErrorCallback(err);
+                Close();
+                return err;
+            }
             MoveToState(State::AwaitingResponse);
             return CHIP_NO_ERROR;
         }
@@ -316,7 +350,7 @@ exit:
         TEMPORARY_RETURN_IGNORED StatusResponse::Send(Status::InvalidAction, apExchangeContext, /*aExpectResponse = */ false);
     }
 
-    if (mState != State::AwaitingResponse)
+    if (mState != State::AwaitingResponse || mCancellationRequested)
     {
         if (err == CHIP_NO_ERROR)
         {
@@ -355,6 +389,10 @@ CHIP_ERROR CommandSender::ProcessInvokeResponse(System::PacketBufferHandle && pa
         InvokeResponseIB::Parser invokeResponse;
         ReturnErrorOnFailure(invokeResponse.Init(invokeResponsesReader));
         ReturnErrorOnFailure(ProcessInvokeResponseIB(invokeResponse));
+        if (mCancellationRequested)
+        {
+            return CHIP_NO_ERROR;
+        }
     }
 
     err = invokeResponseMessage.GetMoreChunkedMessages(&moreChunkedMessages);
@@ -400,11 +438,13 @@ void CommandSender::FlushNoCommandResponse()
     if (mpPendingResponseTracker && mUseExtendableCallback && mCallbackHandle.extendableCallback)
     {
         Optional<uint16_t> commandRef = mpPendingResponseTracker->PopPendingResponse();
-        while (commandRef.HasValue())
+        while (commandRef.HasValue() && !mCancellationRequested)
         {
             NoResponseData noResponseData = { commandRef.Value() };
+            mDeliveringCallback           = true;
             mCallbackHandle.extendableCallback->OnNoResponse(this, noResponseData);
-            commandRef = mpPendingResponseTracker->PopPendingResponse();
+            mDeliveringCallback = false;
+            commandRef          = mpPendingResponseTracker->PopPendingResponse();
         }
     }
 }
@@ -414,9 +454,32 @@ void CommandSender::Close()
     mSuppressResponse = false;
     mTimedRequest     = false;
     mDelayReportData.reset();
+    if (mCancellationRequested)
+    {
+        mExchangeCtx.Release();
+    }
     MoveToState(State::AwaitingDestruction);
     mRequestSession.Release();
     OnDoneCallback();
+}
+
+bool CommandSender::Cancel()
+{
+    if (mState == State::AwaitingDestruction)
+    {
+        return true;
+    }
+    if (mState == State::Idle || mState == State::AddingCommand || mState == State::AddedCommand)
+    {
+        return false;
+    }
+
+    mCancellationRequested = true;
+    if (!mDeliveringCallback)
+    {
+        Close();
+    }
+    return true;
 }
 
 CHIP_ERROR CommandSender::ProcessInvokeResponseIB(InvokeResponseIB::Parser & aInvokeResponse)
@@ -564,6 +627,7 @@ CHIP_ERROR CommandSender::SetFallbackPeerInteractionModelRevision(std::optional<
 CHIP_ERROR CommandSender::PrepareCommand(const CommandPathParams & aCommandPathParams,
                                          PrepareCommandParameters & aPrepareCommandParams)
 {
+    VerifyOrReturnError(mPendingInvokeData.IsNull(), CHIP_ERROR_INCORRECT_STATE);
     ReturnErrorOnFailure(AllocateBuffer());
 
     //
