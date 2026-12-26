@@ -26,7 +26,6 @@
 #include <app/server/Server.h>
 #include <credentials/CHIPCert.h>
 #include <credentials/DeviceAttestationConstructor.h>
-#include <credentials/GroupDataProvider.h>
 
 #include "JFACaseSessionProvider.h"
 
@@ -38,6 +37,8 @@
 #include <controller/OperationalCredentialsDelegate.h>
 #include <lib/support/StringBuilder.h>
 #include <lib/support/logging/CHIPLogging.h>
+
+#include <algorithm>
 
 using namespace chip;
 using namespace chip::app;
@@ -176,10 +177,8 @@ void JFAManagerBase::RestoreJointFabricState(const FabricInfo & fabricInfo)
     }
 #endif // CHIP_CONFIG_JFA_HAS_COMMISSIONER_ROLE
 
-    if (!datastore.IsAdminEntryPresent(nodeId))
-    {
-        AddDefaultDatastoreEntries(fabricInfo);
-    }
+    // GroupList and NodeKeySetList aren't persisted, so their default entries are added again after a reboot.
+    AddDefaultDatastoreEntries(fabricInfo);
 }
 
 void JFAManagerBase::RemovePendingNodeOnFailure(OnConnectedAction action, NodeId nodeId)
@@ -404,67 +403,66 @@ void JFAManagerBase::HandleCommissioningCompleteEvent(FabricIndex fabricIndex)
 
 void JFAManagerBase::AddDefaultDatastoreEntries(const FabricInfo & fabricInfo)
 {
-    auto & datastore        = Server::GetInstance().GetJointFabricDatastore();
-    NodeId nodeId           = fabricInfo.GetNodeId();
-    VendorId vendorId       = fabricInfo.GetVendorId();
-    FabricIndex fabricIndex = fabricInfo.GetFabricIndex();
+    auto & datastore  = Server::GetInstance().GetJointFabricDatastore();
+    NodeId nodeId     = fabricInfo.GetNodeId();
+    VendorId vendorId = fabricInfo.GetVendorId();
 
-    datastore.SetStatus(Clusters::JointFabricDatastore::DatastoreStateEnum::kPending,
-                        static_cast<uint32_t>(System::SystemClock().GetMonotonicTimestamp().count()), 0);
-
-    // Add the GroupKeySet entry (GroupKeySetID=0 is the IPK per spec 11.24.6.5).
-    Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type defaultGroupKeySetEntry{ 0 };
-
-    // Fetch the real Fabric-A IPK from the GroupDataProvider and store it in epochKey0 so the
-    // datastore entry carries the actual key material.
-    Credentials::GroupDataProvider * gdp = Server::GetInstance().GetGroupDataProvider();
-    if (gdp != nullptr)
+    // The anchor's AdminList entry is added only once the initial Status is saved: the restore sets the Status only while
+    // that entry is missing.
+    bool statusSaved = true;
+    if (!datastore.IsAdminEntryPresent(nodeId))
     {
-        Credentials::GroupDataProvider::KeySet ipkKeyset;
-        CHIP_ERROR ipkErr = gdp->GetIpkKeySet(fabricIndex, ipkKeyset);
-        if (ipkErr == CHIP_NO_ERROR && ipkKeyset.num_keys_used > 0)
-        {
-            static_assert(sizeof(ipkKeyset.epoch_keys[0].key) == CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES,
-                          "IPK epoch key size mismatch");
-            memcpy(mIPKBuf, ipkKeyset.epoch_keys[0].key, CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES);
-            mIPKLen = CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES;
-
-            defaultGroupKeySetEntry.epochKey0.SetNonNull(ByteSpan(mIPKBuf, mIPKLen));
-            defaultGroupKeySetEntry.epochStartTime0.SetNonNull(ipkKeyset.epoch_keys[0].start_time);
-
-            ChipLogProgress(JointFabric, "AddDefaultDatastoreEntries: fetched IPK (%u bytes) for GroupKeySet 0",
-                            static_cast<unsigned>(mIPKLen));
-        }
-        else
-        {
-            ChipLogError(JointFabric, "AddDefaultDatastoreEntries: GetIpkKeySet failed: %" CHIP_ERROR_FORMAT, ipkErr.Format());
-        }
+        CHIP_ERROR statusErr = datastore.SetStatus(Clusters::JointFabricDatastore::DatastoreStateEnum::kPending,
+                                                   static_cast<uint32_t>(System::SystemClock().GetMonotonicTimestamp().count()), 0);
+        LogErrorOnFailure(statusErr);
+        statusSaved = (statusErr == CHIP_NO_ERROR);
     }
 
-    LogErrorOnFailure(datastore.AddGroupKeySetEntry(defaultGroupKeySetEntry));
-    LogErrorOnFailure(datastore.ForceAddNodeKeySetEntry(0, nodeId));
+    // Key set 0 holds the raw epoch IPK (spec 11.24.6.5). The commissioner that formed the joint fabric writes it, because
+    // the fabric table keeps only the derived operational key.
+    const auto & nodeKeySets = datastore.GetNodeKeySetList();
+    if (std::none_of(nodeKeySets.begin(), nodeKeySets.end(),
+                     [nodeId](const auto & entry) { return entry.nodeID == nodeId && entry.groupKeySetID == 0; }))
+    {
+        LogErrorOnFailure(datastore.ForceAddNodeKeySetEntry(0, nodeId));
+    }
 
     // ForceAddGroup bypasses the CAT restrictions, because the JFA default groups use the Admin and Anchor CATs.
     Clusters::JointFabricDatastore::Commands::AddGroup::DecodableType addGroupCommandData;
-    addGroupCommandData.groupID       = 0;
-    addGroupCommandData.friendlyName  = "Default JFA Group Admin"_span;
     addGroupCommandData.groupKeySetID = 0;
-    addGroupCommandData.groupCAT      = kAdminCATIdentifier;
     addGroupCommandData.groupCATVersion.SetNonNull(1);
     addGroupCommandData.groupPermission = Clusters::JointFabricDatastore::DatastoreAccessControlEntryPrivilegeEnum::kAdminister;
-    LogErrorOnFailure(datastore.ForceAddGroup(addGroupCommandData));
-    addGroupCommandData.friendlyName = "Default JFA Group Anchor"_span;
-    addGroupCommandData.groupID      = 1;
-    addGroupCommandData.groupCAT     = kAnchorCATIdentifier;
-    LogErrorOnFailure(datastore.ForceAddGroup(addGroupCommandData));
+    struct DefaultGroup
+    {
+        GroupId groupId;
+        uint16_t groupCat;
+        CharSpan friendlyName;
+    };
+    const auto & groups = datastore.GetGroupEntries();
+    for (const DefaultGroup & defaultGroup : { DefaultGroup{ 0, kAdminCATIdentifier, "Default JFA Group Admin"_span },
+                                               DefaultGroup{ 1, kAnchorCATIdentifier, "Default JFA Group Anchor"_span } })
+    {
+        if (std::any_of(groups.begin(), groups.end(),
+                        [&defaultGroup](const auto & group) { return group.groupID == defaultGroup.groupId; }))
+        {
+            continue;
+        }
+        addGroupCommandData.groupID      = defaultGroup.groupId;
+        addGroupCommandData.groupCAT     = defaultGroup.groupCat;
+        addGroupCommandData.friendlyName = defaultGroup.friendlyName;
+        LogErrorOnFailure(datastore.ForceAddGroup(addGroupCommandData));
+    }
 
-    Clusters::JointFabricDatastore::Structs::DatastoreAdministratorInformationEntryStruct::Type newAdmin;
-    newAdmin.nodeID       = nodeId;
-    newAdmin.friendlyName = "Default JFA Admin"_span;
-    newAdmin.vendorID     = vendorId;
-    newAdmin.icac         = ByteSpan(mICACBuffer, mICACBufferLen);
+    if (statusSaved && !datastore.IsAdminEntryPresent(nodeId))
+    {
+        Clusters::JointFabricDatastore::Structs::DatastoreAdministratorInformationEntryStruct::Type newAdmin;
+        newAdmin.nodeID       = nodeId;
+        newAdmin.friendlyName = "Default JFA Admin"_span;
+        newAdmin.vendorID     = vendorId;
+        newAdmin.icac         = ByteSpan(mICACBuffer, mICACBufferLen);
 
-    LogErrorOnFailure(datastore.AddAdmin(newAdmin));
+        LogErrorOnFailure(datastore.AddAdmin(newAdmin));
+    }
 }
 
 bool JFAManagerBase::IsDeviceJFAdmin()
