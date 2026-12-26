@@ -52,6 +52,11 @@
 
 #if CHIP_CONFIG_ENABLE_READ_CLIENT
 namespace chip {
+namespace Testing {
+// Gives unit tests access to ReadClient's private state.
+class ReadClientTestAccess;
+} // namespace Testing
+
 namespace app {
 
 class InteractionModelEngine;
@@ -531,6 +536,7 @@ public:
 private:
     friend class TestReadInteraction;
     friend class InteractionModelEngine;
+    friend class Testing::ReadClientTestAccess;
 
     enum class ClientState : uint8_t
     {
@@ -714,7 +720,19 @@ private:
     // Tracks the time when a subscribe request is successfully sent.
     // This timestamp allows for logging the duration taken to established the subscription.
     System::Clock::Timestamp mSubscribeRequestTime = System::Clock::kZero;
+
+    // Since the subscription was last established (or since this client was created): when that was, and the CASE
+    // failures and BUSY responses its resubscription attempts met. Logged with each resubscription and when the
+    // subscription is established again.
+    System::Clock::Timestamp mSubscriptionEstablishedTime        = System::Clock::kZero;
+    System::Clock::Milliseconds16 mLastBusyDelaySinceEstablished = System::Clock::kZero;
+    uint16_t mCaseFailuresSinceEstablished                       = 0;
+    uint16_t mBusyResponsesSinceEstablished                      = 0;
 #endif
+
+    // Updates the counters above.
+    void NoteCaseFailure(const OperationalSessionSetup::ConnectionFailureInfo & failureInfo);
+    void NoteSubscriptionEstablished();
 };
 
 };     // namespace app
