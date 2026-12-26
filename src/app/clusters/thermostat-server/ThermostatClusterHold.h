@@ -69,6 +69,8 @@ public:
 
     CHIP_ERROR Attributes(const ConcreteClusterPath & path, ReadOnlyBufferBuilder<DataModel::AttributeEntry> & builder);
 
+    bool IsSetpointHoldOn() const { return mDelegate.GetTemperatureSetpointHold() == TemperatureSetpointHoldEnum::kSetpointHoldOn; }
+
 private:
     ThermostatClusterBase & mCluster;
     Delegate & mDelegate;

@@ -21,6 +21,7 @@
 #include <app-common/zap-generated/ids/Commands.h>
 #include <app/clusters/thermostat-server/ThermostatSuggestionStructWithOwnedMembers.h>
 #include <clusters/Thermostat/Metadata.h>
+#include <lib/support/Defer.h>
 
 using namespace chip;
 using namespace chip::app;
@@ -35,6 +36,59 @@ using namespace chip::Testing;
 namespace {
 
 constexpr uint64_t kValidRealTimeMicroseconds = 1700000000ULL * 1000000ULL; // Post-2020 Unix timestamp
+constexpr uint32_t kSecondsPerMinuteForTest   = 60;
+
+using NotFollowingReason         = BitMask<ThermostatSuggestionNotFollowingReasonBitmap>;
+using NullableCurrentSuggestion  = DataModel::Nullable<Structs::ThermostatSuggestionStruct::DecodableType>;
+using NullableNotFollowingReason = DataModel::Nullable<NotFollowingReason>;
+
+const uint8_t kHandleA[] = { 'A', 'A' };
+const uint8_t kHandleB[] = { 'B', 'B' };
+
+PresetStructWithOwnedMembers MakePreset(ByteSpan handle)
+{
+    PresetStructWithOwnedMembers preset;
+    preset.SetPresetScenario(PresetScenarioEnum::kOccupied);
+    preset.SetBuiltIn(DataModel::MakeNullable(false));
+    EXPECT_EQ(preset.SetPresetHandle(DataModel::MakeNullable(handle)), CHIP_NO_ERROR);
+    return preset;
+}
+
+// Moves the wall clock and the cluster's timer forward together, so a re-evaluation timer fires at the time it was set for.
+void AdvanceTime(System::Clock::Internal::RAIIMockClock & clock, TimerDelegateMock & timers, uint32_t seconds)
+{
+    Microseconds64 now;
+    EXPECT_EQ(clock.GetClock_RealTime(now), CHIP_NO_ERROR);
+    EXPECT_EQ(clock.SetClock_RealTime(now + Seconds64(seconds)), CHIP_NO_ERROR);
+    timers.AdvanceClock(Milliseconds32(seconds * 1000));
+}
+
+std::optional<uint8_t> AddSuggestion(ClusterTester & tester, ByteSpan handle, DataModel::Nullable<uint32_t> effectiveTime,
+                                     uint16_t expirationInMinutes = 30)
+{
+    Commands::AddThermostatSuggestion::Type addCmd;
+    addCmd.presetHandle        = handle;
+    addCmd.effectiveTime       = effectiveTime;
+    addCmd.expirationInMinutes = expirationInMinutes;
+    auto result                = tester.Invoke(addCmd);
+    if (!result.IsSuccess() || !result.response.has_value())
+    {
+        return std::nullopt;
+    }
+    return result.response.value().uniqueID;
+}
+
+uint32_t NowMatterEpochS()
+{
+    uint32_t now = 0;
+    EXPECT_EQ(System::Clock::GetClock_MatterEpochS(now), CHIP_NO_ERROR);
+    return now;
+}
+
+bool ActivePresetIs(MockPresetsDelegate & presets, ByteSpan handle)
+{
+    return !presets.mActivePresetHandle.IsNull() && presets.mActivePresetHandle.Value().data_equal(handle);
+}
 
 TEST(TestThermostatSuggestionStruct, TestStructOperations)
 {
@@ -223,7 +277,10 @@ TEST_F(ThermostatTestFixture, TestSuggestionsAttributesAndAddRemoveCommands)
     }
 
     EXPECT_EQ(mSuggestionsDelegate.mSuggestions.size(), 1u);
-    EXPECT_TRUE(mSuggestionsDelegate.mReEvaluateCalled);
+    DataModel::Nullable<Structs::ThermostatSuggestionStruct::DecodableType> current;
+    EXPECT_EQ(tester.ReadAttribute(CurrentThermostatSuggestion::Id, current), Status::Success);
+    ASSERT_FALSE(current.IsNull());
+    EXPECT_EQ(current.Value().uniqueID, uniqueID);
     EXPECT_TRUE(tester.IsAttributeDirty(Attributes::ThermostatSuggestions::Id));
 
     // 6. Remove suggestion with matching uniqueID -> Success
@@ -239,6 +296,321 @@ TEST_F(ThermostatTestFixture, TestSuggestionsAttributesAndAddRemoveCommands)
     EXPECT_EQ(removeResult.GetStatusCode(), ClusterStatusCode(Status::NotFound));
 
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
+TEST_F(ThermostatTestFixture, TestFollowingSuggestionActivatesPresetAndGeneratesEvent)
+{
+    BitFlags<Feature> features(Feature::kHeating, Feature::kCooling, Feature::kPresets, Feature::kThermostatSuggestions,
+                               Feature::kEvents);
+    mPresetsDelegate.mPresets.push_back(MakePreset(ByteSpan(kHandleA)));
+
+    System::Clock::Internal::RAIIMockClock mockClock;
+    ASSERT_EQ(mockClock.SetClock_RealTime(Microseconds64(kValidRealTimeMicroseconds)), CHIP_NO_ERROR);
+
+    ThermostatCluster cluster(kTestEndpointId, features, MakeConfig(), mThermostatDelegate, mHeatingDelegate, mCoolingDelegate,
+                              mPresetsDelegate, mSuggestionsDelegate);
+    ClusterTester tester(cluster);
+    SetupTesterSubject(tester);
+    ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+    // Shuts the cluster down even when an ASSERT ends the test early, so its timer does not outlive it.
+    auto shutdown = MakeDefer([&] { cluster.Shutdown(ClusterShutdownType::kClusterShutdown); });
+
+    ASSERT_TRUE(AddSuggestion(tester, ByteSpan(kHandleA), DataModel::NullNullable).has_value());
+
+    EXPECT_TRUE(ActivePresetIs(mPresetsDelegate, ByteSpan(kHandleA)));
+    NullableNotFollowingReason reason;
+    EXPECT_EQ(tester.ReadAttribute(ThermostatSuggestionNotFollowingReason::Id, reason), Status::Success);
+    EXPECT_TRUE(reason.IsNull());
+
+    auto event = tester.GetNextGeneratedEvent();
+    ASSERT_TRUE(event.has_value());
+    if (event.has_value())
+    {
+        EXPECT_EQ(event.value().eventOptions.mPath.mEventId, Events::ActivePresetChange::Id);
+    }
+}
+
+TEST_F(ThermostatTestFixture, TestQueuedSuggestionBecomesCurrentAtItsEffectiveTime)
+{
+    BitFlags<Feature> features(Feature::kHeating, Feature::kCooling, Feature::kPresets, Feature::kThermostatSuggestions);
+    mPresetsDelegate.mPresets.push_back(MakePreset(ByteSpan(kHandleA)));
+
+    System::Clock::Internal::RAIIMockClock mockClock;
+    ASSERT_EQ(mockClock.SetClock_RealTime(Microseconds64(kValidRealTimeMicroseconds)), CHIP_NO_ERROR);
+
+    ThermostatCluster cluster(kTestEndpointId, features, MakeConfig(), mThermostatDelegate, mHeatingDelegate, mCoolingDelegate,
+                              mPresetsDelegate, mSuggestionsDelegate);
+    ClusterTester tester(cluster);
+    SetupTesterSubject(tester);
+    ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+    auto shutdown = MakeDefer([&] { cluster.Shutdown(ClusterShutdownType::kClusterShutdown); });
+
+    auto uniqueID = AddSuggestion(tester, ByteSpan(kHandleA), DataModel::MakeNullable(NowMatterEpochS() + 60));
+    ASSERT_TRUE(uniqueID.has_value());
+
+    NullableCurrentSuggestion current;
+    EXPECT_EQ(tester.ReadAttribute(CurrentThermostatSuggestion::Id, current), Status::Success);
+    EXPECT_TRUE(current.IsNull());
+    EXPECT_TRUE(mPresetsDelegate.mActivePresetHandle.IsNull());
+
+    AdvanceTime(mockClock, mMockTimerDelegate, 60);
+
+    EXPECT_EQ(tester.ReadAttribute(CurrentThermostatSuggestion::Id, current), Status::Success);
+    ASSERT_FALSE(current.IsNull());
+    EXPECT_EQ(std::make_optional(current.Value().uniqueID), uniqueID);
+    EXPECT_TRUE(ActivePresetIs(mPresetsDelegate, ByteSpan(kHandleA)));
+}
+
+TEST_F(ThermostatTestFixture, TestExpiredSuggestionIsRemovedWhenTheTimerFires)
+{
+    BitFlags<Feature> features(Feature::kHeating, Feature::kCooling, Feature::kPresets, Feature::kThermostatSuggestions);
+    mPresetsDelegate.mPresets.push_back(MakePreset(ByteSpan(kHandleA)));
+
+    System::Clock::Internal::RAIIMockClock mockClock;
+    ASSERT_EQ(mockClock.SetClock_RealTime(Microseconds64(kValidRealTimeMicroseconds)), CHIP_NO_ERROR);
+
+    ThermostatCluster cluster(kTestEndpointId, features, MakeConfig(), mThermostatDelegate, mHeatingDelegate, mCoolingDelegate,
+                              mPresetsDelegate, mSuggestionsDelegate);
+    ClusterTester tester(cluster);
+    SetupTesterSubject(tester);
+    ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+    auto shutdown = MakeDefer([&] { cluster.Shutdown(ClusterShutdownType::kClusterShutdown); });
+
+    ASSERT_TRUE(AddSuggestion(tester, ByteSpan(kHandleA), DataModel::NullNullable, 30).has_value());
+    ASSERT_EQ(mSuggestionsDelegate.mSuggestions.size(), 1u);
+
+    AdvanceTime(mockClock, mMockTimerDelegate, 30 * kSecondsPerMinuteForTest);
+
+    EXPECT_TRUE(mSuggestionsDelegate.mSuggestions.empty());
+    NullableCurrentSuggestion current;
+    EXPECT_EQ(tester.ReadAttribute(CurrentThermostatSuggestion::Id, current), Status::Success);
+    EXPECT_TRUE(current.IsNull());
+    EXPECT_TRUE(tester.IsAttributeDirty(Attributes::ThermostatSuggestions::Id));
+}
+
+TEST_F(ThermostatTestFixture, TestAddSucceedsWhenTheFullListHasOnlyExpiredEntries)
+{
+    BitFlags<Feature> features(Feature::kHeating, Feature::kCooling, Feature::kPresets, Feature::kThermostatSuggestions);
+    mPresetsDelegate.mPresets.push_back(MakePreset(ByteSpan(kHandleA)));
+
+    System::Clock::Internal::RAIIMockClock mockClock;
+    ASSERT_EQ(mockClock.SetClock_RealTime(Microseconds64(kValidRealTimeMicroseconds)), CHIP_NO_ERROR);
+
+    ThermostatCluster cluster(kTestEndpointId, features, MakeConfig(), mThermostatDelegate, mHeatingDelegate, mCoolingDelegate,
+                              mPresetsDelegate, mSuggestionsDelegate);
+    ClusterTester tester(cluster);
+    SetupTesterSubject(tester);
+    ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+    auto shutdown = MakeDefer([&] { cluster.Shutdown(ClusterShutdownType::kClusterShutdown); });
+
+    for (uint8_t i = 0; i < mSuggestionsDelegate.mMaxSuggestions; i++)
+    {
+        ASSERT_TRUE(AddSuggestion(tester, ByteSpan(kHandleA), DataModel::NullNullable, 30).has_value());
+    }
+
+    // The wall clock jumps past every ExpirationTime without the re-evaluation timer firing.
+    Microseconds64 now;
+    ASSERT_EQ(mockClock.GetClock_RealTime(now), CHIP_NO_ERROR);
+    ASSERT_EQ(mockClock.SetClock_RealTime(now + Seconds64(31 * kSecondsPerMinuteForTest)), CHIP_NO_ERROR);
+
+    EXPECT_TRUE(AddSuggestion(tester, ByteSpan(kHandleA), DataModel::NullNullable, 30).has_value());
+    EXPECT_EQ(mSuggestionsDelegate.mSuggestions.size(), 1u);
+}
+
+TEST_F(ThermostatTestFixture, TestLosingTimeSynchronizationClearsTheCurrentSuggestion)
+{
+    BitFlags<Feature> features(Feature::kHeating, Feature::kCooling, Feature::kPresets, Feature::kThermostatSuggestions);
+    mPresetsDelegate.mPresets.push_back(MakePreset(ByteSpan(kHandleA)));
+
+    System::Clock::Internal::RAIIMockClock mockClock;
+    ASSERT_EQ(mockClock.SetClock_RealTime(Microseconds64(kValidRealTimeMicroseconds)), CHIP_NO_ERROR);
+
+    ThermostatCluster cluster(kTestEndpointId, features, MakeConfig(), mThermostatDelegate, mHeatingDelegate, mCoolingDelegate,
+                              mPresetsDelegate, mSuggestionsDelegate);
+    ClusterTester tester(cluster);
+    SetupTesterSubject(tester);
+    ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+    auto shutdown = MakeDefer([&] { cluster.Shutdown(ClusterShutdownType::kClusterShutdown); });
+
+    ASSERT_TRUE(AddSuggestion(tester, ByteSpan(kHandleA), DataModel::NullNullable).has_value());
+
+    ASSERT_EQ(mockClock.SetClock_RealTime(Microseconds64(0)), CHIP_NO_ERROR);
+    cluster.ReEvaluateThermostatSuggestions();
+
+    NullableCurrentSuggestion current;
+    EXPECT_EQ(tester.ReadAttribute(CurrentThermostatSuggestion::Id, current), Status::Success);
+    EXPECT_TRUE(current.IsNull());
+    NullableNotFollowingReason reason;
+    EXPECT_EQ(tester.ReadAttribute(ThermostatSuggestionNotFollowingReason::Id, reason), Status::Success);
+    EXPECT_TRUE(reason.IsNull());
+}
+
+TEST_F(ThermostatTestFixture, TestOngoingHoldStopsFollowingAndReleasingItResumes)
+{
+    mOptionalAttributes.TemperatureSetpointHold = true;
+    BitFlags<Feature> features(Feature::kHeating, Feature::kCooling, Feature::kPresets, Feature::kThermostatSuggestions);
+    mPresetsDelegate.mPresets.push_back(MakePreset(ByteSpan(kHandleA)));
+
+    System::Clock::Internal::RAIIMockClock mockClock;
+    ASSERT_EQ(mockClock.SetClock_RealTime(Microseconds64(kValidRealTimeMicroseconds)), CHIP_NO_ERROR);
+
+    ThermostatCluster cluster(kTestEndpointId, features, MakeConfig(), mThermostatDelegate, mHeatingDelegate, mCoolingDelegate,
+                              mHoldDelegate, mPresetsDelegate, mSuggestionsDelegate);
+    ClusterTester tester(cluster);
+    SetupTesterSubject(tester);
+    ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+    auto shutdown = MakeDefer([&] { cluster.Shutdown(ClusterShutdownType::kClusterShutdown); });
+
+    EXPECT_EQ(tester.WriteAttribute(TemperatureSetpointHold::Id, TemperatureSetpointHoldEnum::kSetpointHoldOn), Status::Success);
+    ASSERT_TRUE(AddSuggestion(tester, ByteSpan(kHandleA), DataModel::NullNullable).has_value());
+
+    NullableCurrentSuggestion current;
+    EXPECT_EQ(tester.ReadAttribute(CurrentThermostatSuggestion::Id, current), Status::Success);
+    EXPECT_FALSE(current.IsNull());
+    NullableNotFollowingReason reason;
+    EXPECT_EQ(tester.ReadAttribute(ThermostatSuggestionNotFollowingReason::Id, reason), Status::Success);
+    ASSERT_FALSE(reason.IsNull());
+    EXPECT_EQ(reason.Value(), NotFollowingReason(ThermostatSuggestionNotFollowingReasonBitmap::kOngoingHold));
+    EXPECT_TRUE(mPresetsDelegate.mActivePresetHandle.IsNull());
+
+    EXPECT_EQ(tester.WriteAttribute(TemperatureSetpointHold::Id, TemperatureSetpointHoldEnum::kSetpointHoldOff), Status::Success);
+
+    EXPECT_EQ(tester.ReadAttribute(ThermostatSuggestionNotFollowingReason::Id, reason), Status::Success);
+    EXPECT_TRUE(reason.IsNull());
+    EXPECT_TRUE(ActivePresetIs(mPresetsDelegate, ByteSpan(kHandleA)));
+}
+
+TEST_F(ThermostatTestFixture, TestRemovingAPresetRemovesTheSuggestionsThatUseIt)
+{
+    mOptionalAttributes.TemperatureSetpointHold = true;
+    BitFlags<Feature> features(Feature::kHeating, Feature::kCooling, Feature::kPresets, Feature::kThermostatSuggestions);
+
+    Structs::PresetTypeStruct::Type presetType;
+    presetType.presetScenario  = PresetScenarioEnum::kOccupied;
+    presetType.numberOfPresets = 5;
+    mPresetsDelegate.mPresetTypes.push_back(presetType);
+    mPresetsDelegate.mPresets.push_back(MakePreset(ByteSpan(kHandleA)));
+    mPresetsDelegate.mPresets.push_back(MakePreset(ByteSpan(kHandleB)));
+
+    System::Clock::Internal::RAIIMockClock mockClock;
+    ASSERT_EQ(mockClock.SetClock_RealTime(Microseconds64(kValidRealTimeMicroseconds)), CHIP_NO_ERROR);
+
+    ThermostatCluster cluster(kTestEndpointId, features, MakeConfig(), mThermostatDelegate, mHeatingDelegate, mCoolingDelegate,
+                              mHoldDelegate, mPresetsDelegate, mSuggestionsDelegate);
+    ClusterTester tester(cluster);
+    SetupTesterSubject(tester);
+    ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+    auto shutdown = MakeDefer([&] { cluster.Shutdown(ClusterShutdownType::kClusterShutdown); });
+
+    // The hold keeps the entry current but its preset inactive, so the Presets commit may remove that preset.
+    EXPECT_EQ(tester.WriteAttribute(TemperatureSetpointHold::Id, TemperatureSetpointHoldEnum::kSetpointHoldOn), Status::Success);
+    ASSERT_TRUE(AddSuggestion(tester, ByteSpan(kHandleB), DataModel::NullNullable).has_value());
+    ASSERT_TRUE(AddSuggestion(tester, ByteSpan(kHandleB), DataModel::MakeNullable(NowMatterEpochS() + 60)).has_value());
+    ASSERT_EQ(mSuggestionsDelegate.mSuggestions.size(), 2u);
+
+    Commands::AtomicRequest::Type req;
+    req.requestType             = Globals::AtomicRequestTypeEnum::kBeginWrite;
+    chip::AttributeId attrIds[] = { Presets::Id };
+    req.attributeRequests       = DataModel::List<const chip::AttributeId>(attrIds, 1);
+    req.timeout                 = MakeOptional<uint16_t>(static_cast<uint16_t>(5000));
+    ASSERT_TRUE(tester.Invoke(req).IsSuccess());
+
+    Structs::PresetStruct::Type keep;
+    keep.presetScenario = PresetScenarioEnum::kOccupied;
+    keep.presetHandle   = DataModel::MakeNullable(ByteSpan(kHandleA));
+    keep.builtIn        = DataModel::MakeNullable(false);
+    std::vector<Structs::PresetStruct::Type> newPresets{ keep };
+    auto listPayload = DataModel::List<const Structs::PresetStruct::Type>(newPresets.data(), newPresets.size());
+    ASSERT_EQ(tester.WriteAttribute(Presets::Id, listPayload, ListWritingPattern::ReplaceAll), Status::Success);
+
+    req.requestType = Globals::AtomicRequestTypeEnum::kCommitWrite;
+    req.timeout     = NullOptional;
+    auto result     = tester.Invoke(req);
+    ASSERT_TRUE(result.IsSuccess());
+    ASSERT_TRUE(result.response.has_value());
+    if (result.response.has_value())
+    {
+        EXPECT_EQ(result.response.value().statusCode, to_underlying(Status::Success));
+    }
+    ASSERT_EQ(mPresetsDelegate.mPresets.size(), 1u);
+
+    EXPECT_TRUE(mSuggestionsDelegate.mSuggestions.empty());
+    NullableCurrentSuggestion current;
+    EXPECT_EQ(tester.ReadAttribute(CurrentThermostatSuggestion::Id, current), Status::Success);
+    EXPECT_TRUE(current.IsNull());
+}
+
+TEST_F(ThermostatTestFixture, TestConflictingSuggestionsAreReported)
+{
+    BitFlags<Feature> features(Feature::kHeating, Feature::kCooling, Feature::kPresets, Feature::kThermostatSuggestions);
+    mPresetsDelegate.mPresets.push_back(MakePreset(ByteSpan(kHandleA)));
+    mPresetsDelegate.mPresets.push_back(MakePreset(ByteSpan(kHandleB)));
+    mSuggestionsDelegate.mReportConflict = true;
+
+    System::Clock::Internal::RAIIMockClock mockClock;
+    ASSERT_EQ(mockClock.SetClock_RealTime(Microseconds64(kValidRealTimeMicroseconds)), CHIP_NO_ERROR);
+
+    ThermostatCluster cluster(kTestEndpointId, features, MakeConfig(), mThermostatDelegate, mHeatingDelegate, mCoolingDelegate,
+                              mPresetsDelegate, mSuggestionsDelegate);
+    ClusterTester tester(cluster);
+    SetupTesterSubject(tester);
+    ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+    auto shutdown = MakeDefer([&] { cluster.Shutdown(ClusterShutdownType::kClusterShutdown); });
+
+    ASSERT_TRUE(AddSuggestion(tester, ByteSpan(kHandleA), DataModel::NullNullable).has_value());
+    ASSERT_TRUE(AddSuggestion(tester, ByteSpan(kHandleB), DataModel::NullNullable).has_value());
+    EXPECT_EQ(mSuggestionsDelegate.mLastCandidateCount, 2u);
+
+    NullableCurrentSuggestion current;
+    EXPECT_EQ(tester.ReadAttribute(CurrentThermostatSuggestion::Id, current), Status::Success);
+    EXPECT_TRUE(current.IsNull());
+    NullableNotFollowingReason reason;
+    EXPECT_EQ(tester.ReadAttribute(ThermostatSuggestionNotFollowingReason::Id, reason), Status::Success);
+    ASSERT_FALSE(reason.IsNull());
+    EXPECT_EQ(reason.Value(), NotFollowingReason(ThermostatSuggestionNotFollowingReasonBitmap::kConflictingSuggestions));
+    EXPECT_TRUE(mPresetsDelegate.mActivePresetHandle.IsNull());
+}
+
+TEST_F(ThermostatTestFixture, TestManualPresetChangeOverridesTheSuggestionUntilItsPresetReturns)
+{
+    BitFlags<Feature> features(Feature::kHeating, Feature::kCooling, Feature::kPresets, Feature::kThermostatSuggestions);
+    mPresetsDelegate.mPresets.push_back(MakePreset(ByteSpan(kHandleA)));
+    mPresetsDelegate.mPresets.push_back(MakePreset(ByteSpan(kHandleB)));
+
+    System::Clock::Internal::RAIIMockClock mockClock;
+    ASSERT_EQ(mockClock.SetClock_RealTime(Microseconds64(kValidRealTimeMicroseconds)), CHIP_NO_ERROR);
+
+    ThermostatCluster cluster(kTestEndpointId, features, MakeConfig(), mThermostatDelegate, mHeatingDelegate, mCoolingDelegate,
+                              mPresetsDelegate, mSuggestionsDelegate);
+    ClusterTester tester(cluster);
+    SetupTesterSubject(tester);
+    ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+    auto shutdown = MakeDefer([&] { cluster.Shutdown(ClusterShutdownType::kClusterShutdown); });
+
+    ASSERT_TRUE(AddSuggestion(tester, ByteSpan(kHandleA), DataModel::NullNullable).has_value());
+    ASSERT_TRUE(ActivePresetIs(mPresetsDelegate, ByteSpan(kHandleA)));
+
+    Commands::SetActivePresetRequest::Type setActive;
+    setActive.presetHandle = DataModel::MakeNullable(ByteSpan(kHandleB));
+    ASSERT_TRUE(tester.Invoke(setActive).IsSuccess());
+
+    NullableNotFollowingReason reason;
+    EXPECT_EQ(tester.ReadAttribute(ThermostatSuggestionNotFollowingReason::Id, reason), Status::Success);
+    ASSERT_FALSE(reason.IsNull());
+    EXPECT_FALSE(reason.Value().HasAny());
+    EXPECT_TRUE(ActivePresetIs(mPresetsDelegate, ByteSpan(kHandleB)));
+
+    // A later re-evaluation, here from adding a suggestion that is not yet in effect, keeps the user's choice.
+    ASSERT_TRUE(AddSuggestion(tester, ByteSpan(kHandleA), DataModel::MakeNullable(NowMatterEpochS() + 60)).has_value());
+    EXPECT_TRUE(ActivePresetIs(mPresetsDelegate, ByteSpan(kHandleB)));
+    EXPECT_EQ(tester.ReadAttribute(ThermostatSuggestionNotFollowingReason::Id, reason), Status::Success);
+    ASSERT_FALSE(reason.IsNull());
+    EXPECT_FALSE(reason.Value().HasAny());
+
+    setActive.presetHandle = DataModel::MakeNullable(ByteSpan(kHandleA));
+    ASSERT_TRUE(tester.Invoke(setActive).IsSuccess());
+    EXPECT_EQ(tester.ReadAttribute(ThermostatSuggestionNotFollowingReason::Id, reason), Status::Success);
+    EXPECT_TRUE(reason.IsNull());
 }
 
 } // namespace
