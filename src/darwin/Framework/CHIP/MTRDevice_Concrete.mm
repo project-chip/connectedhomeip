@@ -93,6 +93,7 @@ static NSString * const sLastInitialSubscribeLatencyKey = @"lastInitialSubscribe
 static NSString * const sHighestObservedEventNumberKey = @"highestObservedEventNumber";
 
 static NSString * const sDeviceMayBeReachableReason = @"SPI client indicated the device may now be reachable";
+static NSString * const sMessageFromNodeReason = @"heard from the node while waiting to retry";
 
 // Not static, because these are public API.
 NSString * const MTRPreviousDataKey = @"previousData";
@@ -167,6 +168,44 @@ private:
     uint32_t mResubscriptionNumRetries = 0;
 };
 
+// Hears about every message from the node, on any of its CASE sessions, while MTRDevice waits to retry a subscription.
+class NodeMessageListener final : public PeerMessageListener {
+public:
+    ~NodeMessageListener() override { Stop(); }
+
+    void Listen(SessionManager & sessionManager, const ScopedNodeId & node, dispatch_block_t onMessage)
+    {
+        if (mSessionManager != nullptr && mSessionManager != &sessionManager) {
+            Stop();
+        }
+        mSessionManager = &sessionManager;
+        mOnMessage = onMessage;
+        sessionManager.RegisterPeerMessageListener(node, *this);
+    }
+
+    void Stop()
+    {
+        if (mSessionManager != nullptr) {
+            mSessionManager->UnregisterPeerMessageListener(*this);
+            mSessionManager = nullptr;
+        }
+        mOnMessage = nil;
+    }
+
+    bool IsListening() const { return IsInList(); }
+
+    void OnMessageFromPeer() override
+    {
+        if (mOnMessage) {
+            mOnMessage();
+        }
+    }
+
+private:
+    SessionManager * mSessionManager = nullptr;
+    dispatch_block_t mOnMessage;
+};
+
 } // anonymous namespace
 
 #pragma mark - MTRDeviceMatterCPPObjectsHolder
@@ -177,9 +216,20 @@ private:
 @property (nonatomic, readonly) SubscriptionCallback * subscriptionCallback; // valid when and only when readClient is valid
 - (void)setReadClient:(ReadClient * _Nullable)readClient subscriptionCallback:(SubscriptionCallback * _Nullable)subscriptionCallback;
 - (void)clearReadClientAndDeleteSubscriptionCallback;
+- (void)listenForMessagesFromNode:(const ScopedNodeId &)node sessionManager:(SessionManager &)sessionManager handler:(dispatch_block_t)handler;
+- (void)stopListeningForMessagesFromNode;
+@property (nonatomic, readonly) BOOL listeningForMessagesFromNode;
+// Tears down the subscription objects and stops listening for messages from the node.
+- (void)invalidate;
+#ifdef DEBUG
+// Calls the listener as SessionManager does for a message from the node; returns NO if it is not listening.
+- (BOOL)unitTestHearFromNode;
+#endif
 @end
 
-@implementation MTRDeviceMatterCPPObjectsHolder
+@implementation MTRDeviceMatterCPPObjectsHolder {
+    NodeMessageListener _nodeMessageListener;
+}
 @synthesize readClient = _readClient;
 @synthesize subscriptionCallback = _subscriptionCallback;
 - (ReadClient *)readClient
@@ -228,6 +278,36 @@ private:
         }
     }
 }
+- (void)listenForMessagesFromNode:(const ScopedNodeId &)node sessionManager:(SessionManager &)sessionManager handler:(dispatch_block_t)handler
+{
+    assertChipStackLockedByCurrentThread();
+    _nodeMessageListener.Listen(sessionManager, node, handler);
+}
+- (void)stopListeningForMessagesFromNode
+{
+    assertChipStackLockedByCurrentThread();
+    _nodeMessageListener.Stop();
+}
+- (BOOL)listeningForMessagesFromNode
+{
+    assertChipStackLockedByCurrentThread();
+    return _nodeMessageListener.IsListening();
+}
+- (void)invalidate
+{
+    assertChipStackLockedByCurrentThread();
+    [self clearReadClientAndDeleteSubscriptionCallback];
+    [self stopListeningForMessagesFromNode];
+}
+#ifdef DEBUG
+- (BOOL)unitTestHearFromNode
+{
+    assertChipStackLockedByCurrentThread();
+    VerifyOrReturnValue(_nodeMessageListener.IsListening(), NO);
+    _nodeMessageListener.OnMessageFromPeer();
+    return YES;
+}
+#endif
 @end
 
 #pragma mark - MTRDevice
@@ -380,6 +460,8 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 //   Actively receiving priming report
 
 @property (nonatomic) MTRInternalDeviceState internalDeviceState;
+// Set while a CASE attempt runs that an operational advertisement must not release: one started for the
+// device-may-be-reachable SPI, or because the node was heard from while a subscription waited to be retried.
 @property (nonatomic) BOOL doingCASEAttemptForDeviceMayBeReachable;
 
 #define MTRDEVICE_SUBSCRIPTION_ATTEMPT_MIN_WAIT_SECONDS (1)
@@ -441,6 +523,11 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 - (BOOL)unitTestShouldSetUpSubscriptionForDevice:(MTRDevice *)device;
 - (BOOL)unitTestShouldSkipExpectedValuesForWrite:(MTRDevice *)device;
 - (NSNumber *)unitTestMaxIntervalOverrideForSubscription:(MTRDevice *)device;
+- (NSNumber *)unitTestResubscriptionDelayOverrideForDevice:(MTRDevice *)device;
+- (NSNumber *)unitTestSubscriptionResetDelayOverrideForDevice:(MTRDevice *)device;
+- (void)unitTestSubscriptionSessionRequestStartedForDevice:(MTRDevice *)device;
+- (void)unitTestSubscriptionSessionRequestFailedForDevice:(MTRDevice *)device error:(NSError *)error;
+- (BOOL)unitTestShouldIgnoreOperationalAdvertisementForDevice:(MTRDevice *)device;
 - (BOOL)unitTestForceAttributeReportsIfMatchingCache:(MTRDevice *)device;
 - (BOOL)unitTestPretendThreadEnabled:(MTRDevice *)device;
 - (void)unitTestSubscriptionPoolDequeue:(MTRDevice *)device;
@@ -633,7 +720,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     // Delete subscription callback object to tear down ReadClient
     MTRDeviceMatterCPPObjectsHolder * matterCPPObjectsHolder = self.matterCPPObjectsHolder;
     [self._concreteController asyncDispatchToMatterQueue:^{
-        [matterCPPObjectsHolder clearReadClientAndDeleteSubscriptionCallback];
+        [matterCPPObjectsHolder invalidate];
 #ifdef DEBUG
         // tell test delegate about having completed the deletion
         if ([testDelegate respondsToSelector:@selector(unitTestSubscriptionCallbackDeleteForDevice:)]) {
@@ -1233,6 +1320,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
         // the subscription after this point.
         std::lock_guard lock(self->_lock);
         [self _resetSubscription];
+        [self.matterCPPObjectsHolder invalidate];
     }
                                      errorHandler:nil];
 
@@ -1248,6 +1336,22 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     assertChipStackLockedByCurrentThread();
 
     MTR_LOG("%@ saw new operational advertisement", self);
+
+#ifdef DEBUG
+    __block BOOL ignoreAdvertisement = NO;
+    {
+        std::lock_guard lock(_lock);
+        [self _callFirstDelegateSynchronouslyWithBlock:^(id testDelegate) {
+            if ([testDelegate respondsToSelector:@selector(unitTestShouldIgnoreOperationalAdvertisementForDevice:)]) {
+                ignoreAdvertisement = [testDelegate unitTestShouldIgnoreOperationalAdvertisementForDevice:self];
+            }
+        }];
+    }
+    if (ignoreAdvertisement) {
+        MTR_LOG("%@ ignoring operational advertisement for testing", self);
+        return;
+    }
+#endif
 
     [self _triggerResubscribeWithReason:@"operational advertisement seen"
                     nodeLikelyReachable:YES
@@ -1746,6 +1850,8 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 
     uint64_t readClientGeneration = _readClientGeneration;
 
+    [self _updateListeningForMessagesFromNode];
+
     mtr_weakify(self);
     dispatch_async(self.queue, ^{
         mtr_strongify(self);
@@ -1785,6 +1891,18 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 
     // If a previous resubscription failed, remove the item from the subscription pool.
     [self _clearSubscriptionPoolWork];
+
+#ifdef DEBUG
+    __block NSNumber * delayOverrideMs = nil;
+    [self _callFirstDelegateSynchronouslyWithBlock:^(id testDelegate) {
+        if ([testDelegate respondsToSelector:@selector(unitTestResubscriptionDelayOverrideForDevice:)]) {
+            delayOverrideMs = [testDelegate unitTestResubscriptionDelayOverrideForDevice:self];
+        }
+    }];
+    if (delayOverrideMs) {
+        resubscriptionDelayMs = delayOverrideMs;
+    }
+#endif
 
     os_unfair_lock_unlock(&self->_lock);
 
@@ -1918,7 +2036,21 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
         secondsToWait = lastSubscriptionAttemptWait;
     }
 
+#ifdef DEBUG
+    __block NSNumber * resetDelayOverrideMs = nil;
+    [self _callFirstDelegateSynchronouslyWithBlock:^(id testDelegate) {
+        if ([testDelegate respondsToSelector:@selector(unitTestSubscriptionResetDelayOverrideForDevice:)]) {
+            resetDelayOverrideMs = [testDelegate unitTestSubscriptionResetDelayOverrideForDevice:self];
+        }
+    }];
+    if (resetDelayOverrideMs != nil) {
+        secondsToWait = resetDelayOverrideMs.doubleValue / 1000;
+    }
+#endif
+
     MTR_LOG("%@ scheduling to reattempt subscription in %f seconds", self, secondsToWait);
+
+    [self _updateListeningForMessagesFromNode];
 
     // If we started subscription or session establishment but failed, remove item from the subscription pool so we can re-queue.
     [self _clearSubscriptionPoolWork];
@@ -2006,6 +2138,91 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     [self _setupSubscriptionWithReason:reason];
 
     return YES;
+}
+
+// Listens for messages from the node while a ReadClient resubscribe or our own reattempt waits to run, so that any
+// authenticated message from the node starts it right away; see _handleMessageFromNode.  Settles on the Matter queue from
+// the state there, so every change to that state can call it.
+- (void)_updateListeningForMessagesFromNode
+{
+    mtr_weakify(self);
+    [self._concreteController asyncGetCommissionerOnMatterQueue:^(Controller::DeviceCommissioner * commissioner) {
+        mtr_strongify(self);
+        VerifyOrReturn(self, MTR_LOG_DEBUG("_updateListeningForMessagesFromNode asyncGetCommissionerOnMatterQueue called back with nil MTRDevice"));
+
+        if (![self _waitingToRetrySubscription]) {
+            [self.matterCPPObjectsHolder stopListeningForMessagesFromNode];
+            return;
+        }
+
+        if (self.matterCPPObjectsHolder.listeningForMessagesFromNode) {
+            return;
+        }
+
+        mtr_weakify(self);
+        [self.matterCPPObjectsHolder listenForMessagesFromNode:commissioner->GetPeerScopedId(self->_nodeID.unsignedLongLongValue)
+                                                sessionManager:*commissioner->SessionMgr()
+                                                       handler:^{
+                                                           mtr_strongify(self);
+                                                           VerifyOrReturn(self, MTR_LOG_DEBUG("_updateListeningForMessagesFromNode handler called back with nil MTRDevice"));
+
+                                                           // The message has not been dispatched yet, so act on it in a later turn.
+                                                           [self->_deviceController asyncDispatchToMatterQueue:^{
+                                                               mtr_strongify(self);
+                                                               VerifyOrReturn(self, MTR_LOG_DEBUG("_updateListeningForMessagesFromNode asyncDispatchToMatterQueue called back with nil MTRDevice"));
+
+                                                               [self _handleMessageFromNode];
+                                                           }
+                                                                                                  errorHandler:nil];
+                                                       }];
+    }
+                                                   errorHandler:nil];
+}
+
+- (BOOL)_waitingToRetrySubscription
+{
+    assertChipStackLockedByCurrentThread();
+
+    std::lock_guard lock(_lock);
+    if (self.suspended) {
+        return NO;
+    }
+    if (self.reattemptingSubscription) {
+        return YES;
+    }
+    ReadClient * readClient = self.matterCPPObjectsHolder.readClient;
+    return readClient != nullptr && readClient->IsResubscriptionScheduled();
+}
+
+// The node sent us something, so it is reachable now: start a resubscribe or reattempt that is waiting, with its backoff
+// reset.  An attempt that is already running is left alone, and so is a CASE attempt in flight.
+- (void)_handleMessageFromNode
+{
+    assertChipStackLockedByCurrentThread();
+
+    ReadClient * readClientToResubscribe = nullptr;
+    SubscriptionCallback * subscriptionCallback = nullptr;
+    {
+        std::lock_guard lock(_lock);
+        if (!self.suspended) {
+            if (self.reattemptingSubscription) {
+                MTR_LOG("%@ %@; reattempting subscription now", self, sMessageFromNodeReason);
+                [self _setLastSubscriptionAttemptWait:0];
+                [self _reattemptSubscriptionNowIfNeededWithReason:sMessageFromNodeReason];
+            } else {
+                readClientToResubscribe = self.matterCPPObjectsHolder.readClient;
+                subscriptionCallback = self.matterCPPObjectsHolder.subscriptionCallback;
+            }
+        }
+    }
+
+    // As in _triggerResubscribeWithReason, call into the ReadClient without the lock held.
+    if (readClientToResubscribe != nullptr && readClientToResubscribe->IsResubscriptionScheduled()) {
+        subscriptionCallback->ResetResubscriptionBackoff();
+        readClientToResubscribe->TriggerResubscribeIfScheduled(sMessageFromNodeReason.UTF8String);
+    }
+
+    [self _updateListeningForMessagesFromNode];
 }
 
 - (void)_handleUnsolicitedMessageFromPublisher
@@ -3196,6 +3413,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     os_unfair_lock_assert_owner(&_lock);
 
     [self.matterCPPObjectsHolder clearReadClientAndDeleteSubscriptionCallback];
+    [self.matterCPPObjectsHolder stopListeningForMessagesFromNode];
     _readClientGeneration++;
 
     [self _doHandleSubscriptionError:nil];
@@ -3214,6 +3432,31 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 {
     std::lock_guard lock(self->_lock);
     [self _resetSubscriptionWithReasonString:@"Unit test reset subscription"];
+}
+
+- (void)unitTestMarkCASESessionsDefunctWithCompletion:(dispatch_block_t)completion
+{
+    mtr_weakify(self);
+    [self._concreteController asyncGetCommissionerOnMatterQueue:^(Controller::DeviceCommissioner * commissioner) {
+        mtr_strongify(self);
+        VerifyOrReturn(self);
+        commissioner->SessionMgr()->MarkSessionsAsDefunct(commissioner->GetPeerScopedId(self->_nodeID.unsignedLongLongValue),
+            MakeOptional(Transport::SecureSession::Type::kCASE));
+        completion();
+    }
+                                                   errorHandler:nil];
+}
+
+- (BOOL)unitTestIsListeningForMessagesFromNode
+{
+    assertChipStackLockedByCurrentThread();
+    return self.matterCPPObjectsHolder.listeningForMessagesFromNode;
+}
+
+- (BOOL)unitTestHearFromNode
+{
+    assertChipStackLockedByCurrentThread();
+    return [self.matterCPPObjectsHolder unitTestHearFromNode];
 }
 
 - (void)unitTestEndSubscriptionAsReadClientGivingUp
@@ -3279,7 +3522,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
         }
     }];
 #endif
-    if ([reason hasPrefix:sDeviceMayBeReachableReason]) {
+    if ([reason hasPrefix:sDeviceMayBeReachableReason] || [reason isEqualToString:sMessageFromNodeReason]) {
         self.doingCASEAttemptForDeviceMayBeReachable = YES;
     }
 
@@ -3331,6 +3574,13 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 
                                    [self _handleSubscriptionError:error];
                                    [self _handleSubscriptionReset:retryDelay];
+#ifdef DEBUG
+                                   [self _lockAndCallDelegatesWithBlock:^(id testDelegate) {
+                                       if ([testDelegate respondsToSelector:@selector(unitTestSubscriptionSessionRequestFailedForDevice:error:)]) {
+                                           [testDelegate unitTestSubscriptionSessionRequestFailedForDevice:self error:error];
+                                       }
+                                   }];
+#endif
                                } errorHandler:nil];
                                return;
                            }
@@ -3403,6 +3653,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
                                    VerifyOrReturn(self, MTR_LOG_DEBUG("_setupSubscriptionWithReason subscription established called back with nil MTRDevice"));
 
                                    MTR_LOG("%@ got subscription established", self);
+                                   [self.matterCPPObjectsHolder stopListeningForMessagesFromNode];
                                    std::lock_guard lock(self->_lock);
                                    self.lastSubscriptionActiveTime = [NSDate now];
 
@@ -3581,6 +3832,15 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
                            });
 #endif
                        }];
+
+#ifdef DEBUG
+    // The session request is now queued on the Matter queue, so work a test queues there next runs after it.
+    [self _callFirstDelegateSynchronouslyWithBlock:^(id testDelegate) {
+        if ([testDelegate respondsToSelector:@selector(unitTestSubscriptionSessionRequestStartedForDevice:)]) {
+            [testDelegate unitTestSubscriptionSessionRequestStartedForDevice:self];
+        }
+    }];
+#endif
 
     // Set up connectivity monitoring in case network becomes routable after any part of the subscription process goes into backoff retries.
     [self _setupConnectivityMonitoring];

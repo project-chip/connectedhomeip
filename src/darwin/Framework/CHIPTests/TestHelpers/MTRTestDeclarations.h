@@ -153,6 +153,13 @@ MTR_TESTABLE_DIRECT_MEMBERS
 - (void)unitTestSetMostRecentReportTimes:(NSMutableArray<NSDate *> *)mostRecentReportTimes;
 - (NSUInteger)unitTestNonnullDelegateCount;
 - (void)unitTestResetSubscription;
+// Marks every CASE session to the node as defunct on the Matter queue, then calls completion there.
+- (void)unitTestMarkCASESessionsDefunctWithCompletion:(dispatch_block_t)completion;
+// Must be called on the Matter queue.  Whether the device is listening for messages from the node.
+- (BOOL)unitTestIsListeningForMessagesFromNode;
+// Must be called on the Matter queue.  Notifies the device as SessionManager does when a message from the node arrives;
+// returns NO if the device is not listening.
+- (BOOL)unitTestHearFromNode;
 // Must be called on the Matter queue, with a subscription set up.
 - (void)unitTestEndSubscriptionAsReadClientGivingUp;
 - (MTRDeviceClusterData *)unitTestGetClusterDataForPath:(MTRClusterPath *)path;
