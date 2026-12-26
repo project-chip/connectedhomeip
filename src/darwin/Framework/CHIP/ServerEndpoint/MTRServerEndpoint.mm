@@ -149,12 +149,13 @@ MTR_DIRECT_MEMBERS
         return;
     }
 
-    NSSet * grants = [_accessGrants copy];
     [deviceController asyncDispatchToMatterQueue:^{
         std::lock_guard lock(self->_lock);
         // A block that runs after invalidate finds _registeredEndpoint cleared.
+        // One queued before a re-association can run after it, so it reads
+        // _accessGrants when it runs.
         if (self->_registeredEndpoint != nullptr) {
-            self->_matterAccessGrants = grants;
+            self->_matterAccessGrants = [self->_accessGrants copy];
         }
     }
                                     errorHandler:nil];
