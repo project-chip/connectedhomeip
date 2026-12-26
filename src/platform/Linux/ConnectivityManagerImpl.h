@@ -343,6 +343,8 @@ private:
     uint32_t mPendingConnectSubscribeId = 0; // set by _WiFiPAFSubscribe, read by app layer on timeout
     CHIP_ERROR _WiFiPAFPublish(WiFiPAFAdvertiseParam & args);
     CHIP_ERROR _WiFiPAFCancelPublish(uint32_t PublishId);
+    /** As _WiFiPAFCancelPublish(), for callers that already hold mWpaSupplicantMutex. */
+    CHIP_ERROR CancelPublishLocked(uint32_t PublishId) CHIP_REQUIRES(mWpaSupplicantMutex);
     // The resource checking is needed right before sending data packets that they are initialized and connected.
     bool _WiFiPAFResourceAvailable() { return mPafChannelState.load() == PafChannelState::kAvailable; };
     // Written from both the glib D-Bus thread and the CHIP thread.
