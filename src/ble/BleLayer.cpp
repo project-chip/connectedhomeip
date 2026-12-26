@@ -307,6 +307,8 @@ void BleLayer::CloseAllBleConnections()
         // If end point was initialized, and has not since been freed...
         if (elem->mBle != nullptr)
         {
+            BLE_CONNECTION_OBJECT connObj = elem->mConnObj;
+
             // If end point hasn't already been closed...
             if (elem->mState != BLEEndPoint::kState_Closed)
             {
@@ -316,7 +318,7 @@ void BleLayer::CloseAllBleConnections()
 
             // If end point was closed, but is still waiting for GATT unsubscribe to complete, free it anyway.
             // This cancels the unsubscribe timer (plus all the end point's other timers).
-            if (elem->IsUnsubscribePending())
+            if (elem->mBle != nullptr && elem->ConnectionObjectIs(connObj) && elem->IsUnsubscribePending())
             {
                 elem->Free();
             }
@@ -343,12 +345,32 @@ void BleLayer::CloseBleConnection(BLE_CONNECTION_OBJECT connObj)
 
             // If end point was closed, but is still waiting for GATT unsubscribe to complete, free it anyway.
             // This cancels the unsubscribe timer (plus all the end point's other timers).
-            if (elem->IsUnsubscribePending())
+            if (elem->mBle != nullptr && elem->ConnectionObjectIs(connObj) && elem->IsUnsubscribePending())
             {
                 elem->Free();
             }
         }
     }
+}
+
+bool BleLayer::HasActiveBleConnection(BLE_CONNECTION_OBJECT connObj) const
+{
+    if (connObj == BLE_CONNECTION_UNINITIALIZED)
+    {
+        return false;
+    }
+
+    for (size_t i = 0; i < BLE_LAYER_NUM_BLE_ENDPOINTS; i++)
+    {
+        BLEEndPoint * elem = sBLEEndPointPool.Get(i);
+        if (elem->mBle == this && elem->ConnectionObjectIs(connObj) && elem->mState != BLEEndPoint::kState_Closing &&
+            elem->mState != BLEEndPoint::kState_Closed && elem->mState != BLEEndPoint::kState_Aborting)
+        {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 CHIP_ERROR BleLayer::CancelBleIncompleteConnection()

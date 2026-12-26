@@ -404,9 +404,11 @@ void BLEEndPoint::FinalizeClose(uint8_t oldState, uint8_t flags, CHIP_ERROR err)
                 {
                     Free();
                 }
-
-                // Mark unsubscribe GATT operation in progress.
-                mConnStateFlags.Set(ConnectionStateFlag::kGattOperationInFlight);
+                else
+                {
+                    // Mark unsubscribe GATT operation in progress.
+                    mConnStateFlags.Set(ConnectionStateFlag::kGattOperationInFlight);
+                }
             }
         }
         else // mRole == kBleRole_Peripheral, OR mTimerStateFlags.Has(ConnectionStateFlag::kDidBeginSubscribe) == false...
@@ -438,40 +440,32 @@ void BLEEndPoint::DoCloseCallback(uint8_t state, uint8_t flags, CHIP_ERROR err)
     OnConnectionClosed = nullptr;
 }
 
-void BLEEndPoint::ReleaseBleConnection()
+void BLEEndPoint::ReleaseBleConnection(BleLayer * ble, BLE_CONNECTION_OBJECT connObj, bool autoClose)
 {
-    if (mConnObj != BLE_CONNECTION_UNINITIALIZED)
+    if (connObj != BLE_CONNECTION_UNINITIALIZED)
     {
-        if (mConnStateFlags.Has(ConnectionStateFlag::kAutoClose))
+        if (autoClose)
         {
             ChipLogProgress(Ble, "Auto-closing end point's BLE connection.");
-            TEMPORARY_RETURN_IGNORED mBle->mPlatformDelegate->CloseConnection(mConnObj);
+            LogErrorOnFailure(ble->mPlatformDelegate->CloseConnection(connObj));
         }
         else
         {
             ChipLogProgress(Ble, "Releasing end point's BLE connection back to application.");
-            mBle->mApplicationDelegate->NotifyChipConnectionClosed(mConnObj);
+            ble->mApplicationDelegate->NotifyChipConnectionClosed(connObj);
         }
-
-        // Never release the same BLE connection twice.
-        mConnObj = BLE_CONNECTION_UNINITIALIZED;
     }
 }
 
 void BLEEndPoint::Free()
 {
-    // Release BLE connection. Will close connection if AutoClose enabled for this end point. Otherwise, informs
-    // application that CHIP is done with this BLE connection, and application makes decision about whether to close
-    // and clean up or retain connection.
-    ReleaseBleConnection();
-
     // Clear fragmentation and reassembly engine's Tx and Rx buffers. Counters will be reset by next engine init.
     FreeBtpEngine();
 
     // Clear pending ack buffer, if any.
     mAckToSend = nullptr;
 
-    // Cancel all timers.
+    // Cancel all timers before releasing the endpoint and notifying platform/app delegates.
     StopConnectTimer();
     StopReceiveConnectionTimer();
     StopAckReceivedTimer();
@@ -483,11 +477,20 @@ void BLEEndPoint::Free()
     OnMessageReceived  = nullptr;
     OnConnectionClosed = nullptr;
 
-    // Clear handle to underlying BLE connection.
-    mConnObj = BLE_CONNECTION_UNINITIALIZED;
+    // Snapshot release details and free the endpoint slot before invoking delegates,
+    // which may unlock the stack lock and re-enter BleLayer.
+    BleLayer * ble                = mBle;
+    BLE_CONNECTION_OBJECT connObj = mConnObj;
+    const bool autoClose          = mConnStateFlags.Has(ConnectionStateFlag::kAutoClose);
+    mConnObj                      = BLE_CONNECTION_UNINITIALIZED;
 
     // Release the AddRef() that happened when the end point was allocated.
     Release();
+
+    // Release BLE connection. Will close connection if AutoClose enabled for this end point. Otherwise, informs
+    // application that CHIP is done with this BLE connection, and application makes decision about whether to close
+    // and clean up or retain connection.
+    ReleaseBleConnection(ble, connObj, autoClose);
 }
 
 void BLEEndPoint::FreeBtpEngine()
