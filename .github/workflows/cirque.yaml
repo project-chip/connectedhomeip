@@ -43,7 +43,7 @@ jobs:
             actions: write
 
         container:
-            image: ghcr.io/project-chip/chip-build-cirque:222
+            image: ghcr.io/project-chip/chip-build-cirque:224
             volumes:
                 - "/:/runner-root-volume"
 
@@ -151,7 +151,7 @@ jobs:
             actions: write
 
         container:
-            image: ghcr.io/project-chip/chip-build-cirque:222
+            image: ghcr.io/project-chip/chip-build-cirque:224
             volumes:
                 - "/:/runner-root-volume"
 
@@ -368,7 +368,7 @@ jobs:
             actions: write
 
         container:
-            image: ghcr.io/project-chip/chip-build-android:215
+            image: ghcr.io/project-chip/chip-build-android:224
             volumes:
                 - "/:/runner-root-volume"
 
@@ -611,8 +611,8 @@ jobs:
                         ! -s out/android-x64-tv-server/platform-app/outputs/apk/debug/platform-app-debug.apk || \
                         ! -s out/android-x64-tv-server/content-app/outputs/apk/debug/content-app-debug.apk || \
                         ! -s out/android-x64-tv-casting-app/outputs/apk/debug/app-debug.apk ]]; then
-                    docker pull ghcr.io/project-chip/chip-build-android:215
-                    docker run --rm -w "$PWD" -v "$PWD:$PWD" ghcr.io/project-chip/chip-build-android:215 \
+                    docker pull ghcr.io/project-chip/chip-build-android:224
+                    docker run --rm -w "$PWD" -v "$PWD:$PWD" ghcr.io/project-chip/chip-build-android:224 \
                       sh -c " \
                         set -e \
                         && git config --global --add safe.directory '*' \
