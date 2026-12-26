@@ -226,13 +226,21 @@ CHIP_ERROR JointFabricDatastore::LoadNodeList(NodeListRecord & list)
     return err;
 }
 
+template <typename Entries>
+size_t JointFabricDatastore::CountUnrecoverableEntries(const Entries & entries) const
+{
+    return static_cast<size_t>(std::count_if(entries.begin(), entries.end(), [this](const auto & entry) {
+        return entry.nodeID == mRefreshingNodeId && IsUnrecoverableCommitFailure(entry.statusEntry);
+    }));
+}
+
 template <typename F>
 CHIP_ERROR JointFabricDatastore::WalkNodeList(NodeId firstEntry, NodeEntryRecord & record, F && fn)
 {
     NodeId nodeId = firstEntry;
     for (size_t count = 0; nodeId != kUndefinedNodeId; ++count)
     {
-        VerifyOrReturnError(count < kMaxNodes, CHIP_ERROR_INTEGRITY_CHECK_FAILED);
+        VerifyOrReturnError(count < kMaxStoredNodeListLength, CHIP_ERROR_INTEGRITY_CHECK_FAILED);
 
         record.entry.nodeID = nodeId;
         CHIP_ERROR err      = record.Load(mStorageDelegate);
@@ -377,7 +385,7 @@ CHIP_ERROR JointFabricDatastore::AddPendingNode(NodeId nodeId, const CharSpan & 
         return duplicate ? Loop::Break : Loop::Continue;
     }));
     VerifyOrReturnError(!duplicate, CHIP_IM_GLOBAL_STATUS(ConstraintError));
-    VerifyOrReturnError(count < kMaxNodes, CHIP_ERROR_NO_MEMORY);
+    VerifyOrReturnError(count < kMaxNodes, CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
 
     NodeEntryRecord record(nodeId);
     record.entry.Set(nodeId, Clusters::JointFabricDatastore::DatastoreStateEnum::kPending, MakeOptional(friendlyName));
@@ -608,25 +616,9 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
     }
     break;
     case kRefreshingEndpoints: {
-        // 3. cycle through mRefreshingEndpointsList and add them to the endpoint entries
-        for (const auto & endpoint : mRefreshingEndpointsList)
-        {
-            auto it = std::find_if(
-                mEndpointEntries.begin(), mEndpointEntries.end(),
-                [this, &endpoint](const Clusters::JointFabricDatastore::Structs::DatastoreEndpointEntryStruct::Type & entry) {
-                    return entry.nodeID == mRefreshingNodeId && entry.endpointID == endpoint.endpointID;
-                });
-            if (it == mEndpointEntries.end())
-            {
-                Clusters::JointFabricDatastore::Structs::DatastoreEndpointEntryStruct::Type newEntry;
-                newEntry.endpointID = endpoint.endpointID;
-                newEntry.nodeID     = mRefreshingNodeId;
-                mEndpointEntries.push_back(newEntry);
-            }
-        }
-
         // TODO: sync friendly name between datastore entry and basic cluster
 
+        // Entries are removed before others are added, so that a replaced entry frees its room in a full list.
         // Remove EndpointEntries that are not in the mRefreshingEndpointsList
         mEndpointEntries.erase(
             std::remove_if(mEndpointEntries.begin(), mEndpointEntries.end(),
@@ -645,6 +637,24 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                                return shouldRemove;
                            }),
             mEndpointEntries.end());
+
+        // 3. cycle through mRefreshingEndpointsList and add them to the endpoint entries
+        for (const auto & endpoint : mRefreshingEndpointsList)
+        {
+            auto it = std::find_if(
+                mEndpointEntries.begin(), mEndpointEntries.end(),
+                [this, &endpoint](const Clusters::JointFabricDatastore::Structs::DatastoreEndpointEntryStruct::Type & entry) {
+                    return entry.nodeID == mRefreshingNodeId && entry.endpointID == endpoint.endpointID;
+                });
+            if (it == mEndpointEntries.end())
+            {
+                VerifyOrReturnError(mEndpointEntries.size() < kMaxEndpointEntries, CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
+                Clusters::JointFabricDatastore::Structs::DatastoreEndpointEntryStruct::Type newEntry;
+                newEntry.endpointID = endpoint.endpointID;
+                newEntry.nodeID     = mRefreshingNodeId;
+                mEndpointEntries.push_back(newEntry);
+            }
+        }
 
         if (std::none_of(mRefreshingEndpointsList.begin(), mRefreshingEndpointsList.end(),
                          [](const auto & endpoint) { return endpoint.endpointID == kRootEndpointId; }))
@@ -680,6 +690,25 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                     VerifyOrReturn(generation == mSyncGeneration);
                     if (err == CHIP_NO_ERROR)
                     {
+                        // Remove entries not in endpointGroups for this specific endpoint
+                        mEndpointGroupIDEntries.erase(
+                            std::remove_if(mEndpointGroupIDEntries.begin(), mEndpointGroupIDEntries.end(),
+                                           [&, currentEndpointId](const auto & entry) {
+                                               if (entry.nodeID != mRefreshingNodeId || entry.endpointID != currentEndpointId)
+                                               {
+                                                   return false;
+                                               }
+                                               if (entry.statusEntry.state !=
+                                                       Clusters::JointFabricDatastore::DatastoreStateEnum::kCommitted &&
+                                                   !HasRemovalIntent(entry))
+                                               {
+                                                   return false;
+                                               }
+                                               return std::none_of(endpointGroups.begin(), endpointGroups.end(),
+                                                                   [&](const auto & eg) { return entry.groupID == eg.groupID; });
+                                           }),
+                            mEndpointGroupIDEntries.end());
+
                         // Convert endpointGroups to mEndpointGroupIDEntries for this specific endpoint
                         for (const auto & endpointGroup : endpointGroups)
                         {
@@ -694,6 +723,12 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
 
                             if (it == mEndpointGroupIDEntries.end())
                             {
+                                if (mEndpointGroupIDEntries.size() - CountUnrecoverableEntries(mEndpointGroupIDEntries) >=
+                                    kMaxEndpointGroupIDEntries)
+                                {
+                                    FinishRefresh(CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
+                                    return;
+                                }
                                 datastore::EndpointGroupIDEntryStruct newEntry;
                                 newEntry.nodeID            = mRefreshingNodeId;
                                 newEntry.endpointID        = currentEndpointId;
@@ -714,25 +749,6 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                                 mEndpointGroupIDEntries.push_back(newEntry);
                             }
                         }
-
-                        // Remove entries not in endpointGroups for this specific endpoint
-                        mEndpointGroupIDEntries.erase(
-                            std::remove_if(mEndpointGroupIDEntries.begin(), mEndpointGroupIDEntries.end(),
-                                           [&, currentEndpointId](const auto & entry) {
-                                               if (entry.nodeID != mRefreshingNodeId || entry.endpointID != currentEndpointId)
-                                               {
-                                                   return false;
-                                               }
-                                               if (entry.statusEntry.state !=
-                                                       Clusters::JointFabricDatastore::DatastoreStateEnum::kCommitted &&
-                                                   !HasRemovalIntent(entry))
-                                               {
-                                                   return false;
-                                               }
-                                               return std::none_of(endpointGroups.begin(), endpointGroups.end(),
-                                                                   [&](const auto & eg) { return entry.groupID == eg.groupID; });
-                                           }),
-                            mEndpointGroupIDEntries.end());
 
                         // The node no longer holds the values of the remaining tombstones for this endpoint.
                         mEndpointGroupTombstones.erase(
@@ -875,6 +891,26 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                     VerifyOrReturn(generation == mSyncGeneration);
                     if (err == CHIP_NO_ERROR)
                     {
+                        // Remove entries not in endpointBindings, but only if they are Committed or being removed
+                        mEndpointBindingEntries.erase(
+                            std::remove_if(
+                                mEndpointBindingEntries.begin(), mEndpointBindingEntries.end(),
+                                [&](const auto & entry) {
+                                    if (entry.nodeID != mRefreshingNodeId || entry.endpointID != currentEndpointId)
+                                    {
+                                        return false;
+                                    }
+                                    if (entry.statusEntry.state != Clusters::JointFabricDatastore::DatastoreStateEnum::kCommitted &&
+                                        !HasRemovalIntent(entry))
+                                    {
+                                        return false;
+                                    }
+                                    return std::none_of(endpointBindings.begin(), endpointBindings.end(), [&](const auto & eb) {
+                                        return entry.endpointID == eb.endpointID && BindingMatches(entry.binding, eb.binding);
+                                    });
+                                }),
+                            mEndpointBindingEntries.end());
+
                         // Convert endpointBindings to mEndpointBindingEntries
                         for (const auto & endpointBinding : endpointBindings)
                         {
@@ -889,6 +925,12 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
 
                             if (it == mEndpointBindingEntries.end())
                             {
+                                if (mEndpointBindingEntries.size() - CountUnrecoverableEntries(mEndpointBindingEntries) >=
+                                    kMaxEndpointBindingEntries)
+                                {
+                                    FinishRefresh(CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
+                                    return;
+                                }
                                 datastore::EndpointBindingEntryStruct newEntry;
                                 newEntry.nodeID     = mRefreshingNodeId;
                                 newEntry.endpointID = endpointBinding.endpointID;
@@ -913,26 +955,6 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                                 mEndpointBindingEntries.push_back(newEntry);
                             }
                         }
-
-                        // Remove entries not in endpointBindings, but only if they are Committed or being removed
-                        mEndpointBindingEntries.erase(
-                            std::remove_if(
-                                mEndpointBindingEntries.begin(), mEndpointBindingEntries.end(),
-                                [&](const auto & entry) {
-                                    if (entry.nodeID != mRefreshingNodeId || entry.endpointID != currentEndpointId)
-                                    {
-                                        return false;
-                                    }
-                                    if (entry.statusEntry.state != Clusters::JointFabricDatastore::DatastoreStateEnum::kCommitted &&
-                                        !HasRemovalIntent(entry))
-                                    {
-                                        return false;
-                                    }
-                                    return std::none_of(endpointBindings.begin(), endpointBindings.end(), [&](const auto & eb) {
-                                        return entry.endpointID == eb.endpointID && BindingMatches(entry.binding, eb.binding);
-                                    });
-                                }),
-                            mEndpointBindingEntries.end());
 
                         // The node no longer holds the values of the remaining tombstones for this endpoint.
                         mBindingTombstones.erase(std::remove_if(mBindingTombstones.begin(), mBindingTombstones.end(),
@@ -1094,6 +1116,13 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                             });
                         if (nodeHoldsKeySet && !tracked)
                         {
+                            if (mNodeKeySetEntries.size() >= kMaxNodeKeySetEntries)
+                            {
+                                // The tombstone is kept so a later refresh can retry once there is room.
+                                mRefreshHadFailure = true;
+                                ++tombstone;
+                                continue;
+                            }
                             datastore::NodeKeySetEntryStruct entry{ *tombstone };
                             entry.statusEntry.failureCode = 0;
                             MarkRemovalRequested(entry);
@@ -1379,14 +1408,31 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                 VerifyOrReturn(generation == mSyncGeneration);
                 if (err == CHIP_NO_ERROR)
                 {
-                    // The kRefreshingACLs triage drops the node's entries whose sync failed for good, other than updates
-                    // whose old value the node still holds, which the merge below restores. The merge counts their room
-                    // as free: otherwise a full ACL list would end every refresh of the node before that triage.
+                    // The merge counts as free the room of the entries this refresh drops: otherwise a full ACL list would
+                    // end every refresh of the node before they are dropped. These are the entries the node does not hold
+                    // (erased below), and the entries whose sync failed for good (dropped by the kRefreshingACLs triage),
+                    // other than updates whose old value the node still holds, which the merge restores.
                     size_t droppedEntries = 0;
                     for (const auto & entry : mACLEntries)
                     {
-                        if (entry.nodeID != mRefreshingNodeId || !IsUnrecoverableCommitFailure(entry.statusEntry))
+                        if (entry.nodeID != mRefreshingNodeId)
                         {
+                            continue;
+                        }
+                        if (!IsUnrecoverableCommitFailure(entry.statusEntry))
+                        {
+                            const bool held = std::any_of(acls.begin(), acls.end(), [this, &entry](const auto & acl) {
+                                return detail::AclEntryValueEquals(acl.ACLEntry, EncodeAclEntryForSync(entry).ACLEntry) ||
+                                    (entry.supersededValue.has_value() &&
+                                     detail::AclEntryValueEquals(acl.ACLEntry, EncodeAccessControlEntry(*entry.supersededValue)));
+                            });
+                            const bool erasedIfNotHeld =
+                                entry.statusEntry.state == Clusters::JointFabricDatastore::DatastoreStateEnum::kCommitted ||
+                                HasRemovalIntent(entry);
+                            if (!held && erasedIfNotHeld)
+                            {
+                                ++droppedEntries;
+                            }
                             continue;
                         }
                         const bool restored = !HasRemovalIntent(entry) && entry.supersededValue.has_value() &&
@@ -1398,7 +1444,7 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                             ++droppedEntries;
                         }
                     }
-                    auto hasRoom = [this, droppedEntries]() { return mACLEntries.size() - droppedEntries < kMaxACLs; };
+                    auto hasRoom = [this, droppedEntries]() { return mACLEntries.size() - droppedEntries < kMaxACLEntries; };
 
                     // A node's ACL entries carry no listID, so fetched entries are matched to datastore
                     // entries by value.
@@ -1743,7 +1789,7 @@ JointFabricDatastore::AddGroupKeySetEntry(
     VerifyOrReturnError(groupKeySet.groupKeySecurityPolicy <
                             Clusters::JointFabricDatastore::DatastoreGroupKeySecurityPolicyEnum::kUnknownEnumValue,
                         CHIP_IM_GLOBAL_STATUS(ConstraintError));
-    VerifyOrReturnError(mGroupKeySetList.size() < kMaxGroupKeySet, CHIP_ERROR_NO_MEMORY);
+    VerifyOrReturnError(mGroupKeySetList.size() < kMaxGroupKeySet, CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
 
     Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type copiedKeySet;
     ReturnErrorOnFailure(CopyGroupKeySetWithOwnedSpans(groupKeySet, copiedKeySet));
@@ -1823,7 +1869,7 @@ JointFabricDatastore::AddAdmin(
     const Clusters::JointFabricDatastore::Structs::DatastoreAdministratorInformationEntryStruct::Type & adminId)
 {
     VerifyOrReturnError(IsAdminEntryPresent(adminId.nodeID) == false, CHIP_IM_GLOBAL_STATUS(ConstraintError));
-    VerifyOrReturnError(mAdminEntries.size() < kMaxAdminNodes, CHIP_ERROR_NO_MEMORY);
+    VerifyOrReturnError(mAdminEntries.size() < kMaxAdminNodes, CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
 
     Clusters::JointFabricDatastore::Structs::DatastoreAdministratorInformationEntryStruct::Type entryToStore;
     entryToStore.nodeID   = adminId.nodeID;
@@ -2099,7 +2145,10 @@ JointFabricDatastore::UpdateGroup(const Clusters::JointFabricDatastore::Commands
             ++splits;
         }
     }
-    VerifyOrReturnError(splits == 0 || mACLEntries.size() + splits <= kMaxACLs, CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
+    VerifyOrReturnError(splits == 0 || mACLEntries.size() + splits <= kMaxACLEntries, CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
+    VerifyOrReturnError(!keySetChanged || commandData.groupKeySetID.IsNull() ||
+                            HasNodeKeySetRoom(updatedGroupId, commandData.groupKeySetID.Value()),
+                        CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
 
     // Checked before any change, so that a BUSY rejection leaves the datastore as it was. Key set changes are counted
     // as an add and a removal on every node in the group, which is at least what they queue. A split entry is synced
@@ -2384,8 +2433,8 @@ CHIP_ERROR JointFabricDatastore::AddGroupIDToEndpointForNode(NodeId nodeId, chip
     {
         return CHIP_NO_ERROR;
     }
-    VerifyOrReturnError(existing != mEndpointGroupIDEntries.end() || mEndpointGroupIDEntries.size() < kMaxGroups,
-                        CHIP_ERROR_NO_MEMORY);
+    VerifyOrReturnError(existing != mEndpointGroupIDEntries.end() || mEndpointGroupIDEntries.size() < kMaxEndpointGroupIDEntries,
+                        CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
 
     // The node needs the group's key set before the group can be added.
     std::optional<uint16_t> groupKeySetId;
@@ -2399,6 +2448,9 @@ CHIP_ERROR JointFabricDatastore::AddGroupIDToEndpointForNode(NodeId nodeId, chip
     auto existingKeySet = std::find_if(mNodeKeySetEntries.begin(), mNodeKeySetEntries.end(), keySetMatch);
     const bool keySetNeeded =
         groupKeySetId.has_value() && (existingKeySet == mNodeKeySetEntries.end() || HasRemovalIntent(*existingKeySet));
+    VerifyOrReturnError(existingKeySet != mNodeKeySetEntries.end() || !keySetNeeded ||
+                            mNodeKeySetEntries.size() < kMaxNodeKeySetEntries,
+                        CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
 
     // Checked before any change, so that a BUSY rejection leaves the datastore as it was.
     VerifyOrReturnError(HasNodeSyncCapacity(nodeId, keySetNeeded ? 2 : 1), CHIP_IM_GLOBAL_STATUS(Busy));
@@ -2645,7 +2697,7 @@ JointFabricDatastore::AddBindingToEndpointForNode(
     }
     else
     {
-        VerifyOrReturnError(mEndpointBindingEntries.size() < kMaxGroups, CHIP_ERROR_NO_MEMORY);
+        VerifyOrReturnError(mEndpointBindingEntries.size() < kMaxEndpointBindingEntries, CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
 
         // Create a new binding entry
         newBindingEntry.nodeID     = nodeId;
@@ -2816,7 +2868,7 @@ void JointFabricDatastore::RecordTombstoneIfRemoving(const datastore::ACLEntrySt
 {
     if (HasRemovalIntent(entry))
     {
-        PushTombstone(mAclTombstones, AclTombstone{ entry.nodeID, entry.ACLEntry, entry.supersededValue }, kMaxACLs);
+        PushTombstone(mAclTombstones, AclTombstone{ entry.nodeID, entry.ACLEntry, entry.supersededValue }, kMaxACLEntries);
     }
 }
 
@@ -2827,7 +2879,7 @@ void JointFabricDatastore::RecordTombstoneIfRemoving(const datastore::EndpointBi
         PushTombstone(
             mBindingTombstones,
             static_cast<const Clusters::JointFabricDatastore::Structs::DatastoreEndpointBindingEntryStruct::Type &>(entry),
-            kMaxGroups);
+            kMaxEndpointBindingEntries);
     }
 }
 
@@ -2838,7 +2890,7 @@ void JointFabricDatastore::RecordTombstoneIfRemoving(const datastore::EndpointGr
         PushTombstone(
             mEndpointGroupTombstones,
             static_cast<const Clusters::JointFabricDatastore::Structs::DatastoreEndpointGroupIDEntryStruct::Type &>(entry),
-            kMaxGroups);
+            kMaxEndpointGroupIDEntries);
     }
 }
 
@@ -2848,7 +2900,7 @@ void JointFabricDatastore::RecordTombstoneIfRemoving(const datastore::NodeKeySet
     {
         PushTombstone(mNodeKeySetTombstones,
                       static_cast<const Clusters::JointFabricDatastore::Structs::DatastoreNodeKeySetEntryStruct::Type &>(entry),
-                      kMaxGroupKeySet);
+                      kMaxNodeKeySetEntries);
     }
 }
 
@@ -3162,7 +3214,7 @@ JointFabricDatastore::AddACLToNode(
     }
     else
     {
-        VerifyOrReturnError(mACLEntries.size() < kMaxACLs, CHIP_ERROR_NO_MEMORY);
+        VerifyOrReturnError(mACLEntries.size() < kMaxACLEntries, CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
         // Create a new ACL entry
         datastore::ACLEntryStruct newACLEntry;
         newACLEntry.nodeID            = nodeId;
@@ -3233,9 +3285,22 @@ std::unordered_set<NodeId> JointFabricDatastore::NodesInGroup(GroupId groupId) c
     return nodes;
 }
 
+bool JointFabricDatastore::HasNodeKeySetRoom(GroupId groupId, uint16_t groupKeySetId) const
+{
+    size_t added = 0;
+    for (const auto nodeId : NodesInGroup(groupId))
+    {
+        added += std::none_of(mNodeKeySetEntries.begin(), mNodeKeySetEntries.end(), [nodeId, groupKeySetId](const auto & e) {
+            return e.nodeID == nodeId && e.groupKeySetID == groupKeySetId;
+        });
+    }
+    return mNodeKeySetEntries.size() + added <= kMaxNodeKeySetEntries;
+}
+
 CHIP_ERROR JointFabricDatastore::AddNodeKeySetEntry(GroupId groupId, uint16_t groupKeySetId)
 {
     VerifyOrReturnError(mDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE);
+    VerifyOrReturnError(HasNodeKeySetRoom(groupId, groupKeySetId), CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
 
     std::vector<NodeId> nodesToSync;
     for (const auto nodeId : NodesInGroup(groupId))
@@ -3291,6 +3356,7 @@ CHIP_ERROR JointFabricDatastore::RemoveNodeKeySetEntry(GroupId groupId, uint16_t
 CHIP_ERROR JointFabricDatastore::TestAddNodeKeySetEntry(GroupId groupId, uint16_t groupKeySetId, NodeId nodeId)
 {
     VerifyOrReturnError(mDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE);
+    VerifyOrReturnError(mNodeKeySetEntries.size() < kMaxNodeKeySetEntries, CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
 
     datastore::NodeKeySetEntryStruct newEntry;
     newEntry.nodeID            = nodeId;
@@ -3306,6 +3372,7 @@ CHIP_ERROR JointFabricDatastore::TestAddNodeKeySetEntry(GroupId groupId, uint16_
 
 CHIP_ERROR JointFabricDatastore::TestAddEndpointEntry(EndpointId endpointId, NodeId nodeId, CharSpan friendlyName)
 {
+    VerifyOrReturnError(mEndpointEntries.size() < kMaxEndpointEntries, CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
     Clusters::JointFabricDatastore::Structs::DatastoreEndpointEntryStruct::Type newEntry;
     newEntry.nodeID     = nodeId;
     newEntry.endpointID = endpointId;
@@ -3318,6 +3385,7 @@ CHIP_ERROR JointFabricDatastore::TestAddEndpointEntry(EndpointId endpointId, Nod
 
 CHIP_ERROR JointFabricDatastore::ForceAddNodeKeySetEntry(uint16_t groupKeySetId, NodeId nodeId)
 {
+    VerifyOrReturnError(mNodeKeySetEntries.size() < kMaxNodeKeySetEntries, CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
     datastore::NodeKeySetEntryStruct newEntry;
     newEntry.nodeID            = nodeId;
     newEntry.groupKeySetID     = groupKeySetId;

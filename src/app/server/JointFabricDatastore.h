@@ -24,6 +24,7 @@
 #include <crypto/CHIPCryptoPAL.h>
 #include <deque>
 #include <functional>
+#include <lib/core/CHIPConfig.h>
 #include <lib/core/CHIPPersistentStorageDelegate.h>
 #include <lib/core/CHIPVendorIdentifiers.hpp>
 #include <lib/core/DataModelTypes.h>
@@ -293,6 +294,19 @@ private:
 class JointFabricDatastore
 {
 public:
+    static constexpr size_t kMaxNodes                  = CHIP_CONFIG_JFDS_MAX_NODES;
+    static constexpr size_t kMaxAdminNodes             = CHIP_CONFIG_JFDS_MAX_ADMINS;
+    static constexpr size_t kMaxGroupKeySet            = CHIP_CONFIG_JFDS_MAX_GROUP_KEY_SETS;
+    static constexpr size_t kMaxNodeKeySetEntries      = CHIP_CONFIG_JFDS_MAX_NODE_KEY_SET_ENTRIES;
+    static constexpr size_t kMaxEndpointEntries        = CHIP_CONFIG_JFDS_MAX_ENDPOINT_ENTRIES;
+    static constexpr size_t kMaxEndpointGroupIDEntries = CHIP_CONFIG_JFDS_MAX_ENDPOINT_GROUP_ID_ENTRIES;
+    static constexpr size_t kMaxEndpointBindingEntries = CHIP_CONFIG_JFDS_MAX_ENDPOINT_BINDING_ENTRIES;
+    static constexpr size_t kMaxACLEntries             = CHIP_CONFIG_JFDS_MAX_ACL_ENTRIES;
+    // Bounds a walk of the stored node list. It does not depend on kMaxNodes, so that a node list stored by a build
+    // with a higher limit still loads.
+    static constexpr size_t kMaxStoredNodeListLength = UINT16_MAX;
+    static_assert(kMaxNodes <= kMaxStoredNodeListLength, "CHIP_CONFIG_JFDS_MAX_NODES must be at most 65535");
+
     static JointFabricDatastore & GetInstance()
     {
         static JointFabricDatastore sInstance;
@@ -680,12 +694,7 @@ private:
         Crypto::SensitiveDataBuffer<Credentials::kMaxDERCertLength> icac;
     };
 
-    static constexpr size_t kMaxNodes            = 256;
-    static constexpr size_t kMaxAdminNodes       = 32;
-    static constexpr size_t kMaxGroups           = kMaxNodes / 16;
-    static constexpr size_t kMaxGroupKeySet      = kMaxGroups * 16;
     static constexpr size_t kMaxFriendlyNameSize = 32;
-    static constexpr size_t kMaxACLs             = 64;
 
     uint8_t mAnchorRootCA[Credentials::kMaxDERCertLength] = { 0 };
     size_t mAnchorRootCALength                            = 0;
@@ -824,7 +833,7 @@ private:
         }
 
         NodeEntryRecord record(list.firstEntry);
-        for (size_t i = 0; i < kMaxNodes && record.entry.nodeID != kUndefinedNodeId; ++i)
+        for (size_t i = 0; i < kMaxStoredNodeListLength && record.entry.nodeID != kUndefinedNodeId; ++i)
         {
             VerifyOrReturn(record.Load(mStorageDelegate) == CHIP_NO_ERROR);
             err = record.Delete(mStorageDelegate);
@@ -1067,6 +1076,12 @@ private:
     CHIP_ERROR QueueNodeKeySetSyncs(const std::vector<NodeId> & nodeIds, uint16_t groupKeySetId);
     // Nodes with an endpoint in `groupId`.
     std::unordered_set<NodeId> NodesInGroup(GroupId groupId) const;
+    // True if NodeKeySetList has room for an entry of `groupKeySetId` for each node in the group that lacks one.
+    bool HasNodeKeySetRoom(GroupId groupId, uint16_t groupKeySetId) const;
+    // The number of the refreshing node's entries whose sync failed for good. The refresh triage drops them, so a room
+    // check counts them as free.
+    template <typename Entries>
+    size_t CountUnrecoverableEntries(const Entries & entries) const;
     CHIP_ERROR AddNodeKeySetEntry(GroupId groupId, uint16_t groupKeySetId);
     CHIP_ERROR RemoveNodeKeySetEntry(GroupId groupId, uint16_t groupKeySetId);
 
