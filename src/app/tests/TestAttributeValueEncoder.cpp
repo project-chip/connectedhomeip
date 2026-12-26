@@ -96,6 +96,13 @@ struct LimitedTestSetup
 
 using TestSetup = LimitedTestSetup<1024>;
 
+struct FailingItem
+{
+    static constexpr bool kIsFabricScoped = false;
+
+    CHIP_ERROR Encode(TLVWriter &, Tag) const { return CHIP_ERROR_INTERNAL; }
+};
+
 // Macro so we get better error reporting in terms of which test failed, because
 // the reporting uses __LINE__.
 #define VERIFY_BUFFER_STATE(aSetup, aExpected)                                                                                     \
@@ -150,6 +157,91 @@ TEST(TestAttributeValueEncoder, TestEncodeBool)
         // clang-format on
     };
     VERIFY_BUFFER_STATE(test, expected);
+}
+
+TEST(TestAttributeValueEncoder, TestHasOpenAttributeReportIBAfterEncode)
+{
+    {
+        TestSetup test{};
+        EXPECT_EQ(test.encoder.Encode(true), CHIP_NO_ERROR);
+        EXPECT_FALSE(test.encoder.HasOpenAttributeReportIB());
+    }
+    {
+        TestSetup test{};
+        EXPECT_EQ(test.encoder.Encode(FailingItem()), CHIP_ERROR_INTERNAL);
+        EXPECT_TRUE(test.encoder.HasOpenAttributeReportIB());
+    }
+    {
+        // Too small for the start of the AttributeReportIB.
+        LimitedTestSetup<20> test{};
+        EXPECT_NE(test.encoder.Encode(true), CHIP_NO_ERROR);
+        EXPECT_TRUE(test.encoder.HasOpenAttributeReportIB());
+    }
+#if !CHIP_CONFIG_IM_ENABLE_ENCODING_SENTINEL_ENUM_VALUES
+    {
+        // Fails before anything is written.
+        TestSetup test{};
+        EXPECT_EQ(test.encoder.Encode(Clusters::OnOff::StartUpOnOffEnum::kUnknownEnumValue),
+                  CHIP_IM_GLOBAL_STATUS(ConstraintError));
+        EXPECT_TRUE(test.encoder.TriedEncode());
+        EXPECT_FALSE(test.encoder.HasOpenAttributeReportIB());
+    }
+#endif // !CHIP_CONFIG_IM_ENABLE_ENCODING_SENTINEL_ENUM_VALUES
+}
+
+TEST(TestAttributeValueEncoder, TestHasOpenAttributeReportIBAfterEncodeList)
+{
+    auto failingList = [](const auto & encoder) -> CHIP_ERROR {
+        ReturnErrorOnFailure(encoder.Encode(FailingItem()));
+        return encoder.Encode(FailingItem());
+    };
+    auto boolList = [](const auto & encoder) -> CHIP_ERROR {
+        for (int i = 0; i < 6; i++)
+        {
+            ReturnErrorOnFailure(encoder.Encode(true));
+        }
+        return CHIP_NO_ERROR;
+    };
+    // The first item was sent in a previous chunk.
+    AttributeEncodeState resumed;
+    resumed.SetCurrentEncodingListIndex(1);
+
+    {
+        TestSetup test{};
+        EXPECT_EQ(test.encoder.EncodeList(boolList), CHIP_NO_ERROR);
+        EXPECT_FALSE(test.encoder.HasOpenAttributeReportIB());
+    }
+    {
+        // A failed item is rolled back and the list is ended.
+        TestSetup test{};
+        EXPECT_EQ(test.encoder.EncodeList(failingList), CHIP_ERROR_INTERNAL);
+        EXPECT_FALSE(test.encoder.HasOpenAttributeReportIB());
+    }
+    {
+        TestSetup test(kUndefinedFabricIndex, resumed);
+        EXPECT_EQ(test.encoder.EncodeList(failingList), CHIP_ERROR_INTERNAL);
+        EXPECT_FALSE(test.encoder.HasOpenAttributeReportIB());
+    }
+    {
+        // Only some of the items fit, as in TestEncodeListChunking.
+        LimitedTestSetup<30> test{};
+        EXPECT_NE(test.encoder.EncodeList(boolList), CHIP_NO_ERROR);
+        EXPECT_TRUE(test.encoder.GetState().AllowPartialData());
+        EXPECT_FALSE(test.encoder.HasOpenAttributeReportIB());
+    }
+    {
+        LimitedTestSetup<30> test(kUndefinedFabricIndex, resumed);
+        EXPECT_NE(test.encoder.EncodeList(boolList), CHIP_NO_ERROR);
+        EXPECT_TRUE(test.encoder.GetState().AllowPartialData());
+        EXPECT_FALSE(test.encoder.HasOpenAttributeReportIB());
+    }
+    {
+        // Too small for the start of the list.
+        LimitedTestSetup<20> test{};
+        EXPECT_NE(test.encoder.EncodeList(boolList), CHIP_NO_ERROR);
+        EXPECT_FALSE(test.encoder.GetState().AllowPartialData());
+        EXPECT_TRUE(test.encoder.HasOpenAttributeReportIB());
+    }
 }
 
 TEST(TestAttributeValueEncoder, TestEncodeListOfBools1)
