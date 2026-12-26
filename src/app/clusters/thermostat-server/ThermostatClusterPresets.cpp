@@ -128,14 +128,18 @@ CHIP_ERROR MatchingPendingPresetExists(ThermostatPresets::Delegate & delegate, c
  *
  * @param[in] delegate The delegate to use.
  * @param[in] presetToMatch The preset to match with.
- * @param[out] matchingPreset The preset in the Presets attribute list that has the same PresetHandle as the presetToMatch.
+ * @param[out] matchingPreset The preset in the Presets attribute list that has the same PresetHandle as the presetToMatch. Only
+ *                            valid if found is true.
+ * @param[out] found true if a matching entry was found in the Presets attribute list, false otherwise.
  *
- * @return true if a matching entry was found in the  presets attribute list, false otherwise.
+ * @return CHIP_NO_ERROR if the Presets attribute list was searched successfully (whether or not a match was found), or the
+ *         CHIP_ERROR returned by the delegate if the search could not be completed.
  */
-bool GetMatchingPresetInPresets(ThermostatPresets::Delegate & delegate, const DataModel::Nullable<ByteSpan> & presetHandle,
-                                PresetStructWithOwnedMembers & matchingPreset)
+CHIP_ERROR GetMatchingPresetInPresets(ThermostatPresets::Delegate & delegate, const DataModel::Nullable<ByteSpan> & presetHandle,
+                                      PresetStructWithOwnedMembers & matchingPreset, bool & found)
 {
-    VerifyOrReturnValue(!presetHandle.IsNull(), false);
+    found = false;
+    VerifyOrReturnValue(!presetHandle.IsNull(), CHIP_NO_ERROR);
 
     for (uint8_t i = 0; true; i++)
     {
@@ -143,20 +147,20 @@ bool GetMatchingPresetInPresets(ThermostatPresets::Delegate & delegate, const Da
 
         if (err == CHIP_ERROR_PROVIDER_LIST_EXHAUSTED)
         {
-            break;
+            return CHIP_NO_ERROR;
         }
         if (err != CHIP_NO_ERROR)
         {
             ChipLogError(Zcl, "GetMatchingPresetInPresets: GetPresetAtIndex failed with error %" CHIP_ERROR_FORMAT, err.Format());
-            return false;
+            return err;
         }
 
         if (!matchingPreset.GetPresetHandle().IsNull() && presetHandle.Value().data_equal(matchingPreset.GetPresetHandle().Value()))
         {
-            return true;
+            found = true;
+            return CHIP_NO_ERROR;
         }
     }
-    return false;
 }
 
 /**
@@ -539,10 +543,47 @@ Status ThermostatPresets::SetActivePreset(DataModel::Nullable<ByteSpan> presetHa
         return StatusIB(err).mStatus;
     }
 
-    mCluster.NotifyAttributeChanged(ActivePresetHandle::Id);
-    mCluster.GenerateActivePresetChangeEvent(oldPresetHandle, presetHandle);
+    return NotifyActivePresetHandleChanged(oldPresetHandle, presetHandle);
+}
 
-    return Status::Success;
+Status ThermostatPresets::NotifyActivePresetHandleChanged(Optional<DataModel::Nullable<ByteSpan>> previousPresetHandle,
+                                                          DataModel::Nullable<ByteSpan> newPresetHandle)
+{
+    mCluster.NotifyAttributeChanged(ActivePresetHandle::Id);
+    mCluster.GenerateActivePresetChangeEvent(previousPresetHandle, newPresetHandle);
+
+    // Apply the preset's setpoints to the occupied setpoint range now that it's active. The active handle has
+    // already changed at this point, so a failure here is reported to the caller but does not roll back the
+    // handle: the preset's setpoints were already validated when the preset was added/committed, so this is not
+    // expected to fail in practice.
+    return ApplyActivePresetSetpoints(newPresetHandle);
+}
+
+Status ThermostatPresets::ApplyActivePresetSetpoints(DataModel::Nullable<ByteSpan> presetHandle)
+{
+    if (presetHandle.IsNull())
+    {
+        return Status::Success;
+    }
+
+    PresetStructWithOwnedMembers matchingPreset;
+    bool found     = false;
+    CHIP_ERROR err = GetMatchingPresetInPresets(mDelegate, presetHandle, matchingPreset, found);
+    if (err != CHIP_NO_ERROR)
+    {
+        return StatusIB(err).mStatus;
+    }
+    if (!found)
+    {
+        return Status::Success;
+    }
+
+    auto status = mCluster.ApplyActiveSetpoints(matchingPreset.GetHeatingSetpoint(), matchingPreset.GetCoolingSetpoint());
+    if (status != Status::Success)
+    {
+        ChipLogError(Zcl, "ApplyActivePresetSetpoints: failed to apply preset setpoints with status 0x%02x", to_underlying(status));
+    }
+    return status;
 }
 
 CHIP_ERROR ThermostatPresets::AppendPendingPreset(const PresetStruct::Type & newPreset)
@@ -567,7 +608,9 @@ CHIP_ERROR ThermostatPresets::AppendPendingPreset(const PresetStruct::Type & new
         // Per spec we need to check that:
         // (a) There is an existing non-pending preset with this handle.
         PresetStructWithOwnedMembers matchingPreset;
-        if (!GetMatchingPresetInPresets(mDelegate, preset.GetPresetHandle().Value(), matchingPreset))
+        bool found = false;
+        ReturnErrorOnFailure(GetMatchingPresetInPresets(mDelegate, preset.GetPresetHandle().Value(), matchingPreset, found));
+        if (!found)
         {
             return CHIP_IM_GLOBAL_STATUS(NotFound);
         }
