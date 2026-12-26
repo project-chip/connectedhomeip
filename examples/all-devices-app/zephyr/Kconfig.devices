@@ -180,6 +180,9 @@ config ALL_DEVICES_DEVICE_RAIN_SENSOR
 config ALL_DEVICES_DEVICE_REFRIGERATOR
 	bool "Refrigerator"
 
+config ALL_DEVICES_DEVICE_RESIDUAL_CURRENT_CIRCUIT_BREAKER
+	bool "Residual current circuit breaker"
+
 config ALL_DEVICES_DEVICE_ROBOTIC_VACUUM_CLEANER
 	bool "Robotic vacuum cleaner"
 

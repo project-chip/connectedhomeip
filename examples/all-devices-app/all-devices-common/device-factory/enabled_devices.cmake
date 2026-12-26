@@ -128,6 +128,8 @@ set(ALL_DEVICES_DEVICE_SOURCES
     "${ALL_DEVICES_COMMON_DIR}/device/types/proximity-ranger/ProximityRanger.cpp"
     "${ALL_DEVICES_COMMON_DIR}/device/types/refrigerator/Refrigerator.cpp"
     "${ALL_DEVICES_COMMON_DIR}/device/types/refrigerator/impl/LoggingRefrigerator.cpp"
+    "${ALL_DEVICES_COMMON_DIR}/device/types/residual-current-circuit-breaker/ResidualCurrentCircuitBreaker.cpp"
+    "${ALL_DEVICES_COMMON_DIR}/device/types/residual-current-circuit-breaker/impl/SimulatedResidualCurrentCircuitBreaker.cpp"
     "${ALL_DEVICES_COMMON_DIR}/device/types/robotic-vacuum-cleaner/RoboticVacuumCleaner.cpp"
     "${ALL_DEVICES_COMMON_DIR}/device/types/robotic-vacuum-cleaner/impl/SimulatedRoboticVacuumCleaner.cpp"
     "${ALL_DEVICES_COMMON_DIR}/device/types/proximity-ranger/impl/LoggingProximityRanger.cpp"
@@ -266,6 +268,7 @@ foreach(_key
         proximity-ranger
         rain-sensor
         refrigerator
+        residual-current-circuit-breaker
         robotic-vacuum-cleaner
         room-air-conditioner
         smoke-co-alarm
