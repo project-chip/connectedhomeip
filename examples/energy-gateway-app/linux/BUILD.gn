@@ -52,6 +52,7 @@ executable("chip-energy-gateway-app") {
   deps = [
     "$dir_pw_containers:vector",
     "${chip_root}/examples/energy-gateway-app/energy-gateway-common",
+    "${chip_root}/examples/energy-management/utils:energy-management-utils",
     "${chip_root}/examples/platform/linux:app-main",
     "${chip_root}/src/app:attribute-persistence",
     "${chip_root}/src/lib",
