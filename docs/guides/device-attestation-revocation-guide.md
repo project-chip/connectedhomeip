@@ -14,6 +14,12 @@ The sample application is injected with revoked DAC and/or PAI certificates.
 During commissioning, chip-tool is provided with a revocation set that is
 pre-generated using the `generate_revocation_set.py` script.
 
+## `generate_revocation_set.py` is for testing only
+
+`credentials/generate_revocation_set.py` generates revocation sets for testing
+with chip-tool and the Python controller. It is not intended for production;
+production commissioners are expected to maintain their own revocation set.
+
 ## Prerequisites
 
 -   Matter application for Linux platform (e.g., examples/lighting-app/linux)
