@@ -445,6 +445,8 @@ void ConnectivityManagerImpl::ProcessWlanEvent(enum wlan_event_reason wlanEvent)
     case WLAN_REASON_CONNECT_FAILED:
         ChipLogError(DeviceLayer, "WLAN (re)connect failed");
         sInstance._SetWiFiStationState(kWiFiStationState_NotConnected);
+        NetworkCommissioning::NXPWiFiDriver::GetInstance().OnConnectWiFiNetwork(
+            NetworkCommissioning::Status::kOtherConnectionFailure, CharSpan(), wlanEvent);
         associationFailureCause =
             chip::to_underlying(chip::app::Clusters::WiFiNetworkDiagnostics::AssociationFailureCauseEnum::kAssociationFailed);
         if (delegate)
@@ -494,6 +496,14 @@ void ConnectivityManagerImpl::ProcessWlanEvent(enum wlan_event_reason wlanEvent)
 
     case WLAN_REASON_USER_DISCONNECT:
         ChipLogProgress(DeviceLayer, "Disconnected from WLAN network");
+        /* A disconnect while a join is in flight ends that join. Answer the ConnectNetwork waiting on it before
+         * RevertConfiguration below can start the saved network's join.
+         */
+        if ((mWiFiStationState == kWiFiStationState_Connecting) || (mWiFiStationState == kWiFiStationState_Connecting_Failed))
+        {
+            NetworkCommissioning::NXPWiFiDriver::GetInstance().OnConnectWiFiNetwork(
+                NetworkCommissioning::Status::kOtherConnectionFailure, CharSpan(), wlanEvent);
+        }
         /*
          * If a disconnect was scheduled by the fail-safe timer while Wi-Fi was still in the connecting state,
          * a new call to RevertConfiguration must be made to remove the Wi-Fi credentials from the driver.
@@ -764,6 +774,10 @@ CHIP_ERROR ConnectivityManagerImpl::ProvisionWiFiNetwork(const char * ssid, uint
     ConnectNetworkTimerHandler(NULL, (void *) pNetworkData);
 
 exit:
+    if ((ret != CHIP_NO_ERROR) && (pNetworkData != NULL))
+    {
+        free(pNetworkData);
+    }
     return ret;
 #else
     return CHIP_ERROR_NOT_IMPLEMENTED;

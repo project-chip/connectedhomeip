@@ -114,6 +114,10 @@ CHIP_ERROR NXPWiFiDriver::ConnectWiFiStagedNetwork()
 
 void NXPWiFiDriver::Shutdown()
 {
+    // The cluster that owns a pending ConnectNetwork callback is going away, so neither the timer nor a
+    // join outcome may answer it.
+    DeviceLayer::SystemLayer().CancelTimer(OnConnectNetworkTimeout, nullptr);
+    mpConnectCallback      = nullptr;
     mpStatusChangeCallback = nullptr;
 }
 
@@ -130,6 +134,11 @@ CHIP_ERROR NXPWiFiDriver::CommitConfiguration()
 CHIP_ERROR NXPWiFiDriver::RevertConfiguration()
 {
     struct wlan_network searchedNetwork = { 0 };
+
+    // On fail-safe expiry the cluster releases the ConnectNetwork command after this returns, so a
+    // ConnectNetwork still waiting for its join's outcome is dropped here rather than answered later.
+    DeviceLayer::SystemLayer().CancelTimer(OnConnectNetworkTimeout, nullptr);
+    mpConnectCallback = nullptr;
 
     /* If network was added we have to remove it (only if device is not connected to a wifi network) from wifi driver to be able
     to connect to another network next commissioning.
@@ -230,8 +239,17 @@ CHIP_ERROR NXPWiFiDriver::ConnectWiFiNetwork(const char * ssid, uint8_t ssidLen,
     return ConnectivityMgrImpl().ProvisionWiFiNetwork(ssid, ssidLen, key, keyLen);
 }
 
+void NXPWiFiDriver::OnConnectNetworkTimeout(System::Layer * aLayer, void * aAppState)
+{
+    ChipLogError(NetworkProvisioning, "WiFi join reported no outcome within %u s",
+                 static_cast<unsigned>(kWiFiConnectNetworkTimeoutSeconds));
+    GetInstance().OnConnectWiFiNetwork(Status::kOtherConnectionFailure, CharSpan(), 0);
+}
+
 void NXPWiFiDriver::OnConnectWiFiNetwork(Status commissioningError, CharSpan debugText, int32_t connectStatus)
 {
+    DeviceLayer::SystemLayer().CancelTimer(OnConnectNetworkTimeout, nullptr);
+
     /* Commit wifi network credentials in flash only if the connection succeeded */
     if (commissioningError == NetworkCommissioning::Status::kSuccess)
     {
@@ -284,6 +302,16 @@ void NXPWiFiDriver::ConnectNetwork(ByteSpan networkId, ConnectCallback * callbac
     mpConnectCallback = callback;
     err               = ConnectWiFiNetwork(reinterpret_cast<const char *>(mStagingNetwork.ssid), mStagingNetwork.ssidLen,
                                            reinterpret_cast<const char *>(mStagingNetwork.credentials), mStagingNetwork.credentialsLen);
+    if (err == CHIP_NO_ERROR)
+    {
+        /* Not every WLAN outcome reports back, so a timer bounds how long the command waits for the join's outcome. */
+        CHIP_ERROR timerErr = DeviceLayer::SystemLayer().StartTimer(System::Clock::Seconds16(kWiFiConnectNetworkTimeoutSeconds),
+                                                                    OnConnectNetworkTimeout, nullptr);
+        if (timerErr != CHIP_NO_ERROR)
+        {
+            ChipLogError(NetworkProvisioning, "Failed to bound the WiFi join: %" CHIP_ERROR_FORMAT, timerErr.Format());
+        }
+    }
 
 exit:
     if (err != CHIP_NO_ERROR)
