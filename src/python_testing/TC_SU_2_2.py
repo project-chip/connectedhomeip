@@ -192,7 +192,7 @@ class TC_SU_2_2(MatterTestCommissionedDevice, SoftwareUpdateBaseTest):
             TestStep(10, "DUT sends the NotifyUpdateApplied Command to the OTA-P after installing the software update.", "Verify that the NotifyUpdateApplied message received on the OTA-P has the following fields."
                      "UpdateToken - verify that it is the same as the one provided by the OTA provider in the QueryImageResponse."
                      "SoftwareVersion - verify the software version on the DUT to match the version downloaded for the software update."),
-            TestStep(11, "TH reads BootReason in General Diagnostics cluster from the DUT.",
+            TestStep(11, "If BootReason is supported, TH reads BootReason in the General Diagnostics cluster from the DUT.",
                      "Verify that the returned value of BootReason is SoftwareUpdateCompleted"),
             TestStep(12, "OTA-Subscriber sends a read request to read the VersionApplied event from the DUT.", "Verify that the VersionApplied event is generated whenever a new version starts executing after being applied due to a software update.Verify that the data in this event has the following"
                      "SoftwareVersion - Same as the one available in the SoftwareVersion attribute of the Basic Information Cluster for the newly executing version"
