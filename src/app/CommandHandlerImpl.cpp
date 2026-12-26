@@ -607,6 +607,26 @@ CHIP_ERROR CommandHandlerImpl::PopulateGroupTargetedEndpoints(InvokeRequests::Pa
     return CHIP_NO_ERROR;
 }
 
+namespace {
+
+// Skip validation on server clusters that controllers host and deployed devices invoke,
+// so controllers stay compatible with field devices that send non-conformant strings.
+// (Devices hosting these clusters also skip validation unless CHIP_CONFIG_TLV_VALIDATE_CHAR_STRING_ON_READ is set.)
+bool ValidatesCharStrings(ClusterId clusterId)
+{
+    switch (clusterId)
+    {
+    case Clusters::OtaSoftwareUpdateProvider::Id: // QueryImage from OTA Requestors
+    case Clusters::WebRTCTransportRequestor::Id:  // SDP / ICE candidates from cameras
+    case Clusters::ContentAppObserver::Id:        // ContentAppMessage from content apps
+        return false;
+    default:
+        return true;
+    }
+}
+
+} // namespace
+
 Status CommandHandlerImpl::ProcessCommandDataIB(CommandDataIB::Parser & aCommandElement)
 {
     CHIP_ERROR err = CHIP_NO_ERROR;
@@ -635,6 +655,7 @@ Status CommandHandlerImpl::ProcessCommandDataIB(CommandDataIB::Parser & aCommand
                       concretePath.mEndpointId, ChipLogValueMEI(concretePath.mClusterId), ChipLogValueMEI(concretePath.mCommandId));
         SuccessOrExit(err = DataModelCallbacks::GetInstance()->PreCommandReceived(concretePath, GetSubjectDescriptor()));
 
+        commandDataReader.SetCharStringValidation(ValidatesCharStrings(concretePath.mClusterId));
         mpCallback->DispatchCommand(*this, concretePath, commandDataReader);
         DataModelCallbacks::GetInstance()->PostCommandReceived(concretePath, GetSubjectDescriptor());
     }
@@ -688,6 +709,7 @@ Status CommandHandlerImpl::ProcessGroupCommandDataIB(CommandDataIB::Parser & aCo
         VerifyOrReturnError(err == CHIP_NO_ERROR, Status::InvalidAction);
     }
     VerifyOrReturnError(err == CHIP_NO_ERROR, Status::Failure);
+    commandDataReader.SetCharStringValidation(ValidatesCharStrings(clusterId));
 
     // No check for `CommandIsFabricScoped` unlike in `ProcessCommandDataIB()` since group commands
     // always have an accessing fabric, by definition.
