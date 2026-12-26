@@ -1028,6 +1028,14 @@ void SetUpCodePairer::OnCommissioningFailure(PeerId peerId, const CompletionStat
     }
 }
 
+void SetUpCodePairer::OnCommissioneeReleased(NodeId deviceId, CHIP_ERROR reason)
+{
+    if (mPairingDelegate)
+    {
+        mPairingDelegate->OnCommissioneeReleased(deviceId, reason);
+    }
+}
+
 void SetUpCodePairer::OnDeviceDiscoveredTimeoutCallback(System::Layer * layer, void * context)
 {
     ChipLogError(Controller, "Discovery timed out");
