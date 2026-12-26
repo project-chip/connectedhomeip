@@ -101,9 +101,8 @@ Status WaterHeaterManufacturer::TurnHeatingOn(bool emergencyBoost)
     if (emergencyBoost)
     {
         // emergencyBoost that the consumer wants the water to be heated as quickly as practicable.
-        // Thus, cause multiple heat sources to be activated
-        dg->SetHeatDemand(BitMask<WaterHeaterHeatSourceBitmap>(WaterHeaterHeatSourceBitmap::kImmersionElement1,
-                                                               WaterHeaterHeatSourceBitmap::kImmersionElement2));
+        // Thus, activate every declared heat source
+        dg->SetHeatDemand(DetermineHeatingSources());
     }
     else
     {

@@ -48,6 +48,11 @@ void WaterHeaterManagementDelegate::SetWaterHeaterManufacturer(WaterHeaterManufa
     mpWaterHeaterManufacturer = &WaterHeaterManufacturer;
 }
 
+void WaterHeaterManagementDelegate::SetWaterTemperatureObserver(WaterTemperatureObserver * observer)
+{
+    mpWaterTemperatureObserver = observer;
+}
+
 /*********************************************************************************
  *
  * Methods implementing the WaterHeaterManagement::Delegate interace
@@ -101,6 +106,11 @@ void WaterHeaterManagementDelegate::SetHeatDemand(BitMask<WaterHeaterHeatSourceB
         mHeatDemand = heatDemand;
 
         MatterReportingAttributeChangeCallback(mEndpointId, WaterHeaterManagement::Id, Attributes::HeatDemand::Id);
+
+        if (mpWaterTemperatureObserver != nullptr)
+        {
+            mpWaterTemperatureObserver->OnHeatDemandChanged(mHeatDemand.Raw() != 0);
+        }
     }
 }
 
@@ -144,6 +154,9 @@ void WaterHeaterManagementDelegate::SetBoostState(BoostStateEnum boostState)
         mBoostState = boostState;
 
         MatterReportingAttributeChangeCallback(mEndpointId, WaterHeaterManagement::Id, Attributes::BoostState::Id);
+
+        // The active target temperature depends on the boost state, so the tank percentage has to follow it
+        SetTankPercentage(CalculateTankPercentage());
     }
 }
 
@@ -192,6 +205,9 @@ Status WaterHeaterManagementDelegate::HandleBoost(uint32_t durationS, Optional<b
     // Now running a boost command
     SetBoostState(BoostStateEnum::kActive);
 
+    // A Boost replacing an active one leaves the state unchanged but may change the target temperature
+    SetTankPercentage(CalculateTankPercentage());
+
     if (mpWaterHeaterManufacturer != nullptr)
     {
         status = mpWaterHeaterManufacturer->BoostCommandStarted(durationS, oneShot, emergencyBoost, temporarySetpoint,
@@ -205,20 +221,18 @@ Status WaterHeaterManagementDelegate::HandleBoost(uint32_t durationS, Optional<b
 
     VerifyOrReturnValue(status == Status::Success, status);
 
-    // See if the heat needs to be turned on or off as a result of this boost command
-    status = ChangeHeatingIfNecessary();
-    VerifyOrReturnValue(status == Status::Success, status);
-
-    // Now generate a BoostStarted event
+    // Generate the BoostStarted event first: the heating evaluation may end a one-shot boost and generate BoostEnded
     err = GenerateBoostStartedEvent(durationS, oneShot, emergencyBoost, temporarySetpoint, targetPercentage, targetReheat);
     if (err != CHIP_NO_ERROR)
     {
         ChipLogError(AppServer, "HandleBoost: Failed to generate BoostStarted event: %" CHIP_ERROR_FORMAT, err.Format());
-
-        return Status::Failure;
     }
 
-    return Status::Success;
+    // See if the heat needs to be turned on or off as a result of this boost command
+    status = ChangeHeatingIfNecessary();
+    VerifyOrReturnValue(status == Status::Success, status);
+
+    return (err == CHIP_NO_ERROR) ? Status::Success : Status::Failure;
 }
 
 void WaterHeaterManagementDelegate::BoostTimerExpiry(System::Layer * systemLayer, void * delegate)
@@ -308,8 +322,7 @@ int16_t WaterHeaterManagementDelegate::GetActiveTargetWaterTemperature() const
     // target temperature.
     // Note, in practise the actual heating is likely to be controlled by the thermostat's occupiedHeatingSetpoint most of the
     // time, and the TemporarySetpoint (if not null) would be overiding the thermostat's occupiedHeatingSetpoint.
-    // However, this code doesn't rely upon the thermostat cluster.
-    // TODO: Implement Thermostat Cluster temperature handling. It's mandatory to be spec conformant.
+    // mTargetWaterTemperature is the thermostat's occupiedHeatingSetpoint.
     int16_t targetTemperature = (mBoostState == BoostStateEnum::kActive && mBoostTemporarySetpoint.HasValue())
         ? mBoostTemporarySetpoint.Value()
         : mTargetWaterTemperature;
@@ -343,6 +356,11 @@ void WaterHeaterManagementDelegate::SetWaterTemperature(int16_t waterTemperature
 {
     mWaterTemperature = waterTemperature;
 
+    if (mpWaterTemperatureObserver != nullptr)
+    {
+        mpWaterTemperatureObserver->OnWaterTemperatureChanged(mWaterTemperature);
+    }
+
     if (mpWaterHeaterMgmtInstance != nullptr && mpWaterHeaterMgmtInstance->HasFeature(Feature::kTankPercent))
     {
         // Recalculate the tankPercentage as the waterTemperature has changed
@@ -357,6 +375,17 @@ void WaterHeaterManagementDelegate::SetTargetWaterTemperature(int16_t targetWate
 {
     mTargetWaterTemperature = targetWaterTemperature;
 
+    if (mpWaterTemperatureObserver != nullptr)
+    {
+        mpWaterTemperatureObserver->OnTargetWaterTemperatureChanged(mTargetWaterTemperature);
+    }
+
+    if (mpWaterHeaterMgmtInstance != nullptr && mpWaterHeaterMgmtInstance->HasFeature(Feature::kTankPercent))
+    {
+        // Recalculate the tankPercentage as the target temperature has changed
+        SetTankPercentage(CalculateTankPercentage());
+    }
+
     // See if the heat needs to be turned on or off
     ChangeHeatingIfNecessary();
 }
@@ -366,6 +395,11 @@ void WaterHeaterManagementDelegate::DrawOffHotWater(Percent percentageReplaced, 
     // First calculate the new average water temperature
     mWaterTemperature = static_cast<int16_t>(
         (mWaterTemperature * (100 - percentageReplaced) + replacedWaterTemperature * percentageReplaced) / 100);
+
+    if (mpWaterTemperatureObserver != nullptr)
+    {
+        mpWaterTemperatureObserver->OnWaterTemperatureChanged(mWaterTemperature);
+    }
 
     // Replaces percentageReplaced% of the water in the tank with water of a temperature replacedWaterTemperature
     // Only supported if the kTankPercent feature is supported.
@@ -430,12 +464,14 @@ Status WaterHeaterManagementDelegate::ChangeHeatingIfNecessary()
 
     if (heatingOp == HeatingOp::TurnHeatingOn)
     {
-        status = mpWaterHeaterManufacturer->TurnHeatingOn(mBoostEmergencyBoost.HasValue() ? mBoostEmergencyBoost.Value() : false);
+        status = mpWaterHeaterManufacturer->TurnHeatingOn(IsEmergencyBoostActive());
     }
     else if (heatingOp == HeatingOp::TurnHeatingOff)
     {
         // If running a boost command with the oneShot parameter and turning heat off, then must have
         // reached the boost command target temperature -> that's the boost command complete.
+        Status boostCancelledStatus = Status::Success;
+
         if (mBoostState == BoostStateEnum::kActive && mBoostOneShot.HasValue() && mBoostOneShot.Value())
         {
             SetBoostState(BoostStateEnum::kInactive);
@@ -444,7 +480,7 @@ Status WaterHeaterManagementDelegate::ChangeHeatingIfNecessary()
 
             mBoostEmergencyBoost.ClearValue();
 
-            status = mpWaterHeaterManufacturer->BoostCommandCancelled();
+            boostCancelledStatus = mpWaterHeaterManufacturer->BoostCommandCancelled();
 
             CHIP_ERROR err = GenerateBoostEndedEvent();
             if (err != CHIP_NO_ERROR)
@@ -452,13 +488,48 @@ Status WaterHeaterManagementDelegate::ChangeHeatingIfNecessary()
                 ChipLogError(AppServer, "ChangeHeatingIfNecessary: Failed to generate BoostEnded event: %" CHIP_ERROR_FORMAT,
                              err.Format());
             }
+
+            // In Manual mode the heating is governed by the target temperature again once the boost is over, and the boost
+            // target being reached says nothing about the target temperature, so decide again before turning the heating off.
+            if (boostCancelledStatus == Status::Success && WaterHeaterMode::Instance() != nullptr &&
+                WaterHeaterMode::Instance()->GetCurrentMode() == WaterHeaterMode::kModeManual)
+            {
+                HeatingOp heatingOpAfterBoost = HeatingOp::LeaveHeatingUnchanged;
+
+                if (DetermineIfChangingHeatingState(heatingOpAfterBoost) == Status::Success &&
+                    heatingOpAfterBoost != HeatingOp::TurnHeatingOff)
+                {
+                    return UpdateHeatingSources();
+                }
+            }
         }
 
         // Turn the heating off
         status = mpWaterHeaterManufacturer->TurnHeatingOff();
+
+        if (boostCancelledStatus != Status::Success)
+        {
+            return boostCancelledStatus;
+        }
+    }
+    else
+    {
+        status = UpdateHeatingSources();
     }
 
     return status;
+}
+
+bool WaterHeaterManagementDelegate::IsEmergencyBoostActive() const
+{
+    return mBoostState == BoostStateEnum::kActive && mBoostEmergencyBoost.ValueOr(false);
+}
+
+Status WaterHeaterManagementDelegate::UpdateHeatingSources()
+{
+    VerifyOrReturnValue(mHeatDemand.Raw() != 0, Status::Success);
+
+    return mpWaterHeaterManufacturer->TurnHeatingOn(IsEmergencyBoostActive());
 }
 
 Status WaterHeaterManagementDelegate::DetermineIfChangingHeatingState(HeatingOp & heatingOp)
@@ -524,6 +595,8 @@ Status WaterHeaterManagementDelegate::SetWaterHeaterMode(uint8_t modeValue)
         ChipLogError(AppServer, "SetWaterHeaterMode updateMode failed 0x%02x", to_underlying(status));
         return status;
     }
+
+    WaterHeaterMode::NotifyModeChanged(modeValue);
 
     return ChangeHeatingIfNecessary();
 }
