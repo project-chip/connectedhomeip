@@ -27,6 +27,7 @@
 #include <lib/support/CHIPMemString.h>
 #include <lib/support/CodeUtils.h>
 #include <lib/support/Span.h>
+#include <lib/support/tests/ExtraPwTestMacros.h>
 #include <memory>
 #include <optional>
 
@@ -93,6 +94,15 @@ TEST_F(AutoCommissionerTest, DetectsWifiCredentialsExceedBuffer)
 TEST_F(AutoCommissionerTest, DetectsCountryCodeExceedsBuffer)
 {
     mParams.SetCountryCode("012"_span);
+
+    auto r = mCommissioner.SetCommissioningParameters(mParams);
+
+    ASSERT_EQ(r, CHIP_ERROR_INVALID_ARGUMENT);
+}
+
+TEST_F(AutoCommissionerTest, DetectsFabricLabelExceedsBuffer)
+{
+    mParams.SetFabricLabel("0123456789abcdef0123456789abcdefX"_span);
 
     auto r = mCommissioner.SetCommissioningParameters(mParams);
 
@@ -533,6 +543,26 @@ TEST_F(AutoCommissionerTest, NextStageReadCommissioningInfo)
     EXPECT_EQ(nextStageReadCommissioningInfo, nextStageSendNOC);
 }
 
+// UpdateFabricLabel runs right after AddNOC only when a label is set, and a resumed
+// commissioning (breadcrumb > 0) starts after it, as it does after AddNOC.
+TEST_F(AutoCommissionerTest, NextStageUpdateFabricLabel)
+{
+    AutoCommissionerTestAccess privateConfigCommissioner(&mCommissioner);
+    CHIP_ERROR err = CHIP_NO_ERROR;
+
+    CommissioningStage afterLabel = privateConfigCommissioner.AccessGetNextCommissioningStageInternal(kUpdateFabricLabel, err);
+    EXPECT_NE(afterLabel, kUpdateFabricLabel);
+    EXPECT_EQ(privateConfigCommissioner.AccessGetNextCommissioningStageInternal(kSendNOC, err), afterLabel);
+
+    mParams.SetFabricLabel("fabric label"_span);
+    ASSERT_EQ(mCommissioner.SetCommissioningParameters(mParams), CHIP_NO_ERROR);
+    EXPECT_EQ(privateConfigCommissioner.AccessGetNextCommissioningStageInternal(kSendNOC, err), kUpdateFabricLabel);
+    EXPECT_EQ(privateConfigCommissioner.AccessGetNextCommissioningStageInternal(kUpdateFabricLabel, err), afterLabel);
+
+    privateConfigCommissioner.SetBreadcrumb(1);
+    EXPECT_EQ(privateConfigCommissioner.AccessGetNextCommissioningStageInternal(kReadCommissioningInfo, err), afterLabel);
+}
+
 // Ensures TCAcknowledgment stage is triggered only under expected commissioning conditions.
 TEST_F(AutoCommissionerTest, NextStageConfigureTCAcknowledgments)
 {
@@ -931,6 +961,7 @@ TEST_F(AutoCommissionerTest, SetCommissioningParametersCopiesSpans)
     uint8_t source[32]{ 0xde, 0xad }; // length 32 is valid for all these except country code
     ByteSpan sourceSpan32(source);
     CharSpan sourceCountryCode = "XX"_span;
+    CharSpan sourceFabricLabel = "fabric label"_span;
 
     CommissioningParameters params{};
     params.SetAttestationNonce(sourceSpan32);
@@ -939,6 +970,7 @@ TEST_F(AutoCommissionerTest, SetCommissioningParametersCopiesSpans)
     params.SetThreadOperationalDataset(sourceSpan32);
     params.SetWiFiCredentials(WiFiCredentials(sourceSpan32, sourceSpan32));
     params.SetCountryCode(sourceCountryCode);
+    params.SetFabricLabel(sourceFabricLabel);
     EXPECT_EQ(mCommissioner.SetCommissioningParameters(params), CHIP_NO_ERROR);
 
     CommissioningParameters storedParams = mCommissioner.GetCommissioningParameters();
@@ -967,6 +999,11 @@ TEST_F(AutoCommissionerTest, SetCommissioningParametersCopiesSpans)
     ASSERT_TRUE(storedParams.GetCountryCode().HasValue());
     EXPECT_NE(storedParams.GetCountryCode().Value().data(), sourceCountryCode.data());
     EXPECT_TRUE(storedParams.GetCountryCode().Value().data_equal(sourceCountryCode));
+
+    std::optional<CharSpan> fabricLabel = storedParams.GetFabricLabel();
+    ASSERT_TRUE(fabricLabel.has_value());
+    EXPECT_NE(fabricLabel->data(), sourceFabricLabel.data());
+    EXPECT_TRUE(fabricLabel->data_equal(sourceFabricLabel));
 }
 
 // ---------------------------------------------------------------------------

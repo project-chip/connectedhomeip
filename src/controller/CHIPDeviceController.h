@@ -1024,6 +1024,12 @@ private:
     OnOperationalCertificateAddResponse(void * context,
                                         const app::Clusters::OperationalCredentials::Commands::NOCResponse::DecodableType & data);
 
+    /* Callbacks for UpdateFabricLabel; a label that is rejected or not sent does not fail commissioning */
+    static void
+    OnUpdateFabricLabelResponse(void * context,
+                                const app::Clusters::OperationalCredentials::Commands::NOCResponse::DecodableType & data);
+    static void OnUpdateFabricLabelFailure(void * context, CHIP_ERROR error);
+
     /* Callback when the device confirms that it has added the root certificate */
     static void OnRootCertSuccessResponse(void * context, const chip::app::DataModel::NullObjectType &);
     /* Callback called when adding root cert to device results in failure */
