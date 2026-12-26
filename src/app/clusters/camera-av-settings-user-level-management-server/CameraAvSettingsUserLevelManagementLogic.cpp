@@ -114,7 +114,7 @@ CHIP_ERROR CameraAvSettingsUserLevelMgmtServerLogic::Attributes(ReadOnlyBufferBu
         { HasFeature(Feature::kMechanicalPan) || HasFeature(Feature::kMechanicalTilt) || HasFeature(Feature::kMechanicalZoom),
           MPTZPosition::kMetadataEntry },
         { HasFeature(Feature::kMechanicalPresets), MaxPresets::kMetadataEntry },
-        { HasFeature(Feature::kMechanicalPan), MPTZPresets::kMetadataEntry },
+        { HasFeature(Feature::kMechanicalPresets), MPTZPresets::kMetadataEntry },
         { HasFeature(Feature::kDigitalPTZ), DPTZStreams::kMetadataEntry },
         { HasFeature(Feature::kMechanicalZoom), ZoomMax::kMetadataEntry },
         { HasFeature(Feature::kMechanicalTilt), TiltMin::kMetadataEntry },
@@ -1239,6 +1239,13 @@ std::optional<DataModel::ActionReturnStatus> CameraAvSettingsUserLevelMgmtServer
     Optional<int16_t> deltaX   = commandData.deltaX;
     Optional<int16_t> deltaY   = commandData.deltaY;
     Optional<int8_t> zoomDelta = commandData.zoomDelta;
+
+    // Per spec (O.d+), at least one of DeltaX, DeltaY, or ZoomDelta must be present.
+    VerifyOrReturnError(
+        deltaX.HasValue() || deltaY.HasValue() || zoomDelta.HasValue(), Status::InvalidCommand,
+        ChipLogError(Zcl,
+                     "CameraAVSettingsUserLevelMgmt[ep=%d]: DPTZRelativeMove requires at least one of DeltaX, DeltaY, or ZoomDelta",
+                     mEndpointId));
 
     // Verify that a received Zoom Delta is within constraints
     //
