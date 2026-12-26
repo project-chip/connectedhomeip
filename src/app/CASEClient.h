@@ -74,6 +74,12 @@ public:
                                 const Transport::PeerAddress & peerAddress, const ReliableMessageProtocolConfig & remoteMRPConfig,
                                 SessionEstablishmentDelegate * delegate);
 
+    // The state of the CASE handshake this client is running.
+    CASESession::State GetCASESessionState() const { return mCASESession.GetState(); }
+
+    // True once the peer has answered this handshake's Sigma1 (see CASESession::HasReceivedSigma2).
+    bool HasPeerAnsweredHandshake() const { return mCASESession.HasReceivedSigma2(); }
+
 private:
     CASESession mCASESession;
 };

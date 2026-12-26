@@ -181,7 +181,11 @@ public:
         kHandleSigma3Pending = 9,
     };
 
-    State GetState() { return mState; }
+    State GetState() const { return mState; }
+
+    // On the initiator: true once the peer has answered our Sigma1 with Sigma2, while Sigma3 is being sent or awaits
+    // the peer's status report. The peer then holds its side of this handshake until the handshake completes or times out.
+    bool HasReceivedSigma2() const { return mState == State::kSendSigma3Pending || mState == State::kSentSigma3; }
 
     // Returns true if the CASE session handshake was stuck due to failing to schedule work on the Matter thread.
     // If this function returns true, the CASE session has been reset and is ready for a new session establishment.

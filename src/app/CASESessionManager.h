@@ -172,7 +172,16 @@ public:
     void ReleaseSession(const ScopedNodeId & peerId);
     void ReleaseSessionsForFabric(FabricIndex fabricIndex);
 
+    /**
+     * Returns true if a CASE handshake with the peer is in progress and the peer has answered our Sigma1. Releasing the
+     * session then cancels a handshake the peer is still holding, so the peer answers the next Sigma1 with Busy.
+     */
+    bool HasPeerAnsweredCASEHandshake(const ScopedNodeId & peerId) const;
+
     void ReleaseAllSessions();
+
+    // The phase of the session setup for peerId, if there is one.
+    Optional<OperationalSessionSetup::SetupPhase> GetSessionSetupPhase(const ScopedNodeId & peerId) const;
 
     /**
      * This API returns the address for the given node ID.
