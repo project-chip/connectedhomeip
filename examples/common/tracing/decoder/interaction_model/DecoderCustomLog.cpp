@@ -164,7 +164,7 @@ CHIP_ERROR LogCertificationDeclaration(const ByteSpan & cd)
             {
                 ByteSpan str;
                 ReturnErrorOnFailure(reader.Get(str));
-                Log("Product Id", str);
+                Log("PAA SKI", str);
             }
             ReturnErrorOnFailure(reader.ExitContainer(arrayType));
             break;
