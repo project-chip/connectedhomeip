@@ -678,8 +678,20 @@ public:
     bool IsInitialized() override { return true; }
     void Shutdown() override {}
     void SetOperationalDelegate(OperationalResolveDelegate * delegate) override {}
-    CHIP_ERROR ResolveNodeId(const PeerId & peerId) override { return ResolveNodeIdStatus; }
-    void NodeIdResolutionNoLongerNeeded(const PeerId & peerId) override {}
+    CHIP_ERROR ResolveNodeId(const PeerId & peerId) override
+    {
+        ResolveNodeIdCalls++;
+        if (ResolveNodeIdCalls == FailResolveNodeIdOnCall)
+        {
+            return CHIP_ERROR_NO_MEMORY;
+        }
+        if (ResolveNodeIdStatus == CHIP_NO_ERROR)
+        {
+            SuccessfulResolveNodeIdCalls++;
+        }
+        return ResolveNodeIdStatus;
+    }
+    void NodeIdResolutionNoLongerNeeded(const PeerId & peerId) override { NoLongerNeededCalls++; }
     CHIP_ERROR StartDiscovery(DiscoveryType type, DiscoveryFilter filter, DiscoveryContext &) override
     {
         if (DiscoveryType::kCommissionerNode == type)
@@ -695,6 +707,10 @@ public:
     CHIP_ERROR InitStatus                  = CHIP_NO_ERROR;
     CHIP_ERROR ResolveNodeIdStatus         = CHIP_NO_ERROR;
     CHIP_ERROR DiscoverCommissionersStatus = CHIP_NO_ERROR;
+    int ResolveNodeIdCalls                 = 0;
+    int NoLongerNeededCalls                = 0;
+    int SuccessfulResolveNodeIdCalls       = 0;
+    int FailResolveNodeIdOnCall            = 0; // 1-based call number that fails; 0 never fails
 };
 
 class TestAddressResolveDefaultImplWithSystemLayer : public ::testing::Test
@@ -1016,6 +1032,132 @@ TEST_F(TestAddressResolveDefaultImplWithSystemLayerAndNodeListener, ResolverShut
     resolver.Shutdown();
 
     EXPECT_EQ(expectedError, CHIP_ERROR_SHUT_DOWN);
+}
+
+TEST_F(TestAddressResolveDefaultImplWithSystemLayerAndNodeListener, RestartsTheDnssdResolveOnceWhenNoAddressHasArrived)
+{
+    chip::AddressResolve::Impl::Resolver resolver;
+    ASSERT_EQ(resolver.Init(&mSystemLayer), CHIP_NO_ERROR);
+
+    System::Clock::Internal::RAIIMockClock clock;
+
+    System::TimerCompleteCallback timerCallback = nullptr;
+    void * timerContext                         = nullptr;
+    mSystemLayer.mStartTimerCallback            = [&timerCallback, &timerContext](auto, System::TimerCompleteCallback complete,
+                                                                       void * context) {
+        timerCallback = complete;
+        timerContext  = context;
+        return CHIP_NO_ERROR;
+    };
+
+    CHIP_ERROR failure = CHIP_NO_ERROR;
+    mNodeListener.SetOnNodeAddressResolutionFailed([&failure](const chip::PeerId &, CHIP_ERROR reason) { failure = reason; });
+
+    AddressResolve::NodeLookupHandle handle;
+    handle.SetListener(&mNodeListener);
+    auto request = NodeLookupRequest(chip::PeerId(1, 2));
+
+    ASSERT_EQ(resolver.LookupNode(request, handle), CHIP_NO_ERROR);
+    ASSERT_TRUE(timerCallback != nullptr);
+    EXPECT_EQ(mockResolver.ResolveNodeIdCalls, 1);
+
+    // Halfway to the maximum lookup time, with no address reported, the resolve is started again.
+    clock.AdvanceMonotonic(System::Clock::Milliseconds64(request.GetMaxLookupTime().count() / 2));
+    timerCallback(&mSystemLayer, timerContext);
+
+    EXPECT_EQ(mockResolver.NoLongerNeededCalls, 1);
+    EXPECT_EQ(mockResolver.ResolveNodeIdCalls, 2);
+    EXPECT_EQ(failure, CHIP_NO_ERROR);
+
+    // It is restarted only once.
+    clock.AdvanceMonotonic(System::Clock::Milliseconds64(request.GetMaxLookupTime().count() / 4));
+    timerCallback(&mSystemLayer, timerContext);
+
+    EXPECT_EQ(mockResolver.ResolveNodeIdCalls, 2);
+    EXPECT_EQ(failure, CHIP_NO_ERROR);
+
+    // The lookup still ends with a timeout at the maximum lookup time.
+    clock.AdvanceMonotonic(System::Clock::Milliseconds64(request.GetMaxLookupTime().count() / 4));
+    timerCallback(&mSystemLayer, timerContext);
+
+    EXPECT_EQ(failure, CHIP_ERROR_TIMEOUT);
+    EXPECT_EQ(mockResolver.ResolveNodeIdCalls, 2);
+}
+
+TEST_F(TestAddressResolveDefaultImplWithSystemLayerAndNodeListener, ArmsTheTimerForTheResolveRestartBeforeTheMaximumLookupTime)
+{
+    chip::AddressResolve::Impl::Resolver resolver;
+    ASSERT_EQ(resolver.Init(&mSystemLayer), CHIP_NO_ERROR);
+
+    System::Clock::Internal::RAIIMockClock clock;
+
+    System::Clock::Timeout lastDelay            = System::Clock::Timeout::zero();
+    System::TimerCompleteCallback timerCallback = nullptr;
+    void * timerContext                         = nullptr;
+    mSystemLayer.mStartTimerCallback            = [&lastDelay, &timerCallback, &timerContext](
+                                           System::Clock::Timeout delay, System::TimerCompleteCallback complete, void * context) {
+        lastDelay     = delay;
+        timerCallback = complete;
+        timerContext  = context;
+        return CHIP_NO_ERROR;
+    };
+
+    AddressResolve::NodeLookupHandle handle;
+    handle.SetListener(&mNodeListener);
+    auto request = NodeLookupRequest(chip::PeerId(1, 2));
+
+    ASSERT_EQ(resolver.LookupNode(request, handle), CHIP_NO_ERROR);
+
+    // Once the minimum lookup time passes with no address, the next timer is for the restart, not the maximum lookup time.
+    clock.AdvanceMonotonic(System::Clock::Milliseconds64(request.GetMinLookupTime().count()));
+    timerCallback(&mSystemLayer, timerContext);
+
+    const auto remainingToMax = request.GetMaxLookupTime() - request.GetMinLookupTime();
+    EXPECT_GT(lastDelay, System::Clock::Timeout::zero());
+    EXPECT_LT(lastDelay, remainingToMax);
+
+    resolver.Shutdown();
+}
+
+TEST_F(TestAddressResolveDefaultImplWithSystemLayerAndNodeListener, AFailedResolveRestartDoesNotReleaseAnotherLookupsResolve)
+{
+    chip::AddressResolve::Impl::Resolver resolver;
+    ASSERT_EQ(resolver.Init(&mSystemLayer), CHIP_NO_ERROR);
+
+    System::Clock::Internal::RAIIMockClock clock;
+
+    System::TimerCompleteCallback timerCallback = nullptr;
+    void * timerContext                         = nullptr;
+    mSystemLayer.mStartTimerCallback            = [&timerCallback, &timerContext](auto, System::TimerCompleteCallback complete,
+                                                                       void * context) {
+        timerCallback = complete;
+        timerContext  = context;
+        return CHIP_NO_ERROR;
+    };
+
+    // Two lookups for the same peer share its DNSSD resolve.
+    AddressResolve::NodeLookupHandle first;
+    AddressResolve::NodeLookupHandle second;
+    first.SetListener(&mNodeListener);
+    second.SetListener(&mNodeListener);
+    auto request = NodeLookupRequest(chip::PeerId(1, 2));
+
+    ASSERT_EQ(resolver.LookupNode(request, first), CHIP_NO_ERROR);
+    ASSERT_EQ(resolver.LookupNode(request, second), CHIP_NO_ERROR);
+    ASSERT_TRUE(timerCallback != nullptr);
+
+    // The first lookup's restart fails to start a new resolve; the second lookup's restart succeeds.
+    mockResolver.FailResolveNodeIdOnCall = 3;
+    clock.AdvanceMonotonic(System::Clock::Milliseconds64(request.GetMaxLookupTime().count() / 2));
+    timerCallback(&mSystemLayer, timerContext);
+    ASSERT_EQ(mockResolver.ResolveNodeIdCalls, 4);
+
+    // Both lookups end. Every resolve that was started is released exactly once, so the first lookup, which holds no
+    // resolve after its failed restart, does not release one held for the second.
+    EXPECT_EQ(resolver.CancelLookup(first, Resolver::FailureCallback::Skip), CHIP_NO_ERROR);
+    EXPECT_EQ(mockResolver.NoLongerNeededCalls, 2);
+    EXPECT_EQ(resolver.CancelLookup(second, Resolver::FailureCallback::Skip), CHIP_NO_ERROR);
+    EXPECT_EQ(mockResolver.NoLongerNeededCalls, mockResolver.SuccessfulResolveNodeIdCalls);
 }
 
 } // namespace
