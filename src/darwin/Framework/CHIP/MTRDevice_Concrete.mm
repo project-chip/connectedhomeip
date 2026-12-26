@@ -4174,6 +4174,15 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
     return YES;
 }
 
+// A data response has the response command's ID (for example NOCResponse to UpdateFabricLabel), so only its
+// endpoint and cluster need to match the command.
+static BOOL MTRInvokeResponseIsForCommand(MTRDeviceResponseValueDictionary response, MTRCommandPath * commandPath)
+{
+    MTRCommandPath * responsePath = response[MTRCommandPathKey];
+    return [responsePath.endpoint isEqual:commandPath.endpoint] && [responsePath.cluster isEqual:commandPath.cluster]
+        && (response[MTRDataKey] != nil || [responsePath.command isEqual:commandPath.command]);
+}
+
 - (void)invokeCommands:(NSArray<NSArray<MTRCommandWithRequiredResponse *> *> *)commands
                  queue:(dispatch_queue_t)queue
             completion:(MTRDeviceResponseHandler)completion
@@ -4234,7 +4243,7 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
             for (NSUInteger i = 0; i < commandsInResponseOrder.count; i++) {
                 MTRCommandWithRequiredResponse * command = commandsInResponseOrder[i];
                 MTRDeviceResponseValueDictionary response = i < responses.count ? responses[i] : nil;
-                BOOL succeeded = response != nil && [response[MTRCommandPathKey] isEqual:command.path]
+                BOOL succeeded = response != nil && MTRInvokeResponseIsForCommand(response, command.path)
                     && response[MTRErrorKey] == nil
                     && (command.requiredResponse == nil || [self _invokeResponse:response matchesRequiredResponse:command.requiredResponse]);
                 if (!succeeded && expectedValuePaths[i].count > 0) {
