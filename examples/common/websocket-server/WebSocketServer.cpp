@@ -133,6 +133,15 @@ static int OnWebSocketCallback(lws * wsi, lws_callback_reasons reason, void * us
 
         server->OnWebSocketMessageReceived(msg);
     }
+    else if (LWS_CALLBACK_FILTER_PROTOCOL_CONNECTION == reason)
+    {
+        // Browsers always send an Origin header, so this refuses connections opened by web pages.
+        if (lws_hdr_total_length(wsi, WSI_TOKEN_ORIGIN) > 0)
+        {
+            ChipLogError(chipTool, "Refusing a WebSocket connection that has an Origin header.");
+            return -1;
+        }
+    }
     else if (LWS_CALLBACK_SERVER_WRITEABLE == reason)
     {
         std::lock_guard<std::mutex> lock(gMutex);
@@ -149,11 +158,13 @@ static int OnWebSocketCallback(lws * wsi, lws_callback_reasons reason, void * us
     }
     else if (LWS_CALLBACK_ESTABLISHED == reason)
     {
+        std::lock_guard<std::mutex> lock(gMutex);
         gWebSocketInstance = wsi;
     }
     else if (LWS_CALLBACK_WSI_DESTROY == reason)
     {
         std::lock_guard<std::mutex> lock(gMutex);
+        VerifyOrReturnValue(wsi == gWebSocketInstance, 0);
         // Nullify the instance first under lock to prevent new Send() operations
         // from successfully queueing messages for this dying instance.
         gWebSocketInstance = nullptr;
@@ -186,6 +197,10 @@ CHIP_ERROR WebSocketServer::Run(chip::Optional<uint16_t> port, WebSocketServerDe
         .secs_since_valid_hangup = 420,
     };
     info.retry_and_idle_policy = &retry;
+
+    ChipLogError(chipTool,
+                 "WARNING: This tool is for development and testing only. Its WebSocket server has no access control, so use it "
+                 "only on a trusted network.");
 
     mContext = lws_create_context(&info);
     VerifyOrReturnError(mContext != nullptr, CHIP_ERROR_INTERNAL);
@@ -238,5 +253,6 @@ bool WebSocketServer::OnWebSocketMessageReceived(char * msg)
 void WebSocketServer::Send(const char * msg)
 {
     std::lock_guard<std::mutex> lock(gMutex);
+    VerifyOrReturn(gWebSocketInstance != nullptr);
     gMessageQueue.push_back(msg);
 }

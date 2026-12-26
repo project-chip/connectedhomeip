@@ -256,6 +256,11 @@ if (chip_build_tests) {
           [ "${chip_root}/examples/camera-controller/webrtc-manager/tests" ]
     }
 
+    # The WebSocket server is only used by host tools.
+    if (chip_device_platform == "darwin" || chip_device_platform == "linux") {
+      tests += [ "${chip_root}/examples/common/websocket-server/tests" ]
+    }
+
     # The OTA provider example's tests write the image they serve to /tmp.
     if (chip_device_platform == "darwin" || chip_device_platform == "linux") {
       tests +=
