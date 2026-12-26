@@ -353,6 +353,12 @@ if (chip_build_tests) {
       tests += [ "${chip_root}/src/lib/shell/tests" ]
     }
 
+    if (matter_enable_java_compilation &&
+        (chip_device_platform == "linux" || chip_device_platform == "darwin") &&
+        !chip_monolithic_tests) {
+      tests += [ "${chip_root}/src/controller/java/tests" ]
+    }
+
     if (chip_monolithic_tests) {
       deps += [ "${chip_root}/src/lib/support:pw_tests_wrapper" ]
       build_monolithic_library = true
@@ -395,7 +401,8 @@ if (chip_build_tests) {
     ]
   }
 
-  if (matter_enable_java_compilation) {
+  if (matter_enable_java_compilation &&
+      (chip_device_platform == "linux" || chip_device_platform == "darwin")) {
     group("java_controller_tests") {
       deps = [ "${chip_root}/src/controller/java:unit_tests" ]
     }
