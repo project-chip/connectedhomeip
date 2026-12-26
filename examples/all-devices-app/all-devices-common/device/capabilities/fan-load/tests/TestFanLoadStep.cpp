@@ -23,8 +23,12 @@
 #include <clusters/FanControl/Attributes.h>
 #include <clusters/FanControl/Commands.h>
 #include <clusters/FanControl/Enums.h>
+#include <clusters/FanControl/Ids.h>
+#include <clusters/Groups/Ids.h>
+#include <clusters/Identify/Ids.h>
 #include <credentials/GroupDataProviderImpl.h>
 #include <data-model-providers/codedriven/CodeDrivenDataModelProvider.h>
+#include <lib/support/ReadOnlyBuffer.h>
 #include <lib/support/TimerDelegateMock.h>
 #include <lib/support/tests/ExtraPwTestMacros.h>
 #include <platform/CHIPDeviceLayer.h>
@@ -38,6 +42,23 @@ using namespace chip::Testing;
 namespace {
 
 constexpr EndpointId kEndpoint = 1;
+
+bool HasServerCluster(CodeDrivenDataModelProvider & provider, EndpointId endpoint, ClusterId cluster)
+{
+    ReadOnlyBufferBuilder<DataModel::ServerClusterEntry> builder;
+    if (provider.ServerClusters(endpoint, builder) != CHIP_NO_ERROR)
+    {
+        return false;
+    }
+    for (const auto & entry : builder.TakeBuffer())
+    {
+        if (entry.clusterId == cluster)
+        {
+            return true;
+        }
+    }
+    return false;
+}
 
 // LoggingFan keeps FanLoad::Register/Unregister protected, so the test exposes them on a subclass.
 class TestLoggingFan : public LoggingFan
@@ -127,6 +148,43 @@ TEST_F(TestFanLoadStep, BoundarySemanticsWithoutMultiSpeed)
     EXPECT_EQ(tester.WriteAttribute(Attributes::PercentSetting::Id, static_cast<uint8_t>(50)), CHIP_NO_ERROR);
     EXPECT_TRUE(Step(tester, true, false, false));
     EXPECT_EQ(cluster.GetPercentSetting(), DataModel::MakeNullable<uint8_t>(100));
+
+    fan.Unregister(mProvider);
+}
+
+TEST_F(TestFanLoadStep, OmitsGroupsClusterWhenDisabled)
+{
+    TestLoggingFan fan(FanLoad::Context{
+        .groupDataProvider    = mGroupDataProvider,
+        .timerDelegate        = mTimerDelegate,
+        .includeOnOffCluster  = false,
+        .includeGroupsCluster = false,
+    });
+    ASSERT_SUCCESS(fan.Register(kEndpoint, mProvider));
+
+    EXPECT_EQ(fan.GroupsCluster(), nullptr);
+    EXPECT_FALSE(HasServerCluster(mProvider, kEndpoint, Groups::Id));
+    EXPECT_TRUE(HasServerCluster(mProvider, kEndpoint, FanControl::Id));
+    EXPECT_TRUE(HasServerCluster(mProvider, kEndpoint, Identify::Id));
+
+    fan.Unregister(mProvider);
+    EXPECT_FALSE(HasServerCluster(mProvider, kEndpoint, FanControl::Id));
+    EXPECT_FALSE(HasServerCluster(mProvider, kEndpoint, Identify::Id));
+}
+
+TEST_F(TestFanLoadStep, IncludesGroupsClusterByDefault)
+{
+    TestLoggingFan fan(FanLoad::Context{
+        .groupDataProvider   = mGroupDataProvider,
+        .timerDelegate       = mTimerDelegate,
+        .includeOnOffCluster = false,
+    });
+    ASSERT_SUCCESS(fan.Register(kEndpoint, mProvider));
+
+    EXPECT_NE(fan.GroupsCluster(), nullptr);
+    EXPECT_TRUE(HasServerCluster(mProvider, kEndpoint, Groups::Id));
+    EXPECT_TRUE(HasServerCluster(mProvider, kEndpoint, FanControl::Id));
+    EXPECT_TRUE(HasServerCluster(mProvider, kEndpoint, Identify::Id));
 
     fan.Unregister(mProvider);
 }
