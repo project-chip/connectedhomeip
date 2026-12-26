@@ -393,6 +393,18 @@ public:
      */
     CHIP_ERROR SetFallbackPeerInteractionModelRevision(std::optional<uint16_t> aFallbackRevision);
 
+    /**
+     * Sets the ReportDelayMin and ReportDelayJitterWindow fields to send with the Invoke Request, in units of
+     * InvokeRequestMessage::ReportDelay::kUnitMs milliseconds. A field with no value is not sent, and the receiver uses
+     * its default for it.
+     */
+    void SetReportDelay(const InvokeRequestMessage::ReportDelay & aReportDelay) { mReportDelay = aReportDelay; }
+
+    /**
+     * Deprecated: use SetReportDelay. Sets the DelayReportData field, in milliseconds, to send with the Invoke Request;
+     * it stays available so that receivers' handling of it can still be exercised. Sending it together with the fields
+     * from SetReportDelay is discouraged, since it makes the request larger, which matters most for groupcast.
+     */
     void SetDelayReportData(const std::optional<InvokeRequestMessage::DelayReportData> & aDelayReportData)
     {
         mDelayReportData = aDelayReportData;
@@ -721,6 +733,7 @@ private:
     bool mBatchCommandsEnabled  = false;
     bool mUseExtendableCallback = false;
     bool mAllowLargePayload     = false;
+    InvokeRequestMessage::ReportDelay mReportDelay;
     std::optional<InvokeRequestMessage::DelayReportData> mDelayReportData;
 };
 

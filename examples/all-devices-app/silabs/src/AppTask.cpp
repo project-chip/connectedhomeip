@@ -78,7 +78,7 @@
 #include <platform/NetworkCommissioning.h>                 // nogncheck
 #endif
 
-#if defined(CHIP_DEVICE_CONFIG_ENABLE_WIFI) && CHIP_DEVICE_CONFIG_ENABLE_WIFI
+#if CHIP_DEVICE_CONFIG_ENABLE_WIFI
 #include <device/types/root-node/features/WifiFeature.h>    // nogncheck
 #include <platform/silabs/NetworkCommissioningWiFiDriver.h> // nogncheck
 #endif
@@ -299,7 +299,7 @@ CHIP_ERROR AppTask::InitCodeDrivenDataModel(chip::PersistentStorageDelegate & st
     auto rootNode      = std::make_unique<RootNodeType>(rootNodeContext,
                                                    chip::app::ThreadFeature::Context{ .threadDriver = sThreadDriver }, otaContext);
 #endif // CHIP_CONFIG_ENABLE_ICD_SERVER
-#elif defined(CHIP_DEVICE_CONFIG_ENABLE_WIFI) && CHIP_DEVICE_CONFIG_ENABLE_WIFI
+#elif CHIP_DEVICE_CONFIG_ENABLE_WIFI
 #if CHIP_CONFIG_ENABLE_ICD_SERVER
     using RootNodeType = chip::app::RootNodeWith<chip::app::WifiFeature, chip::app::IcdFeature, chip::app::OtaFeature>;
     auto rootNode      = std::make_unique<RootNodeType>(
@@ -333,7 +333,7 @@ CHIP_ERROR AppTask::InitCodeDrivenDataModel(chip::PersistentStorageDelegate & st
     auto rootNode =
         std::make_unique<RootNodeType>(rootNodeContext, chip::app::ThreadFeature::Context{ .threadDriver = sThreadDriver });
 #endif // CHIP_CONFIG_ENABLE_ICD_SERVER
-#elif defined(CHIP_DEVICE_CONFIG_ENABLE_WIFI) && CHIP_DEVICE_CONFIG_ENABLE_WIFI
+#elif CHIP_DEVICE_CONFIG_ENABLE_WIFI
 #if CHIP_CONFIG_ENABLE_ICD_SERVER
     using RootNodeType = chip::app::RootNodeWith<chip::app::WifiFeature, chip::app::IcdFeature>;
     auto rootNode      = std::make_unique<RootNodeType>(
