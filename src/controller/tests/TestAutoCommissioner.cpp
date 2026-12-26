@@ -1253,6 +1253,66 @@ TEST_F(AutoCommissionerFailoverCompletionStatusTest, CancelledPrimaryThenSeconda
     EXPECT_EQ(Status().failedStage.Value(), kThreadNetworkSetup);
 }
 
+TEST_F(AutoCommissionerFailoverCompletionStatusTest, WiFiConnectFailsThenWiFiConfigRemovalFailsReportsWiFiFailure)
+{
+    ConfigureDualInterface(kRootEndpointId, /* threadEndpoint = */ 1);
+    ASSERT_EQ(StartNetworkSetup(), kWiFiNetworkSetup);
+    CompleteStage(kWiFiNetworkSetup);
+    CompleteStage(kFailsafeBeforeWiFiEnable);
+    FailStage(kWiFiNetworkEnable, NetworkCommissioningStatusEnum::kAuthFailure);
+    FailStage(kRemoveWiFiNetworkConfig, CHIP_ERROR_TIMEOUT);
+
+    EXPECT_EQ(Status().err, CHIP_ERROR_INTERNAL);
+    ASSERT_TRUE(Status().failedStage.HasValue());
+    EXPECT_EQ(Status().failedStage.Value(), kWiFiNetworkEnable);
+    ASSERT_TRUE(Status().networkCommissioningStatus.HasValue());
+    EXPECT_EQ(Status().networkCommissioningStatus.Value(), NetworkCommissioningStatusEnum::kAuthFailure);
+}
+
+TEST_F(AutoCommissionerFailoverCompletionStatusTest, ThreadConnectFailsThenThreadConfigRemovalFailsReportsThreadFailure)
+{
+    ConfigureDualInterface(/* wifiEndpoint = */ 1, kRootEndpointId);
+    ASSERT_EQ(StartNetworkSetup(), kThreadNetworkSetup);
+    CompleteStage(kThreadNetworkSetup);
+    CompleteStage(kFailsafeBeforeThreadEnable);
+    FailStage(kThreadNetworkEnable, CHIP_ERROR_TIMEOUT);
+    FailStage(kRemoveThreadNetworkConfig, CHIP_IM_GLOBAL_STATUS(Failure));
+
+    EXPECT_EQ(Status().err, CHIP_ERROR_TIMEOUT);
+    ASSERT_TRUE(Status().failedStage.HasValue());
+    EXPECT_EQ(Status().failedStage.Value(), kThreadNetworkEnable);
+}
+
+TEST_F(AutoCommissionerFailoverCompletionStatusTest, WiFiConnectFailsThenNetworkCredentialsRequestFailsReportsWiFiFailure)
+{
+    ConfigureDualInterface(kRootEndpointId, /* threadEndpoint = */ 1);
+    ASSERT_EQ(StartNetworkSetup(), kWiFiNetworkSetup);
+    CompleteStage(kWiFiNetworkSetup);
+    CompleteStage(kFailsafeBeforeWiFiEnable);
+    FailStage(kWiFiNetworkEnable, NetworkCommissioningStatusEnum::kAuthFailure);
+    CompleteStage(kRemoveWiFiNetworkConfig);
+    FailStage(kNeedsNetworkCreds, CHIP_ERROR_TIMEOUT);
+
+    EXPECT_EQ(Status().err, CHIP_ERROR_INTERNAL);
+    ASSERT_TRUE(Status().failedStage.HasValue());
+    EXPECT_EQ(Status().failedStage.Value(), kWiFiNetworkEnable);
+}
+
+TEST_F(AutoCommissionerFailoverCompletionStatusTest, ThreadConnectFailsThenWiFiClientIdentityRegistrationFailsReportsThreadFailure)
+{
+    ConfigureDualInterface(/* wifiEndpoint = */ 1, kRootEndpointId);
+    ASSERT_EQ(StartNetworkSetup(), kThreadNetworkSetup);
+    CompleteStage(kThreadNetworkSetup);
+    CompleteStage(kFailsafeBeforeThreadEnable);
+    FailStage(kThreadNetworkEnable, CHIP_ERROR_TIMEOUT);
+    CompleteStage(kRemoveThreadNetworkConfig);
+    FailStage(kPDCRegisterClientIdentity, CHIP_IM_GLOBAL_STATUS(Failure));
+
+    EXPECT_EQ(Status().err, CHIP_ERROR_TIMEOUT);
+    ASSERT_TRUE(Status().failedStage.HasValue());
+    EXPECT_EQ(Status().failedStage.Value(), kThreadNetworkEnable);
+}
+
 TEST_F(AutoCommissionerFailoverCompletionStatusTest, SingleWiFiNetworkFailureIsReported)
 {
     const uint8_t ssid[]       = { 's', 's', 'i', 'd' };
