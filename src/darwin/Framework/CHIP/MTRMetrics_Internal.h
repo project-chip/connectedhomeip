@@ -14,6 +14,7 @@
  *    See the License for the specific language governing permissions and
  *    limitations under the License.
  */
+#import "MTRDefines_Internal.h"
 #import "MTRMetrics.h"
 #include <Foundation/Foundation.h>
 
@@ -28,5 +29,11 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)removeMetricDataForKey:(NSString *)key;
 
 @end
+
+/**
+ * The error code that ends the setup PASE session metric for a pairing that ended with pairingErrorCode: the
+ * commissioner's PASE session error when the pairing failed and the commissioner recorded one, else pairingErrorCode.
+ */
+MTR_EXTERN MTR_TESTABLE NSNumber * MTRSetupPASESessionEndErrorCode(NSNumber * pairingErrorCode, NSNumber * _Nullable commissionerPASEErrorCode);
 
 NS_ASSUME_NONNULL_END
