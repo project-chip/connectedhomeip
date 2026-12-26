@@ -153,6 +153,28 @@ static NSDictionary<NSString *, id> * ResultSnapshot(MTRCommissionableBrowserRes
 }
 @end
 
+// Keeps the first on-network result with the given discriminator.
+@interface DiscriminatorResultDelegate : NSObject <MTRCommissionableBrowserDelegate>
+@property (nonatomic) NSNumber * discriminator;
+@property (nonatomic) XCTestExpectation * expectation;
+@property (nonatomic, nullable) MTRCommissionableBrowserResult * result;
+@end
+
+@implementation DiscriminatorResultDelegate
+- (void)controller:(MTRDeviceController *)controller didFindCommissionableDevice:(MTRCommissionableBrowserResult *)device
+{
+    if (self.result != nil || ![device.discriminator isEqual:self.discriminator] || [device.instanceName isEqual:@"BLE"]) {
+        return;
+    }
+    self.result = device;
+    [self.expectation fulfill];
+}
+
+- (void)controller:(MTRDeviceController *)controller didRemoveCommissionableDevice:(MTRCommissionableBrowserResult *)device
+{
+}
+@end
+
 @interface MTRCommissionableBrowserTests : MTRTestCase
 @end
 
@@ -269,6 +291,36 @@ static NSDictionary<NSString *, id> * ResultSnapshot(MTRCommissionableBrowserRes
 
     // Properly stop browsing
     XCTAssertTrue([sController stopBrowseForCommissionables]);
+}
+
+// The helper apps advertise only on the local-only interface, so a device found there must carry what
+// setupCommissioningSessionWithDiscoveredDevice needs to start PASE with it.
+- (void)test006_CommissioningSessionStartsForDeviceFoundOnLocalOnlyInterface
+{
+    NSString * payloadString = @"MT:-24J0AFN00I40648G00";
+    NSError * error;
+    __auto_type * payload = [MTRSetupPayload setupPayloadWithOnboardingPayload:payloadString error:&error];
+    XCTAssertNil(error);
+    XCTAssertNotNil(payload);
+
+    __auto_type * delegate = [[DiscriminatorResultDelegate alloc] init];
+    delegate.discriminator = payload.discriminator;
+    delegate.expectation = [self expectationWithDescription:@"found the local-only helper app"];
+    dispatch_queue_t dispatchQueue = dispatch_queue_create("com.chip.discover", DISPATCH_QUEUE_SERIAL);
+
+    XCTAssertTrue([sController startBrowseForCommissionables:delegate queue:dispatchQueue]);
+    [self waitForExpectations:@[ delegate.expectation ] timeout:kDiscoverDeviceTimeoutInSeconds];
+    XCTAssertTrue([sController stopBrowseForCommissionables]);
+
+    __auto_type * nodeID = @(0x6006);
+    BOOL started = [sController setupCommissioningSessionWithDiscoveredDevice:delegate.result
+                                                                      payload:payload
+                                                                    newNodeID:nodeID
+                                                                        error:&error];
+    if (started) {
+        [sController cancelCommissioningForNodeID:nodeID error:nil];
+    }
+    XCTAssertTrue(started, @"commissioning session did not start: %@", error);
 }
 
 @end
