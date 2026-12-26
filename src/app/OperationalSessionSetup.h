@@ -438,6 +438,23 @@ private:
      */
     void UpdateDeviceData(const AddressResolve::ResolveResult & result);
 
+    /**
+     * Tries the next resolved address, or else schedules a setup reattempt if attempts remain and notifies the retry
+     * handlers. `error` is the failure of the address just tried, and is what the retry handlers are told about.
+     * `tryingNextResultDueToSessionEstablishmentError` is passed on to the next address, so a session established
+     * there knows whether a session establishment error, not a failure to start one, led to it.
+     *
+     * Returns true if either was started; the caller must then return without touching `this`, which may have been
+     * deleted. Returns false, in the NeedsAddress state, if neither was, and the caller fails the setup.
+     */
+    bool TryNextResultOrScheduleReattempt(CHIP_ERROR error
+#if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
+                                          ,
+                                          const ReliableMessageProtocolConfig & remoteMrpConfig,
+                                          bool tryingNextResultDueToSessionEstablishmentError
+#endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
+    );
+
 #if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
     /**
      * Schedule a setup reattempt, if possible.  The outparam indicates how long
