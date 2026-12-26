@@ -6645,6 +6645,62 @@ static NSDictionary<NSString *, id> * _Nullable MTRTestReadOnOff(MTRDevice * dev
     [self waitForExpectations:@[ invokeDone ] timeout:(2 * kTimeoutInSeconds)];
 }
 
+- (void)test045m_MTRDeviceInvokeGroupKeepsExpectedValuesOfDataResponseCommands
+{
+    // UpdateFabricLabel succeeds with an NOCResponse, whose command ID differs from the request's.  The expected
+    // value is on endpoint 0xFFFC, which does not exist, so a read-through cannot fill the cache.
+    __auto_type * device = [MTRDevice deviceWithNodeID:kDeviceId1 deviceController:sController];
+    dispatch_queue_t queue = dispatch_get_main_queue();
+
+    NSDictionary<NSString *, id> * on = @{ MTRTypeKey : MTRBooleanValueType, MTRValueKey : @(YES) };
+    __auto_type * updateFabricLabelPath = [MTRCommandPath commandPathWithEndpointID:@(0)
+                                                                          clusterID:@(MTRClusterIDTypeOperationalCredentialsID)
+                                                                          commandID:@(MTRCommandIDTypeClusterOperationalCredentialsCommandUpdateFabricLabelID)];
+    __auto_type * nocResponsePath = [MTRCommandPath commandPathWithEndpointID:@(0)
+                                                                    clusterID:@(MTRClusterIDTypeOperationalCredentialsID)
+                                                                    commandID:@(MTRCommandIDTypeClusterOperationalCredentialsCommandNOCResponseID)];
+    __auto_type * updateFabricLabelFields = @{
+        MTRTypeKey : MTRStructureValueType,
+        MTRValueKey : @[
+            @{
+                MTRContextTagKey : @(0),
+                MTRDataKey : @ { MTRTypeKey : MTRUTF8StringValueType, MTRValueKey : @"newlabel" },
+            },
+        ]
+    };
+    __auto_type * command = [[MTRCommandWithRequiredResponse alloc] initWithPath:updateFabricLabelPath commandFields:updateFabricLabelFields requiredResponse:@{
+        @(0) : @ {
+            MTRTypeKey : MTRUnsignedIntegerValueType,
+            MTRValueKey : @(MTROperationalCredentialsNodeOperationalCertStatusOK),
+        },
+    }];
+    command.expectedValues = @[ @{
+        MTRAttributePathKey : MTRTestOnOffAttributePath(@(0xFFFC)),
+        MTRDataKey : on,
+    } ];
+    command.expectedValueInterval = @(60000);
+
+    XCTestExpectation * invokeDone = [self expectationWithDescription:@"Invoke of a group with a data response command done"];
+    [device invokeCommands:@[ @[ command ] ]
+                     queue:queue
+                completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+                    XCTAssertNil(error);
+                    XCTAssertEqual(values.count, 1);
+                    if (values.count == 1) {
+                        XCTAssertEqualObjects(values[0][MTRCommandPathKey], nocResponsePath);
+                        XCTAssertNil(values[0][MTRErrorKey]);
+                        XCTAssertNotNil(values[0][MTRDataKey]);
+                    }
+
+                    XCTAssertEqualObjects(MTRTestReadOnOff(device, @(0xFFFC)), on, @"the successful command's expected value was removed");
+                    [invokeDone fulfill];
+                }];
+
+    XCTAssertEqualObjects(MTRTestReadOnOff(device, @(0xFFFC)), on);
+
+    [self waitForExpectations:@[ invokeDone ] timeout:(2 * kTimeoutInSeconds)];
+}
+
 - (void)test046b_MTRCommandWithRequiredResponseExpectedValuesEncodingAndCopy
 {
     __auto_type * command = MTRTestOnCommandExpectingOn(@(1));
