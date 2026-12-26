@@ -35,6 +35,7 @@
 #include <app/data-model/Encode.h>
 #include <app/util/attribute-storage.h>
 #include <app/util/config.h>
+#include <clusters/ApplicationLauncher/Metadata.h>
 #include <platform/CHIPDeviceConfig.h>
 
 #include <string>
@@ -182,6 +183,22 @@ CHIP_ERROR ApplicationLauncherAttrAccess::Read(const app::ConcreteReadAttributeP
 {
     EndpointId endpoint = aPath.mEndpointId;
     Delegate * delegate = GetDelegate(endpoint);
+
+    // Content app endpoints are dynamic and have no attribute storage for the global attributes.
+    if (emberAfGetDynamicIndexFromEndpoint(endpoint) != kEmberInvalidEndpointIndex)
+    {
+        switch (aPath.mAttributeId)
+        {
+        case app::Clusters::ApplicationLauncher::Attributes::ClusterRevision::Id:
+            return aEncoder.Encode(static_cast<uint16_t>(ApplicationLauncher::kRevision));
+        case app::Clusters::ApplicationLauncher::Attributes::FeatureMap::Id: {
+            bool platform = delegate != nullptr && delegate->HasFeature(Feature::kApplicationPlatform);
+            return aEncoder.Encode(platform ? to_underlying(Feature::kApplicationPlatform) : static_cast<uint32_t>(0));
+        }
+        default:
+            break;
+        }
+    }
 
     switch (aPath.mAttributeId)
     {
