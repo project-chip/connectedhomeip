@@ -118,7 +118,7 @@ public:
         }
 
         mRebootTimer        = osTimerNew(RebootHandler, osTimerOnce, nullptr, &mRebootTimerAttr);
-        uint32_t delayTicks = ((uint64_t) osKernelGetTickFreq() * delayMs) / 1000;
+        uint32_t delayTicks = static_cast<uint32_t>((static_cast<uint64_t>(osKernelGetTickFreq()) * delayMs) / 1000);
         osTimerStart(mRebootTimer, delayTicks);
         return pw::OkStatus();
     }
@@ -135,7 +135,6 @@ private:
 
 namespace {
 
-static osThreadId_t sRpcTaskHandle;
 osThread_t sRpcTaskControlBlock;
 constexpr uint32_t kRpcTaskSize = 4096;
 uint8_t sRpcTaskStack[kRpcTaskSize];
@@ -235,7 +234,7 @@ void Init()
     pw_sys_io_Init();
 
     // Start App task.
-    sRpcTaskHandle = osThreadNew(RunRpcService, nullptr, &kRpcTaskAttr);
+    (void) osThreadNew(RunRpcService, nullptr, &kRpcTaskAttr);
 }
 } // namespace rpc
 } // namespace chip
