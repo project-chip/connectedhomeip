@@ -27,8 +27,10 @@
 #include <app/server-cluster/AttributeListBuilder.h>
 #include <app/util/util.h>
 #include <clusters/CameraAvStreamManagement/ClusterId.h>
+#include <clusters/CameraAvStreamManagement/EnumsCheck.h>
 #include <clusters/CameraAvStreamManagement/Ids.h>
 #include <clusters/CameraAvStreamManagement/Metadata.h>
+#include <clusters/shared/EnumsCheck.h>
 #include <lib/core/CHIPSafeCasts.h>
 #include <lib/support/CHIPFaultInjection.h>
 #include <lib/support/DefaultStorageKeyAllocator.h>
@@ -195,6 +197,29 @@ CHIP_ERROR CameraAVStreamManagementCluster::ValidateConfiguration() const
         VerifyOrReturnError(mImageRotation <= kMaxImageRotationDegrees, CHIP_ERROR_INVALID_ARGUMENT,
                             ChipLogError(Zcl, "CameraAVStreamMgmt[ep=%d]: Invalid default ImageRotation %u (max %u)",
                                          mPath.mEndpointId, mImageRotation, kMaxImageRotationDegrees));
+    }
+
+    if (HasFeature(Feature::kNightVision))
+    {
+        VerifyOrReturnError(EnsureKnownEnumValue(mNightVision) != TriStateAutoEnum::kUnknownEnumValue, CHIP_ERROR_INVALID_ARGUMENT,
+                            ChipLogError(Zcl, "CameraAVStreamMgmt[ep=%d]: Invalid default NightVision %u", mPath.mEndpointId,
+                                         to_underlying(mNightVision)));
+    }
+
+    if (SupportsOptAttr(OptionalAttribute::kNightVisionIllum))
+    {
+        VerifyOrReturnError(EnsureKnownEnumValue(mNightVisionIllum) != TriStateAutoEnum::kUnknownEnumValue,
+                            CHIP_ERROR_INVALID_ARGUMENT,
+                            ChipLogError(Zcl, "CameraAVStreamMgmt[ep=%d]: Invalid default NightVisionIllum %u", mPath.mEndpointId,
+                                         to_underlying(mNightVisionIllum)));
+    }
+
+    if (SupportsOptAttr(OptionalAttribute::kStatusLightBrightness))
+    {
+        VerifyOrReturnError(EnsureKnownEnumValue(mStatusLightBrightness) != Globals::ThreeLevelAutoEnum::kUnknownEnumValue,
+                            CHIP_ERROR_INVALID_ARGUMENT,
+                            ChipLogError(Zcl, "CameraAVStreamMgmt[ep=%d]: Invalid default StatusLightBrightness %u",
+                                         mPath.mEndpointId, to_underlying(mStatusLightBrightness)));
     }
 
     if (HasFeature(Feature::kSpeaker))
@@ -1159,6 +1184,8 @@ CHIP_ERROR CameraAVStreamManagementCluster::SetHardPrivacyModeOn(bool aHardPriva
 
 CHIP_ERROR CameraAVStreamManagementCluster::SetNightVision(TriStateAutoEnum aNightVision)
 {
+    VerifyOrReturnError(EnsureKnownEnumValue(aNightVision) != TriStateAutoEnum::kUnknownEnumValue,
+                        CHIP_IM_GLOBAL_STATUS(ConstraintError));
     if (mNightVision != aNightVision)
     {
         VerifyOrReturnError(mContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
@@ -1175,6 +1202,8 @@ CHIP_ERROR CameraAVStreamManagementCluster::SetNightVision(TriStateAutoEnum aNig
 
 CHIP_ERROR CameraAVStreamManagementCluster::SetNightVisionIllum(TriStateAutoEnum aNightVisionIllum)
 {
+    VerifyOrReturnError(EnsureKnownEnumValue(aNightVisionIllum) != TriStateAutoEnum::kUnknownEnumValue,
+                        CHIP_IM_GLOBAL_STATUS(ConstraintError));
     if (mNightVisionIllum != aNightVisionIllum)
     {
         VerifyOrReturnError(mContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
@@ -1344,8 +1373,20 @@ CHIP_ERROR CameraAVStreamManagementCluster::SetStatusLightEnabled(bool aStatusLi
     return SetAttributeIfDifferent(mStatusLightEnabled, aStatusLightEnabled, Attributes::StatusLightEnabled::Id);
 }
 
+/**
+ * @brief Updates and persists a known status-light brightness value.
+ *
+ * Undefined enum values return ConstraintError before any state or notification changes.
+ * A valid unchanged value is a no-op; a successful change notifies the delegate and marks the attribute for reporting.
+ *
+ * @param aStatusLightBrightness One of Auto, Low, Medium, or High.
+ * @return CHIP_NO_ERROR for a valid no-op or successful update, ConstraintError for an undefined value,
+ *         or the storage error if persistence fails.
+ */
 CHIP_ERROR CameraAVStreamManagementCluster::SetStatusLightBrightness(Globals::ThreeLevelAutoEnum aStatusLightBrightness)
 {
+    VerifyOrReturnError(EnsureKnownEnumValue(aStatusLightBrightness) != Globals::ThreeLevelAutoEnum::kUnknownEnumValue,
+                        CHIP_IM_GLOBAL_STATUS(ConstraintError));
     if (mStatusLightBrightness != aStatusLightBrightness)
     {
         VerifyOrReturnError(mContext != nullptr, CHIP_ERROR_INCORRECT_STATE);
@@ -1447,7 +1488,8 @@ void CameraAVStreamManagementCluster::LoadPersistentAttributes()
         const uint8_t defaultValue = nightVision;
         if (attrPersistence.LoadNativeEndianValue<uint8_t>(
                 ConcreteAttributePath(mPath.mEndpointId, CameraAvStreamManagement::Id, Attributes::NightVision::Id), nightVision,
-                defaultValue))
+                defaultValue) &&
+            EnsureKnownEnumValue(static_cast<TriStateAutoEnum>(nightVision)) != TriStateAutoEnum::kUnknownEnumValue)
         {
             mNightVision = static_cast<TriStateAutoEnum>(nightVision);
             ChipLogDetail(Zcl, "CameraAVStreamMgmt[ep=%d]: Loaded NightVision as %d", mPath.mEndpointId,
@@ -1455,8 +1497,8 @@ void CameraAVStreamManagementCluster::LoadPersistentAttributes()
         }
         else
         {
-            ChipLogDetail(Zcl, "CameraAVStreamMgmt[ep=%d]: Unable to load the NightVision from the KVS. Defaulting to %d",
-                          mPath.mEndpointId, to_underlying(mNightVision));
+            ChipLogDetail(Zcl, "CameraAVStreamMgmt[ep=%d]: No valid NightVision in the KVS. Defaulting to %d", mPath.mEndpointId,
+                          to_underlying(mNightVision));
         }
     }
 
@@ -1466,7 +1508,8 @@ void CameraAVStreamManagementCluster::LoadPersistentAttributes()
         const uint8_t defaultValue = nightVisionIllum;
         if (attrPersistence.LoadNativeEndianValue<uint8_t>(
                 ConcreteAttributePath(mPath.mEndpointId, CameraAvStreamManagement::Id, Attributes::NightVisionIllum::Id),
-                nightVisionIllum, defaultValue))
+                nightVisionIllum, defaultValue) &&
+            EnsureKnownEnumValue(static_cast<TriStateAutoEnum>(nightVisionIllum)) != TriStateAutoEnum::kUnknownEnumValue)
         {
             mNightVisionIllum = static_cast<TriStateAutoEnum>(nightVisionIllum);
             ChipLogDetail(Zcl, "CameraAVStreamMgmt[ep=%d]: Loaded NightVisionIllum as %d", mPath.mEndpointId,
@@ -1474,7 +1517,7 @@ void CameraAVStreamManagementCluster::LoadPersistentAttributes()
         }
         else
         {
-            ChipLogDetail(Zcl, "CameraAVStreamMgmt[ep=%d]: Unable to load the NightVisionIllum from the KVS. Defaulting to %d",
+            ChipLogDetail(Zcl, "CameraAVStreamMgmt[ep=%d]: No valid NightVisionIllum in the KVS. Defaulting to %d",
                           mPath.mEndpointId, to_underlying(mNightVisionIllum));
         }
     }
@@ -1727,7 +1770,9 @@ void CameraAVStreamManagementCluster::LoadPersistentAttributes()
         const uint8_t defaultValue    = statusLightBrightness;
         if (attrPersistence.LoadNativeEndianValue<uint8_t>(
                 ConcreteAttributePath(mPath.mEndpointId, CameraAvStreamManagement::Id, Attributes::StatusLightBrightness::Id),
-                statusLightBrightness, defaultValue))
+                statusLightBrightness, defaultValue) &&
+            EnsureKnownEnumValue(static_cast<Globals::ThreeLevelAutoEnum>(statusLightBrightness)) !=
+                Globals::ThreeLevelAutoEnum::kUnknownEnumValue)
         {
             mStatusLightBrightness = static_cast<Globals::ThreeLevelAutoEnum>(statusLightBrightness);
             ChipLogDetail(Zcl, "CameraAVStreamMgmt[ep=%d]: Loaded StatusLightBrightness as %d", mPath.mEndpointId,
@@ -1735,7 +1780,7 @@ void CameraAVStreamManagementCluster::LoadPersistentAttributes()
         }
         else
         {
-            ChipLogDetail(Zcl, "CameraAVStreamMgmt[ep=%d]: Unable to load the StatusLightBrightness from the KVS. Defaulting to %d",
+            ChipLogDetail(Zcl, "CameraAVStreamMgmt[ep=%d]: No valid StatusLightBrightness in the KVS. Defaulting to %d",
                           mPath.mEndpointId, to_underlying(mStatusLightBrightness));
         }
     }
