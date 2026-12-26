@@ -276,6 +276,14 @@ static inline void emitMetricForSetupPayload(NSString * payload)
         return;
     }
 
+    if (error) {
+        // Without a PASE session, commission: fails with an invalid-state error that would hide this one.
+        MTR_LOG_ERROR("%@ PASE session establishment with controller %@ failed: %@", self, strongController, error);
+        [self _dispatchCommissioningError:error];
+        [self stop];
+        return;
+    }
+
     // We want to use ourselves as an attestation delegate on the parameters,
     // but to avoid a reference loop, don't set ourselves directly.
     auto * attestationDelegate = [[MTRCommissioningOperationDeviceAttestationDelegate alloc] init];
