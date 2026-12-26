@@ -56,7 +56,7 @@ log = logging.getLogger(__name__)
 class TC_PS_2_3(MatterTestCommissionedDevice):
 
     def pics_TC_PS_2_3(self) -> list[str]:
-        return ["PWRTL.S"]
+        return ["PS.S"]
 
     def steps_TC_PS_2_3(self):
         return [TestStep(1, "Commission DUT to TH", ""),
