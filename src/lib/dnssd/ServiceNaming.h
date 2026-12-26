@@ -25,6 +25,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 namespace chip {
 namespace Dnssd {
@@ -57,13 +58,37 @@ CHIP_ERROR MakeInstanceName(char * buffer, size_t bufferLen, const PeerId & peer
 /// comes first) is parsed as a FABRICID-NODEID.
 CHIP_ERROR ExtractIdFromInstanceName(const char * name, PeerId * peerId);
 
+/// Checks an instance name before it is used to look up one commissionable node or commissioner.
+/// Returns false for an invalid name, including nullptr.
+bool IsValidCommissionInstanceName(const char * name);
+
 /// Generates the host name that a CHIP device is to use for a given unique
-/// identifier (MAC address or EUI64)
+/// identifier (MAC address or EUI64). Returns CHIP_ERROR_INVALID_ARGUMENT if
+/// macOrEui64 is empty.
 CHIP_ERROR MakeHostName(char * buffer, size_t bufferLen, const chip::ByteSpan & macOrEui64);
 
+/// Writes the DNS-SD subtype label for the filter, e.g. "_L3840", or an empty string for kNone.
+/// Other filter types without a Matter subtype (e.g. kInstanceName) are rejected.
 CHIP_ERROR MakeServiceSubtype(char * buffer, size_t bufferLen, DiscoveryFilter subtype);
 
+/// Writes the service type to browse for, e.g. "_matterc" or "_L3840._sub._matterc".
+/// Only filters that can be browsed for are accepted.
 CHIP_ERROR MakeServiceTypeName(char * buffer, size_t bufferLen, DiscoveryFilter nameDesc, DiscoveryType type);
+
+/// Returns the part of a DNS-SD service name after a leading "<subtype>._sub.".
+/// Other names, including nullptr, are returned unchanged.
+inline const char * SkipServiceSubtypeLabels(const char * name)
+{
+    constexpr size_t kSubtypePartLength = sizeof(kSubtypeServiceNamePart) - 1;
+
+    const char * subtypeEnd = (name != nullptr) ? strchr(name, '.') : nullptr;
+    if (subtypeEnd != nullptr && subtypeEnd != name && strncmp(subtypeEnd + 1, kSubtypeServiceNamePart, kSubtypePartLength) == 0 &&
+        subtypeEnd[1 + kSubtypePartLength] == '.')
+    {
+        return subtypeEnd + 1 + kSubtypePartLength + 1;
+    }
+    return name;
+}
 
 } // namespace Dnssd
 } // namespace chip

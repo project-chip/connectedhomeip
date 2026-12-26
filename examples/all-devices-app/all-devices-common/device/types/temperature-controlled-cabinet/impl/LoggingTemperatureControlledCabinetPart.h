@@ -22,10 +22,9 @@
 
 namespace chip::app {
 
-class LoggingTemperatureControlledCabinetPart : public TemperatureControlledCabinetPart,
-                                                public Clusters::OperationalState::Delegate,
-                                                public Clusters::IdentifyDelegate,
-                                                public TimerContext
+class LoggingTemperatureControlledCabinetPart : public Clusters::OperationalState::Delegate,
+                                                public TimerContext,
+                                                public TemperatureControlledCabinetPart
 {
 public:
     LoggingTemperatureControlledCabinetPart(TimerDelegate & timerDelegate, const char * name);
@@ -38,7 +37,7 @@ public:
     void TimerFired() override;
 
     // OperationalState::Delegate Interface
-    DataModel::Nullable<uint32_t> GetCountdownTime() override { return mCountdownTime; }
+    DataModel::Nullable<uint32_t> GetCountdownTime() override;
     CHIP_ERROR GetOperationalStateAtIndex(size_t index,
                                           Clusters::OperationalState::GenericOperationalState & operationalState) override;
     CHIP_ERROR GetOperationalPhaseAtIndex(size_t index, MutableCharSpan & operationalPhase) override;
@@ -46,12 +45,6 @@ public:
     void HandleResumeStateCallback(Clusters::OperationalState::GenericOperationalError & err) override;
     void HandleStartStateCallback(Clusters::OperationalState::GenericOperationalError & err) override;
     void HandleStopStateCallback(Clusters::OperationalState::GenericOperationalError & err) override;
-
-    // IdentifyDelegate Interface
-    void OnIdentifyStart(Clusters::IdentifyCluster & cluster) override;
-    void OnIdentifyStop(Clusters::IdentifyCluster & cluster) override;
-    void OnTriggerEffect(Clusters::IdentifyCluster & cluster) override;
-    bool IsTriggerEffectEnabled() const override { return true; }
 
 private:
     static constexpr uint32_t kEmulatedOperationDurationSec = 30;
@@ -61,7 +54,6 @@ private:
 
     const char * mName;
     TimerDelegate & mTimerDelegate;
-    Clusters::OperationalState::OperationalStateEnum mOperationalState = Clusters::OperationalState::OperationalStateEnum::kStopped;
     DataModel::Nullable<uint32_t> mCountdownTime;
 };
 

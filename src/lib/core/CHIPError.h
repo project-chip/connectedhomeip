@@ -1,6 +1,6 @@
 /*
  *
- *    Copyright (c) 2020-2025 Project CHIP Authors
+ *    Copyright (c) 2020-2026 Project CHIP Authors
  *    Copyright (c) 2013-2017 Nest Labs, Inc.
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
@@ -1036,7 +1036,15 @@ using CHIP_ERROR = ::chip::ChipError;
  */
 #define CHIP_ERROR_INVALID_PASE_PARAMETER                      CHIP_CORE_ERROR(0x38)
 
-// AVAILABLE: 0x39
+/**
+ *  @def CHIP_ERROR_PASE_AUTHENTICATION_FAILED
+ *
+ *  @brief
+ *    PASE key confirmation failed.
+ *
+ */
+#define CHIP_ERROR_PASE_AUTHENTICATION_FAILED                  CHIP_CORE_ERROR(0x39)
+
 // AVAILABLE: 0x3a
 
 /**
@@ -1592,7 +1600,14 @@ using CHIP_ERROR = ::chip::ChipError;
 #define CHIP_ERROR_ACCESS_RESTRICTED_BY_ARL                    CHIP_CORE_ERROR(0xa8)
 
 // AVAILABLE: 0xa9
-// AVAILABLE: 0xaa
+
+/**
+ *  @def CHIP_ERROR_CASE_WRONG_FABRIC
+ *
+ *  @brief
+ *    The CASE peer's NOC fabric ID does not match the expected fabric.
+ */
+#define CHIP_ERROR_CASE_WRONG_FABRIC                           CHIP_CORE_ERROR(0xaa)
 
 /**
  * @def CHIP_EVENT_ID_FOUND
@@ -1643,7 +1658,14 @@ using CHIP_ERROR = ::chip::ChipError;
  */
 #define CHIP_ERROR_DECODE_FAILED                               CHIP_CORE_ERROR(0xb0)
 
-// AVAILABLE: 0xb1
+/**
+ *  @def CHIP_ERROR_CASE_WRONG_PEER_NODEID
+ *
+ *  @brief
+ *    The CASE peer's NOC node ID does not match the expected peer node ID.
+ */
+#define CHIP_ERROR_CASE_WRONG_PEER_NODEID                      CHIP_CORE_ERROR(0xb1)
+
 // AVAILABLE: 0xb2
 
 /**
@@ -1682,8 +1704,21 @@ using CHIP_ERROR = ::chip::ChipError;
  */
 #define CHIP_ERROR_IM_MALFORMED_EVENT_PATH_IB                     CHIP_CORE_ERROR(0xb6)
 
-// AVAILABLE: 0xb7
-// AVAILABLE: 0xb8
+/**
+ *  @def CHIP_ERROR_CASE_SIGMA_DECRYPT_FAILURE
+ *
+ *  @brief
+ *    Decryption of a CASE Sigma2 or Sigma3 encrypted payload failed.
+ */
+#define CHIP_ERROR_CASE_SIGMA_DECRYPT_FAILURE                  CHIP_CORE_ERROR(0xb7)
+
+/**
+ *  @def CHIP_ERROR_CASE_SIGNATURE_MISMATCH
+ *
+ *  @brief
+ *    The CASE peer's Sigma2 or Sigma3 signature failed verification.
+ */
+#define CHIP_ERROR_CASE_SIGNATURE_MISMATCH                     CHIP_CORE_ERROR(0xb8)
 
 /**
  * @def CHIP_ERROR_IM_MALFORMED_COMMAND_DATA_IB
@@ -1728,7 +1763,13 @@ using CHIP_ERROR = ::chip::ChipError;
  */
 #define CHIP_ERROR_HSM                                         CHIP_CORE_ERROR(0xbd)
 
-// AVAILABLE: 0xbe
+/**
+ *  @def CHIP_ERROR_CASE_RESUME_MIC_MISMATCH
+ *
+ *  @brief
+ *    The Sigma2Resume MIC received by a CASE initiator failed verification.
+ */
+#define CHIP_ERROR_CASE_RESUME_MIC_MISMATCH                    CHIP_CORE_ERROR(0xbe)
 
 /**
  *  @def CHIP_ERROR_REAL_TIME_NOT_SYNCED
@@ -1797,7 +1838,14 @@ using CHIP_ERROR = ::chip::ChipError;
  */
 #define CHIP_ERROR_FABRIC_MISMATCH_ON_ICA                      CHIP_CORE_ERROR(0xc6)
 
-// AVAILABLE: 0xc7
+/**
+ *  @def CHIP_ERROR_DNS_SD_SERVICE_NOT_RUNNING
+ *
+ *  @brief
+ *    The platform DNS-SD service is not running.
+ */
+#define CHIP_ERROR_DNS_SD_SERVICE_NOT_RUNNING                  CHIP_CORE_ERROR(0xc7)
+
 // AVAILABLE: 0xc8
 
 /**

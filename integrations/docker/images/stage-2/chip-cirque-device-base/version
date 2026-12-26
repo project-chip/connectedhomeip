@@ -1,1 +1,1 @@
-latest : update ubuntu mirror server for cirque
+3 : rebuild with current ot-br-posix and retry apt fetches

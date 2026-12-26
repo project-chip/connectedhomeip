@@ -21,12 +21,17 @@ import("${chip_root}/build/chip/chip_test_suite.gni")
 chip_test_suite("tests") {
   output_name = "TestDoorLockCluster"
 
-  test_sources = [ "TestDoorLockCluster.cpp" ]
+  test_sources = [
+    "TestDoorLockCluster.cpp",
+    "TestOneBasedIndex.cpp",
+  ]
 
   cflags = [ "-Wconversion" ]
 
   public_deps = [
     "${chip_root}/src/app/clusters/door-lock-server",
+    "${chip_root}/src/app/server-cluster",
+    "${chip_root}/src/app/server-cluster:registry",
     "${chip_root}/src/app/server-cluster/testing",
     "${chip_root}/src/lib/support",
     "${chip_root}/src/lib/support:timer-delegate-mock",

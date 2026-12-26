@@ -59,6 +59,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly, nullable) id<MTRDeviceControllerDataStoreAttributeStoreMethods> controllerDataStore;
 @property (nonatomic, readonly) MTRAsyncWorkQueue<MTRDeviceController *> * concurrentSubscriptionPool;
 @property (nonatomic, readonly, nullable) NSNumber * compressedFabricID;
+- (void)addRunAssertion;
+- (void)removeRunAssertion;
 @end
 
 MTR_TESTABLE_DIRECT_MEMBERS
@@ -66,6 +68,19 @@ MTR_TESTABLE_DIRECT_MEMBERS
 + (uint16_t)publisherSelectedMaxIntervalForMinInterval:(uint16_t)requestedMinInterval
                                     maxIntervalCeiling:(uint16_t)requestedMaxInterval;
 @end
+
+#ifdef DEBUG
+@interface MTRDeviceControllerFactory (TestDebug)
+// Delivers a result to the operational browser as if mDNSResponder had reported it.  Call off the
+// Matter queue, while a controller is running.  flags are DNSServiceFlags.
+- (void)unitTestInjectOperationalBrowseResultWithFlags:(uint32_t)flags interfaceIndex:(uint32_t)interfaceIndex instanceName:(NSString *)instanceName domain:(NSString *)domain;
+// How many times the operational browser has reported an instance for nodeID.  Call off the Matter queue.
+- (NSUInteger)unitTestOperationalInstanceAddedCountForNodeID:(NSNumber *)nodeID;
+// Like the single-result call, but delivers every result in one Matter-queue turn, so no real browse
+// result can land in the middle. Each result has "flags", "interface", "instance" and "domain".
+- (void)unitTestInjectOperationalBrowseResults:(NSArray<NSDictionary<NSString *, id> *> *)results;
+@end
+#endif
 
 @interface MTRDevice (Test)
 - (BOOL)_attributeReadNeedsReadThroughForPath:(MTRAttributePath *)attributePath params:(MTRReadParams * _Nullable)params;
@@ -100,6 +115,10 @@ MTR_TESTABLE_DIRECT_MEMBERS
 - (void)unitTestSetConnectivityMonitorWaitSeconds:(NSTimeInterval)seconds;
 // Syncs onto the Matter queue: call off that queue, while the controller is running.
 - (NSUInteger)unitTestSessionRequestsWaitingOnConnectivityMonitorCount;
+- (void)unitTestReportCommissioningFailureForNodeID:(NSNumber *)nodeID
+                         networkCommissioningStatus:(nullable NSNumber *)networkCommissioningStatus
+                           connectNetworkErrorValue:(nullable NSNumber *)connectNetworkErrorValue
+                                          debugText:(nullable NSString *)debugText;
 @end
 
 @interface MTRBaseDevice (TestDebug)

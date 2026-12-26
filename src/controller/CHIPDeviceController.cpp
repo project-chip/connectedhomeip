@@ -85,6 +85,7 @@
 #include <stdlib.h>
 #include <string>
 #include <time.h>
+#include <utility>
 
 using namespace chip::app;
 using namespace chip::app::Clusters;
@@ -525,16 +526,17 @@ CHIP_ERROR DeviceCommissioner::Init(CommissionerInitParams params)
 
 #if CHIP_DEVICE_CONFIG_ENABLE_COMMISSIONER_DISCOVERY // make this commissioner discoverable
     mUdcTransportMgr = chip::Platform::New<UdcTransportMgr>();
-    ReturnErrorOnFailure(mUdcTransportMgr->Init(Transport::UdpListenParameters(mSystemState->UDPEndPointManager())
-                                                    .SetAddressType(Inet::IPAddressType::kIPv6)
-                                                    .SetListenPort(static_cast<uint16_t>(mUdcListenPort))
+    ReturnErrorOnFailure(
+        mUdcTransportMgr->Init(Transport::UdpListenParameters(mSystemState->UDPEndPointManager())
+                                   .SetAddressType(Inet::IPAddressType::kIPv6)
+                                   .SetListenPort(static_cast<uint16_t>(mUdcListenPort))
 #if INET_CONFIG_ENABLE_IPV4
-                                                    ,
-                                                Transport::UdpListenParameters(mSystemState->UDPEndPointManager())
-                                                    .SetAddressType(Inet::IPAddressType::kIPv4)
-                                                    .SetListenPort(static_cast<uint16_t>(mUdcListenPort))
+                                   ,
+                               Transport::OptionalTransport(Transport::UdpListenParameters(mSystemState->UDPEndPointManager())
+                                                                .SetAddressType(Inet::IPAddressType::kIPv4)
+                                                                .SetListenPort(static_cast<uint16_t>(mUdcListenPort)))
 #endif // INET_CONFIG_ENABLE_IPV4
-                                                    ));
+                                   ));
 
     mUdcServer = chip::Platform::New<UserDirectedCommissioningServer>();
     mUdcTransportMgr->SetSessionManager(mUdcServer);
@@ -702,13 +704,10 @@ CHIP_ERROR DeviceCommissioner::PairDevice(NodeId remoteDeviceId, const char * se
                                           Optional<SetUpCodePairer::ThreadMeshcopCommissionParameters> meshcopCommissionParams)
 {
     MATTER_TRACE_SCOPE("PairDevice", "DeviceCommissioner");
-#if CHIP_SUPPORT_THREAD_MESHCOP
-    if (meshcopCommissionParams.HasValue())
-    {
-        mSetUpCodePairer.SetThreadMeshcopCommissionParamsAndProxy(meshcopCommissionParams.Value(), &mThreadMeshcopCommissionProxy);
-    }
-#endif
     ReturnErrorOnFailure(mDefaultCommissioner->SetCommissioningParameters(params));
+#if CHIP_SUPPORT_THREAD_MESHCOP
+    mSetUpCodePairer.SetThreadMeshcopCommissionParamsAndProxy(meshcopCommissionParams, &mThreadMeshcopCommissionProxy);
+#endif
 
     return mSetUpCodePairer.PairDevice(remoteDeviceId, setUpCode, SetupCodePairerBehaviour::kCommission, discoveryType,
                                        resolutionData);
@@ -732,6 +731,9 @@ CHIP_ERROR DeviceCommissioner::PairDevice(NodeId remoteDeviceId, const char * se
                                           Optional<Dnssd::CommonResolutionData> resolutionData)
 {
     MATTER_TRACE_SCOPE("PairDevice", "DeviceCommissioner");
+#if CHIP_SUPPORT_THREAD_MESHCOP
+    mSetUpCodePairer.SetThreadMeshcopCommissionParamsAndProxy(NullOptional, nullptr);
+#endif
     return mSetUpCodePairer.PairDevice(remoteDeviceId, setUpCode, SetupCodePairerBehaviour::kCommission, discoveryType,
                                        resolutionData);
 }
@@ -808,10 +810,7 @@ DeviceCommissioner::EstablishPASEConnection(NodeId remoteDeviceId, const char * 
 {
     MATTER_TRACE_SCOPE("EstablishPASEConnection", "DeviceCommissioner");
 #if CHIP_SUPPORT_THREAD_MESHCOP
-    if (meshcopCommissionParams.HasValue())
-    {
-        mSetUpCodePairer.SetThreadMeshcopCommissionParamsAndProxy(meshcopCommissionParams.Value(), &mThreadMeshcopCommissionProxy);
-    }
+    mSetUpCodePairer.SetThreadMeshcopCommissionParamsAndProxy(meshcopCommissionParams, &mThreadMeshcopCommissionProxy);
 #endif
     return mSetUpCodePairer.PairDevice(remoteDeviceId, setUpCode, SetupCodePairerBehaviour::kPaseOnly, discoveryType,
                                        resolutionData);
@@ -1243,6 +1242,7 @@ void DeviceCommissioner::CancelCommissioningInteractions()
     {
         ChipLogDetail(Controller, "Cancelling read request for step '%s'", StageToString(mCommissioningStage));
         mReadClient.reset(); // destructor cancels
+        mReadError = CHIP_NO_ERROR;
         mAttributeCache.reset();
     }
     if (mInvokeCancelFn)
@@ -2588,13 +2588,29 @@ void DeviceCommissioner::OnDeviceConnectionRetryFn(void * context, const ScopedN
 #endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
 
 // ClusterStateCache::Callback / ReadClient::Callback
+void DeviceCommissioner::OnError(CHIP_ERROR error)
+{
+    // The read failed as a whole, e.g. it timed out because the commissionee went away. OnDone follows.
+    mReadError = error;
+}
+
 void DeviceCommissioner::OnDone(app::ReadClient * readClient)
 {
     VerifyOrDie(readClient != nullptr && readClient == mReadClient.get());
     mReadClient.reset();
+    CHIP_ERROR readError = std::exchange(mReadError, CHIP_NO_ERROR);
     switch (mCommissioningStage)
     {
     case CommissioningStage::kReadCommissioningInfo:
+        if (readError != CHIP_NO_ERROR)
+        {
+            // The read failed, so mAttributeCache can't be trusted: an attribute missing from it may still exist on the
+            // commissionee, and commissioning on from that cache could configure the device incorrectly.
+            ChipLogError(Controller, "Failed to read commissioning info: %" CHIP_ERROR_FORMAT, readError.Format());
+            mAttributeCache.reset();
+            CommissioningStageComplete(readError);
+            break;
+        }
         ContinueReadingCommissioningInfo(mCommissioningDelegate->GetCommissioningParameters());
         break;
     default:
@@ -4603,7 +4619,7 @@ void DeviceCommissioner::PerformCommissioningStep(DeviceProxy * proxy, Commissio
         // StayActive Command happens over CASE Connection
         IcdManagement::Commands::StayActiveRequest::Type request;
         request.stayActiveDuration = params.GetICDStayActiveDurationMsec().Value();
-        ChipLogError(Controller, "Send ICD StayActive with Duration %u", request.stayActiveDuration);
+        ChipLogError(Controller, "Send ICD StayActive with Duration %" PRIu32, request.stayActiveDuration);
         CHIP_ERROR err =
             SendCommissioningCommand(proxy, request, OnICDManagementStayActiveResponse, OnBasicFailure, endpoint, timeout);
         if (err != CHIP_NO_ERROR)

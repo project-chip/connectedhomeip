@@ -31,10 +31,32 @@
 using namespace chip;
 using namespace chip::app;
 using namespace chip::app::Clusters;
+using chip::Protocols::InteractionModel::Status;
 
 namespace chip {
 namespace app {
 namespace Clusters {
+
+CHIP_ERROR BindingCluster::Startup(ServerClusterContext & context)
+{
+    ReturnErrorOnFailure(DefaultServerCluster::Startup(context));
+    mClusterContext.bindingTable.AddListener(*this);
+    return CHIP_NO_ERROR;
+}
+
+void BindingCluster::Shutdown(ClusterShutdownType shutdownType)
+{
+    mClusterContext.bindingTable.RemoveListener(*this);
+    DefaultServerCluster::Shutdown(shutdownType);
+}
+
+void BindingCluster::OnBindingsChanged(EndpointId endpointId)
+{
+    if (endpointId == mPath.mEndpointId)
+    {
+        NotifyAttributeChanged(Binding::Attributes::Binding::Id);
+    }
+}
 
 bool BindingCluster::IsValidBinding(const EndpointId localEndpoint, const TargetStructType & entry)
 {
@@ -127,7 +149,7 @@ DataModel::ActionReturnStatus BindingCluster::ReadAttribute(const DataModel::Rea
     default:
         break;
     }
-    return Protocols::InteractionModel::Status::UnsupportedAttribute;
+    return Status::UnsupportedAttribute;
 }
 
 DataModel::ActionReturnStatus BindingCluster::WriteAttribute(const DataModel::WriteAttributeRequest & request,
@@ -153,7 +175,7 @@ DataModel::ActionReturnStatus BindingCluster::WriteAttribute(const DataModel::Wr
                 {
                     if (bindingTableIter->type == Binding::MATTER_UNICAST_BINDING)
                     {
-                        TEMPORARY_RETURN_IGNORED mClusterContext.bindingManager.UnicastBindingRemoved(bindingTableIter.GetIndex());
+                        ReturnErrorOnFailure(mClusterContext.bindingManager.UnicastBindingRemoved(bindingTableIter.GetIndex()));
                     }
                     ReturnErrorOnFailure(mClusterContext.bindingTable.RemoveAt(bindingTableIter));
                 }
@@ -186,17 +208,15 @@ DataModel::ActionReturnStatus BindingCluster::WriteAttribute(const DataModel::Wr
             ReturnErrorOnFailure(decoder.Decode(target));
             if (!IsValidBinding(request.path.mEndpointId, target))
             {
-                return CHIP_IM_GLOBAL_STATUS(ConstraintError);
+                return Status::ConstraintError;
             }
             return CreateBindingEntry(target, request.path.mEndpointId);
         }
-        return CHIP_IM_GLOBAL_STATUS(UnsupportedWrite);
+        return Status::UnsupportedWrite;
     }
-    break;
     default:
-        break;
+        return Status::UnsupportedWrite;
     }
-    return Protocols::InteractionModel::Status::UnsupportedWrite;
 }
 
 void BindingCluster::ListAttributeWriteNotification(const ConcreteAttributePath & path, DataModel::ListWriteOperation opType,

@@ -27,7 +27,7 @@ namespace app {
 /**
  * Concrete implementation of OccupancySensor that logs occupancy and hold time transitions.
  */
-class LoggingOccupancySensor : public OccupancySensor, public Clusters::OccupancySensingDelegate, public TimerContext
+class LoggingOccupancySensor : public Clusters::OccupancySensingDelegate, public OccupancySensor, public TimerContext
 {
 public:
     LoggingOccupancySensor(TimerDelegate & timerDelegate);

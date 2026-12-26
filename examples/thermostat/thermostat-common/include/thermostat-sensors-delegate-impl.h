@@ -50,6 +50,7 @@ public:
     CHIP_ERROR
     AppendToPendingSensorScheduleTransitions(const SensorScheduleTransitionStructWithOwnedMembers & transition) override;
     CHIP_ERROR CommitPendingSensorScheduleTransitions() override;
+    std::optional<System::Clock::Milliseconds16> GetMaxAtomicWriteTimeout(chip::AttributeId attributeId) override;
 
 private:
     void InitializeSensors();

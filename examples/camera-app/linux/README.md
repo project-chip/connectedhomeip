@@ -34,6 +34,10 @@ sudo apt install \
   libcurl4-openssl-dev
 ```
 
+Push AV uploads pass their TLS certificates to curl in memory, which needs curl
+7.77.0 or later. Ubuntu 22.04 and later meet this. Debian 11 (bullseye) ships
+curl 7.74.0, so install curl 7.77.0 or later there before building.
+
 ### 2. Building
 
 1. Initialize the Build Environment This command configures your shell with the
@@ -78,7 +82,7 @@ environment to ensure all dependencies are correct.
 1. Pull the Cross-Compilation Docker Image
 
 ```
-docker pull ghcr.io/project-chip/chip-build-crosscompile:215
+docker pull ghcr.io/project-chip/chip-build-crosscompile:224
 ```
 
 2. Run the Docker Container This command starts an interactive shell inside the
@@ -86,7 +90,7 @@ docker pull ghcr.io/project-chip/chip-build-crosscompile:215
    container's /var/connectedhomeip directory.
 
 ```
-docker run -it -v ~/connectedhomeip:/var/connectedhomeip ghcr.io/project-chip/chip-build-crosscompile:215 /bin/bash
+docker run -it -v ~/connectedhomeip:/var/connectedhomeip ghcr.io/project-chip/chip-build-crosscompile:224 /bin/bash
 ```
 
 3. Build Inside the Container From within the Docker container's shell, execute

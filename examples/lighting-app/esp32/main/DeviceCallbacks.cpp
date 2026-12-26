@@ -18,7 +18,6 @@
 #include "AppTask.h"
 
 #include "DeviceCallbacks.h"
-#include "Globals.h"
 #include "LEDWidget.h"
 
 #include <app/util/util.h>
@@ -143,10 +142,10 @@ void emberAfOnOffClusterInitCallback(EndpointId endpoint)
 
 void AppDeviceCallbacksDelegate::OnIPv4ConnectivityEstablished()
 {
-    wifiLED.Set(true);
+    ChipLogProgress(DeviceLayer, "IPv4 Connectivity Established");
 }
 
 void AppDeviceCallbacksDelegate::OnIPv4ConnectivityLost()
 {
-    wifiLED.Set(false);
+    ChipLogProgress(DeviceLayer, "IPv4 Connectivity Lost");
 }

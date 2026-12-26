@@ -24,6 +24,12 @@ from .builder import Builder, BuilderOutput, OutDirLock, lock_output_dir
 
 log = logging.getLogger(__name__)
 
+# ESP-IDF Component Manager unpacks components into a shared user cache across
+# apps, so parallel `idf.py reconfigure` calls race on that cache even for
+# distinct example directories. Serialize ESP32 generation on this constant key;
+# compilation in _build() still locks per example directory.
+ESP32_GENERATE_LOCK_KEY = 'esp32:idf-component-manager'
+
 
 class Esp32Board(Enum):
     DevKitC = auto()
@@ -45,7 +51,6 @@ class Esp32App(Enum):
     LOCK = auto()
     SHELL = auto()
     BRIDGE = auto()
-    TEMPERATURE_MEASUREMENT = auto()
     TESTS = auto()
     OTA_REQUESTOR = auto()
     OTA_PROVIDER = auto()
@@ -72,8 +77,6 @@ class Esp32App(Enum):
             return 'examples/shell'
         if self == Esp32App.BRIDGE:
             return 'examples/bridge-app'
-        if self == Esp32App.TEMPERATURE_MEASUREMENT:
-            return 'examples/temperature-measurement-app'
         if self == Esp32App.OTA_REQUESTOR:
             return 'examples/ota-requestor-app'
         if self == Esp32App.OTA_PROVIDER:
@@ -104,8 +107,6 @@ class Esp32App(Enum):
             return 'chip-shell'
         if self == Esp32App.BRIDGE:
             return 'chip-bridge-app'
-        if self == Esp32App.TEMPERATURE_MEASUREMENT:
-            return 'chip-temperature-measurement-app'
         if self == Esp32App.OTA_REQUESTOR:
             return 'chip-ota-requestor-app'
         if self == Esp32App.OTA_PROVIDER:
@@ -140,8 +141,7 @@ def DefaultsFileName(board: Esp32Board, app: Esp32App, enable_rpcs: bool):
                         Esp32App.ALL_CLUSTERS_MINIMAL,
                         Esp32App.LIGHT,
                         Esp32App.OTA_REQUESTOR,
-                        Esp32App.OTA_PROVIDER,
-                        Esp32App.TEMPERATURE_MEASUREMENT}
+                        Esp32App.OTA_PROVIDER}
     if app == Esp32App.TESTS:
         return 'sdkconfig_qemu.defaults'
 
@@ -155,11 +155,7 @@ def DefaultsFileName(board: Esp32Board, app: Esp32App, enable_rpcs: bool):
         # a subset of apps have m5stack specific configurations. However others
         # just compile for the same devices as aDevKitC
         specific_apps = {
-            Esp32App.ALL_CLUSTERS,
-            Esp32App.ALL_CLUSTERS_MINIMAL,
             Esp32App.ALL_DEVICES,
-            Esp32App.LIGHT,
-            Esp32App.OTA_REQUESTOR,
         }
         if app in specific_apps:
             return f'sdkconfig_m5stack{rpc}.defaults'
@@ -225,9 +221,9 @@ class Esp32Builder(Builder):
         if os.path.exists(os.path.join(self.output_dir, 'build.ninja')):
             return
 
-        example_lock = self.output_dir_lock.lock_dir(
-            os.path.join(self.root, self.ExamplePath)) if self.output_dir_lock else contextlib.nullcontext()
-        with example_lock:
+        generate_lock = self.output_dir_lock.lock_dir(
+            ESP32_GENERATE_LOCK_KEY) if self.output_dir_lock else contextlib.nullcontext()
+        with generate_lock:
             defaults = os.path.join(self.ExamplePath, DefaultsFileName(
                 self.board, self.app, self.enable_rpcs))
 

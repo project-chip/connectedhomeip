@@ -35,7 +35,6 @@ class Efr32App(Enum):
     THERMOSTAT = auto()
     PUMP = auto()
     UNIT_TEST = auto()
-    AIR_QUALITY_SENSOR = auto()
     CLOSURE = auto()
     SMOKE_CO_ALARM = auto()
     ALL_DEVICES = auto()
@@ -55,8 +54,6 @@ class Efr32App(Enum):
             return 'thermostat'
         if self == Efr32App.PUMP:
             return 'pump-app'
-        if self == Efr32App.AIR_QUALITY_SENSOR:
-            return 'air-quality-sensor-app'
         if self == Efr32App.CLOSURE:
             return 'closure-app'
         if self == Efr32App.SMOKE_CO_ALARM:
@@ -82,8 +79,6 @@ class Efr32App(Enum):
             return 'matter-silabs-pump-example'
         if self == Efr32App.UNIT_TEST:
             return 'matter-silabs-device_tests'
-        if self == Efr32App.AIR_QUALITY_SENSOR:
-            return 'matter-silabs-air-quality-sensor-example'
         if self == Efr32App.CLOSURE:
             return 'matter-silabs-closure-example'
         if self == Efr32App.SMOKE_CO_ALARM:
@@ -109,8 +104,6 @@ class Efr32App(Enum):
             return 'pump_app.flashbundle.txt'
         if self == Efr32App.UNIT_TEST:
             return os.path.join('tests', 'efr32_device_tests.flashbundle.txt')
-        if self == Efr32App.AIR_QUALITY_SENSOR:
-            return 'air_quality_sensor_app.flashbundle.txt'
         if self == Efr32App.CLOSURE:
             return 'closure_app.flashbundle.txt'
         if self == Efr32App.SMOKE_CO_ALARM:

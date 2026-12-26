@@ -74,32 +74,40 @@ The application supports the following device types (specified via the
 -   `air-quality-sensor-full-simulated`
 -   `air-quality-sensor-simulated`
 -   `ambient-context-sensor`
+-   `basic-video-player`
 -   `battery-storage-simulated`
 -   `bridged-node`
 -   `chime`
 -   `closure-barrier`
 -   `closure-cabinet`
+-   `closure-controller`
 -   `closure-door`
 -   `closure-garage-door`
 -   `closure-gate`
 -   `closure-no-ps-no-sp-simulated`
 -   `closure-simulated`
 -   `closure-window`
+-   `color-dimmer-switch`
 -   `commissioning-proxy`
 -   `contact-sensor`
 -   `cooktop`
 -   `device-energy-management`
 -   `dimmable-light`
 -   `dimmable-plug-in-unit`
+-   `dimmer-switch`
 -   `dishwasher-simulated`
 -   `doorbell`
+-   `electrical-energy-tariff`
 -   `electrical-sensor-simulated`
+-   `electrical-surge-protector`
 -   `extractor-hood`
 -   `fan`
 -   `fan-no-onoff`
 -   `flow-sensor`
 -   `flow-sensor-simulated`
 -   `generic-switch`
+-   `heat-pump`
+-   `heat-pump-thermostat-client`
 -   `humidity-conditioner`
 -   `humidity-sensor`
 -   `humidity-sensor-simulated`
@@ -118,6 +126,7 @@ The application supports the following device types (specified via the
 -   `on-off-light-switch`
 -   `on-off-plug-in-unit`
 -   `on-off-plug-with-sensors`
+-   `on-off-sensor`
 -   `oven`
 -   `oven-2`
 -   `power-source`
@@ -134,10 +143,16 @@ The application supports the following device types (specified via the
 -   `smoke-co-alarm`
 -   `soil-sensor`
 -   `soil-sensor-simulated`
+-   `solar-power`
+-   `solar-power-four-panels`
+-   `solar-power-three-phase`
+-   `solar-power-two-strings`
+-   `solar-power-two-strings-four-panels`
 -   `speaker`
 -   `temperature-sensor`
 -   `temperature-sensor-simulated`
 -   `thermostat`
+-   `thermostat-controller`
 -   `thread-border-router-simulated`
 -   `water-freeze-detector`
 -   `water-heater`
@@ -145,6 +160,7 @@ The application supports the following device types (specified via the
 -   `water-valve`
 -   `window-covering`
 -   `window-covering-awning`
+-   `window-covering-controller`
 -   `window-covering-curtain`
 -   `window-covering-pergola`
 -   `window-covering-shutter`
@@ -185,6 +201,12 @@ Build the application using the following command:
 ```bash
 ./scripts/build/build_examples.py --target linux-x64-all-devices-boringssl-no-ble build
 ```
+
+[!NOTE] The `linux-x64-*` targets require a Linux build host (e.g. CI or a
+container). On macOS, use `darwin-arm64-all-devices-boringssl-no-ble` for Apple
+silicon, or `darwin-x64-all-devices-boringssl-no-ble` for Intel Macs. Run
+`./scripts/build/build_examples.py targets` to list the targets available on
+your host.
 
 ## Running the Application
 
@@ -343,7 +365,7 @@ BLE and so omits the proxy:
 ```bash
 # From the root of your checkout, on the host:
 docker run -it --user "$(id -u):$(id -g)" -v "$PWD":"$PWD" -w "$PWD" \
-    ghcr.io/project-chip/chip-build-crosscompile:215 /bin/bash
+    ghcr.io/project-chip/chip-build-crosscompile:224 /bin/bash
 
 # Then, inside the container:
 ./scripts/run_in_build_env.sh "./scripts/build/build_examples.py --target linux-arm64-all-devices-boringssl-clang build"

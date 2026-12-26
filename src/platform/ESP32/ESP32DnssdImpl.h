@@ -32,7 +32,7 @@ enum class ContextType
 struct GenericContext
 {
     ContextType mContextType;
-    char mType[kDnssdTypeMaxSize + 1];
+    char mType[kDnssdFullTypeAndProtocolMaxSize + 1];
     DnssdServiceProtocol mProtocol;
     Inet::InterfaceId mInterfaceId;
     void * mCbContext;
@@ -59,12 +59,26 @@ struct GenericContext
     }
 };
 
+/// An instance found by an mdns subtype browse.
+struct BrowsedInstance
+{
+    char mName[Common::kInstanceNameMaxLength + 1];
+    esp_netif_t * mNetif;
+    uint32_t mTtlSeconds;
+    /// Bit (1 << mdns_ip_protocol_t) for each IP protocol that has the instance.
+    uint8_t mIpProtocols;
+    BrowsedInstance * mNext;
+};
+
 struct BrowseContext : public GenericContext
 {
     DnssdBrowseCallback mBrowseCb;
     Inet::IPAddressType mAddressType;
     mdns_search_once_t * mPtrQueryHandle;
     mdns_result_t * mPtrQueryResult = nullptr;
+    /// True while this context uses an mdns subtype browse.
+    bool mUsesMdnsBrowse                = false;
+    BrowsedInstance * mBrowsedInstances = nullptr;
     BrowseContext(const char * type, DnssdServiceProtocol protocol, Inet::InterfaceId ifId, mdns_search_once_t * queryHandle,
                   Inet::IPAddressType addrType, DnssdBrowseCallback cb, void * cbCtx) :
         GenericContext(ContextType::Browse, type, protocol, ifId, cbCtx),
@@ -74,6 +88,12 @@ struct BrowseContext : public GenericContext
 
     ~BrowseContext()
     {
+        while (mBrowsedInstances)
+        {
+            BrowsedInstance * next = mBrowsedInstances->mNext;
+            chip::Platform::Delete(mBrowsedInstances);
+            mBrowsedInstances = next;
+        }
         if (mPtrQueryResult)
         {
             mdns_query_results_free(mPtrQueryResult);

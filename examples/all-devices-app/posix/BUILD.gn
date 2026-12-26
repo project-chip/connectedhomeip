@@ -13,11 +13,20 @@
 # limitations under the License.
 
 import("//build_overrides/chip.gni")
+import(
+    "${chip_root}/examples/all-devices-app/all-devices-common/device-factory/enabled_devices.gni")
 import("${chip_root}/examples/common/pigweed/pigweed_rpcs.gni")
 import("${chip_root}/src/app/common_flags.gni")
+import("${chip_root}/src/ble/ble.gni")
 import("${chip_root}/src/lib/core/core.gni")
 import("${chip_root}/src/platform/device.gni")
 import("${chip_root}/src/tracing/tracing_args.gni")
+
+_enable_linux_commissioning_proxy =
+    chip_device_platform != "darwin" &&
+    (all_devices_enabled_devices == [] ||
+     filter_include(all_devices_enabled_devices, [ "commissioning-proxy" ]) !=
+     []) && (chip_config_network_layer_ble || chip_device_config_enable_wifipaf)
 
 if (chip_enable_pw_rpc) {
   import("//build_overrides/pigweed.gni")
@@ -39,6 +48,7 @@ source_set("device-instances") {
     "DeviceInstances.cpp",
     "DeviceInstances.h",
     "PosixDeviceFactory.h",
+    "include/PlatformCommissioningProxyOverride.h",
   ]
 
   public_deps = [
@@ -49,13 +59,17 @@ source_set("device-instances") {
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/air-purifier",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/ambient-context-sensor",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/ambient-context-sensor:posix",
+    "${chip_root}/examples/all-devices-app/all-devices-common/device/types/basic-video-player",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/battery-storage:simulated",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/boolean-state-sensor",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/boolean-state-sensor:posix",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/bridged-node",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/chime",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/closure",
+    "${chip_root}/examples/all-devices-app/all-devices-common/device/types/closure-controller",
+    "${chip_root}/examples/all-devices-app/all-devices-common/device/types/closure-controller:posix",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/closure-panel",
+    "${chip_root}/examples/all-devices-app/all-devices-common/device/types/color-dimmer-switch",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/color-temperature-light",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/cooktop",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/device-energy-management",
@@ -63,16 +77,21 @@ source_set("device-instances") {
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/dimmable-light:posix",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/dimmable-plug-in-unit",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/dimmable-plug-in-unit:posix",
+    "${chip_root}/examples/all-devices-app/all-devices-common/device/types/dimmer-switch",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/dishwasher",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/doorbell",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/doorbell:posix",
+    "${chip_root}/examples/all-devices-app/all-devices-common/device/types/electrical-energy-tariff",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/electrical-sensor",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/electrical-sensor:posix",
+    "${chip_root}/examples/all-devices-app/all-devices-common/device/types/electrical-surge-protector",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/extended-color-light",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/extractor-hood",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/fan",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/flow-sensor",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/generic-switch",
+    "${chip_root}/examples/all-devices-app/all-devices-common/device/types/heat-pump:simulated",
+    "${chip_root}/examples/all-devices-app/all-devices-common/device/types/heat-pump:simulated-posix",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/humidity-conditioner",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/humidity-sensor",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/irrigation-system",
@@ -97,13 +116,15 @@ source_set("device-instances") {
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/on-off-plug-in-unit:posix",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/on-off-plug-in-unit:with-sensors",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/on-off-plug-in-unit:with-sensors-posix",
+    "${chip_root}/examples/all-devices-app/all-devices-common/device/types/on-off-sensor",
+    "${chip_root}/examples/all-devices-app/all-devices-common/device/types/on-off-sensor:posix",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/oven",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/pressure-sensor",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/proximity-ranger",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/proximity-ranger:posix",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/refrigerator",
-    "${chip_root}/examples/all-devices-app/all-devices-common/device/types/robotic-vacuum-cleaner",
-    "${chip_root}/examples/all-devices-app/all-devices-common/device/types/robotic-vacuum-cleaner:posix",
+    "${chip_root}/examples/all-devices-app/all-devices-common/device/types/robotic-vacuum-cleaner:simulated",
+    "${chip_root}/examples/all-devices-app/all-devices-common/device/types/robotic-vacuum-cleaner:simulated-posix",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/room-air-conditioner:logging",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/root-node",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/root-node:posix",
@@ -111,12 +132,17 @@ source_set("device-instances") {
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/root-node:wifi",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/smoke-co-alarm",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/soil-sensor",
+    "${chip_root}/examples/all-devices-app/all-devices-common/device/types/solar-power:simulated",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/speaker",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/thermostat",
+    "${chip_root}/examples/all-devices-app/all-devices-common/device/types/thermostat-controller",
+    "${chip_root}/examples/all-devices-app/all-devices-common/device/types/thermostat-controller:posix",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/thread-border-router",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/water-heater:simulated",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/water-valve",
     "${chip_root}/examples/all-devices-app/all-devices-common/device/types/window-covering",
+    "${chip_root}/examples/all-devices-app/all-devices-common/device/types/window-covering-controller",
+    "${chip_root}/examples/all-devices-app/all-devices-common/device/types/window-covering-controller:posix",
     "${chip_root}/examples/all-devices-app/all-devices-common/oob-accessors:oob-accessors",
     "${chip_root}/examples/all-devices-app/posix/app_options:device-type-parser",
     "${chip_root}/examples/all-devices-app/posix/named_pipe",
@@ -128,9 +154,9 @@ source_set("device-instances") {
   ]
 
   if (chip_device_platform == "darwin") {
-    public_deps += [ "${chip_root}/examples/all-devices-app/posix/darwin" ]
+    public_deps += [ "darwin" ]
   } else {
-    public_deps += [ "${chip_root}/examples/all-devices-app/posix/linux" ]
+    public_deps += [ "linux" ]
   }
 
   if (chip_terms_and_conditions_required) {
@@ -138,6 +164,16 @@ source_set("device-instances") {
   }
 
   public_configs = [ ":posix-includes" ]
+}
+
+source_set("commissioning-proxy-override-disabled") {
+  sources = [ "CommissioningProxyOverride_Disabled.cpp" ]
+
+  public_deps = [
+    ":device-instances",
+    "${chip_root}/src/credentials",
+    "${chip_root}/src/lib/support",
+  ]
 }
 
 executable("all-devices-app") {
@@ -174,9 +210,15 @@ executable("all-devices-app") {
   }
 
   if (chip_device_platform == "darwin") {
-    deps += [ "${chip_root}/examples/all-devices-app/posix/darwin" ]
+    deps += [ "darwin" ]
   } else {
-    deps += [ "${chip_root}/examples/all-devices-app/posix/linux" ]
+    deps += [ "linux" ]
+  }
+
+  if (_enable_linux_commissioning_proxy) {
+    deps += [ "linux:commissioning-proxy-override" ]
+  } else {
+    deps += [ ":commissioning-proxy-override-disabled" ]
   }
 
   configs += [ ":posix-includes" ]

@@ -21,15 +21,16 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <lib/support/CodeUtils.h>
 #include <lib/support/Span.h>
 
 namespace chip {
 namespace Encoding {
 
-class BufferWriter
+class CHIP_LIFETIME_VIEW BufferWriter
 {
 public:
-    BufferWriter(uint8_t * buf, size_t len) : mBuf(buf), mSize(len), mNeeded(0)
+    BufferWriter(uint8_t * buf CHIP_LIFETIME_BOUND, size_t len) : mBuf(buf), mSize(len), mNeeded(0)
     {
         if (buf == nullptr)
         {
@@ -41,18 +42,18 @@ public:
     BufferWriter & operator=(const BufferWriter & other) = default;
 
     /// Append a null terminated string, exclude the null terminator
-    BufferWriter & Put(const char * s);
+    BufferWriter & Put(const char * s) CHIP_LIFETIME_BOUND;
 
     /// Raw append a buffer, regardless of endianess.
     /// This is memmove-safe: if `buf` points to the underlying buffer, where output
     /// will be written, and the overlap is legal for a memmove to have worked properly,
     /// then this method will properly copy data.
-    BufferWriter & Put(const void * buf, size_t len);
+    BufferWriter & Put(const void * buf, size_t len) CHIP_LIFETIME_BOUND;
 
     /// Append a single byte
-    BufferWriter & Put(uint8_t c);
+    BufferWriter & Put(uint8_t c) CHIP_LIFETIME_BOUND;
 
-    BufferWriter & Skip(size_t len)
+    BufferWriter & Skip(size_t len) CHIP_LIFETIME_BOUND
     {
         mNeeded += len;
         return *this;
@@ -96,30 +97,30 @@ protected:
 };
 
 template <class Derived>
-class EndianBufferWriterBase : public BufferWriter
+class CHIP_LIFETIME_VIEW EndianBufferWriterBase : public BufferWriter
 {
 public:
     // typed BufferWriter forwards
 
-    Derived & Put(const char * s) { return static_cast<Derived &>(BufferWriter::Put(s)); }
-    Derived & Put(const void * buf, size_t len) { return static_cast<Derived &>(BufferWriter::Put(buf, len)); }
-    Derived & Put(uint8_t c) { return static_cast<Derived &>(BufferWriter::Put(c)); }
-    Derived & Skip(size_t len) { return static_cast<Derived &>(BufferWriter::Skip(len)); }
+    Derived & Put(const char * s) CHIP_LIFETIME_BOUND { return static_cast<Derived &>(BufferWriter::Put(s)); }
+    Derived & Put(const void * buf, size_t len) CHIP_LIFETIME_BOUND { return static_cast<Derived &>(BufferWriter::Put(buf, len)); }
+    Derived & Put(uint8_t c) CHIP_LIFETIME_BOUND { return static_cast<Derived &>(BufferWriter::Put(c)); }
+    Derived & Skip(size_t len) CHIP_LIFETIME_BOUND { return static_cast<Derived &>(BufferWriter::Skip(len)); }
 
     // write an integer into a buffer, in an endian-specific way
 
-    Derived & Put8(uint8_t c) { return static_cast<Derived *>(this)->Put(c); }
-    Derived & Put16(uint16_t x) { return static_cast<Derived *>(this)->EndianPut(x, sizeof(x)); }
-    Derived & Put32(uint32_t x) { return static_cast<Derived *>(this)->EndianPut(x, sizeof(x)); }
-    Derived & Put64(uint64_t x) { return static_cast<Derived *>(this)->EndianPut(x, sizeof(x)); }
+    Derived & Put8(uint8_t c) CHIP_LIFETIME_BOUND { return static_cast<Derived *>(this)->Put(c); }
+    Derived & Put16(uint16_t x) CHIP_LIFETIME_BOUND { return static_cast<Derived *>(this)->EndianPut(x, sizeof(x)); }
+    Derived & Put32(uint32_t x) CHIP_LIFETIME_BOUND { return static_cast<Derived *>(this)->EndianPut(x, sizeof(x)); }
+    Derived & Put64(uint64_t x) CHIP_LIFETIME_BOUND { return static_cast<Derived *>(this)->EndianPut(x, sizeof(x)); }
 
-    Derived & PutSigned8(int8_t x) { return static_cast<Derived *>(this)->EndianPutSigned(x, sizeof(x)); }
-    Derived & PutSigned16(int16_t x) { return static_cast<Derived *>(this)->EndianPutSigned(x, sizeof(x)); }
-    Derived & PutSigned32(int32_t x) { return static_cast<Derived *>(this)->EndianPutSigned(x, sizeof(x)); }
-    Derived & PutSigned64(int64_t x) { return static_cast<Derived *>(this)->EndianPutSigned(x, sizeof(x)); }
+    Derived & PutSigned8(int8_t x) CHIP_LIFETIME_BOUND { return static_cast<Derived *>(this)->EndianPutSigned(x, sizeof(x)); }
+    Derived & PutSigned16(int16_t x) CHIP_LIFETIME_BOUND { return static_cast<Derived *>(this)->EndianPutSigned(x, sizeof(x)); }
+    Derived & PutSigned32(int32_t x) CHIP_LIFETIME_BOUND { return static_cast<Derived *>(this)->EndianPutSigned(x, sizeof(x)); }
+    Derived & PutSigned64(int64_t x) CHIP_LIFETIME_BOUND { return static_cast<Derived *>(this)->EndianPutSigned(x, sizeof(x)); }
 
 protected:
-    EndianBufferWriterBase(uint8_t * buf, size_t len) : BufferWriter(buf, len) {}
+    EndianBufferWriterBase(uint8_t * buf CHIP_LIFETIME_BOUND, size_t len) : BufferWriter(buf, len) {}
     EndianBufferWriterBase(MutableByteSpan buf) : BufferWriter(buf.data(), buf.size()) {}
     EndianBufferWriterBase(const EndianBufferWriterBase & other)             = default;
     EndianBufferWriterBase & operator=(const EndianBufferWriterBase & other) = default;
@@ -127,36 +128,36 @@ protected:
 
 namespace LittleEndian {
 
-class BufferWriter : public EndianBufferWriterBase<BufferWriter>
+class CHIP_LIFETIME_VIEW BufferWriter : public EndianBufferWriterBase<BufferWriter>
 {
 public:
-    BufferWriter(uint8_t * buf, size_t len) : EndianBufferWriterBase<BufferWriter>(buf, len)
+    BufferWriter(uint8_t * buf CHIP_LIFETIME_BOUND, size_t len) : EndianBufferWriterBase<BufferWriter>(buf, len)
     {
         static_assert((-1 & 3) == 3, "LittleEndian::BufferWriter only works with 2's complement architectures.");
     }
     BufferWriter(MutableByteSpan buf) : EndianBufferWriterBase<BufferWriter>(buf) {}
     BufferWriter(const BufferWriter & other)             = default;
     BufferWriter & operator=(const BufferWriter & other) = default;
-    BufferWriter & EndianPut(uint64_t x, size_t size);
-    BufferWriter & EndianPutSigned(int64_t x, size_t size);
+    BufferWriter & EndianPut(uint64_t x, size_t size) CHIP_LIFETIME_BOUND;
+    BufferWriter & EndianPutSigned(int64_t x, size_t size) CHIP_LIFETIME_BOUND;
 };
 
 } // namespace LittleEndian
 
 namespace BigEndian {
 
-class BufferWriter : public EndianBufferWriterBase<BufferWriter>
+class CHIP_LIFETIME_VIEW BufferWriter : public EndianBufferWriterBase<BufferWriter>
 {
 public:
-    BufferWriter(uint8_t * buf, size_t len) : EndianBufferWriterBase<BufferWriter>(buf, len)
+    BufferWriter(uint8_t * buf CHIP_LIFETIME_BOUND, size_t len) : EndianBufferWriterBase<BufferWriter>(buf, len)
     {
         static_assert((-1 & 3) == 3, "BigEndian::BufferWriter only works with 2's complement architectures.");
     }
     BufferWriter(MutableByteSpan buf) : EndianBufferWriterBase<BufferWriter>(buf) {}
     BufferWriter(const BufferWriter & other)             = default;
     BufferWriter & operator=(const BufferWriter & other) = default;
-    BufferWriter & EndianPut(uint64_t x, size_t size);
-    BufferWriter & EndianPutSigned(int64_t x, size_t size);
+    BufferWriter & EndianPut(uint64_t x, size_t size) CHIP_LIFETIME_BOUND;
+    BufferWriter & EndianPutSigned(int64_t x, size_t size) CHIP_LIFETIME_BOUND;
 };
 
 } // namespace BigEndian

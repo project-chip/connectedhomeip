@@ -20,12 +20,11 @@
 #include <app/clusters/groups-server/GroupsCluster.h>
 #include <app/clusters/identify-server/IdentifyCluster.h>
 #include <app/clusters/on-off-server/OnOffCluster.h>
-#include <app/clusters/scenes-server/SceneTable.h>
-#include <app/clusters/scenes-server/SceneTableImpl.h>
-#include <app/clusters/scenes-server/ScenesManagementCluster.h>
 #include <data-model-providers/codedriven/CodeDrivenDataModelProvider.h>
 #include <device/api/SingleEndpoint.h>
 #include <lib/support/TimerDelegate.h>
+
+#include <optional>
 
 namespace chip {
 namespace app {
@@ -42,8 +41,7 @@ namespace app {
  *   - FanControl
  *   - OnOff (optional, for basic power toggling)
  *   - Identify
- *   - ScenesManagement
- *   - Groups
+ *   - Groups (optional)
  *
  * It exposes public getters for all underlying clusters to allow programmatic state
  * inspection and control by the application and test scripts.
@@ -54,12 +52,42 @@ namespace app {
 class FanLoad : public SingleEndpoint
 {
 public:
+    /// Configuration knobs for the FanControl cluster. A default-constructed struct advertises no
+    /// optional features (only the mandatory FanModeSequence, which defaults to kOffLowHigh).
+    struct FanControlConfig
+    {
+        Clusters::FanControl::FanModeSequenceEnum fanModeSequence = Clusters::FanControl::FanModeSequenceEnum::kOffLowHigh;
+        std::optional<uint8_t> speedMax;
+        bool step = false;
+        BitMask<Clusters::FanControl::RockBitmap> rockSupport;
+        BitMask<Clusters::FanControl::WindBitmap> windSupport;
+        bool airflowDirection = false;
+
+        /// The feature set the all-devices-app fan presets advertised before these knobs existed.
+        static constexpr FanControlConfig Defaults()
+        {
+            return FanControlConfig{
+                .fanModeSequence  = Clusters::FanControl::FanModeSequenceEnum::kOffLowHigh,
+                .speedMax         = 10,
+                .step             = true,
+                .rockSupport      = BitMask<Clusters::FanControl::RockBitmap>(Clusters::FanControl::RockBitmap::kRockLeftRight),
+                .windSupport      = BitMask<Clusters::FanControl::WindBitmap>(Clusters::FanControl::WindBitmap::kSleepWind,
+                                                                         Clusters::FanControl::WindBitmap::kNaturalWind),
+                .airflowDirection = true,
+            };
+        }
+    };
+
     struct Context
     {
         Credentials::GroupDataProvider & groupDataProvider;
-        FabricTable & fabricTable;
         TimerDelegate & timerDelegate;
-        bool includeOnOffCluster                                                = true;
+        bool includeOnOffCluster  = true;
+        bool includeGroupsCluster = true;
+
+        /// FanControl features and attributes the concrete device type advertises.
+        FanControlConfig fanControl;
+
         Span<const Clusters::Globals::Structs::SemanticTagStruct::Type> tagList = {};
     };
 
@@ -69,8 +97,7 @@ public:
     Clusters::FanControlCluster & FanControlCluster() { return mFanControlCluster.Cluster(); }
     Clusters::OnOffCluster * OnOffCluster() { return mContext.includeOnOffCluster ? &mOnOffCluster.Cluster() : nullptr; }
     Clusters::IdentifyCluster & IdentifyCluster() { return mIdentifyCluster.Cluster(); }
-    Clusters::ScenesManagementCluster & ScenesManagementCluster() { return mScenesManagementCluster.Cluster(); }
-    Clusters::GroupsCluster & GroupsCluster() { return mGroupsCluster.Cluster(); }
+    Clusters::GroupsCluster * GroupsCluster() { return mGroupsCluster.IsConstructed() ? &mGroupsCluster.Cluster() : nullptr; }
 
 protected:
     FanLoad(Span<const DataModel::DeviceTypeEntry> deviceTypes, Clusters::FanControl::Delegate & fanDelegate,
@@ -81,33 +108,15 @@ protected:
     void Unregister(CodeDrivenDataModelProvider & provider) override;
 
 private:
-    class DefaultScenesManagementTableProvider : public Clusters::ScenesManagementTableProvider
-    {
-    public:
-        Clusters::ScenesManagementSceneTable * Take() override
-        {
-            return scenes::GetSceneTableImpl(mEndpointId, scenes::kMaxScenesPerEndpoint);
-        }
-        void Release(Clusters::ScenesManagementSceneTable *) override {}
-
-        void SetEndpoint(EndpointId endpoint) { mEndpointId = endpoint; }
-
-    private:
-        EndpointId mEndpointId = kInvalidEndpointId;
-    };
-
     Clusters::FanControl::Delegate & mFanDelegate;
     Clusters::OnOffDelegate * mOnOffDelegate = nullptr;
     TimerDelegate & mTimerDelegate;
 
     const Context mContext;
 
-    DefaultScenesManagementTableProvider mScenesTableProvider;
-
     LazyRegisteredServerCluster<Clusters::FanControlCluster> mFanControlCluster;
     LazyRegisteredServerCluster<Clusters::IdentifyCluster> mIdentifyCluster;
     LazyRegisteredServerCluster<Clusters::OnOffCluster> mOnOffCluster;
-    LazyRegisteredServerCluster<Clusters::ScenesManagementCluster> mScenesManagementCluster;
     LazyRegisteredServerCluster<Clusters::GroupsCluster> mGroupsCluster;
 };
 
