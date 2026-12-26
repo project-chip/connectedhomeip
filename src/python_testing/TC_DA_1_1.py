@@ -93,6 +93,9 @@ from matter.tlv import TLVReader
 
 logger = logging.getLogger(__name__)
 
+# Every Rendezvous Information bit of the onboarding payload: SoftAP, BLE, on-network, Wi-Fi PAF, NFC, Thread
+RENDEZVOUS_ALL_TRANSPORTS = 0b111111
+
 '''
 Purpose
 This test case validates the following condition:
@@ -176,11 +179,15 @@ class TC_DA_1_1(MatterTestCommissionedDevice):
             # identity. With no VID/PID claim in the QR, PASE discovery matches the DUT
             # on long discriminator and passcode alone instead of rejecting DUTs whose
             # advertised VID/PID differ from fabricated values.
+            #
+            # The test does not know which transports the factory reset DUT advertises on
+            # (it may have been commissioned before the run), so the QR code lists every transport.
             setup_params = SetupParameters(
                 discriminator=setupPayloadInfo[0].filter_value,
                 passcode=setupPayloadInfo[0].passcode,
                 vendor_id=0,
-                product_id=0
+                product_id=0,
+                capabilities=RENDEZVOUS_ALL_TRANSPORTS
             )
             setup_code = setup_params.qr_code
 
