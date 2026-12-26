@@ -197,12 +197,28 @@ void SlWiFiDriver::UpdateNetworkingStatus()
 
 void SlWiFiDriver::OnConnectWiFiNetwork()
 {
+    DeviceLayer::SystemLayer().CancelTimer(OnConnectWiFiNetworkTimeout, this);
+
     if (mpConnectCallback)
     {
         TEMPORARY_RETURN_IGNORED CommitConfiguration();
         mpConnectCallback->OnResult(Status::kSuccess, CharSpan(), 0);
         mpConnectCallback = nullptr;
     }
+}
+
+void SlWiFiDriver::OnConnectWiFiNetworkTimeout(System::Layer * layer, void * context)
+{
+    auto * driver = static_cast<SlWiFiDriver *>(context);
+    VerifyOrReturn(driver->mpConnectCallback != nullptr);
+
+    ChipLogError(NetworkProvisioning, "WiFi connection not established within %u seconds",
+                 static_cast<unsigned>(kWiFiConnectNetworkTimeoutSeconds));
+
+    ConnectCallback * callback = driver->mpConnectCallback;
+    driver->mpConnectCallback  = nullptr;
+    callback->OnResult(WifiInterface::GetInstance().GetLastConnectFailureStatus(), CharSpan(),
+                       static_cast<int32_t>(SL_STATUS_FAIL));
 }
 
 void SlWiFiDriver::ConnectNetwork(ByteSpan networkId, ConnectCallback * callback)
@@ -215,6 +231,11 @@ void SlWiFiDriver::ConnectNetwork(ByteSpan networkId, ConnectCallback * callback
 
     err = ConnectWiFiNetwork(reinterpret_cast<const char *>(mStagingNetwork.ssid), mStagingNetwork.ssidLen,
                              reinterpret_cast<const char *>(mStagingNetwork.key), mStagingNetwork.keyLen);
+    if (err == CHIP_NO_ERROR)
+    {
+        err = DeviceLayer::SystemLayer().StartTimer(System::Clock::Seconds32(kWiFiConnectNetworkTimeoutSeconds),
+                                                    OnConnectWiFiNetworkTimeout, this);
+    }
     if (err == CHIP_NO_ERROR)
     {
         mpConnectCallback = callback;

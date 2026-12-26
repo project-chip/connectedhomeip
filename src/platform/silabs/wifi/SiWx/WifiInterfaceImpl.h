@@ -111,8 +111,9 @@ protected:
     void NotifyConnectivity(void);
 
     /**
-     * @brief Function resets the IP and connectiity flags and triggers the DHCP operation
-     *
+     * @brief Function resets the IP and connectivity notification flags.
+     *        Does not post kConnectionComplete; the kStationConnect handler posts it so that a disconnection is never reported as
+     *        a connection.
      */
     void ResetConnectivityNotificationFlags();
 
