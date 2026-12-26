@@ -307,9 +307,30 @@ TEST_F(TestElectricalProtectionAlarmCluster, SetArcCauseReportsOnlyChanges)
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
 
-TEST_F(TestElectricalProtectionAlarmCluster, SetArcCauseFailsWithoutArcFaultFeature)
+TEST_F(TestElectricalProtectionAlarmCluster, SetArcCauseRejectsReservedBits)
+{
+    TestServerClusterContext context;
+    ElectricalProtectionAlarmCluster cluster(kEndpoint, AllFeaturesConfig());
+    ASSERT_EQ(cluster.Startup(context.Get()), CHIP_NO_ERROR);
+
+    const auto allCauses = DataModel::MakeNullable(
+        BitMask<ArcCauseBitmap>(ArcCauseBitmap::kSeries, ArcCauseBitmap::kParallelToNeutral, ArcCauseBitmap::kParallelToGround));
+    ASSERT_EQ(cluster.SetArcCause(allCauses), CHIP_NO_ERROR);
+    context.ChangeListener().DirtyList().clear();
+
+    // Bit 3 is the first reserved bit.
+    EXPECT_EQ(cluster.SetArcCause(DataModel::MakeNullable(BitMask<ArcCauseBitmap>(static_cast<uint8_t>(0x09)))),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(cluster.GetArcCause(), allCauses);
+    EXPECT_TRUE(context.ChangeListener().DirtyList().empty());
+
+    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
+TEST_F(TestElectricalProtectionAlarmCluster, ArcCauseUnavailableWithoutArcFaultFeature)
 {
     ElectricalProtectionAlarmCluster::StartupConfiguration config;
+    config.arcCause = DataModel::MakeNullable(BitMask<ArcCauseBitmap>(ArcCauseBitmap::kSeries));
     config.featureMap.Set(Feature::kResidualCurrent);
     config.supported.Set(AlarmBitmap::kResidualCurrentFault);
     config.mask.Set(AlarmBitmap::kResidualCurrentFault);
@@ -318,6 +339,7 @@ TEST_F(TestElectricalProtectionAlarmCluster, SetArcCauseFailsWithoutArcFaultFeat
     ElectricalProtectionAlarmCluster cluster(kEndpoint, config);
     ASSERT_EQ(cluster.Startup(context.Get()), CHIP_NO_ERROR);
     context.ChangeListener().DirtyList().clear();
+    EXPECT_TRUE(cluster.GetArcCause().IsNull());
 
     EXPECT_EQ(cluster.SetArcCause(DataModel::MakeNullable(BitMask<ArcCauseBitmap>(ArcCauseBitmap::kSeries))),
               CHIP_ERROR_UNSUPPORTED_CHIP_FEATURE);

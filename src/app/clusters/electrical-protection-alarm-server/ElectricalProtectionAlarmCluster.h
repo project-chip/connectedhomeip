@@ -81,13 +81,15 @@ public:
     /// value changes. Alarm State is not affected: to let clients read the cause when they receive
     /// the Notify event, call SetArcCause() before activating the ArcFault alarm.
     ///
-    /// Returns CHIP_ERROR_UNSUPPORTED_CHIP_FEATURE if the ArcFault feature is not enabled.
+    /// Returns CHIP_ERROR_UNSUPPORTED_CHIP_FEATURE if the ArcFault feature is not enabled, and
+    /// CHIP_ERROR_INVALID_ARGUMENT if arcCause contains bits that ArcCauseBitmap does not define.
     CHIP_ERROR SetArcCause(const ElectricalProtectionAlarm::Attributes::ArcCause::TypeInfo::Type & arcCause);
 
     AlarmBitmask GetState() const { return AlarmBitmask(AlarmBaseCluster::GetState().Raw()); }
     AlarmBitmask GetMask() const { return AlarmBitmask(AlarmBaseCluster::GetMask().Raw()); }
     AlarmBitmask GetSupported() const { return AlarmBitmask(AlarmBaseCluster::GetSupported().Raw()); }
     chip::BitMask<Feature> GetFeatures() const { return mFeatureMap; }
+    /// Null if the cause is unknown or the ArcFault feature is not enabled.
     ElectricalProtectionAlarm::Attributes::ArcCause::TypeInfo::Type GetArcCause() const { return mArcCause; }
 
 private:
