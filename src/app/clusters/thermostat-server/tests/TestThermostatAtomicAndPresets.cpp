@@ -21,6 +21,7 @@
 #include <app-common/zap-generated/ids/Commands.h>
 #include <app/clusters/thermostat-server/PresetStructWithOwnedMembers.h>
 #include <clusters/Thermostat/Metadata.h>
+#include <lib/support/Defer.h>
 
 using namespace chip;
 using namespace chip::app;
@@ -841,6 +842,73 @@ TEST_F(ThermostatTestFixture, TestSetActivePresetAppliesSetpoints)
     EXPECT_EQ(cool, 2400);
 
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
+TEST_F(ThermostatTestFixture, TestSetActivePresetReportsLookupErrorWhenApplyingSetpoints)
+{
+    BitFlags<Feature> features(Feature::kHeating, Feature::kCooling, Feature::kPresets);
+
+    PresetStructWithOwnedMembers preset;
+    preset.SetPresetScenario(PresetScenarioEnum::kOccupied);
+    uint8_t handle[4] = { 'P', 'R', 'S', 'T' };
+    ASSERT_EQ(preset.SetPresetHandle(DataModel::MakeNullable(ByteSpan(handle))), CHIP_NO_ERROR);
+    preset.SetHeatingSetpoint(MakeOptional<int16_t>(static_cast<int16_t>(1900)));
+    mPresetsDelegate.mPresets.push_back(preset);
+
+    ThermostatCluster cluster(kTestEndpointId, features, MakeConfig(), mThermostatDelegate, mHeatingDelegate, mCoolingDelegate,
+                              mPresetsDelegate);
+    ClusterTester tester(cluster);
+    SetupTesterSubject(tester);
+    ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+    auto shutdownCluster = MakeDefer([&cluster] { cluster.Shutdown(ClusterShutdownType::kClusterShutdown); });
+
+    // The first lookup validates the handle. Fail the second one, which reads the setpoints to apply.
+    mPresetsDelegate.mGetPresetAtIndexCallCount  = 0;
+    mPresetsDelegate.mFailGetPresetAtIndexOnCall = 2;
+
+    Commands::SetActivePresetRequest::Type cmd;
+    cmd.presetHandle = DataModel::MakeNullable(ByteSpan(handle));
+    auto result      = tester.Invoke(cmd);
+    EXPECT_EQ(result.GetStatusCode(), ClusterStatusCode(Status::Failure));
+
+    temperature heat = 0;
+    EXPECT_EQ(tester.ReadAttribute(OccupiedHeatingSetpoint::Id, heat), Status::Success);
+    EXPECT_EQ(heat, 2000);
+}
+
+TEST_F(ThermostatTestFixture, TestPresetsWriteReportsLookupError)
+{
+    BitFlags<Feature> features(Feature::kHeating, Feature::kCooling, Feature::kPresets);
+
+    PresetStructWithOwnedMembers preset;
+    preset.SetPresetScenario(PresetScenarioEnum::kOccupied);
+    uint8_t handle[4] = { 'P', 'R', 'S', 'T' };
+    ASSERT_EQ(preset.SetPresetHandle(DataModel::MakeNullable(ByteSpan(handle))), CHIP_NO_ERROR);
+    mPresetsDelegate.mPresets.push_back(preset);
+
+    ThermostatCluster cluster(kTestEndpointId, features, MakeConfig(), mThermostatDelegate, mHeatingDelegate, mCoolingDelegate,
+                              mPresetsDelegate);
+    ClusterTester tester(cluster);
+    SetupTesterSubject(tester);
+    ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+    auto shutdownCluster = MakeDefer([&cluster] { cluster.Shutdown(ClusterShutdownType::kClusterShutdown); });
+
+    Commands::AtomicRequest::Type beginRequest;
+    beginRequest.requestType       = AtomicRequestTypeEnum::kBeginWrite;
+    AttributeId attributeIds[]     = { Presets::Id };
+    beginRequest.attributeRequests = DataModel::List<const AttributeId>(attributeIds);
+    beginRequest.timeout           = MakeOptional<uint16_t>(static_cast<uint16_t>(5000));
+    ASSERT_TRUE(tester.Invoke(beginRequest).IsSuccess());
+
+    // The preset exists, so a failed lookup must not be reported as NotFound.
+    mPresetsDelegate.mGetPresetAtIndexError = CHIP_ERROR_INTERNAL;
+
+    Structs::PresetStruct::Type writtenPreset;
+    writtenPreset.presetScenario          = PresetScenarioEnum::kOccupied;
+    writtenPreset.presetHandle            = DataModel::MakeNullable(ByteSpan(handle));
+    Structs::PresetStruct::Type newList[] = { writtenPreset };
+    auto payload                          = DataModel::List<const Structs::PresetStruct::Type>(newList);
+    EXPECT_EQ(tester.WriteAttribute(Presets::Id, payload, ListWritingPattern::ReplaceAll), CHIP_ERROR_INTERNAL);
 }
 
 TEST_F(ThermostatTestFixture, TestManualSetpointChangeClearsActivePreset)
