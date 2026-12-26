@@ -41,6 +41,7 @@
 #include <openthread/ip6.h>
 #include <openthread/link.h>
 #include <openthread/thread.h>
+#include <platform/OpenThread/OpenThreadUtils.h>
 #if OPENTHREAD_API_VERSION >= 85
 #if !CHIP_DEVICE_CONFIG_THREAD_ENABLE_CLI
 #ifndef SHELL_OTCLI_TX_BUFFER_SIZE
@@ -182,13 +183,15 @@ void cmd_otcli_init()
 #if CHIP_TARGET_STYLE_EMBEDDED &&                                                                                                  \
     (CHIP_DEVICE_CONFIG_THREAD_ENABLE_CLI || (defined(CONFIG_OPENTHREAD_SHELL) && CONFIG_OPENTHREAD_SHELL))
 #if !CHIP_DEVICE_CONFIG_THREAD_ENABLE_CLI
-#if OPENTHREAD_API_VERSION >= 85
+#if OPENTHREAD_API_VERSION >= 630
+    otCliInit(chip::DeviceLayer::Internal::GetOrInitOpenThreadSingleInstance(), &OnOtCliOutput, NULL);
+#elif OPENTHREAD_API_VERSION >= 85
     otCliInit(otInstanceInitSingle(), &OnOtCliOutput, NULL);
 #else
     otCliConsoleInit(otInstanceInitSingle(), &OnOtCliOutput, NULL);
-#endif // OPENTHREAD_API_VERSION >= 85
+#endif // OPENTHREAD_API_VERSION
 #endif // !CHIP_DEVICE_CONFIG_THREAD_ENABLE_CLI
-#endif // CHIP_TARGET_STYLE_EMBEDDED otcli init
+#endif // CHIP_TARGET_STYLE_EMBEDDED
 
 #if (CHIP_TARGET_STYLE_EMBEDDED &&                                                                                                 \
      (CHIP_DEVICE_CONFIG_THREAD_ENABLE_CLI || (defined(CONFIG_OPENTHREAD_SHELL) && CONFIG_OPENTHREAD_SHELL))) ||                   \

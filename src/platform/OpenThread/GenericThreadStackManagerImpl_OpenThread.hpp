@@ -920,7 +920,12 @@ CHIP_ERROR GenericThreadStackManagerImpl_OpenThread<ImplClass>::DoInit(otInstanc
     // create or acquire a singleton instance of OpenThread.
     if (otInst == NULL)
     {
+#if OPENTHREAD_API_VERSION >= 630
+        // otInstanceInitSingle() now re-constructs the instance on every call
+        otInst = GetOrInitOpenThreadSingleInstance();
+#else
         otInst = otInstanceInitSingle();
+#endif // OPENTHREAD_API_VERSION >= 630
         VerifyOrExit(otInst != NULL, err = MapOpenThreadError(OT_ERROR_FAILED));
     }
 
