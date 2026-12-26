@@ -32,6 +32,17 @@ namespace {
 constexpr size_t kDynamicLightingFixedClusterCount = DynamicLighting::StaticApplicationConfig::kFixedClusterConfig.size();
 constexpr size_t kDynamicLightingMaxClusterCount   = kDynamicLightingFixedClusterCount + CHIP_DEVICE_CONFIG_DYNAMIC_ENDPOINT_COUNT;
 
+class NoEffectsDelegate : public DynamicLightingDelegate
+{
+public:
+    Span<const Structs::EffectStruct::Type> GetAvailableEffects() override { return {}; }
+    CHIP_ERROR StartEffect(const Structs::EffectStruct::Type &, uint16_t) override { return CHIP_ERROR_NOT_IMPLEMENTED; }
+    void StopEffect() override {}
+    CHIP_ERROR SetEffectSpeed(uint16_t) override { return CHIP_ERROR_NOT_IMPLEMENTED; }
+};
+
+NoEffectsDelegate gNoEffectsDelegate;
+
 LazyRegisteredServerCluster<DynamicLightingCluster> gServers[kDynamicLightingMaxClusterCount];
 
 class IntegrationDelegate : public CodegenClusterIntegration::Delegate
@@ -42,7 +53,7 @@ public:
     {
         VerifyOrDie(clusterInstanceIndex < kDynamicLightingMaxClusterCount);
 
-        gServers[clusterInstanceIndex].Create(endpointId);
+        gServers[clusterInstanceIndex].Create(endpointId, gNoEffectsDelegate);
         return gServers[clusterInstanceIndex].Registration();
     }
 
