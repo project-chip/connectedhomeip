@@ -1480,6 +1480,7 @@ jobs:
       concurrency:
           group: ${{ github.event_name == 'pull_request' && format('gh-pages-report-{0}', github.run_id) || 'gh-pages-deploy' }}
           cancel-in-progress: false
+          queue: max
       permissions:
           contents: write
           checks: write
