@@ -67,6 +67,10 @@ _available_devices = [
     "AMBIENT_CONTEXT_SENSOR",
   ],
   [
+    "auxiliary-load-switch",
+    "AUXILIARY_LOAD_SWITCH",
+  ],
+  [
     "basic-video-player",
     "BASIC_VIDEO_PLAYER",
   ],
