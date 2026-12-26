@@ -1015,6 +1015,7 @@ ConnectivityManagerImpl::ConnectWiFiNetworkAsync(ByteSpan ssid, ByteSpan credent
     g_variant_builder_add(&builder, "{sv}", "psk", g_variant_new_string(keyStr));
     g_variant_builder_add(&builder, "{sv}", "key_mgmt", g_variant_new_string("SAE WPA-PSK"));
     g_variant_builder_add(&builder, "{sv}", "ieee80211w", g_variant_new_int32(1)); // MFP Capable
+    g_variant_builder_add(&builder, "{sv}", "scan_ssid", g_variant_new_int32(1));
     GVariant * args = g_variant_builder_end(&builder);
     return _ConnectWiFiNetworkAsync(args, nullptr, connectCallback);
 }
@@ -1179,6 +1180,7 @@ CHIP_ERROR ConnectivityManagerImpl::ConnectWiFiNetworkWithPDCAsync(
     g_variant_builder_add(&builder, "{sv}", "pairwise", g_variant_new_string("CCMP"));
     g_variant_builder_add(&builder, "{sv}", "group", g_variant_new_string("CCMP"));
     g_variant_builder_add(&builder, "{sv}", "ieee80211w", g_variant_new_int32(2)); // MFP Required
+    g_variant_builder_add(&builder, "{sv}", "scan_ssid", g_variant_new_int32(1));
     g_variant_builder_add(&builder, "{sv}", "eap", g_variant_new_string("TLS"));
     g_variant_builder_add(&builder, "{sv}", "eap_workaround", g_variant_new_int32(0));
 
