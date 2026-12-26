@@ -320,6 +320,14 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  * 3) A field for MTRDataKey, indicating that the invoke returned a data
  *    response.  In this case the data-value representing the response will be
  *    the value of this field.
+ *
+ * The expected values of all the commands (see
+ * MTRCommandWithRequiredResponse expectedValues) are set before this method
+ * returns, except for a device whose controller was created with
+ * MTRXPCDeviceControllerParameters: that controller passes the commands to
+ * the remote controller, which sets the expected values when it gets them.
+ * The expected values of each command that is not invoked, or that does not
+ * succeed, are removed before the completion is called.
  */
 - (void)invokeCommands:(NSArray<NSArray<MTRCommandWithRequiredResponse *> *> *)commands
                  queue:(dispatch_queue_t)queue
