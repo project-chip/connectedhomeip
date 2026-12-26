@@ -58,6 +58,8 @@
 #import <platform/LockTracker.h>
 #import <platform/PlatformManager.h>
 
+#include <algorithm>
+
 #pragma mark - TimeSynchronization configuration
 
 // There are two types of schedules for time updates, a short and a long time
@@ -534,6 +536,12 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     NSMutableArray<NSDate *> * _mostRecentReportTimes;
     NSDate * _Nullable _deviceReportingExcessivelyStartTime;
     double _reportToPersistenceDelayCurrentMultiplier;
+
+    // The MinIntervalFloor requested when subscribing. It is 0 until the device has been reporting
+    // excessively for longer than deviceReportingExcessivelyIntervalThreshold; it is then raised to
+    // timeBetweenReportsTooShortMinThreshold, and stays raised for the life of this MTRDevice, even if
+    // a new storage behavior configuration is set.
+    uint16_t _subscriptionMinIntervalFloorSeconds;
 
     // System time change observer reference
     id _systemTimeChangeObserverToken;
@@ -2270,6 +2278,12 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 }
 
 #ifdef DEBUG
+- (uint16_t)unitTestSubscriptionMinIntervalFloorSeconds
+{
+    std::lock_guard lock(_lock);
+    return _subscriptionMinIntervalFloorSeconds;
+}
+
 - (void)unitTestSetMostRecentReportTimes:(NSMutableArray<NSDate *> *)mostRecentReportTimes
 {
     _mostRecentReportTimes = mostRecentReportTimes;
@@ -2282,6 +2296,31 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     [self _notifyDelegateOfPrivateInternalPropertiesChanges];
 }
 #endif
+
+// Not persisting reports does not stop a device that reports far more often than it should from
+// wasting our CPU cycles: each report that changes data still has to be received, acknowledged and
+// processed. Resubscribe once with a MinIntervalFloor, which bounds how often the device may send
+// reports.
+- (void)_raiseSubscriptionMinIntervalFloorForExcessiveReporting
+{
+    os_unfair_lock_assert_owner(&self->_lock);
+
+    // Only reset an established subscription. A reset while a subscription setup is pending can start a
+    // second setup alongside it. Leave the floor unset instead; the next excessive report after the
+    // subscription is established raises it.
+    if (!HaveSubscriptionEstablishedRightNow(_internalDeviceState)) {
+        return;
+    }
+
+    if (_subscriptionMinIntervalFloorSeconds != 0) {
+        return;
+    }
+
+    double floorSeconds = ceil(_storageBehaviorConfiguration.timeBetweenReportsTooShortMinThreshold);
+    _subscriptionMinIntervalFloorSeconds = static_cast<uint16_t>(std::clamp(floorSeconds, 1.0, static_cast<double>(UINT16_MAX)));
+    [self _resetSubscriptionWithReasonString:[NSString stringWithFormat:@"Device reporting excessively, resubscribing with a minimum interval floor of %u s",
+                                                       _subscriptionMinIntervalFloorSeconds]];
+}
 
 - (void)_scheduleClusterDataPersistence
 {
@@ -2386,6 +2425,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 
     // Do not schedule persistence if device is reporting excessively
     if ([self _deviceIsReportingExcessively]) {
+        [self _raiseSubscriptionMinIntervalFloorForExcessiveReporting];
         return;
     }
 
@@ -2428,6 +2468,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 {
     MTR_LOG("%@ storage behavior: setStorageBehaviorConfiguration %@", self, storageBehaviorConfiguration);
     std::lock_guard lock(_lock);
+    // A minimum interval floor that is already raised stays as it is; see _subscriptionMinIntervalFloorSeconds.
     _storageBehaviorConfiguration = storageBehaviorConfiguration;
     // Make sure the values are sane
     [_storageBehaviorConfiguration checkValuesAndResetToDefaultIfNecessary];
@@ -3216,6 +3257,25 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     [self _resetSubscriptionWithReasonString:@"Unit test reset subscription"];
 }
 
+// Must be called on the Matter queue. Returns the MinIntervalFloor the current ReadClient subscribed
+// with, or nil if there is no ReadClient or its subscription is not active.
+- (NSNumber * _Nullable)unitTestEstablishedSubscriptionMinIntervalFloorSeconds
+{
+    assertChipStackLockedByCurrentThread();
+
+    ReadClient * readClient = self.matterCPPObjectsHolder.readClient;
+    if (readClient == nullptr) {
+        return nil;
+    }
+
+    uint16_t minIntervalFloorSeconds;
+    uint16_t maxIntervalCeilingSeconds;
+    if (readClient->GetReportingIntervals(minIntervalFloorSeconds, maxIntervalCeilingSeconds) != CHIP_NO_ERROR) {
+        return nil;
+    }
+    return @(minIntervalFloorSeconds);
+}
+
 - (void)unitTestEndSubscriptionAsReadClientGivingUp
 {
     assertChipStackLockedByCurrentThread();
@@ -3484,11 +3544,13 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
                            // tracking data versions and event numbers so we minimize the amount of data we
                            // request on resubscribes, so tell it not to store data.
                            Optional<EventNumber> highestObservedEventNumber;
+                           uint16_t minIntervalFloorSeconds;
                            {
                                std::lock_guard lock(self->_lock);
                                if (self.highestObservedEventNumber) {
                                    highestObservedEventNumber = MakeOptional(self.highestObservedEventNumber.unsignedLongLongValue);
                                }
+                               minIntervalFloorSeconds = self->_subscriptionMinIntervalFloorSeconds;
                            }
                            auto clusterStateCache = std::make_unique<ClusterStateCache>(*callback.get(),
                                highestObservedEventNumber,
@@ -3503,7 +3565,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
                            eventPath->mIsUrgentEvent = true;
                            ReadPrepareParams readParams(session.Value());
 
-                           readParams.mMinIntervalFloorSeconds = 0;
+                           readParams.mMinIntervalFloorSeconds = minIntervalFloorSeconds;
                            // Select a max interval based on the device's claimed idle sleep interval.
                            auto idleSleepInterval = std::chrono::duration_cast<System::Clock::Seconds32>(
                                session.Value()->GetRemoteMRPConfig().mIdleRetransTimeout);
@@ -3522,7 +3584,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
                                idleSleepInterval = maxIntervalOverride.Value();
                            }
 #endif
-                           readParams.mMaxIntervalCeilingSeconds = static_cast<uint16_t>(idleSleepInterval.count());
+                           readParams.mMaxIntervalCeilingSeconds = std::max(static_cast<uint16_t>(idleSleepInterval.count()), readParams.mMinIntervalFloorSeconds);
 
                            readParams.mpAttributePathParamsList = attributePath.get();
                            readParams.mAttributePathParamsListSize = 1;

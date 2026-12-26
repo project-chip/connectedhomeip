@@ -151,8 +151,11 @@ MTR_TESTABLE_DIRECT_MEMBERS
           reportToPersistenceDelayMaxMultiplier:(double)reportToPersistenceDelayMaxMultiplier
     deviceReportingExcessivelyIntervalThreshold:(NSTimeInterval)deviceReportingExcessivelyIntervalThreshold;
 - (void)unitTestSetMostRecentReportTimes:(NSMutableArray<NSDate *> *)mostRecentReportTimes;
+- (uint16_t)unitTestSubscriptionMinIntervalFloorSeconds;
 - (NSUInteger)unitTestNonnullDelegateCount;
 - (void)unitTestResetSubscription;
+// Must be called on the Matter queue. nil if there is no ReadClient with an active subscription.
+- (nullable NSNumber *)unitTestEstablishedSubscriptionMinIntervalFloorSeconds;
 // Must be called on the Matter queue, with a subscription set up.
 - (void)unitTestEndSubscriptionAsReadClientGivingUp;
 - (MTRDeviceClusterData *)unitTestGetClusterDataForPath:(MTRClusterPath *)path;
