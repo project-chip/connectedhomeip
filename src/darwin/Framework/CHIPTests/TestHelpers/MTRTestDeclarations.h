@@ -90,6 +90,8 @@ MTR_TESTABLE_DIRECT_MEMBERS
 // Must be called on the Matter queue.
 - (void)_handleResubscriptionNeededWithDelay:(NSNumber *)resubscriptionDelayMs;
 // Must be called on the Matter queue.
+- (void)_handleSubscriptionError:(NSError *)error;
+// Must be called on the Matter queue.
 - (void)nodeMayBeAdvertisingOperational;
 - (void)_handleReportBegin;
 - (void)_handleAttributeReport:(NSArray<NSDictionary<NSString *, id> *> *)attributeReport fromSubscription:(BOOL)isFromSubscription;
@@ -160,6 +162,8 @@ MTR_TESTABLE_DIRECT_MEMBERS
 - (BOOL)unitTestClusterHasBeenPersisted:(MTRClusterPath *)path;
 - (NSUInteger)unitTestAttributeCount;
 - (void)unitTestSyncRunOnDeviceQueue:(dispatch_block_t)block;
+// Whether the path is in the error state (its last report to the delegate was an error); syncs onto the device queue.
+- (BOOL)unitTestIsAttributePathInErrorState:(MTRAttributePath *)path;
 @end
 #endif
 

@@ -517,6 +517,11 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     // meant for an older ReadClient does nothing and releases its slot.
     uint64_t _readClientGeneration;
 
+    // Attribute paths whose last report to the delegate was an error. Another error for
+    // such a path is not reported again and logs at detail level; a reported value
+    // removes the path. Guarded by _lock; only touched on the device queue.
+    NSMutableSet<MTRAttributePath *> * _attributePathsInErrorState;
+
     // Tracking of initial subscribe latency.  When _initialSubscribeStart is
     // nil, we are not tracking the latency.
     NSDate * _Nullable _initialSubscribeStart;
@@ -580,6 +585,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
         _queue
             = dispatch_queue_create("org.csa-iot.matter.framework.device.workqueue", DISPATCH_QUEUE_SERIAL_WITH_AUTORELEASE_POOL);
         _expectedValueCache = [NSMutableDictionary dictionary];
+        _attributePathsInErrorState = [NSMutableSet set];
         _asyncWorkQueue = [[MTRAsyncWorkQueue alloc] initWithContext:self];
         _state = MTRDeviceStateUnknown;
         _internalDeviceState = MTRInternalDeviceStateUnsubscribed;
@@ -764,6 +770,16 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 - (void)unitTestSyncRunOnDeviceQueue:(dispatch_block_t)block
 {
     dispatch_sync(self.queue, block);
+}
+
+- (BOOL)unitTestIsAttributePathInErrorState:(MTRAttributePath *)path
+{
+    __block BOOL inErrorState = NO;
+    dispatch_sync(self.queue, ^{
+        std::lock_guard lock(self->_lock);
+        inErrorState = [self->_attributePathsInErrorState containsObject:path];
+    });
+    return inErrorState;
 }
 #endif
 
@@ -4809,6 +4825,7 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
     NSUInteger noDataCount = 0;
     NSUInteger sameAsReadCacheCount = 0;
     NSUInteger expectedValuePresentCount = 0;
+    NSUInteger repeatedErrorCount = 0;
     for (NSDictionary<NSString *, id> * attributeResponseValue in reportedAttributeValues) {
         MTRAttributePath * attributePath = attributeResponseValue[MTRAttributePathKey];
         MTRDeviceDataValueDictionary _Nullable attributeDataValue = attributeResponseValue[MTRDataKey];
@@ -4827,15 +4844,27 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
 
         // if this is an error, report and purge cache
         if (attributeError) {
-            shouldReportAttribute = YES;
             ++errorCount;
             previousValue = [self _cachedAttributeValueForPath:attributePath];
-            MTR_LOG_ERROR("%@ report %@ error %@ purge expected value %@ read cache %@", self, attributePath, attributeError,
-                _expectedValueCache[attributePath], previousValue);
+            // An error that purges an expected or cached value moves the path into the error state, so it is reported.
+            BOOL isRepeatedError = [_attributePathsInErrorState containsObject:attributePath]
+                && _expectedValueCache[attributePath] == nil && previousValue == nil;
+            shouldReportAttribute = !isRepeatedError;
+            if (isRepeatedError) {
+                ++repeatedErrorCount;
+                MTR_LOG_DEBUG("%@ report %@ error %@ purge expected value %@ read cache %@", self, attributePath, attributeError,
+                    _expectedValueCache[attributePath], previousValue);
+            } else {
+                MTR_LOG_ERROR("%@ report %@ error %@ purge expected value %@ read cache %@", self, attributePath, attributeError,
+                    _expectedValueCache[attributePath], previousValue);
+            }
+            [_attributePathsInErrorState addObject:attributePath];
             _expectedValueCache[attributePath] = nil;
             // TODO: Is this clearing business really what we want?
             [self _setCachedAttributeValue:nil forPath:attributePath fromSubscription:isFromSubscription];
         } else {
+            [_attributePathsInErrorState removeObject:attributePath];
+
             // First separate data version and restore data value to a form without data version
             NSNumber * dataVersion = attributeDataValue[MTRDataVersionKey];
             MTRClusterPath * clusterPath = [MTRClusterPath clusterPathWithEndpointID:attributePath.endpoint clusterID:attributePath.cluster];
@@ -4974,9 +5003,9 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
         MTR_LOG("node 0x%016llX report from reported values %@", _nodeID.unsignedLongLongValue, path);
     }
 
-    MTR_LOG("node 0x%016llX report of %lu attributes: %lu values, %lu errors, %lu same as read cache, %lu expected value still present, %lu no data", _nodeID.unsignedLongLongValue,
+    MTR_LOG("node 0x%016llX report of %lu attributes: %lu values, %lu errors, %lu same as read cache, %lu expected value still present, %lu no data, %lu repeated errors", _nodeID.unsignedLongLongValue,
         static_cast<unsigned long>(reportedAttributeValues.count), static_cast<unsigned long>(valueCount), static_cast<unsigned long>(errorCount), static_cast<unsigned long>(sameAsReadCacheCount),
-        static_cast<unsigned long>(expectedValuePresentCount), static_cast<unsigned long>(noDataCount));
+        static_cast<unsigned long>(expectedValuePresentCount), static_cast<unsigned long>(noDataCount), static_cast<unsigned long>(repeatedErrorCount));
 
     return attributesToReport;
 }
@@ -5246,6 +5275,7 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
                      previousValue:&previousValue];
 
         if (shouldReportValue) {
+            [_attributePathsInErrorState removeObject:attributePath];
             if (previousValue) {
                 [attributesToReport addObject:@{ MTRAttributePathKey : attributePath, MTRDataKey : attributeValueToReport, MTRPreviousDataKey : previousValue }];
             } else {
