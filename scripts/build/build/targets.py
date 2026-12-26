@@ -94,6 +94,7 @@ _ALL_DEVICES_APP_DEVICES = [
     'proximity-ranger',
     'rain-sensor',
     'refrigerator',
+    'residual-current-circuit-breaker',
     'robotic-vacuum-cleaner',
     'room-air-conditioner',
     'smoke-co-alarm',

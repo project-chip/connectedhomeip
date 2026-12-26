@@ -84,6 +84,7 @@
 #include <device/types/proximity-ranger/ProximityRanger.h>
 #include <device/types/proximity-ranger/impl/LoggingProximityRanger.h>
 #include <device/types/refrigerator/impl/LoggingRefrigerator.h>
+#include <device/types/residual-current-circuit-breaker/impl/SimulatedResidualCurrentCircuitBreaker.h>
 #include <device/types/robotic-vacuum-cleaner/impl/SimulatedRoboticVacuumCleaner.h>
 #include <device/types/room-air-conditioner/impl/LoggingRoomAirConditioner.h>
 #include <device/types/room-air-conditioner/impl/LoggingRoomAirConditionerWithSensors.h>
@@ -1112,6 +1113,19 @@ private:
             RegisterCreator("electrical-surge-protector", [this]() {
                 VerifyOrDie(mContext.has_value());
                 return MakeDevice<SimulatedElectricalSurgeProtector>(SimulatedElectricalSurgeProtector::Context{
+                    .timerDelegate            = mContext->timerDelegate,
+                    .testEventTriggerDelegate = mContext->testEventTriggerDelegate,
+                    .identifyDelegate         = mContext->identifyDelegate,
+                    .fabricTable              = mContext->fabricTable,
+                    .deviceInfoProvider       = mContext->deviceInfoProvider,
+                });
+            });
+        }
+        if constexpr (ALL_DEVICES_ENABLE_RESIDUAL_CURRENT_CIRCUIT_BREAKER)
+        {
+            RegisterCreator("residual-current-circuit-breaker", [this]() {
+                VerifyOrDie(mContext.has_value());
+                return MakeDevice<SimulatedResidualCurrentCircuitBreaker>(SimulatedResidualCurrentCircuitBreaker::Context{
                     .timerDelegate            = mContext->timerDelegate,
                     .testEventTriggerDelegate = mContext->testEventTriggerDelegate,
                     .identifyDelegate         = mContext->identifyDelegate,

@@ -137,6 +137,7 @@ The application supports the following device types (specified via the
 -   `rain-sensor`
 -   `refrigerator`
 -   `refrigerator-2`
+-   `residual-current-circuit-breaker`
 -   `robotic-vacuum-cleaner-simulated`
 -   `room-air-conditioner`
 -   `room-air-conditioner-with-sensors`

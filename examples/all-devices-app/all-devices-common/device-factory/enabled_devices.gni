@@ -259,6 +259,10 @@ _available_devices = [
     "REFRIGERATOR",
   ],
   [
+    "residual-current-circuit-breaker",
+    "RESIDUAL_CURRENT_CIRCUIT_BREAKER",
+  ],
+  [
     "robotic-vacuum-cleaner",
     "ROBOTIC_VACUUM_CLEANER",
   ],
