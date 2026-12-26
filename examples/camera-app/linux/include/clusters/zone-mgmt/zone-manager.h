@@ -21,6 +21,7 @@
 #include "camera-device-interface.h"
 #include <app/clusters/zone-management-server/zone-management-server.h>
 #include <app/util/config.h>
+#include <system/SystemClock.h>
 #include <vector>
 
 constexpr uint16_t kInvalidZoneID = 65500;
@@ -97,12 +98,12 @@ private:
 
     struct ZoneTriggerContext
     {
-        uint32_t timeSinceInitialTrigger     = 0;
-        uint32_t triggerDetectedDuration     = 0;
-        uint32_t prevTriggerDetectedDuration = 0;
-        TriggerState triggerState            = TriggerState::Idle;
-        uint16_t triggerCount                = 0;
-        uint16_t remainingBlindDuration      = 0;
+        uint32_t timeSinceInitialTrigger              = 0;
+        uint32_t triggerDetectedDuration              = 0;
+        uint32_t prevTriggerDetectedDuration          = 0;
+        TriggerState triggerState                     = TriggerState::Idle;
+        uint16_t triggerCount                         = 0;
+        System::Clock::Timestamp blindDurationEndTime = System::Clock::kZero;
         ZoneTriggerControlStruct triggerCtrl;
     };
 
