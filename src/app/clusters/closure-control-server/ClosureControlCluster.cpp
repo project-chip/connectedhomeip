@@ -556,6 +556,51 @@ Protocols::InteractionModel::Status ClosureControlCluster::HandleStop()
     return Status::Success;
 }
 
+bool ClosureControlCluster::TargetPositionMatchesCurrent(TargetPositionEnum target, CurrentPositionEnum current)
+{
+    switch (target)
+    {
+    case TargetPositionEnum::kMoveToFullyClosed:
+        return current == CurrentPositionEnum::kFullyClosed;
+    case TargetPositionEnum::kMoveToFullyOpen:
+        return current == CurrentPositionEnum::kFullyOpened;
+    case TargetPositionEnum::kMoveToPedestrianPosition:
+        return current == CurrentPositionEnum::kOpenedForPedestrian;
+    case TargetPositionEnum::kMoveToVentilationPosition:
+        return current == CurrentPositionEnum::kOpenedForVentilation;
+    case TargetPositionEnum::kMoveToSignaturePosition:
+        return current == CurrentPositionEnum::kOpenedAtSignature;
+    default:
+        return false;
+    }
+}
+
+bool ClosureControlCluster::MoveToFieldsMatchCurrentState(const Optional<TargetPositionEnum> & position,
+                                                          const Optional<bool> & latch,
+                                                          const Optional<Globals::ThreeLevelAutoEnum> & speed,
+                                                          const GenericOverallCurrentState & currentState)
+{
+    if (position.HasValue())
+    {
+        VerifyOrReturnValue(currentState.position.HasValue() && !currentState.position.Value().IsNull(), false);
+        VerifyOrReturnValue(TargetPositionMatchesCurrent(position.Value(), currentState.position.Value().Value()), false);
+    }
+
+    if (latch.HasValue())
+    {
+        VerifyOrReturnValue(currentState.latch.HasValue() && !currentState.latch.Value().IsNull(), false);
+        VerifyOrReturnValue(latch.Value() == currentState.latch.Value().Value(), false);
+    }
+
+    if (speed.HasValue())
+    {
+        VerifyOrReturnValue(currentState.speed.HasValue(), false);
+        VerifyOrReturnValue(speed.Value() == currentState.speed.Value(), false);
+    }
+
+    return true;
+}
+
 Protocols::InteractionModel::Status ClosureControlCluster::HandleMoveTo(Optional<TargetPositionEnum> position, Optional<bool> latch,
                                                                         Optional<Globals::ThreeLevelAutoEnum> speed)
 {
@@ -574,10 +619,19 @@ Protocols::InteractionModel::Status ClosureControlCluster::HandleMoveTo(Optional
         overallTargetState.SetNonNull(GenericOverallTargetState{});
     }
 
+    // Optional fields that will be applied after feature / constraint checks. Only these are compared for the
+    // already-at-target rule, so omitted or feature-unsupported fields do not force a motion.
+    Optional<TargetPositionEnum> appliedPosition       = NullOptional;
+    Optional<bool> appliedLatch                        = NullOptional;
+    Optional<Globals::ThreeLevelAutoEnum> appliedSpeed = NullOptional;
+
     if (position.HasValue() && mFeatureMap.Has(Feature::kPositioning))
     {
         VerifyOrReturnError(position.Value() != TargetPositionEnum::kUnknownEnumValue, Status::ConstraintError);
+        // Feature-gated target positions (Pedestrian / Ventilation) must be rejected before commanding motion.
+        VerifyOrReturnError(IsSupportedOverallTargetStatePositioning(position.Value()), Status::ConstraintError);
 
+        appliedPosition = position;
         overallTargetState.Value().position.SetValue(DataModel::MakeNullable(position.Value()));
     }
 
@@ -591,6 +645,7 @@ Protocols::InteractionModel::Status ClosureControlCluster::HandleMoveTo(Optional
             return Status::InvalidInState;
         }
 
+        appliedLatch = latch;
         overallTargetState.Value().latch.SetValue(DataModel::MakeNullable(latch.Value()));
     }
 
@@ -598,6 +653,7 @@ Protocols::InteractionModel::Status ClosureControlCluster::HandleMoveTo(Optional
     {
         VerifyOrReturnError(speed.Value() != Globals::ThreeLevelAutoEnum::kUnknownEnumValue, Status::ConstraintError);
 
+        appliedSpeed = speed;
         overallTargetState.Value().speed.SetValue(speed.Value());
     }
 
@@ -613,15 +669,33 @@ Protocols::InteractionModel::Status ClosureControlCluster::HandleMoveTo(Optional
     {
         // If this command requests a position change while the Latch field of the OverallCurrentState is True (Latched), and the
         // Latch field of this command is not set to False (Unlatched), a status code of INVALID_IN_STATE SHALL be returned.
-        if (position.HasValue() && overallCurrentState.Value().latch.HasValue() &&
+        if (appliedPosition.HasValue() && overallCurrentState.Value().latch.HasValue() &&
             !overallCurrentState.Value().latch.Value().IsNull() && overallCurrentState.Value().latch.Value().Value())
         {
-            VerifyOrReturnError(latch.HasValue() && !latch.Value(), Status::InvalidInState,
+            VerifyOrReturnError(appliedLatch.HasValue() && !appliedLatch.Value(), Status::InvalidInState,
                                 ChipLogError(AppServer,
                                              "Latch is True in OverallCurrentState, but MoveTo command does not set latch to False "
                                              "when position change is requested on endpoint : %d",
                                              GetEndpointId()));
         }
+    }
+
+    // If all applied field values already match OverallCurrentState, set MainState to Stopped and take no further action.
+    // Require at least one applied field so feature-unsupported-only commands are not treated as already-at-target.
+    if ((appliedPosition.HasValue() || appliedLatch.HasValue() || appliedSpeed.HasValue()) &&
+        MoveToFieldsMatchCurrentState(appliedPosition, appliedLatch, appliedSpeed, overallCurrentState.Value()))
+    {
+        // MainState Stopped means no motion is in progress, so an ongoing movement must be stopped through the delegate.
+        if (state == MainStateEnum::kMoving || state == MainStateEnum::kWaitingForMotion)
+        {
+            Status stopStatus = mDelegate.HandleStopCommand();
+            VerifyOrReturnValue(stopStatus == Status::Success, stopStatus);
+        }
+
+        VerifyOrReturnError(SetOverallTargetState(overallTargetState) == CHIP_NO_ERROR, Status::Failure);
+        VerifyOrReturnError(SetMainState(MainStateEnum::kStopped) == CHIP_NO_ERROR, Status::Failure,
+                            ChipLogError(AppServer, "MoveTo Command: Failed to set MainState to Stopped for already-at-target"));
+        return Status::Success;
     }
 
     // Set MainState and OverallTargetState only if the delegate call to HandleMoveToCommand is successful
