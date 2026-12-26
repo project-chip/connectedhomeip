@@ -80,16 +80,26 @@ public:
 #if CHIP_MINMDNS_USE_EPHEMERAL_UNICAST_PORT
         chip::Inet::UDPEndPointHandle mUnicastQueryUdp;
 #endif
-        bool mMarked = false; ///< Temporary mark used by Listen()
+        bool mMarked          = false; ///< Temporary mark used by Listen()
+        bool mBroadcastFailed = false; ///< A broadcast on this endpoint failed and Listen() has not yet reported it
     };
 
-    /// Told about each endpoint a Listen() call opens.
+    /// Told about the endpoints a Listen() call opens, and about those it keeps
+    /// on which a broadcast failed since the previous Listen() call.
     class ListenDelegate
     {
     public:
         virtual ~ListenDelegate() = default;
 
         virtual void OnEndpointAdded(chip::Inet::InterfaceId interfaceId, chip::Inet::IPAddressType addressType) = 0;
+
+        /// A broadcast on this kept endpoint failed since the previous Listen() call.
+        /// A broadcast sent now may succeed: for example, an IPv6 address that was still
+        /// tentative when the endpoint opened has since become usable.
+        /// On an error, the next Listen() call reports this endpoint again.
+        /// Must not call Listen() or Shutdown().
+        virtual CHIP_ERROR OnEndpointKeptAfterBroadcastFailure(chip::Inet::InterfaceId interfaceId,
+                                                               chip::Inet::IPAddressType addressType) = 0;
     };
 
     /**
@@ -140,7 +150,8 @@ public:
     /// Endpoints already open for a listed interface and address type are kept, and
     /// those for one no longer listed are closed, so that calling this again after
     /// the interfaces change opens only what is new. `delegate`, if given, is told
-    /// about each endpoint this call opens.
+    /// about each endpoint this call opens, and about each it keeps on which a
+    /// broadcast failed since the previous call.
     CHIP_ERROR Listen(chip::Inet::EndPointManager<chip::Inet::UDPEndPoint> * udpEndPointManager, ListenIterator * it, uint16_t port,
                       ListenDelegate * delegate = nullptr);
 
