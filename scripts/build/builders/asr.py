@@ -28,7 +28,6 @@ class ASRApp(Enum):
     LIGHT_SWITCH = auto()
     LOCK = auto()
     BRIDGE = auto()
-    TEMPERATURE_MEASUREMENT = auto()
     THERMOSTAT = auto()
     OTA_REQUESTOR = auto()
     REFRIGERATOR = auto()
@@ -46,8 +45,6 @@ class ASRApp(Enum):
             return 'lock-app'
         if self == ASRApp.BRIDGE:
             return 'bridge-app'
-        if self == ASRApp.TEMPERATURE_MEASUREMENT:
-            return 'temperature-measurement-app'
         if self == ASRApp.THERMOSTAT:
             return 'thermostat'
         if self == ASRApp.OTA_REQUESTOR:
@@ -69,8 +66,6 @@ class ASRApp(Enum):
             return 'chip-asr-lock-example'
         if self == ASRApp.BRIDGE:
             return 'chip-asr-bridge-example'
-        if self == ASRApp.TEMPERATURE_MEASUREMENT:
-            return 'chip-asr-temperature-measurement-example'
         if self == ASRApp.THERMOSTAT:
             return 'chip-asr-thermostat-example'
         if self == ASRApp.OTA_REQUESTOR:
