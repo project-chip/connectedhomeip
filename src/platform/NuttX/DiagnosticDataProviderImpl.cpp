@@ -26,6 +26,7 @@
 #include <app/data-model/List.h>
 #include <lib/support/CHIPMem.h>
 #include <lib/support/CHIPMemString.h>
+#include <lib/support/TimeUtils.h>
 #include <lib/support/logging/CHIPLogging.h>
 #include <platform/DiagnosticDataProvider.h>
 #include <platform/NuttX/ConnectivityUtils.h>
@@ -530,7 +531,11 @@ CHIP_ERROR DiagnosticDataProviderImpl::GetEthFullDuplex(bool & fullDuplex)
 
 CHIP_ERROR DiagnosticDataProviderImpl::GetEthTimeSinceReset(uint64_t & timeSinceReset)
 {
-    return GetDiagnosticDataProvider().GetUpTime(timeSinceReset);
+    uint64_t upTime = 0;
+    ReturnErrorOnFailure(GetDiagnosticDataProvider().GetUpTime(upTime));
+    // GetUpTime counts seconds, TimeSinceReset counts minutes (core specification 11.16.6.9).
+    timeSinceReset = upTime / kSecondsPerMinute;
+    return CHIP_NO_ERROR;
 }
 
 CHIP_ERROR DiagnosticDataProviderImpl::GetEthPacketRxCount(uint64_t & packetRxCount)
