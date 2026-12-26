@@ -44,6 +44,43 @@ bool IsValidEpochKey(const DataModel::Nullable<ByteSpan> & key)
     return key.IsNull() || key.Value().size() == EpochKeyStorage::Capacity();
 }
 
+bool HasValidEpochKeys(const Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type & groupKeySet)
+{
+    return IsValidEpochKey(groupKeySet.epochKey0) && IsValidEpochKey(groupKeySet.epochKey1) &&
+        IsValidEpochKey(groupKeySet.epochKey2);
+}
+
+CHIP_ERROR
+CopyAccessControlEntry(const Clusters::JointFabricDatastore::Structs::DatastoreAccessControlEntryStruct::DecodableType & source,
+                       datastore::AccessControlEntryStruct & destination)
+{
+    destination.privilege = source.privilege;
+    destination.authMode  = source.authMode;
+    destination.subjects.clear();
+    destination.targets.clear();
+
+    if (!source.subjects.IsNull())
+    {
+        auto iter = source.subjects.Value().begin();
+        while (iter.Next())
+        {
+            destination.subjects.push_back(iter.GetValue());
+        }
+        ReturnErrorOnFailure(iter.GetStatus());
+    }
+
+    if (!source.targets.IsNull())
+    {
+        auto iter = source.targets.Value().begin();
+        while (iter.Next())
+        {
+            destination.targets.push_back(iter.GetValue());
+        }
+        ReturnErrorOnFailure(iter.GetStatus());
+    }
+    return CHIP_NO_ERROR;
+}
+
 /**
  * True for a CommitFailed entry whose failure RefreshNode handles by removing the entry: its FailureCode, an IM
  * Status Code, is CONSTRAINT_ERROR or RESOURCE_EXHAUSTED.
@@ -94,15 +131,872 @@ EncodeAccessControlEntry(const datastore::AccessControlEntryStruct & value)
         value.targets.data(), value.targets.size());
     return encoded;
 }
+
+uint64_t StoredValueHash(ByteSpan value)
+{
+    // FNV-1a. 0 is reserved for a value that isn't stored.
+    uint64_t hash = 14695981039346656037ull;
+    for (uint8_t byte : value)
+    {
+        hash = (hash ^ byte) * 1099511628211ull;
+    }
+    return hash == 0 ? 1 : hash;
+}
+
+CHIP_ERROR DecodeStoredAccessControlEntry(TLV::TLVReader & reader, datastore::AccessControlEntryStruct & value)
+{
+    Clusters::JointFabricDatastore::Structs::DatastoreAccessControlEntryStruct::DecodableType decoded;
+    ReturnErrorOnFailure(decoded.Decode(reader));
+    return CopyAccessControlEntry(decoded, value);
+}
+
+namespace StoredAclTag {
+constexpr TLV::Tag kNodeId         = TLV::ContextTag(1);
+constexpr TLV::Tag kListId         = TLV::ContextTag(2);
+constexpr TLV::Tag kValue          = TLV::ContextTag(3);
+constexpr TLV::Tag kStatus         = TLV::ContextTag(4);
+constexpr TLV::Tag kSuperseded     = TLV::ContextTag(5);
+constexpr TLV::Tag kPendingRemoval = TLV::ContextTag(6);
+} // namespace StoredAclTag
+
+CHIP_ERROR EncodeStoredAcl(TLV::TLVWriter & writer, const datastore::ACLEntryStruct & entry)
+{
+    TLV::TLVType container;
+    ReturnErrorOnFailure(writer.StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Structure, container));
+    ReturnErrorOnFailure(writer.Put(StoredAclTag::kNodeId, entry.nodeID));
+    ReturnErrorOnFailure(writer.Put(StoredAclTag::kListId, entry.listID));
+    ReturnErrorOnFailure(EncodeAccessControlEntry(entry.ACLEntry).Encode(writer, StoredAclTag::kValue));
+    ReturnErrorOnFailure(entry.statusEntry.Encode(writer, StoredAclTag::kStatus));
+    if (entry.supersededValue.has_value())
+    {
+        ReturnErrorOnFailure(EncodeAccessControlEntry(*entry.supersededValue).Encode(writer, StoredAclTag::kSuperseded));
+    }
+    ReturnErrorOnFailure(writer.PutBoolean(StoredAclTag::kPendingRemoval, entry.pendingRemoval));
+    return writer.EndContainer(container);
+}
+
+CHIP_ERROR DecodeStoredAcl(TLV::TLVReader & reader, datastore::ACLEntryStruct & entry)
+{
+    ReturnErrorOnFailure(reader.Next(TLV::kTLVType_Structure, TLV::AnonymousTag()));
+    TLV::TLVType container;
+    ReturnErrorOnFailure(reader.EnterContainer(container));
+    ReturnErrorOnFailure(reader.Next(StoredAclTag::kNodeId));
+    ReturnErrorOnFailure(reader.Get(entry.nodeID));
+    ReturnErrorOnFailure(reader.Next(StoredAclTag::kListId));
+    ReturnErrorOnFailure(reader.Get(entry.listID));
+    ReturnErrorOnFailure(reader.Next(StoredAclTag::kValue));
+    ReturnErrorOnFailure(DecodeStoredAccessControlEntry(reader, entry.ACLEntry));
+    ReturnErrorOnFailure(reader.Next(StoredAclTag::kStatus));
+    ReturnErrorOnFailure(entry.statusEntry.Decode(reader));
+    ReturnErrorOnFailure(reader.Next());
+    if (reader.GetTag() == StoredAclTag::kSuperseded)
+    {
+        datastore::AccessControlEntryStruct superseded;
+        ReturnErrorOnFailure(DecodeStoredAccessControlEntry(reader, superseded));
+        entry.supersededValue = std::move(superseded);
+        ReturnErrorOnFailure(reader.Next());
+    }
+    VerifyOrReturnError(reader.GetTag() == StoredAclTag::kPendingRemoval, CHIP_ERROR_INVALID_TLV_TAG);
+    ReturnErrorOnFailure(reader.Get(entry.pendingRemoval));
+    return reader.ExitContainer(container);
+}
+
+namespace StoredAclTombstoneTag {
+constexpr TLV::Tag kNodeId     = TLV::ContextTag(1);
+constexpr TLV::Tag kValue      = TLV::ContextTag(2);
+constexpr TLV::Tag kSuperseded = TLV::ContextTag(3);
+} // namespace StoredAclTombstoneTag
+
+namespace StoredBindingTag {
+constexpr TLV::Tag kEntry          = TLV::ContextTag(1);
+constexpr TLV::Tag kPendingRemoval = TLV::ContextTag(2);
+} // namespace StoredBindingTag
+
+using BindingEntryType = Clusters::JointFabricDatastore::Structs::DatastoreEndpointBindingEntryStruct::Type;
+
+CHIP_ERROR EncodeStoredBinding(TLV::TLVWriter & writer, const datastore::EndpointBindingEntryStruct & entry)
+{
+    TLV::TLVType container;
+    ReturnErrorOnFailure(writer.StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Structure, container));
+    ReturnErrorOnFailure(static_cast<const BindingEntryType &>(entry).Encode(writer, StoredBindingTag::kEntry));
+    ReturnErrorOnFailure(writer.PutBoolean(StoredBindingTag::kPendingRemoval, entry.pendingRemoval));
+    return writer.EndContainer(container);
+}
+
+CHIP_ERROR DecodeStoredBinding(TLV::TLVReader & reader, datastore::EndpointBindingEntryStruct & entry)
+{
+    ReturnErrorOnFailure(reader.Next(TLV::kTLVType_Structure, TLV::AnonymousTag()));
+    TLV::TLVType container;
+    ReturnErrorOnFailure(reader.EnterContainer(container));
+    ReturnErrorOnFailure(reader.Next(StoredBindingTag::kEntry));
+    ReturnErrorOnFailure(static_cast<BindingEntryType &>(entry).Decode(reader));
+    ReturnErrorOnFailure(reader.Next(StoredBindingTag::kPendingRemoval));
+    ReturnErrorOnFailure(reader.Get(entry.pendingRemoval));
+    return reader.ExitContainer(container);
+}
+
+// Stores an entry of a generated struct type in the cluster's encoding.
+template <typename Entry>
+CHIP_ERROR EncodeStoredStruct(TLV::TLVWriter & writer, const Entry & entry)
+{
+    return entry.Encode(writer, TLV::AnonymousTag());
+}
+
+template <typename Entry>
+CHIP_ERROR DecodeStoredStruct(TLV::TLVReader & reader, Entry & entry)
+{
+    ReturnErrorOnFailure(reader.Next(TLV::kTLVType_Structure, TLV::AnonymousTag()));
+    return entry.Decode(reader);
+}
+
 } // namespace
+
+namespace {
+
+using AdminEntryType  = Clusters::JointFabricDatastore::Structs::DatastoreAdministratorInformationEntryStruct::Type;
+using GroupKeySetType = Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type;
+
+/**
+ * IDs of the entries of a list, in list order. The entries are stored under their own keys, because the whole list
+ * doesn't fit in one storage value.
+ */
+template <typename Id, size_t kMaxIds>
+struct IdListRecord : public DataAccessor
+{
+    static constexpr TLV::Tag TagIds() { return TLV::ContextTag(1); }
+    static constexpr size_t kMaxSerializedSize =
+        TLV::EstimateStructOverhead(TLV::EstimateStructOverhead() + kMaxIds * (1 + sizeof(Id)));
+
+    std::array<Id, kMaxIds> ids{};
+    size_t count = 0;
+
+    template <typename Entries, typename GetId>
+    CHIP_ERROR Assign(const Entries & entries, GetId getId)
+    {
+        count = 0;
+        for (const auto & entry : entries)
+        {
+            ReturnErrorOnFailure(Append(getId(entry)));
+        }
+        return CHIP_NO_ERROR;
+    }
+
+    CHIP_ERROR Append(Id id)
+    {
+        VerifyOrReturnError(count < kMaxIds, CHIP_ERROR_NO_MEMORY);
+        ids[count++] = id;
+        return CHIP_NO_ERROR;
+    }
+
+    void Remove(Id id) { count = static_cast<size_t>(std::remove(ids.data(), ids.data() + count, id) - ids.data()); }
+
+    void Clear() override { count = 0; }
+
+    CHIP_ERROR Serialize(TLV::TLVWriter & writer) const override
+    {
+        TLV::TLVType outer;
+        ReturnErrorOnFailure(writer.StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Structure, outer));
+        TLV::TLVType array;
+        ReturnErrorOnFailure(writer.StartContainer(TagIds(), TLV::kTLVType_Array, array));
+        for (size_t i = 0; i < count; ++i)
+        {
+            ReturnErrorOnFailure(writer.Put(TLV::AnonymousTag(), ids[i]));
+        }
+        ReturnErrorOnFailure(writer.EndContainer(array));
+        return writer.EndContainer(outer);
+    }
+
+    CHIP_ERROR Deserialize(TLV::TLVReader & reader) override
+    {
+        ReturnErrorOnFailure(reader.Next(TLV::kTLVType_Structure, TLV::AnonymousTag()));
+        TLV::TLVType outer;
+        ReturnErrorOnFailure(reader.EnterContainer(outer));
+        ReturnErrorOnFailure(reader.Next(TLV::kTLVType_Array, TagIds()));
+        TLV::TLVType array;
+        ReturnErrorOnFailure(reader.EnterContainer(array));
+        CHIP_ERROR err;
+        while ((err = reader.Next()) == CHIP_NO_ERROR)
+        {
+            Id id;
+            ReturnErrorOnFailure(reader.Get(id));
+            VerifyOrReturnError(Append(id) == CHIP_NO_ERROR, CHIP_ERROR_INTEGRITY_CHECK_FAILED);
+        }
+        VerifyOrReturnError(err == CHIP_END_OF_TLV, err);
+        ReturnErrorOnFailure(reader.ExitContainer(array));
+        return reader.ExitContainer(outer);
+    }
+};
+
+/**
+ * One list entry, stored with the cluster's encoding of the entry struct. After Load, the spans of `entry` point into
+ * this record, so they are valid only while the record exists.
+ */
+template <typename Entry, size_t kMaxSerializedSize>
+struct EntryRecord : public DataAccessor, protected PersistenceBuffer<kMaxSerializedSize>
+{
+    Entry entry;
+
+    CHIP_ERROR Save(PersistentStorageDelegate * storage) const
+    {
+        // Save only writes into the buffer, which holds no state between calls.
+        return DataAccessor::Save(storage, const_cast<EntryRecord *>(this)->BufferSpan());
+    }
+    CHIP_ERROR Load(PersistentStorageDelegate * storage) { return DataAccessor::Load(storage, this->BufferSpan()); }
+
+    CHIP_ERROR Serialize(TLV::TLVWriter & writer) const override { return entry.Encode(writer, TLV::AnonymousTag()); }
+
+    CHIP_ERROR Deserialize(TLV::TLVReader & reader) override
+    {
+        ReturnErrorOnFailure(reader.Next(TLV::kTLVType_Structure, TLV::AnonymousTag()));
+        return entry.Decode(reader);
+    }
+};
+
+} // namespace
+
+struct JointFabricDatastore::AdminListRecord : public IdListRecord<NodeId, kMaxAdminNodes>
+{
+    CHIP_ERROR UpdateKey(StorageKeyName & key) const override
+    {
+        key = DefaultStorageKeyAllocator::JointFabricDatastoreAdminList();
+        return CHIP_NO_ERROR;
+    }
+};
+
+struct JointFabricDatastore::KeySetListRecord : public IdListRecord<uint16_t, kMaxGroupKeySet>
+{
+    CHIP_ERROR UpdateKey(StorageKeyName & key) const override
+    {
+        key = DefaultStorageKeyAllocator::JointFabricDatastoreKeySetList();
+        return CHIP_NO_ERROR;
+    }
+};
+
+struct JointFabricDatastore::AdminEntryRecord
+    : public EntryRecord<AdminEntryType,
+                         TLV::EstimateStructOverhead(sizeof(NodeId), kMaxFriendlyNameSize, sizeof(uint16_t),
+                                                     Credentials::kMaxDERCertLength)>
+{
+    explicit AdminEntryRecord(NodeId nodeId) : mNodeId(nodeId) {}
+
+    CHIP_ERROR UpdateKey(StorageKeyName & key) const override
+    {
+        key = DefaultStorageKeyAllocator::JointFabricDatastoreAdminEntry(mNodeId);
+        return CHIP_NO_ERROR;
+    }
+
+    void Clear() override { entry = AdminEntryType{}; }
+
+    CHIP_ERROR Deserialize(TLV::TLVReader & reader) override
+    {
+        ReturnErrorOnFailure(EntryRecord::Deserialize(reader));
+        VerifyOrReturnError(entry.nodeID == mNodeId, CHIP_ERROR_INTEGRITY_CHECK_FAILED);
+        return CHIP_NO_ERROR;
+    }
+
+private:
+    NodeId mNodeId;
+};
+
+struct JointFabricDatastore::KeySetEntryRecord
+    : public EntryRecord<GroupKeySetType,
+                         TLV::EstimateStructOverhead(sizeof(uint16_t), sizeof(uint8_t),
+                                                     Crypto::CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES, sizeof(uint64_t),
+                                                     Crypto::CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES, sizeof(uint64_t),
+                                                     Crypto::CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES, sizeof(uint64_t))>
+{
+    explicit KeySetEntryRecord(uint16_t groupKeySetId) : mGroupKeySetId(groupKeySetId) {}
+
+    ~KeySetEntryRecord() override
+    {
+        // The buffer holds epoch keys after Save or Load.
+        Crypto::ClearSecretData(this->mBuffer, sizeof(this->mBuffer));
+    }
+
+    CHIP_ERROR UpdateKey(StorageKeyName & key) const override
+    {
+        key = DefaultStorageKeyAllocator::JointFabricDatastoreKeySetEntry(mGroupKeySetId);
+        return CHIP_NO_ERROR;
+    }
+
+    void Clear() override { entry = GroupKeySetType{}; }
+
+    CHIP_ERROR Deserialize(TLV::TLVReader & reader) override
+    {
+        ReturnErrorOnFailure(EntryRecord::Deserialize(reader));
+        VerifyOrReturnError(entry.groupKeySetID == mGroupKeySetId, CHIP_ERROR_INTEGRITY_CHECK_FAILED);
+        return CHIP_NO_ERROR;
+    }
+
+private:
+    uint16_t mGroupKeySetId;
+};
+
+/**
+ * The anchor information, Status and next ListID. The spans point into the datastore when saving and into the buffer
+ * after Load.
+ */
+struct JointFabricDatastore::AnchorRecord : public DataAccessor
+{
+    static constexpr TLV::Tag TagRootCA() { return TLV::ContextTag(1); }
+    static constexpr TLV::Tag TagNodeId() { return TLV::ContextTag(2); }
+    static constexpr TLV::Tag TagVendorId() { return TLV::ContextTag(3); }
+    static constexpr TLV::Tag TagFriendlyName() { return TLV::ContextTag(4); }
+    static constexpr TLV::Tag TagStatus() { return TLV::ContextTag(5); }
+    static constexpr TLV::Tag TagNextListId() { return TLV::ContextTag(6); }
+
+    static constexpr size_t kMaxSerializedSize = TLV::EstimateStructOverhead(
+        Credentials::kMaxDERCertLength, sizeof(NodeId), sizeof(uint16_t), kMaxFriendlyNameSize,
+        TLV::EstimateStructOverhead(sizeof(uint8_t), sizeof(uint32_t), sizeof(uint8_t)), sizeof(uint16_t));
+
+    ByteSpan rootCA;
+    NodeId nodeId     = kUndefinedNodeId;
+    VendorId vendorId = VendorId::NotSpecified;
+    CharSpan friendlyName;
+    Clusters::JointFabricDatastore::Structs::DatastoreStatusEntryStruct::Type status;
+    uint16_t nextListId = kFirstListId;
+
+    CHIP_ERROR UpdateKey(StorageKeyName & key) const override
+    {
+        key = DefaultStorageKeyAllocator::JointFabricDatastoreAnchor();
+        return CHIP_NO_ERROR;
+    }
+
+    void Clear() override { *this = AnchorRecord{}; }
+
+    CHIP_ERROR Serialize(TLV::TLVWriter & writer) const override
+    {
+        TLV::TLVType container;
+        ReturnErrorOnFailure(writer.StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Structure, container));
+        ReturnErrorOnFailure(writer.Put(TagRootCA(), rootCA));
+        ReturnErrorOnFailure(writer.Put(TagNodeId(), nodeId));
+        ReturnErrorOnFailure(writer.Put(TagVendorId(), to_underlying(vendorId)));
+        ReturnErrorOnFailure(writer.PutString(TagFriendlyName(), friendlyName));
+        ReturnErrorOnFailure(status.Encode(writer, TagStatus()));
+        ReturnErrorOnFailure(writer.Put(TagNextListId(), nextListId));
+        return writer.EndContainer(container);
+    }
+
+    CHIP_ERROR Deserialize(TLV::TLVReader & reader) override
+    {
+        ReturnErrorOnFailure(reader.Next(TLV::kTLVType_Structure, TLV::AnonymousTag()));
+        TLV::TLVType container;
+        ReturnErrorOnFailure(reader.EnterContainer(container));
+        ReturnErrorOnFailure(reader.Next(TagRootCA()));
+        ReturnErrorOnFailure(reader.Get(rootCA));
+        ReturnErrorOnFailure(reader.Next(TagNodeId()));
+        ReturnErrorOnFailure(reader.Get(nodeId));
+        uint16_t vendor;
+        ReturnErrorOnFailure(reader.Next(TagVendorId()));
+        ReturnErrorOnFailure(reader.Get(vendor));
+        vendorId = static_cast<VendorId>(vendor);
+        ReturnErrorOnFailure(reader.Next(TagFriendlyName()));
+        ReturnErrorOnFailure(reader.Get(friendlyName));
+        ReturnErrorOnFailure(reader.Next(TagStatus()));
+        ReturnErrorOnFailure(status.Decode(reader));
+        ReturnErrorOnFailure(reader.Next(TagNextListId()));
+        ReturnErrorOnFailure(reader.Get(nextListId));
+        return reader.ExitContainer(container);
+    }
+};
+
+namespace {
+
+template <typename Record>
+CHIP_ERROR SaveListRecord(PersistentStorageDelegate * storage, const Record & record)
+{
+    VerifyOrReturnError(storage != nullptr, CHIP_ERROR_INCORRECT_STATE);
+    PersistenceBuffer<Record::kMaxSerializedSize> buffer;
+    return record.Save(storage, buffer.BufferSpan());
+}
+
+} // namespace
+
+JointFabricDatastore::AnchorRecord JointFabricDatastore::CurrentAnchorRecord() const
+{
+    AnchorRecord record;
+    record.rootCA       = GetAnchorRootCA();
+    record.nodeId       = mAnchorNodeId;
+    record.vendorId     = mAnchorVendorId;
+    record.friendlyName = GetFriendlyName();
+    record.status       = mDatastoreStatusEntry;
+    record.nextListId   = mNextListId;
+    return record;
+}
+
+CHIP_ERROR JointFabricDatastore::SaveAnchorRecord(const AnchorRecord & record)
+{
+    VerifyOrReturnError(mStorageDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE);
+    PersistenceBuffer<AnchorRecord::kMaxSerializedSize> buffer;
+    return record.Save(mStorageDelegate, buffer.BufferSpan());
+}
+
+CHIP_ERROR JointFabricDatastore::LoadAnchorRecord()
+{
+    AnchorRecord record;
+    PersistenceBuffer<AnchorRecord::kMaxSerializedSize> buffer;
+    CHIP_ERROR err = record.Load(mStorageDelegate, buffer.BufferSpan());
+    VerifyOrReturnError(err != CHIP_ERROR_NOT_FOUND, CHIP_NO_ERROR);
+    ReturnErrorOnFailure(err);
+
+    VerifyOrReturnError(record.rootCA.size() < sizeof(mAnchorRootCA) && record.friendlyName.size() < sizeof(mFriendlyNameBuffer),
+                        CHIP_ERROR_INTEGRITY_CHECK_FAILED);
+    std::copy(record.rootCA.begin(), record.rootCA.end(), mAnchorRootCA);
+    mAnchorRootCALength = record.rootCA.size();
+    std::copy(record.friendlyName.begin(), record.friendlyName.end(), mFriendlyNameBuffer);
+    mFriendlyNameBufferLength                      = record.friendlyName.size();
+    mFriendlyNameBuffer[mFriendlyNameBufferLength] = '\0';
+    mAnchorNodeId                                  = record.nodeId;
+    mAnchorVendorId                                = record.vendorId;
+    mDatastoreStatusEntry                          = record.status;
+    mNextListId                                    = record.nextListId;
+    return CHIP_NO_ERROR;
+}
+
+CHIP_ERROR JointFabricDatastore::LoadAdminEntries()
+{
+    AdminListRecord list;
+    PersistenceBuffer<AdminListRecord::kMaxSerializedSize> buffer;
+    CHIP_ERROR err = list.Load(mStorageDelegate, buffer.BufferSpan());
+    VerifyOrReturnError(err != CHIP_ERROR_NOT_FOUND, CHIP_NO_ERROR);
+    ReturnErrorOnFailure(err);
+
+    for (size_t i = 0; i < list.count; ++i)
+    {
+        AdminEntryRecord record(list.ids[i]);
+        err = record.Load(mStorageDelegate);
+        VerifyOrReturnError(err != CHIP_ERROR_NOT_FOUND, CHIP_ERROR_INTEGRITY_CHECK_FAILED);
+        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(!IsAdminEntryPresent(record.entry.nodeID), CHIP_ERROR_INTEGRITY_CHECK_FAILED);
+
+        AdminEntryType entry;
+        entry.nodeID   = record.entry.nodeID;
+        entry.vendorID = record.entry.vendorID;
+        ReturnErrorOnFailure(SetAdminEntryWithOwnedStorage(entry.nodeID, record.entry.friendlyName, record.entry.icac, entry));
+        mAdminEntries.push_back(entry);
+    }
+    return CHIP_NO_ERROR;
+}
+
+CHIP_ERROR JointFabricDatastore::LoadGroupKeySets()
+{
+    KeySetListRecord list;
+    PersistenceBuffer<KeySetListRecord::kMaxSerializedSize> buffer;
+    CHIP_ERROR err = list.Load(mStorageDelegate, buffer.BufferSpan());
+    VerifyOrReturnError(err != CHIP_ERROR_NOT_FOUND, CHIP_NO_ERROR);
+    ReturnErrorOnFailure(err);
+
+    for (size_t i = 0; i < list.count; ++i)
+    {
+        KeySetEntryRecord record(list.ids[i]);
+        err = record.Load(mStorageDelegate);
+        VerifyOrReturnError(err != CHIP_ERROR_NOT_FOUND, CHIP_ERROR_INTEGRITY_CHECK_FAILED);
+        ReturnErrorOnFailure(err);
+        VerifyOrReturnError(!IsGroupKeySetEntryPresent(record.entry.groupKeySetID), CHIP_ERROR_INTEGRITY_CHECK_FAILED);
+
+        GroupKeySetType entry;
+        ReturnErrorOnFailure(CopyGroupKeySetWithOwnedSpans(record.entry, entry));
+        mGroupKeySetList.push_back(entry);
+    }
+    return CHIP_NO_ERROR;
+}
+
+CHIP_ERROR JointFabricDatastore::SaveAdminEntry(const AdminEntryType & entry)
+{
+    VerifyOrReturnError(mStorageDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE);
+    AdminEntryRecord record(entry.nodeID);
+    record.entry = entry;
+    return record.Save(mStorageDelegate);
+}
+
+CHIP_ERROR JointFabricDatastore::SaveGroupKeySet(const GroupKeySetType & groupKeySet)
+{
+    VerifyOrReturnError(mStorageDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE);
+    KeySetEntryRecord record(groupKeySet.groupKeySetID);
+    record.entry = groupKeySet;
+    return record.Save(mStorageDelegate);
+}
+
+CHIP_ERROR JointFabricDatastore::SetAnchorRootCA(const ByteSpan & anchorRootCA)
+{
+    VerifyOrReturnError(anchorRootCA.size() < sizeof(mAnchorRootCA), CHIP_ERROR_INVALID_ARGUMENT);
+    AnchorRecord record = CurrentAnchorRecord();
+    record.rootCA       = anchorRootCA;
+    ReturnErrorOnFailure(SaveAnchorRecord(record));
+
+    std::copy(anchorRootCA.begin(), anchorRootCA.end(), mAnchorRootCA);
+    mAnchorRootCALength = anchorRootCA.size();
+    return CHIP_NO_ERROR;
+}
+
+CHIP_ERROR JointFabricDatastore::SetAnchorNodeId(NodeId anchorNodeId)
+{
+    AnchorRecord record = CurrentAnchorRecord();
+    record.nodeId       = anchorNodeId;
+    ReturnErrorOnFailure(SaveAnchorRecord(record));
+    mAnchorNodeId = anchorNodeId;
+    return CHIP_NO_ERROR;
+}
+
+CHIP_ERROR JointFabricDatastore::SetAnchorVendorId(VendorId anchorVendorId)
+{
+    AnchorRecord record = CurrentAnchorRecord();
+    record.vendorId     = anchorVendorId;
+    ReturnErrorOnFailure(SaveAnchorRecord(record));
+    mAnchorVendorId = anchorVendorId;
+    return CHIP_NO_ERROR;
+}
+
+CHIP_ERROR JointFabricDatastore::SetFriendlyName(const CharSpan & friendlyName)
+{
+    VerifyOrReturnError(friendlyName.size() < sizeof(mFriendlyNameBuffer), CHIP_ERROR_INVALID_ARGUMENT);
+    AnchorRecord record = CurrentAnchorRecord();
+    record.friendlyName = friendlyName;
+    ReturnErrorOnFailure(SaveAnchorRecord(record));
+
+    std::copy(friendlyName.begin(), friendlyName.end(), mFriendlyNameBuffer);
+    mFriendlyNameBufferLength                      = friendlyName.size();
+    mFriendlyNameBuffer[mFriendlyNameBufferLength] = '\0';
+    return CHIP_NO_ERROR;
+}
+
+CHIP_ERROR JointFabricDatastore::SetStatus(Clusters::JointFabricDatastore::DatastoreStateEnum state, uint32_t updateTimestamp,
+                                           uint8_t failureCode)
+{
+    AnchorRecord record           = CurrentAnchorRecord();
+    record.status.state           = state;
+    record.status.updateTimestamp = updateTimestamp;
+    record.status.failureCode     = failureCode;
+    ReturnErrorOnFailure(SaveAnchorRecord(record));
+    mDatastoreStatusEntry = record.status;
+    return CHIP_NO_ERROR;
+}
+
+namespace {
+
+// A node's stored record: a structure with the node's entries and, for lists that have them, its tombstones.
+enum class StoredNodeRecordTag : uint8_t
+{
+    kEntries    = 1,
+    kTombstones = 2,
+};
+
+template <typename Item, typename Encode>
+CHIP_ERROR EncodeStoredArray(TLV::TLVWriter & writer, StoredNodeRecordTag tag, const std::vector<Item> & items,
+                             const std::vector<size_t> & indices, Encode && encode)
+{
+    TLV::TLVType array;
+    ReturnErrorOnFailure(writer.StartContainer(TLV::ContextTag(tag), TLV::kTLVType_Array, array));
+    for (const size_t index : indices)
+    {
+        ReturnErrorOnFailure(encode(writer, items[index]));
+    }
+    return writer.EndContainer(array);
+}
+
+template <typename Item, typename Decode>
+CHIP_ERROR DecodeStoredArray(TLV::TLVReader & reader, std::vector<Item> & items, Decode && decode)
+{
+    TLV::TLVType array;
+    ReturnErrorOnFailure(reader.EnterContainer(array));
+    while (true)
+    {
+        Item item;
+        CHIP_ERROR err = decode(reader, item);
+        if (err == CHIP_END_OF_TLV)
+        {
+            // The end of an item's own fields is a truncated item, not the end of the array.
+            VerifyOrReturnError(reader.GetContainerType() == TLV::kTLVType_Array, CHIP_ERROR_INVALID_TLV_ELEMENT);
+            break;
+        }
+        ReturnErrorOnFailure(err);
+        items.push_back(std::move(item));
+    }
+    return reader.ExitContainer(array);
+}
+
+} // namespace
+
+template <typename Entry, typename Tombstone, typename EncodeEntry, typename EncodeTombstone>
+CHIP_ERROR JointFabricDatastore::FlushList(StoredList list, const std::vector<Entry> & entries,
+                                           const std::vector<Tombstone> * tombstones, EncodeEntry && encodeEntry,
+                                           EncodeTombstone && encodeTombstone)
+{
+    auto & state      = mStoredLists[to_underlying(list)];
+    const char * name = kStoredListNames[to_underlying(list)];
+
+    struct NodeContents
+    {
+        std::vector<size_t> entries;
+        std::vector<size_t> tombstones;
+    };
+    std::map<NodeId, NodeContents> byNode;
+    for (size_t i = 0; i < entries.size(); ++i)
+    {
+        byNode[entries[i].nodeID].entries.push_back(i);
+    }
+    if (tombstones != nullptr)
+    {
+        for (size_t i = 0; i < tombstones->size(); ++i)
+        {
+            byNode[(*tombstones)[i].nodeID].tombstones.push_back(i);
+        }
+    }
+
+    Platform::ScopedMemoryBuffer<uint8_t> buffer;
+    VerifyOrReturnError(buffer.Alloc(kMaxStoredRecordSize), CHIP_ERROR_NO_MEMORY);
+
+    CHIP_ERROR firstErr = CHIP_NO_ERROR;
+    auto recordError    = [&firstErr](CHIP_ERROR err) {
+        if (firstErr == CHIP_NO_ERROR)
+        {
+            firstErr = err;
+        }
+    };
+
+    for (const auto & [nodeId, contents] : byNode)
+    {
+        const StorageKeyName key = DefaultStorageKeyAllocator::JointFabricDatastoreNodeRecord(name, nodeId);
+        TLV::TLVWriter writer;
+        writer.Init(buffer.Get(), kMaxStoredRecordSize);
+        TLV::TLVType record;
+        CHIP_ERROR err = writer.StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Structure, record);
+        if (err == CHIP_NO_ERROR)
+        {
+            err = EncodeStoredArray(writer, StoredNodeRecordTag::kEntries, entries, contents.entries, encodeEntry);
+        }
+        if (err == CHIP_NO_ERROR && !contents.tombstones.empty())
+        {
+            err = EncodeStoredArray(writer, StoredNodeRecordTag::kTombstones, *tombstones, contents.tombstones, encodeTombstone);
+        }
+        if (err == CHIP_NO_ERROR)
+        {
+            err = writer.EndContainer(record);
+        }
+        if (err != CHIP_NO_ERROR)
+        {
+            // The stored record is left as it was: it holds an earlier state of the node's entries.
+            recordError(err);
+            continue;
+        }
+
+        const uint64_t hash = StoredValueHash(ByteSpan(buffer.Get(), writer.GetLengthWritten()));
+        auto stored         = state.hashes.find(nodeId);
+        if (stored != state.hashes.end() && stored->second == hash)
+        {
+            continue;
+        }
+        err = mStorageDelegate->SyncSetKeyValue(key.KeyName(), buffer.Get(), static_cast<uint16_t>(writer.GetLengthWritten()));
+        if (err == CHIP_NO_ERROR)
+        {
+            state.hashes[nodeId] = hash;
+        }
+        else
+        {
+            // Rewritten by the next call: a failed write may have left any value.
+            state.hashes[nodeId] = 0;
+            recordError(err);
+        }
+    }
+
+    // Nodes left with no entries.
+    for (auto it = state.hashes.begin(); it != state.hashes.end();)
+    {
+        if (byNode.count(it->first) != 0)
+        {
+            ++it;
+            continue;
+        }
+        if (DeleteStoredKey(DefaultStorageKeyAllocator::JointFabricDatastoreNodeRecord(name, it->first)))
+        {
+            it = state.hashes.erase(it);
+        }
+        else
+        {
+            recordError(CHIP_ERROR_PERSISTED_STORAGE_FAILED);
+            ++it;
+        }
+    }
+    return firstErr;
+}
+
+template <typename Entry, typename Tombstone, typename DecodeEntry, typename DecodeTombstone>
+CHIP_ERROR JointFabricDatastore::LoadList(StoredList list, NodeId nodeId, std::vector<Entry> & entries,
+                                          std::vector<Tombstone> * tombstones, DecodeEntry && decodeEntry,
+                                          DecodeTombstone && decodeTombstone)
+{
+    auto & state      = mStoredLists[to_underlying(list)];
+    const char * name = kStoredListNames[to_underlying(list)];
+
+    Platform::ScopedMemoryBuffer<uint8_t> buffer;
+    VerifyOrReturnError(buffer.Alloc(kMaxStoredRecordSize), CHIP_ERROR_NO_MEMORY);
+    uint16_t length = kMaxStoredRecordSize;
+    CHIP_ERROR err  = mStorageDelegate->SyncGetKeyValue(
+        DefaultStorageKeyAllocator::JointFabricDatastoreNodeRecord(name, nodeId).KeyName(), buffer.Get(), length);
+    VerifyOrReturnError(err != CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND, CHIP_NO_ERROR);
+    // A storage error fails the load, so that a record that is still stored is not dropped and later deleted.
+    ReturnErrorOnFailure(err);
+
+    std::vector<Entry> loadedEntries;
+    std::vector<Tombstone> loadedTombstones;
+    TLV::TLVReader reader;
+    reader.Init(buffer.Get(), length);
+    TLV::TLVType record;
+    err = reader.Next(TLV::kTLVType_Structure, TLV::AnonymousTag());
+    if (err == CHIP_NO_ERROR)
+    {
+        err = reader.EnterContainer(record);
+    }
+    while (err == CHIP_NO_ERROR && (err = reader.Next()) == CHIP_NO_ERROR)
+    {
+        if (reader.GetTag() == TLV::ContextTag(StoredNodeRecordTag::kEntries))
+        {
+            err = DecodeStoredArray(reader, loadedEntries, decodeEntry);
+        }
+        else if (reader.GetTag() == TLV::ContextTag(StoredNodeRecordTag::kTombstones) && tombstones != nullptr)
+        {
+            err = DecodeStoredArray(reader, loadedTombstones, decodeTombstone);
+        }
+    }
+    if (err == CHIP_END_OF_TLV)
+    {
+        err = reader.ExitContainer(record);
+    }
+    const bool belongsToNode =
+        std::all_of(loadedEntries.begin(), loadedEntries.end(), [nodeId](const auto & e) { return e.nodeID == nodeId; }) &&
+        std::all_of(loadedTombstones.begin(), loadedTombstones.end(), [nodeId](const auto & t) { return t.nodeID == nodeId; });
+    if (err != CHIP_NO_ERROR || !belongsToNode)
+    {
+        // An unreadable record is dropped. It stays known as stored, so the next PersistLists replaces or deletes it.
+        ChipLogError(JointFabric, "Dropped the stored %s record of node 0x" ChipLogFormatX64 ": %" CHIP_ERROR_FORMAT, name,
+                     ChipLogValueX64(nodeId), err.Format());
+        state.hashes[nodeId] = 0;
+        return CHIP_NO_ERROR;
+    }
+
+    state.hashes[nodeId] = StoredValueHash(ByteSpan(buffer.Get(), length));
+    std::move(loadedEntries.begin(), loadedEntries.end(), std::back_inserter(entries));
+    if (tombstones != nullptr)
+    {
+        std::move(loadedTombstones.begin(), loadedTombstones.end(), std::back_inserter(*tombstones));
+    }
+    return CHIP_NO_ERROR;
+}
+
+namespace {
+
+CHIP_ERROR EncodeStoredAclTombstone(TLV::TLVWriter & writer, NodeId nodeId, const datastore::AccessControlEntryStruct & value,
+                                    const std::optional<datastore::AccessControlEntryStruct> & superseded)
+{
+    TLV::TLVType container;
+    ReturnErrorOnFailure(writer.StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Structure, container));
+    ReturnErrorOnFailure(writer.Put(StoredAclTombstoneTag::kNodeId, nodeId));
+    ReturnErrorOnFailure(EncodeAccessControlEntry(value).Encode(writer, StoredAclTombstoneTag::kValue));
+    if (superseded.has_value())
+    {
+        ReturnErrorOnFailure(EncodeAccessControlEntry(*superseded).Encode(writer, StoredAclTombstoneTag::kSuperseded));
+    }
+    return writer.EndContainer(container);
+}
+
+CHIP_ERROR DecodeStoredAclTombstone(TLV::TLVReader & reader, NodeId & nodeId, datastore::AccessControlEntryStruct & value,
+                                    std::optional<datastore::AccessControlEntryStruct> & superseded)
+{
+    ReturnErrorOnFailure(reader.Next(TLV::kTLVType_Structure, TLV::AnonymousTag()));
+    TLV::TLVType container;
+    ReturnErrorOnFailure(reader.EnterContainer(container));
+    ReturnErrorOnFailure(reader.Next(StoredAclTombstoneTag::kNodeId));
+    ReturnErrorOnFailure(reader.Get(nodeId));
+    ReturnErrorOnFailure(reader.Next(StoredAclTombstoneTag::kValue));
+    ReturnErrorOnFailure(DecodeStoredAccessControlEntry(reader, value));
+    CHIP_ERROR err = reader.Next();
+    if (err == CHIP_NO_ERROR)
+    {
+        VerifyOrReturnError(reader.GetTag() == StoredAclTombstoneTag::kSuperseded, CHIP_ERROR_INVALID_TLV_TAG);
+        datastore::AccessControlEntryStruct supersededValue;
+        ReturnErrorOnFailure(DecodeStoredAccessControlEntry(reader, supersededValue));
+        superseded = std::move(supersededValue);
+    }
+    else
+    {
+        VerifyOrReturnError(err == CHIP_END_OF_TLV, err);
+    }
+    return reader.ExitContainer(container);
+}
+
+} // namespace
+
+CHIP_ERROR JointFabricDatastore::PersistLists()
+{
+    VerifyOrReturnError(mStorageDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE);
+
+    auto encodeAclTombstone = [](TLV::TLVWriter & writer, const AclTombstone & tombstone) {
+        return EncodeStoredAclTombstone(writer, tombstone.nodeID, tombstone.value, tombstone.supersededValue);
+    };
+    auto encodeStruct = [](TLV::TLVWriter & writer, const auto & entry) { return EncodeStoredStruct(writer, entry); };
+
+    const CHIP_ERROR errors[] = {
+        FlushList(StoredList::kAcl, mACLEntries, &mAclTombstones, EncodeStoredAcl, encodeAclTombstone),
+        FlushList(StoredList::kBinding, mEndpointBindingEntries, &mBindingTombstones, EncodeStoredBinding, encodeStruct),
+        FlushList(StoredList::kEndpoint, mEndpointEntries, static_cast<const std::vector<BindingEntryType> *>(nullptr),
+                  encodeStruct, encodeStruct),
+    };
+    CHIP_ERROR firstErr = CHIP_NO_ERROR;
+    for (size_t list = 0; list < MATTER_ARRAY_SIZE(errors); ++list)
+    {
+        if (errors[list] != CHIP_NO_ERROR)
+        {
+            ChipLogError(JointFabric, "Failed to store the %s list: %" CHIP_ERROR_FORMAT, kStoredListNames[list],
+                         errors[list].Format());
+            firstErr = (firstErr == CHIP_NO_ERROR) ? errors[list] : firstErr;
+        }
+    }
+    return firstErr;
+}
+
+CHIP_ERROR JointFabricDatastore::LoadLists()
+{
+    std::vector<NodeId> nodeIds;
+    NodeListRecord list;
+    ReturnErrorOnFailure(LoadNodeList(list));
+    NodeEntryRecord record;
+    ReturnErrorOnFailure(WalkNodeList(list.firstEntry, record, [&nodeIds](const NodeEntryRecord & current) {
+        nodeIds.push_back(current.entry.nodeID);
+        return Loop::Continue;
+    }));
+
+    auto decodeAclTombstone = [](TLV::TLVReader & reader, AclTombstone & tombstone) {
+        return DecodeStoredAclTombstone(reader, tombstone.nodeID, tombstone.value, tombstone.supersededValue);
+    };
+    auto decodeBindingTombstone = [](TLV::TLVReader & reader, BindingEntryType & entry) {
+        return DecodeStoredStruct(reader, entry);
+    };
+    for (const NodeId nodeId : nodeIds)
+    {
+        // The name storage is shared by all records, so an entry of another node is rejected before its name is stored.
+        auto decodeEndpoint = [this, nodeId](TLV::TLVReader & reader,
+                                             Clusters::JointFabricDatastore::Structs::DatastoreEndpointEntryStruct::Type & entry) {
+            ReturnErrorOnFailure(DecodeStoredStruct(reader, entry));
+            VerifyOrReturnError(entry.nodeID == nodeId, CHIP_ERROR_INTEGRITY_CHECK_FAILED);
+            SetEndpointFriendlyNameWithOwnedStorage(entry.nodeID, entry.endpointID, entry.friendlyName, entry);
+            return CHIP_NO_ERROR;
+        };
+        ReturnErrorOnFailure(LoadList(StoredList::kAcl, nodeId, mACLEntries, &mAclTombstones, DecodeStoredAcl, decodeAclTombstone));
+        ReturnErrorOnFailure(LoadList(StoredList::kBinding, nodeId, mEndpointBindingEntries, &mBindingTombstones,
+                                      DecodeStoredBinding, decodeBindingTombstone));
+        ReturnErrorOnFailure(LoadList(StoredList::kEndpoint, nodeId, mEndpointEntries,
+                                      static_cast<std::vector<BindingEntryType> *>(nullptr), decodeEndpoint,
+                                      decodeBindingTombstone));
+    }
+    return CHIP_NO_ERROR;
+}
 
 CHIP_ERROR JointFabricDatastore::CopyGroupKeySetWithOwnedSpans(
     const Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type & source,
     Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type & destination)
 {
     // Validate before mutating any storage so a non-conformant input leaves existing entries untouched.
-    VerifyOrReturnError(IsValidEpochKey(source.epochKey0) && IsValidEpochKey(source.epochKey1) && IsValidEpochKey(source.epochKey2),
-                        CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    VerifyOrReturnError(HasValidEpochKeys(source), CHIP_IM_GLOBAL_STATUS(ConstraintError));
 
     auto & storage = mGroupKeySetStorage[source.groupKeySetID];
 
@@ -113,9 +1007,9 @@ CHIP_ERROR JointFabricDatastore::CopyGroupKeySetWithOwnedSpans(
     CopyByteSpanWithOwnedStorage(source.epochKey1, storage.epochKey1, destination.epochKey1);
     CopyByteSpanWithOwnedStorage(source.epochKey2, storage.epochKey2, destination.epochKey2);
 
-    CopyNullableValue(source.epochStartTime0, destination.epochStartTime0);
-    CopyNullableValue(source.epochStartTime1, destination.epochStartTime1);
-    CopyNullableValue(source.epochStartTime2, destination.epochStartTime2);
+    destination.epochStartTime0 = source.epochStartTime0;
+    destination.epochStartTime1 = source.epochStartTime1;
+    destination.epochStartTime2 = source.epochStartTime2;
 
     return CHIP_NO_ERROR;
 }
@@ -210,7 +1104,27 @@ CHIP_ERROR JointFabricDatastore::Init(PersistentStorageDelegate * storageDelegat
     }
 
     ChipLogProgress(JointFabric, "Node list has %u entries", static_cast<unsigned>(count));
-    return CHIP_NO_ERROR;
+
+    err = LoadAnchorRecord();
+    if (err == CHIP_NO_ERROR)
+    {
+        err = LoadAdminEntries();
+    }
+    if (err == CHIP_NO_ERROR)
+    {
+        err = LoadGroupKeySets();
+    }
+    if (err == CHIP_NO_ERROR)
+    {
+        err = LoadLists();
+    }
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(JointFabric, "Failed to load the datastore: %" CHIP_ERROR_FORMAT, err.Format());
+        ClearMemory();
+        mStorageDelegate = nullptr;
+    }
+    return err;
 }
 
 CHIP_ERROR JointFabricDatastore::LoadNodeList(NodeListRecord & list)
@@ -414,6 +1328,7 @@ CHIP_ERROR JointFabricDatastore::UpdateNode(NodeId nodeId, const CharSpan & frie
 
 CHIP_ERROR JointFabricDatastore::RemoveNode(NodeId nodeId)
 {
+    PersistListsOnExit persistLists(*this);
     NodeListRecord list;
     ReturnErrorOnFailure(LoadNodeList(list));
 
@@ -452,7 +1367,7 @@ bool JointFabricDatastore::AclTombstoneMatches(
     const AclTombstone & tombstone, NodeId nodeId,
     const Clusters::JointFabricDatastore::Structs::DatastoreAccessControlEntryStruct::Type & value)
 {
-    return tombstone.nodeId == nodeId &&
+    return tombstone.nodeID == nodeId &&
         (detail::AclEntryValueEquals(value, EncodeAccessControlEntry(tombstone.value)) ||
          (tombstone.supersededValue.has_value() &&
           detail::AclEntryValueEquals(value, EncodeAccessControlEntry(*tombstone.supersededValue))));
@@ -545,6 +1460,7 @@ void JointFabricDatastore::MarkRefreshWriteFailed(std::vector<Entry> & entries, 
 
 CHIP_ERROR JointFabricDatastore::RefreshNode(NodeId nodeId)
 {
+    PersistListsOnExit persistLists(*this);
     VerifyOrReturnError(mDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE);
     VerifyOrReturnError(mRefreshingNodeId == kUndefinedNodeId, CHIP_ERROR_INCORRECT_STATE);
     VerifyOrReturnError(mRefreshState == kIdle, CHIP_ERROR_INCORRECT_STATE);
@@ -563,6 +1479,7 @@ CHIP_ERROR JointFabricDatastore::RefreshNode(NodeId nodeId)
 
 CHIP_ERROR JointFabricDatastore::ContinueRefresh()
 {
+    PersistListsOnExit persistLists(*this);
 
     switch (mRefreshState)
     {
@@ -893,10 +1810,11 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                                 newEntry.nodeID     = mRefreshingNodeId;
                                 newEntry.endpointID = endpointBinding.endpointID;
                                 newEntry.binding    = endpointBinding.binding;
-                                if (GenerateAndAssignAUniqueListID(newEntry.listID) != CHIP_NO_ERROR)
+                                // The Binding write replaces the node's whole list, so an entry left out would be removed.
+                                if (CHIP_ERROR idErr = GenerateAndAssignAUniqueListID(newEntry.listID); idErr != CHIP_NO_ERROR)
                                 {
-                                    // Unable to generate a unique List ID; skip this entry.
-                                    continue;
+                                    FinishRefresh(idErr);
+                                    return;
                                 }
                                 newEntry.statusEntry.state = Clusters::JointFabricDatastore::DatastoreStateEnum::kCommitted;
 
@@ -1142,16 +2060,17 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                                 return entry.groupKeySetID == groupKeySet.groupKeySetID;
                             });
 
+                        // A known key set is left as it is: KeySetReadResponse carries null epoch keys, so the
+                        // datastore holds the only copy of the keys.
                         if (it == mGroupKeySetList.end())
                         {
-                            Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type copiedKeySet;
-                            LogErrorOnFailure(CopyGroupKeySetWithOwnedSpans(groupKeySet, copiedKeySet));
-                            mGroupKeySetList.push_back(copiedKeySet);
-                        }
-                        else
-                        {
-                            // Update existing entry
-                            LogErrorOnFailure(CopyGroupKeySetWithOwnedSpans(groupKeySet, *it));
+                            CHIP_ERROR addErr = AddGroupKeySetEntry(groupKeySet);
+                            if (addErr != CHIP_NO_ERROR)
+                            {
+                                ChipLogError(JointFabric, "Failed to add key set %u from a refresh: %" CHIP_ERROR_FORMAT,
+                                             groupKeySet.groupKeySetID, addErr.Format());
+                                mRefreshHadFailure = true;
+                            }
                         }
 
                         ++mRefreshingGroupKeySetIndex;
@@ -1438,9 +2357,10 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                                 continue;
                             }
                             datastore::ACLEntryStruct readded;
-                            if (GenerateAndAssignAUniqueListID(readded.listID) != CHIP_NO_ERROR)
+                            if (CHIP_ERROR idErr = GenerateAndAssignAUniqueListID(readded.listID); idErr != CHIP_NO_ERROR)
                             {
-                                continue;
+                                FinishRefresh(idErr);
+                                return;
                             }
                             readded.nodeID             = mRefreshingNodeId;
                             readded.ACLEntry.authMode  = acl.ACLEntry.authMode;
@@ -1498,9 +2418,11 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                         }
 
                         datastore::ACLEntryStruct newEntry;
-                        if (GenerateAndAssignAUniqueListID(newEntry.listID) != CHIP_NO_ERROR)
+                        // The ACL write replaces the node's whole list, so an entry left out would be removed.
+                        if (CHIP_ERROR idErr = GenerateAndAssignAUniqueListID(newEntry.listID); idErr != CHIP_NO_ERROR)
                         {
-                            continue;
+                            FinishRefresh(idErr);
+                            return;
                         }
                         newEntry.nodeID             = mRefreshingNodeId;
                         newEntry.ACLEntry.authMode  = acl.ACLEntry.authMode;
@@ -1551,7 +2473,7 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                     mAclTombstones.erase(
                         std::remove_if(mAclTombstones.begin(), mAclTombstones.end(),
                                        [this, &tombstonedValuesLeftOut](const auto & t) {
-                                           return t.nodeId == mRefreshingNodeId &&
+                                           return t.nodeID == mRefreshingNodeId &&
                                                std::none_of(tombstonedValuesLeftOut.begin(), tombstonedValuesLeftOut.end(),
                                                             [this, &t](const auto * acl) {
                                                                 return AclTombstoneMatches(t, mRefreshingNodeId, acl->ACLEntry);
@@ -1682,8 +2604,13 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                     return;
                 }
 
-                // 6.
-                CHIP_ERROR setErr = SetNode(refreshingNodeId, Clusters::JointFabricDatastore::DatastoreStateEnum::kCommitted);
+                // 6. The lists are stored first, so that a stored Committed node never has stored entries from before
+                // the refresh.
+                CHIP_ERROR setErr = PersistLists();
+                if (setErr == CHIP_NO_ERROR)
+                {
+                    setErr = SetNode(refreshingNodeId, Clusters::JointFabricDatastore::DatastoreStateEnum::kCommitted);
+                }
                 if (setErr != CHIP_NO_ERROR)
                 {
                     FinishRefresh(setErr);
@@ -1744,6 +2671,18 @@ JointFabricDatastore::AddGroupKeySetEntry(
                             Clusters::JointFabricDatastore::DatastoreGroupKeySecurityPolicyEnum::kUnknownEnumValue,
                         CHIP_IM_GLOBAL_STATUS(ConstraintError));
     VerifyOrReturnError(mGroupKeySetList.size() < kMaxGroupKeySet, CHIP_ERROR_NO_MEMORY);
+    VerifyOrReturnError(HasValidEpochKeys(groupKeySet), CHIP_IM_GLOBAL_STATUS(ConstraintError));
+
+    KeySetListRecord list;
+    ReturnErrorOnFailure(list.Assign(mGroupKeySetList, [](const auto & entry) { return entry.groupKeySetID; }));
+    ReturnErrorOnFailure(list.Append(groupKeySet.groupKeySetID));
+    ReturnErrorOnFailure(SaveGroupKeySet(groupKeySet));
+    CHIP_ERROR err = SaveListRecord(mStorageDelegate, list);
+    if (err != CHIP_NO_ERROR)
+    {
+        DeleteStoredKey(DefaultStorageKeyAllocator::JointFabricDatastoreKeySetEntry(groupKeySet.groupKeySetID));
+        return err;
+    }
 
     Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type copiedKeySet;
     ReturnErrorOnFailure(CopyGroupKeySetWithOwnedSpans(groupKeySet, copiedKeySet));
@@ -1774,6 +2713,12 @@ CHIP_ERROR JointFabricDatastore::RemoveGroupKeySetEntry(uint16_t groupKeySetId)
     {
         if (it->groupKeySetID == groupKeySetId)
         {
+            KeySetListRecord list;
+            ReturnErrorOnFailure(list.Assign(mGroupKeySetList, [](const auto & entry) { return entry.groupKeySetID; }));
+            list.Remove(groupKeySetId);
+            ReturnErrorOnFailure(SaveListRecord(mStorageDelegate, list));
+            DeleteStoredKey(DefaultStorageKeyAllocator::JointFabricDatastoreKeySetEntry(groupKeySetId));
+
             RemoveGroupKeySetStorage(groupKeySetId);
             mGroupKeySetList.erase(it);
             return CHIP_NO_ERROR;
@@ -1805,6 +2750,8 @@ JointFabricDatastore::UpdateGroupKeySetEntry(
                 }
             }
             VerifyOrReturnError(HasNodeSyncCapacity(syncsPerNode), CHIP_IM_GLOBAL_STATUS(Busy));
+            VerifyOrReturnError(HasValidEpochKeys(groupKeySet), CHIP_IM_GLOBAL_STATUS(ConstraintError));
+            ReturnErrorOnFailure(SaveGroupKeySet(groupKeySet));
 
             ReturnErrorOnFailure(CopyGroupKeySetWithOwnedSpans(groupKeySet, entry));
 
@@ -1824,6 +2771,18 @@ JointFabricDatastore::AddAdmin(
 {
     VerifyOrReturnError(IsAdminEntryPresent(adminId.nodeID) == false, CHIP_IM_GLOBAL_STATUS(ConstraintError));
     VerifyOrReturnError(mAdminEntries.size() < kMaxAdminNodes, CHIP_ERROR_NO_MEMORY);
+    VerifyOrReturnError(adminId.icac.size() <= Credentials::kMaxDERCertLength, CHIP_ERROR_INVALID_ARGUMENT);
+
+    AdminListRecord list;
+    ReturnErrorOnFailure(list.Assign(mAdminEntries, [](const auto & entry) { return entry.nodeID; }));
+    ReturnErrorOnFailure(list.Append(adminId.nodeID));
+    ReturnErrorOnFailure(SaveAdminEntry(adminId));
+    CHIP_ERROR err = SaveListRecord(mStorageDelegate, list);
+    if (err != CHIP_NO_ERROR)
+    {
+        DeleteStoredKey(DefaultStorageKeyAllocator::JointFabricDatastoreAdminEntry(adminId.nodeID));
+        return err;
+    }
 
     Clusters::JointFabricDatastore::Structs::DatastoreAdministratorInformationEntryStruct::Type entryToStore;
     entryToStore.nodeID   = adminId.nodeID;
@@ -1855,6 +2814,19 @@ CHIP_ERROR JointFabricDatastore::UpdateAdmin(NodeId nodeId, Optional<CharSpan> f
     {
         if (entry.nodeID == nodeId)
         {
+            VerifyOrReturnError(!icac.HasValue() || icac.Value().size() <= Credentials::kMaxDERCertLength,
+                                CHIP_ERROR_INVALID_ARGUMENT);
+            auto updated = entry;
+            if (friendlyName.HasValue())
+            {
+                updated.friendlyName = friendlyName.Value();
+            }
+            if (icac.HasValue())
+            {
+                updated.icac = icac.Value();
+            }
+            ReturnErrorOnFailure(SaveAdminEntry(updated));
+
             auto & storage = mAdminEntryStorage[nodeId];
             if (friendlyName.HasValue())
             {
@@ -1882,6 +2854,12 @@ CHIP_ERROR JointFabricDatastore::RemoveAdmin(NodeId nodeId)
     {
         if (it->nodeID == nodeId)
         {
+            AdminListRecord list;
+            ReturnErrorOnFailure(list.Assign(mAdminEntries, [](const auto & entry) { return entry.nodeID; }));
+            list.Remove(nodeId);
+            ReturnErrorOnFailure(SaveListRecord(mStorageDelegate, list));
+            DeleteStoredKey(DefaultStorageKeyAllocator::JointFabricDatastoreAdminEntry(nodeId));
+
             mAdminEntries.erase(it);
             RemoveAdminEntryStorage(nodeId);
             return CHIP_NO_ERROR;
@@ -1990,6 +2968,7 @@ JointFabricDatastore::ForceAddGroup(const Clusters::JointFabricDatastore::Comman
 CHIP_ERROR
 JointFabricDatastore::UpdateGroup(const Clusters::JointFabricDatastore::Commands::UpdateGroup::DecodableType & commandData)
 {
+    PersistListsOnExit persistLists(*this);
     VerifyOrReturnError(mDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE);
 
     size_t index = 0;
@@ -2128,6 +3107,14 @@ JointFabricDatastore::UpdateGroup(const Clusters::JointFabricDatastore::Commands
         }
     }
     VerifyOrReturnError(HasNodeSyncCapacity(syncsPerNode), CHIP_IM_GLOBAL_STATUS(Busy));
+
+    // Allocated before any change, so that a failure leaves the datastore as it was and the command can be retried.
+    std::vector<uint16_t> splitListIds(splits);
+    for (auto & listId : splitListIds)
+    {
+        ReturnErrorOnFailure(GenerateAndAssignAUniqueListID(listId));
+    }
+    auto nextSplitListId = splitListIds.begin();
 
     CHIP_ERROR firstErr = CHIP_NO_ERROR;
     auto recordFirst    = [&firstErr](CHIP_ERROR err) {
@@ -2275,7 +3262,7 @@ JointFabricDatastore::UpdateGroup(const Clusters::JointFabricDatastore::Commands
             updatedAcls.emplace_back(acl.nodeID, acl.listID);
             if (groupEntry.has_value())
             {
-                ReturnErrorOnFailure(GenerateAndAssignAUniqueListID(groupEntry->listID));
+                groupEntry->listID = *nextSplitListId++;
                 updatedAcls.emplace_back(groupEntry->nodeID, groupEntry->listID);
                 mACLEntries.push_back(std::move(*groupEntry));
             }
@@ -2295,6 +3282,7 @@ JointFabricDatastore::UpdateGroup(const Clusters::JointFabricDatastore::Commands
 CHIP_ERROR
 JointFabricDatastore::RemoveGroup(const Clusters::JointFabricDatastore::Commands::RemoveGroup::DecodableType & commandData)
 {
+    PersistListsOnExit persistLists(*this);
     size_t index = 0;
     // Check if the group ID exists in the datastore
     VerifyOrReturnError(IsGroupIDInDatastore(commandData.groupID, index) == CHIP_NO_ERROR, CHIP_IM_GLOBAL_STATUS(ConstraintError));
@@ -2340,6 +3328,7 @@ CHIP_ERROR JointFabricDatastore::IsNodeIdInNodeInformationEntries(NodeId nodeId)
 
 CHIP_ERROR JointFabricDatastore::UpdateEndpointForNode(NodeId nodeId, chip::EndpointId endpointId, CharSpan friendlyName)
 {
+    PersistListsOnExit persistLists(*this);
     for (auto & entry : mEndpointEntries)
     {
         if (entry.nodeID == nodeId && entry.endpointID == endpointId)
@@ -2369,6 +3358,7 @@ CHIP_ERROR JointFabricDatastore::IsNodeIdAndEndpointInEndpointInformationEntries
 
 CHIP_ERROR JointFabricDatastore::AddGroupIDToEndpointForNode(NodeId nodeId, chip::EndpointId endpointId, chip::GroupId groupId)
 {
+    PersistListsOnExit persistLists(*this);
     VerifyOrReturnError(mDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE);
 
     size_t index = 0;
@@ -2453,6 +3443,7 @@ CHIP_ERROR JointFabricDatastore::AddGroupIDToEndpointForNode(NodeId nodeId, chip
 
 CHIP_ERROR JointFabricDatastore::RemoveGroupIDFromEndpointForNode(NodeId nodeId, chip::EndpointId endpointId, chip::GroupId groupId)
 {
+    PersistListsOnExit persistLists(*this);
     VerifyOrReturnError(mDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE);
 
     size_t index = 0;
@@ -2500,27 +3491,24 @@ CHIP_ERROR JointFabricDatastore::RemoveGroupIDFromEndpointForNode(NodeId nodeId,
     return firstErr;
 }
 
-// look-up the highest listId used so far, from Endpoint Binding Entries and ACL Entries
+// ListIDs are never given twice, so a stale remove from another Administrator can't remove a different entry.
 CHIP_ERROR JointFabricDatastore::GenerateAndAssignAUniqueListID(uint16_t & listId)
 {
-    uint16_t highestListID = 0;
-    for (auto & entry : mEndpointBindingEntries)
-    {
-        if (entry.listID >= highestListID)
-        {
-            highestListID = entry.listID + 1;
-        }
-    }
-    for (auto & entry : mACLEntries)
-    {
-        if (entry.listID >= highestListID)
-        {
-            highestListID = entry.listID + 1;
-        }
-    }
+    auto inUse = [this](uint16_t id) {
+        auto matches = [id](const auto & entry) { return entry.listID == id; };
+        return std::any_of(mACLEntries.begin(), mACLEntries.end(), matches) ||
+            std::any_of(mEndpointBindingEntries.begin(), mEndpointBindingEntries.end(), matches) ||
+            std::any_of(mBindingTombstones.begin(), mBindingTombstones.end(), matches);
+    };
+    uint16_t id;
+    VerifyOrReturnError(detail::FindFreeListId(mNextListId, kFirstListId, inUse, id), CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
 
-    listId = highestListID;
+    AnchorRecord record = CurrentAnchorRecord();
+    record.nextListId   = detail::NextListId(id, kFirstListId);
+    ReturnErrorOnFailure(SaveAnchorRecord(record));
 
+    listId      = id;
+    mNextListId = record.nextListId;
     return CHIP_NO_ERROR;
 }
 
@@ -2620,6 +3608,7 @@ JointFabricDatastore::AddBindingToEndpointForNode(
     NodeId nodeId, chip::EndpointId endpointId,
     const Clusters::JointFabricDatastore::Structs::DatastoreBindingTargetStruct::Type & binding)
 {
+    PersistListsOnExit persistLists(*this);
     VerifyOrReturnError(mDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE);
 
     size_t index = 0;
@@ -2672,6 +3661,7 @@ JointFabricDatastore::AddBindingToEndpointForNode(
 CHIP_ERROR
 JointFabricDatastore::RemoveBindingFromEndpointForNode(uint16_t listId, NodeId nodeId, chip::EndpointId endpointId)
 {
+    PersistListsOnExit persistLists(*this);
     VerifyOrReturnError(mDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE);
 
     size_t index = 0;
@@ -2867,6 +3857,7 @@ CHIP_ERROR JointFabricDatastore::RunOrQueueNodeSync(NodeId nodeId, std::function
 
 void JointFabricDatastore::FinishNodeSync(NodeId nodeId)
 {
+    PersistListsOnExit persistLists(*this);
     auto it = mNodeSyncQueues.find(nodeId);
     if (it == mNodeSyncQueues.end())
     {
@@ -3085,6 +4076,7 @@ void JointFabricDatastore::MarkRefreshFailed(NodeId nodeId, CHIP_ERROR err)
 
 void JointFabricDatastore::FinishRefresh(CHIP_ERROR err)
 {
+    PersistListsOnExit persistLists(*this);
     if (mRefreshingNodeId == kUndefinedNodeId)
     {
         return;
@@ -3107,33 +4099,13 @@ CHIP_ERROR
 JointFabricDatastore::AddACLToNode(
     NodeId nodeId, const Clusters::JointFabricDatastore::Structs::DatastoreAccessControlEntryStruct::DecodableType & aclEntry)
 {
+    PersistListsOnExit persistLists(*this);
     VerifyOrReturnError(mDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE);
 
     ReturnErrorOnFailure(IsNodeIdInNodeInformationEntries(nodeId));
 
     datastore::AccessControlEntryStruct value;
-    value.privilege = aclEntry.privilege;
-    value.authMode  = aclEntry.authMode;
-
-    if (!aclEntry.subjects.IsNull())
-    {
-        auto iter = aclEntry.subjects.Value().begin();
-        while (iter.Next())
-        {
-            value.subjects.push_back(iter.GetValue());
-        }
-        ReturnErrorOnFailure(iter.GetStatus());
-    }
-
-    if (!aclEntry.targets.IsNull())
-    {
-        auto iter = aclEntry.targets.Value().begin();
-        while (iter.Next())
-        {
-            value.targets.push_back(iter.GetValue());
-        }
-        ReturnErrorOnFailure(iter.GetStatus());
-    }
+    ReturnErrorOnFailure(CopyAccessControlEntry(aclEntry, value));
 
     // Matched as the node matches it (see detail::ApplyAclEdit): two entries that differ only in subject or target
     // order are one entry on the node, and removing either would remove both.
@@ -3188,6 +4160,7 @@ JointFabricDatastore::AddACLToNode(
 
 CHIP_ERROR JointFabricDatastore::RemoveACLFromNode(uint16_t listId, NodeId nodeId)
 {
+    PersistListsOnExit persistLists(*this);
     VerifyOrReturnError(mDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE);
 
     ReturnErrorOnFailure(IsNodeIdInNodeInformationEntries(nodeId));
@@ -3306,6 +4279,7 @@ CHIP_ERROR JointFabricDatastore::TestAddNodeKeySetEntry(GroupId groupId, uint16_
 
 CHIP_ERROR JointFabricDatastore::TestAddEndpointEntry(EndpointId endpointId, NodeId nodeId, CharSpan friendlyName)
 {
+    PersistListsOnExit persistLists(*this);
     Clusters::JointFabricDatastore::Structs::DatastoreEndpointEntryStruct::Type newEntry;
     newEntry.nodeID     = nodeId;
     newEntry.endpointID = endpointId;

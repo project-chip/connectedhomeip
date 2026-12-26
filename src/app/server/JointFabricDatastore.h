@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <app-common/zap-generated/cluster-objects.h>
 #include <app/data-model-provider/MetadataTypes.h>
+#include <array>
 #include <credentials/CHIPCert.h>
 #include <crypto/CHIPCryptoPAL.h>
 #include <deque>
@@ -217,6 +218,29 @@ bool BindingEntryValueEquals(const Clusters::JointFabricDatastore::Structs::Data
 std::vector<Clusters::JointFabricDatastore::Structs::DatastoreEndpointBindingEntryStruct::Type>
 ApplyBindingEdit(const std::vector<Clusters::JointFabricDatastore::Structs::DatastoreEndpointBindingEntryStruct::Type> & current,
                  const Clusters::JointFabricDatastore::Structs::DatastoreEndpointBindingEntryStruct::Type & entry);
+
+/// The ListID after `id`. ListIDs wrap from UINT16_MAX to `first`.
+inline uint16_t NextListId(uint16_t id, uint16_t first)
+{
+    return id == UINT16_MAX ? first : static_cast<uint16_t>(id + 1);
+}
+
+/// Sets `id` to the first ListID from `start` on, wrapping, for which `inUse` returns false. Returns false if every ListID
+/// is in use. A ListID is therefore reused only after all the others have been given out.
+template <typename InUse>
+bool FindFreeListId(uint16_t start, uint16_t first, InUse && inUse, uint16_t & id)
+{
+    id = start < first ? first : start;
+    for (uint32_t remaining = static_cast<uint32_t>(UINT16_MAX - first) + 1; remaining > 0; --remaining)
+    {
+        if (!inUse(id))
+        {
+            return true;
+        }
+        id = NextListId(id, first);
+    }
+    return false;
+}
 
 } // namespace detail
 
@@ -444,35 +468,19 @@ public:
     };
 
     /**
-     * Binds the datastore to persistent storage. The node list is kept only in storage, so the node list APIs return
+     * Binds the datastore to persistent storage and loads the stored anchor information, Status, AdminList and
+     * GroupKeySetList. The node list is kept only in storage. APIs that change persisted state return
      * CHIP_ERROR_INCORRECT_STATE until Init succeeds.
      */
     CHIP_ERROR Init(PersistentStorageDelegate * storageDelegate);
 
-    CHIP_ERROR SetAnchorRootCA(const ByteSpan & anchorRootCA)
-    {
-        if (anchorRootCA.size() >= sizeof(mAnchorRootCA))
-        {
-            return CHIP_ERROR_INVALID_ARGUMENT;
-        }
-        mAnchorRootCALength = anchorRootCA.size();
-        memcpy(mAnchorRootCA, anchorRootCA.data(), mAnchorRootCALength);
-        return CHIP_NO_ERROR;
-    }
+    CHIP_ERROR SetAnchorRootCA(const ByteSpan & anchorRootCA);
     ByteSpan GetAnchorRootCA() const { return ByteSpan(mAnchorRootCA, mAnchorRootCALength); }
 
-    CHIP_ERROR SetAnchorNodeId(NodeId anchorNodeId)
-    {
-        mAnchorNodeId = anchorNodeId;
-        return CHIP_NO_ERROR;
-    }
+    CHIP_ERROR SetAnchorNodeId(NodeId anchorNodeId);
     NodeId GetAnchorNodeId() { return mAnchorNodeId; }
 
-    CHIP_ERROR SetAnchorVendorId(VendorId anchorVendorId)
-    {
-        mAnchorVendorId = anchorVendorId;
-        return CHIP_NO_ERROR;
-    }
+    CHIP_ERROR SetAnchorVendorId(VendorId anchorVendorId);
     VendorId GetAnchorVendorId() { return mAnchorVendorId; }
 
     /**
@@ -502,17 +510,7 @@ public:
         }
     }
 
-    CHIP_ERROR SetFriendlyName(const CharSpan & friendlyName)
-    {
-        if (friendlyName.size() >= sizeof(mFriendlyNameBuffer))
-        {
-            return CHIP_ERROR_INVALID_ARGUMENT;
-        }
-        mFriendlyNameBufferLength = friendlyName.size();
-        memcpy(mFriendlyNameBuffer, friendlyName.data(), mFriendlyNameBufferLength);
-        mFriendlyNameBuffer[mFriendlyNameBufferLength] = '\0'; // Ensure null-termination
-        return CHIP_NO_ERROR;
-    }
+    CHIP_ERROR SetFriendlyName(const CharSpan & friendlyName);
     CharSpan GetFriendlyName() const { return CharSpan(mFriendlyNameBuffer, mFriendlyNameBufferLength); }
 
     const std::vector<Clusters::JointFabricDatastore::Structs::DatastoreGroupInformationEntryStruct::Type> & GetGroupEntries()
@@ -520,13 +518,11 @@ public:
         return mGroupInformationEntries;
     }
 
-    void SetStatus(Clusters::JointFabricDatastore::DatastoreStateEnum state, uint32_t updateTimestamp, uint8_t failureCode)
+    CHIP_ERROR SetStatus(Clusters::JointFabricDatastore::DatastoreStateEnum state, uint32_t updateTimestamp, uint8_t failureCode);
+    const Clusters::JointFabricDatastore::Structs::DatastoreStatusEntryStruct::Type & GetStatus() const
     {
-        mDatastoreStatusEntry.state           = state;
-        mDatastoreStatusEntry.updateTimestamp = updateTimestamp;
-        mDatastoreStatusEntry.failureCode     = failureCode;
+        return mDatastoreStatusEntry;
     }
-    Clusters::JointFabricDatastore::Structs::DatastoreStatusEntryStruct::Type & GetStatus() { return mDatastoreStatusEntry; }
 
     std::vector<datastore::EndpointGroupIDEntryStruct> & GetEndpointGroupIDList() { return mEndpointGroupIDEntries; }
 
@@ -696,6 +692,85 @@ private:
     FabricIndex mAnchorFabricIndex                        = kUndefinedFabricIndex;
     Clusters::JointFabricDatastore::Structs::DatastoreStatusEntryStruct::Type mDatastoreStatusEntry;
     PersistentStorageDelegate * mStorageDelegate = nullptr;
+    // The ListID given to the next ACL or binding entry. It is persisted so that a removed entry's ListID is not given again
+    // until the IDs wrap (see FindFreeListId). It starts at 1, so that no assigned ListID matches an entry whose ListID was
+    // left at its default of 0.
+    static constexpr uint16_t kFirstListId = 1;
+    uint16_t mNextListId                   = kFirstListId;
+
+    // Records for the persisted state other than the node list, defined in JointFabricDatastore.cpp. Each change is
+    // saved before it is applied in memory, so a storage failure leaves both unchanged.
+    struct AnchorRecord;
+    struct AdminListRecord;
+    struct KeySetListRecord;
+    struct AdminEntryRecord;
+    struct KeySetEntryRecord;
+
+    AnchorRecord CurrentAnchorRecord() const;
+    CHIP_ERROR SaveAnchorRecord(const AnchorRecord & record);
+    CHIP_ERROR LoadAnchorRecord();
+    CHIP_ERROR LoadAdminEntries();
+    CHIP_ERROR LoadGroupKeySets();
+    CHIP_ERROR
+    SaveAdminEntry(const Clusters::JointFabricDatastore::Structs::DatastoreAdministratorInformationEntryStruct::Type & entry);
+    CHIP_ERROR SaveGroupKeySet(const Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type & groupKeySet);
+
+    /**
+     * The lists that PersistLists stores. Each list is stored as one record per node, which holds the node's entries of the
+     * list and, for ACLs and bindings, the node's tombstones. A change to a node's entries rewrites only that node's record,
+     * in one write, so moving an entry to or from a tombstone is never half done.
+     *
+     * The entries change in many places, including sync completions, so instead of saving each change, PersistLists writes
+     * every record whose encoding differs from the stored one. Public methods that change these lists, sync completions and
+     * refresh completions call it. A failed write is logged and retried by the next call.
+     */
+    enum class StoredList : uint8_t
+    {
+        kAcl,
+        kBinding,
+        kEndpoint,
+        kCount,
+    };
+    static constexpr const char * kStoredListNames[] = { "ac", "bd", "ep" };
+    static_assert(sizeof(kStoredListNames) / sizeof(kStoredListNames[0]) == static_cast<size_t>(StoredList::kCount));
+    // Largest stored record of one node. A record that doesn't fit isn't stored.
+    static constexpr size_t kMaxStoredRecordSize = 16384;
+
+    struct StoredListState
+    {
+        // A hash of each stored record, by node. 0 means the record may be stored but its contents are unknown.
+        std::unordered_map<NodeId, uint64_t> hashes;
+    };
+    std::array<StoredListState, static_cast<size_t>(StoredList::kCount)> mStoredLists;
+
+    // Calls PersistLists when the outermost instance is destroyed.
+    class PersistListsOnExit
+    {
+    public:
+        explicit PersistListsOnExit(JointFabricDatastore & datastore) : mDatastore(datastore) { ++mDatastore.mPersistListsDepth; }
+        ~PersistListsOnExit()
+        {
+            if (--mDatastore.mPersistListsDepth == 0)
+            {
+                // PersistLists logs its failures, and a later change stores the records again.
+                RETURN_SAFELY_IGNORED mDatastore.PersistLists();
+            }
+        }
+
+    private:
+        JointFabricDatastore & mDatastore;
+    };
+    unsigned mPersistListsDepth = 0;
+
+    // Stores the changed node records. Each failure is logged, and the first one is returned.
+    CHIP_ERROR PersistLists();
+    CHIP_ERROR LoadLists();
+    template <typename Entry, typename Tombstone, typename EncodeEntry, typename EncodeTombstone>
+    CHIP_ERROR FlushList(StoredList list, const std::vector<Entry> & entries, const std::vector<Tombstone> * tombstones,
+                         EncodeEntry && encodeEntry, EncodeTombstone && encodeTombstone);
+    template <typename Entry, typename Tombstone, typename DecodeEntry, typename DecodeTombstone>
+    CHIP_ERROR LoadList(StoredList list, NodeId nodeId, std::vector<Entry> & entries, std::vector<Tombstone> * tombstones,
+                        DecodeEntry && decodeEntry, DecodeTombstone && decodeTombstone);
 
     static constexpr size_t kNodeListTlvSize = TLV::EstimateStructOverhead(sizeof(NodeId));
 
@@ -837,11 +912,64 @@ private:
         }
     }
 
+    // Uses the in-memory lists, which match storage after Init, to find the keys. Defined here for the same reason as
+    // DeleteStoredNodeList.
+    void DeleteStoredRecords()
+    {
+        VerifyOrReturn(mStorageDelegate != nullptr);
+
+        // A list is deleted before its entries, and its entries only once it is gone, so that no stored list names a
+        // missing entry.
+        DeleteStoredKey(DefaultStorageKeyAllocator::JointFabricDatastoreAnchor());
+        if (DeleteStoredKey(DefaultStorageKeyAllocator::JointFabricDatastoreAdminList()))
+        {
+            for (const auto & entry : mAdminEntries)
+            {
+                DeleteStoredKey(DefaultStorageKeyAllocator::JointFabricDatastoreAdminEntry(entry.nodeID));
+            }
+        }
+        if (DeleteStoredKey(DefaultStorageKeyAllocator::JointFabricDatastoreKeySetList()))
+        {
+            for (const auto & entry : mGroupKeySetList)
+            {
+                DeleteStoredKey(DefaultStorageKeyAllocator::JointFabricDatastoreKeySetEntry(entry.groupKeySetID));
+            }
+        }
+        for (size_t list = 0; list < mStoredLists.size(); ++list)
+        {
+            for (const auto & [nodeId, hash] : mStoredLists[list].hashes)
+            {
+                DeleteStoredKey(DefaultStorageKeyAllocator::JointFabricDatastoreNodeRecord(kStoredListNames[list], nodeId));
+            }
+            mStoredLists[list] = StoredListState{};
+        }
+    }
+
+    // Returns true if the key is gone.
+    bool DeleteStoredKey(const StorageKeyName & key)
+    {
+        CHIP_ERROR err = mStorageDelegate->SyncDeleteKeyValue(key.KeyName());
+        if (err != CHIP_NO_ERROR && err != CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
+        {
+            ChipLogError(JointFabric, "Failed to delete %s: %" CHIP_ERROR_FORMAT, key.KeyName(), err.Format());
+            return false;
+        }
+        return true;
+    }
+
     /**
      * Clears all stored records and resets anchor identity. Used by OnFabricRemoved() when the joint fabric is removed.
      * Self-zeroizing buffers wipe their secrets as the containers are cleared.
      */
     void ClearAllRecords()
+    {
+        DeleteStoredRecords();
+        ClearMemory();
+        DeleteStoredNodeList();
+    }
+
+    // Clears the in-memory state without touching storage.
+    void ClearMemory()
     {
         // Erasing the secret-bearing maps destroys the self-zeroizing EpochKeyStorage / ICAC buffers,
         // wiping their contents.
@@ -858,6 +986,7 @@ private:
         mNodeKeySetEntries.clear();
         mACLEntries.clear();
         mEndpointEntries.clear();
+        mStoredLists = {};
         // Operations in flight complete later; their completions find a new generation and return. Queued ones
         // never start.
         ++mSyncGeneration;
@@ -877,11 +1006,10 @@ private:
         mAnchorVendorId           = VendorId::NotSpecified;
         mAnchorFabricIndex        = kUndefinedFabricIndex;
         mDatastoreStatusEntry     = Clusters::JointFabricDatastore::Structs::DatastoreStatusEntryStruct::Type{};
-
-        DeleteStoredNodeList();
+        mNextListId               = kFirstListId;
     }
 
-    // TODO: Persist these members to local storage
+    // Not persisted yet: mGroupInformationEntries, mEndpointGroupIDEntries, mNodeKeySetEntries and their tombstones.
     std::vector<Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type> mGroupKeySetList;
     std::unordered_map<uint16_t, GroupKeySetStorage> mGroupKeySetStorage;
     std::vector<Clusters::JointFabricDatastore::Structs::DatastoreAdministratorInformationEntryStruct::Type> mAdminEntries;
@@ -905,7 +1033,7 @@ private:
     // dropped when the node no longer holds its value, or when an add for the same value cancels it.
     struct AclTombstone
     {
-        NodeId nodeId = kUndefinedNodeId;
+        NodeId nodeID = kUndefinedNodeId;
         datastore::AccessControlEntryStruct value;
         std::optional<datastore::AccessControlEntryStruct> supersededValue;
     };
@@ -1093,16 +1221,6 @@ private:
     // Helper methods for copying optional ByteSpan and simple nullable values
     void CopyByteSpanWithOwnedStorage(const DataModel::Nullable<ByteSpan> & source, EpochKeyStorage & storage,
                                       DataModel::Nullable<ByteSpan> & destination);
-
-    template <typename T>
-    void CopyNullableValue(const DataModel::Nullable<T> & source, DataModel::Nullable<T> & destination)
-    {
-        // Only update destination if source has a value; leave destination unchanged if source is null.
-        if (!source.IsNull())
-        {
-            static_cast<void>(destination.Update(source));
-        }
-    }
 
     Delegate * mDelegate = nullptr;
 

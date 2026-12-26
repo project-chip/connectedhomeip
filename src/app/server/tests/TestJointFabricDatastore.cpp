@@ -5,6 +5,7 @@
 #include <lib/support/TestPersistentStorageDelegate.h>
 #include <protocols/interaction_model/StatusCode.h>
 #include <pw_unit_test/framework.h>
+#include <set>
 
 #include <array>
 #include <map>
@@ -3966,6 +3967,50 @@ TEST(JointFabricDatastoreTest, UpdateGroupSplitsMixedEntryOnPermissionChange)
     EXPECT_EQ(FindAcl(store, 123, 5)->statusEntry.state, State::kCommitted);
 }
 
+// The split's ListID is allocated before any change, so a failed allocation leaves the group and its ACL entries as they were.
+TEST(JointFabricDatastoreTest, UpdateGroupSplitThatCannotGetAListIdChangesNothing)
+{
+    StoredDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    SetUpCatGroup(store);
+    const NodeId catSubject = NodeIdFromCASEAuthTag(0x2345'0001);
+    SeedAcl(store, 123, 5, Privilege::kOperate, AuthMode::kCase, { catSubject, 0xDEADBEEF }, State::kCommitted);
+
+    store.mStorage.AddPoisonKey(DefaultStorageKeyAllocator::JointFabricDatastoreAnchor().KeyName());
+    EXPECT_NE(UpdateCatGroup(store, std::nullopt, std::nullopt, Privilege::kManage), CHIP_NO_ERROR);
+
+    ASSERT_EQ(store.GetNodeACLList().size(), 1u);
+    EXPECT_EQ(store.GetNodeACLList()[0].ACLEntry.privilege, Privilege::kOperate);
+    EXPECT_TRUE(store.GetNodeACLList()[0].ACLEntry.subjects == (std::vector<uint64_t>{ catSubject, 0xDEADBEEF }));
+    EXPECT_EQ(store.GetNodeACLList()[0].statusEntry.state, State::kCommitted);
+    ASSERT_EQ(store.GetGroupEntries().size(), 1u);
+    EXPECT_EQ(store.GetGroupEntries()[0].groupPermission, Privilege::kOperate);
+    EXPECT_TRUE(delegate.syncCalls.empty());
+}
+
+// The ACL write replaces the node's whole list, so an entry that cannot be adopted for lack of a ListID ends the refresh.
+TEST(JointFabricDatastoreTest, RefreshEndsWhenAnAdoptedAclCannotGetAListId)
+{
+    StoredDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+
+    datastore::ACLEntryStruct held;
+    held.ACLEntry.privilege = Privilege::kAdminister;
+    held.ACLEntry.authMode  = AuthMode::kCase;
+    held.ACLEntry.subjects  = { 0x2222 };
+    delegate.aclListToFetch.push_back(held);
+
+    store.mStorage.AddPoisonKey(DefaultStorageKeyAllocator::JointFabricDatastoreAnchor().KeyName());
+    ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+
+    EXPECT_TRUE(delegate.aclListSyncs.empty());
+    EXPECT_TRUE(store.GetNodeACLList().empty());
+    EXPECT_EQ(NodeState(store, 123), State::kPending);
+}
+
 // An entry being removed is left as it is. Splitting it would add the group's subjects back to the node in a new entry
 // that the removal does not cover.
 TEST(JointFabricDatastoreTest, UpdateGroupDoesNotSplitEntryBeingRemoved)
@@ -4948,6 +4993,621 @@ TEST(JointFabricDatastorePersistenceTest, ForEachNodeEntryStopsOnCallbackError)
     }),
               CHIP_ERROR_BUFFER_TOO_SMALL);
     EXPECT_EQ(calls, 1u);
+}
+
+AdminEntryType MakeAdmin(NodeId nodeId, CharSpan friendlyName, ByteSpan icac)
+{
+    AdminEntryType admin;
+    admin.nodeID       = nodeId;
+    admin.vendorID     = static_cast<VendorId>(0xFFF1);
+    admin.friendlyName = friendlyName;
+    admin.icac         = icac;
+    return admin;
+}
+
+GroupKeySetType MakeKeySet(uint16_t groupKeySetId, const EpochKey & epochKey0, uint64_t startTime0)
+{
+    GroupKeySetType keySet;
+    keySet.groupKeySetID = groupKeySetId;
+    keySet.epochKey0.SetNonNull(ByteSpan(epochKey0));
+    keySet.epochStartTime0.SetNonNull(startTime0);
+    keySet.epochKey1.SetNull();
+    keySet.epochKey2.SetNull();
+    return keySet;
+}
+
+JointFabricCluster::Structs::DatastoreAccessControlEntryStruct::DecodableType ViewAcl()
+{
+    JointFabricCluster::Structs::DatastoreAccessControlEntryStruct::DecodableType aclEntry;
+    aclEntry.privilege = Privilege::kView;
+    aclEntry.authMode  = AuthMode::kCase;
+    return aclEntry;
+}
+
+TEST(JointFabricDatastorePersistenceTest, AnchorInfoAndStatusSurviveReload)
+{
+    chip::TestPersistentStorageDelegate storage;
+    const uint8_t rootCA[] = { 0x30, 0x03, 0x01, 0x02, 0x03 };
+    {
+        JointFabricDatastore store;
+        ASSERT_EQ(store.Init(&storage), CHIP_NO_ERROR);
+        ASSERT_EQ(store.SetAnchorRootCA(ByteSpan(rootCA)), CHIP_NO_ERROR);
+        ASSERT_EQ(store.SetAnchorNodeId(0xABCD), CHIP_NO_ERROR);
+        ASSERT_EQ(store.SetAnchorVendorId(static_cast<VendorId>(0xFFF2)), CHIP_NO_ERROR);
+        ASSERT_EQ(store.SetFriendlyName("anchor"_span), CHIP_NO_ERROR);
+        ASSERT_EQ(store.SetStatus(State::kCommitted, 1234, 0), CHIP_NO_ERROR);
+    }
+
+    JointFabricDatastore reloaded;
+    ASSERT_EQ(reloaded.Init(&storage), CHIP_NO_ERROR);
+    EXPECT_TRUE(reloaded.GetAnchorRootCA().data_equal(ByteSpan(rootCA)));
+    EXPECT_EQ(reloaded.GetAnchorNodeId(), 0xABCDu);
+    EXPECT_EQ(reloaded.GetAnchorVendorId(), static_cast<VendorId>(0xFFF2));
+    EXPECT_TRUE(reloaded.GetFriendlyName().data_equal("anchor"_span));
+    EXPECT_EQ(reloaded.GetStatus().state, State::kCommitted);
+    EXPECT_EQ(reloaded.GetStatus().updateTimestamp, 1234u);
+}
+
+TEST(JointFabricDatastorePersistenceTest, AdminListSurvivesReloadInOrder)
+{
+    chip::TestPersistentStorageDelegate storage;
+    const uint8_t icacA[] = { 0x01, 0x02 };
+    const uint8_t icacB[] = { 0x03, 0x04, 0x05 };
+    {
+        JointFabricDatastore store;
+        ASSERT_EQ(store.Init(&storage), CHIP_NO_ERROR);
+        ASSERT_EQ(store.AddAdmin(MakeAdmin(0x30, "third"_span, ByteSpan(icacA))), CHIP_NO_ERROR);
+        ASSERT_EQ(store.AddAdmin(MakeAdmin(0x10, "first"_span, ByteSpan())), CHIP_NO_ERROR);
+        ASSERT_EQ(store.AddAdmin(MakeAdmin(0x20, "second"_span, ByteSpan(icacA))), CHIP_NO_ERROR);
+        ASSERT_EQ(store.UpdateAdmin(0x10, MakeOptional("renamed"_span), MakeOptional(ByteSpan(icacB))), CHIP_NO_ERROR);
+        ASSERT_EQ(store.RemoveAdmin(0x20), CHIP_NO_ERROR);
+    }
+    EXPECT_FALSE(storage.HasKey(DefaultStorageKeyAllocator::JointFabricDatastoreAdminEntry(0x20).KeyName()));
+
+    JointFabricDatastore reloaded;
+    ASSERT_EQ(reloaded.Init(&storage), CHIP_NO_ERROR);
+    const auto & admins = reloaded.GetAdminEntries();
+    ASSERT_EQ(admins.size(), 2u);
+    EXPECT_EQ(admins[0].nodeID, 0x30u);
+    EXPECT_TRUE(admins[0].friendlyName.data_equal("third"_span));
+    EXPECT_TRUE(admins[0].icac.data_equal(ByteSpan(icacA)));
+    EXPECT_EQ(admins[1].nodeID, 0x10u);
+    EXPECT_EQ(admins[1].vendorID, static_cast<VendorId>(0xFFF1));
+    EXPECT_TRUE(admins[1].friendlyName.data_equal("renamed"_span));
+    EXPECT_TRUE(admins[1].icac.data_equal(ByteSpan(icacB)));
+}
+
+TEST(JointFabricDatastorePersistenceTest, GroupKeySetListSurvivesReload)
+{
+    chip::TestPersistentStorageDelegate storage;
+    {
+        JointFabricDatastore store;
+        ASSERT_EQ(store.Init(&storage), CHIP_NO_ERROR);
+        ASSERT_EQ(store.AddGroupKeySetEntry(MakeKeySet(1, kEpochKeyA, 10)), CHIP_NO_ERROR);
+        ASSERT_EQ(store.AddGroupKeySetEntry(MakeKeySet(2, kEpochKeyA, 20)), CHIP_NO_ERROR);
+        auto updated = MakeKeySet(1, kEpochKeyB, 30);
+        ASSERT_EQ(store.UpdateGroupKeySetEntry(updated), CHIP_NO_ERROR);
+        ASSERT_EQ(store.RemoveGroupKeySetEntry(2), CHIP_NO_ERROR);
+    }
+    EXPECT_FALSE(storage.HasKey(DefaultStorageKeyAllocator::JointFabricDatastoreKeySetEntry(2).KeyName()));
+
+    JointFabricDatastore reloaded;
+    ASSERT_EQ(reloaded.Init(&storage), CHIP_NO_ERROR);
+    const auto & keySets = reloaded.GetGroupKeySetList();
+    ASSERT_EQ(keySets.size(), 1u);
+    EXPECT_EQ(keySets[0].groupKeySetID, 1u);
+    ASSERT_FALSE(keySets[0].epochKey0.IsNull());
+    EXPECT_TRUE(keySets[0].epochKey0.Value().data_equal(ByteSpan(kEpochKeyB)));
+    EXPECT_EQ(keySets[0].epochStartTime0.ValueOr(0), 30u);
+    EXPECT_TRUE(keySets[0].epochKey1.IsNull());
+}
+
+// A ListID is never given twice, so a stale remove from another Administrator can't remove a newer entry.
+TEST(JointFabricDatastorePersistenceTest, ListIdsAreNotReusedAfterRemoveOrReload)
+{
+    chip::TestPersistentStorageDelegate storage;
+    uint16_t removedId = 0;
+    uint16_t lastId    = 0;
+    {
+        JointFabricDatastore store;
+        TrackingDelegate delegate;
+        ASSERT_EQ(store.Init(&storage), CHIP_NO_ERROR);
+        ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+        ASSERT_EQ(store.AddPendingNode(123, "node"_span), CHIP_NO_ERROR);
+        ASSERT_EQ(store.AddACLToNode(123, ViewAcl()), CHIP_NO_ERROR);
+        removedId = store.GetNodeACLList()[0].listID;
+        ASSERT_EQ(store.RemoveACLFromNode(removedId, 123), CHIP_NO_ERROR);
+        ASSERT_EQ(store.AddACLToNode(123, ViewAcl()), CHIP_NO_ERROR);
+        ASSERT_EQ(store.GetNodeACLList().size(), 1u);
+        lastId = store.GetNodeACLList()[0].listID;
+        EXPECT_NE(lastId, removedId);
+    }
+
+    JointFabricDatastore reloaded;
+    TrackingDelegate delegate;
+    ASSERT_EQ(reloaded.Init(&storage), CHIP_NO_ERROR);
+    ASSERT_EQ(reloaded.SetDelegate(&delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(reloaded.GetNodeACLList().size(), 1u);
+    EXPECT_EQ(reloaded.GetNodeACLList()[0].listID, lastId);
+
+    auto operateAcl      = ViewAcl();
+    operateAcl.privilege = Privilege::kOperate;
+    ASSERT_EQ(reloaded.AddACLToNode(123, operateAcl), CHIP_NO_ERROR);
+    ASSERT_EQ(reloaded.GetNodeACLList().size(), 2u);
+    EXPECT_GT(reloaded.GetNodeACLList()[1].listID, lastId);
+}
+
+TEST(JointFabricDatastorePersistenceTest, FailedSaveLeavesDatastoreUnchanged)
+{
+    StoredDatastore store;
+    ASSERT_EQ(store.SetAnchorNodeId(0xABCD), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddAdmin(MakeAdmin(0x10, "admin"_span, ByteSpan())), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddGroupKeySetEntry(MakeKeySet(1, kEpochKeyA, 10)), CHIP_NO_ERROR);
+    store.mStorage.SetRejectWrites(true);
+
+    EXPECT_NE(store.SetAnchorNodeId(0x1234), CHIP_NO_ERROR);
+    EXPECT_NE(store.SetStatus(State::kCommitted, 1, 0), CHIP_NO_ERROR);
+    EXPECT_NE(store.AddAdmin(MakeAdmin(0x20, "other"_span, ByteSpan())), CHIP_NO_ERROR);
+    EXPECT_NE(store.UpdateAdmin(0x10, MakeOptional("renamed"_span), NullOptional), CHIP_NO_ERROR);
+    EXPECT_NE(store.RemoveAdmin(0x10), CHIP_NO_ERROR);
+    EXPECT_NE(store.AddGroupKeySetEntry(MakeKeySet(2, kEpochKeyA, 10)), CHIP_NO_ERROR);
+    EXPECT_NE(store.RemoveGroupKeySetEntry(1), CHIP_NO_ERROR);
+
+    EXPECT_EQ(store.GetAnchorNodeId(), 0xABCDu);
+    EXPECT_NE(store.GetStatus().state, State::kCommitted);
+    ASSERT_EQ(store.GetAdminEntries().size(), 1u);
+    EXPECT_TRUE(store.GetAdminEntries()[0].friendlyName.data_equal("admin"_span));
+    ASSERT_EQ(store.GetGroupKeySetList().size(), 1u);
+    EXPECT_EQ(store.GetGroupKeySetList()[0].groupKeySetID, 1u);
+}
+
+TEST(JointFabricDatastorePersistenceTest, AnchorFabricRemovalDeletesStoredRecords)
+{
+    StoredDatastore store;
+    store.SetAnchorFabricIndex(1);
+    ASSERT_EQ(store.SetAnchorNodeId(0xABCD), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddAdmin(MakeAdmin(0x10, "admin"_span, ByteSpan())), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddGroupKeySetEntry(MakeKeySet(1, kEpochKeyA, 10)), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(123, "node"_span), CHIP_NO_ERROR);
+    ASSERT_EQ(store.TestAddEndpointEntry(1, 123, "endpoint"_span), CHIP_NO_ERROR);
+    ASSERT_GT(store.mStorage.GetNumKeys(), 0u);
+
+    store.OnFabricRemoved(1);
+
+    EXPECT_EQ(store.mStorage.GetNumKeys(), 0u);
+}
+
+TEST(JointFabricDatastorePersistenceTest, InitRejectsMissingAdminEntry)
+{
+    chip::TestPersistentStorageDelegate storage;
+    {
+        JointFabricDatastore store;
+        ASSERT_EQ(store.Init(&storage), CHIP_NO_ERROR);
+        ASSERT_EQ(store.AddAdmin(MakeAdmin(0x10, "admin"_span, ByteSpan())), CHIP_NO_ERROR);
+    }
+    ASSERT_EQ(storage.SyncDeleteKeyValue(DefaultStorageKeyAllocator::JointFabricDatastoreAdminEntry(0x10).KeyName()),
+              CHIP_NO_ERROR);
+
+    JointFabricDatastore reloaded;
+    EXPECT_EQ(reloaded.Init(&storage), CHIP_ERROR_INTEGRITY_CHECK_FAILED);
+}
+
+// A failed Init keeps nothing it loaded, so Init can be retried once storage is repaired.
+TEST(JointFabricDatastorePersistenceTest, FailedInitCanBeRetried)
+{
+    chip::TestPersistentStorageDelegate storage;
+    {
+        JointFabricDatastore store;
+        ASSERT_EQ(store.Init(&storage), CHIP_NO_ERROR);
+        ASSERT_EQ(store.AddAdmin(MakeAdmin(0x10, "admin-a"_span, ByteSpan())), CHIP_NO_ERROR);
+        ASSERT_EQ(store.AddAdmin(MakeAdmin(0x20, "admin-b"_span, ByteSpan())), CHIP_NO_ERROR);
+    }
+    const auto secondAdminKey = DefaultStorageKeyAllocator::JointFabricDatastoreAdminEntry(0x20);
+    uint8_t saved[256];
+    uint16_t savedSize = sizeof(saved);
+    ASSERT_EQ(storage.SyncGetKeyValue(secondAdminKey.KeyName(), saved, savedSize), CHIP_NO_ERROR);
+    ASSERT_EQ(storage.SyncDeleteKeyValue(secondAdminKey.KeyName()), CHIP_NO_ERROR);
+
+    JointFabricDatastore reloaded;
+    EXPECT_EQ(reloaded.Init(&storage), CHIP_ERROR_INTEGRITY_CHECK_FAILED);
+    EXPECT_TRUE(reloaded.GetAdminEntries().empty());
+
+    ASSERT_EQ(storage.SyncSetKeyValue(secondAdminKey.KeyName(), saved, savedSize), CHIP_NO_ERROR);
+    ASSERT_EQ(reloaded.Init(&storage), CHIP_NO_ERROR);
+    EXPECT_EQ(reloaded.GetAdminEntries().size(), 2u);
+}
+
+// UpdateKeySet replaces the whole key set, so a null field clears it in memory and in storage alike.
+TEST(JointFabricDatastorePersistenceTest, UpdateKeySetClearsNullStartTimes)
+{
+    chip::TestPersistentStorageDelegate storage;
+    {
+        JointFabricDatastore store;
+        ASSERT_EQ(store.Init(&storage), CHIP_NO_ERROR);
+        GroupKeySetType keySet;
+        keySet.groupKeySetID = 5;
+        keySet.epochKey0.SetNonNull(ByteSpan(kEpochKeyA));
+        keySet.epochStartTime0.SetNonNull(10u);
+        keySet.epochKey1.SetNonNull(ByteSpan(kEpochKeyB));
+        keySet.epochStartTime1.SetNonNull(20u);
+        keySet.epochKey2.SetNull();
+        ASSERT_EQ(store.AddGroupKeySetEntry(keySet), CHIP_NO_ERROR);
+
+        keySet.epochKey1.SetNull();
+        keySet.epochStartTime1.SetNull();
+        ASSERT_EQ(store.UpdateGroupKeySetEntry(keySet), CHIP_NO_ERROR);
+        ASSERT_EQ(store.GetGroupKeySetList().size(), 1u);
+        EXPECT_TRUE(store.GetGroupKeySetList()[0].epochStartTime1.IsNull());
+    }
+
+    JointFabricDatastore reloaded;
+    ASSERT_EQ(reloaded.Init(&storage), CHIP_NO_ERROR);
+    ASSERT_EQ(reloaded.GetGroupKeySetList().size(), 1u);
+    EXPECT_TRUE(reloaded.GetGroupKeySetList()[0].epochStartTime1.IsNull());
+}
+
+// A refresh stores a key set that only the node knows, and leaves the datastore's own key sets unchanged.
+TEST(JointFabricDatastorePersistenceTest, RefreshStoresNewKeySetsAndKeepsKnownOnes)
+{
+    chip::TestPersistentStorageDelegate storage;
+    {
+        JointFabricDatastore store;
+        TrackingDelegate delegate;
+        ASSERT_EQ(store.Init(&storage), CHIP_NO_ERROR);
+        ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+
+        GroupKeySetType known;
+        known.groupKeySetID = 5;
+        known.epochKey0.SetNonNull(ByteSpan(kEpochKeyC));
+        known.epochKey1.SetNull();
+        known.epochKey2.SetNull();
+        ASSERT_EQ(store.AddGroupKeySetEntry(known), CHIP_NO_ERROR);
+
+        ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+        delegate.fetchedGroupKeySetIDs = { 5, 77 };
+        ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+        ASSERT_EQ(delegate.fetchGroupKeySetCalls, 2);
+    }
+
+    JointFabricDatastore reloaded;
+    ASSERT_EQ(reloaded.Init(&storage), CHIP_NO_ERROR);
+    const auto & keySets = reloaded.GetGroupKeySetList();
+    ASSERT_EQ(keySets.size(), 2u);
+    EXPECT_EQ(keySets[0].groupKeySetID, 5u);
+    ExpectNullableByteSpanEquals(keySets[0].epochKey0, ByteSpan(kEpochKeyC));
+    EXPECT_TRUE(keySets[0].epochKey1.IsNull());
+    EXPECT_EQ(keySets[1].groupKeySetID, 77u);
+}
+
+TEST(JointFabricDatastoreTest, ListIdsWrapAndSkipIdsInUse)
+{
+    constexpr uint16_t kFirst = 1;
+    std::set<uint16_t> used{ UINT16_MAX, kFirst, 2 };
+    auto inUse = [&used](uint16_t id) { return used.count(id) != 0; };
+
+    uint16_t id = 0;
+    ASSERT_TRUE(chip::app::detail::FindFreeListId(UINT16_MAX - 1, kFirst, inUse, id));
+    EXPECT_EQ(id, UINT16_MAX - 1);
+    ASSERT_TRUE(chip::app::detail::FindFreeListId(UINT16_MAX, kFirst, inUse, id));
+    EXPECT_EQ(id, 3u);
+    EXPECT_EQ(chip::app::detail::NextListId(UINT16_MAX, kFirst), kFirst);
+
+    auto allInUse = [](uint16_t) { return true; };
+    EXPECT_FALSE(chip::app::detail::FindFreeListId(kFirst, kFirst, allInUse, id));
+}
+
+TEST(JointFabricDatastorePersistenceTest, EndpointBindingAndAclListsSurviveReload)
+{
+    chip::TestPersistentStorageDelegate storage;
+    uint16_t bindingListId = 0;
+    uint16_t aclListId     = 0;
+    {
+        JointFabricDatastore store;
+        TrackingDelegate delegate;
+        ASSERT_EQ(store.Init(&storage), CHIP_NO_ERROR);
+        ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+        ASSERT_EQ(store.AddPendingNode(123, "node"_span), CHIP_NO_ERROR);
+        ASSERT_EQ(store.TestAddEndpointEntry(1, 123, "endpoint"_span), CHIP_NO_ERROR);
+        JointFabricCluster::Structs::DatastoreBindingTargetStruct::Type binding;
+        binding.group.SetValue(10);
+        ASSERT_EQ(store.AddBindingToEndpointForNode(123, 1, binding), CHIP_NO_ERROR);
+        const uint64_t subjects[] = { 0x1111, 0x2222 };
+        AclType value;
+        value.privilege = Privilege::kView;
+        value.authMode  = AuthMode::kCase;
+        value.subjects.SetNonNull(DataModel::List<const uint64_t>(subjects));
+        uint8_t tlv[128];
+        JointFabricCluster::Structs::DatastoreAccessControlEntryStruct::DecodableType decoded;
+        ASSERT_EQ(DecodeAcl(value, tlv, sizeof(tlv), decoded), CHIP_NO_ERROR);
+        ASSERT_EQ(store.AddACLToNode(123, decoded), CHIP_NO_ERROR);
+        bindingListId = store.GetEndpointBindingList()[0].listID;
+        aclListId     = store.GetNodeACLList()[0].listID;
+    }
+
+    JointFabricDatastore reloaded;
+    ASSERT_EQ(reloaded.Init(&storage), CHIP_NO_ERROR);
+
+    const auto & endpoints = reloaded.GetNodeEndpointList();
+    ASSERT_EQ(endpoints.size(), 1u);
+    EXPECT_EQ(endpoints[0].nodeID, 123u);
+    EXPECT_EQ(endpoints[0].endpointID, 1u);
+    EXPECT_TRUE(endpoints[0].friendlyName.data_equal("endpoint"_span));
+
+    const auto & bindings = reloaded.GetEndpointBindingList();
+    ASSERT_EQ(bindings.size(), 1u);
+    EXPECT_EQ(bindings[0].listID, bindingListId);
+    EXPECT_EQ(bindings[0].binding.group.ValueOr(0), 10u);
+    EXPECT_EQ(bindings[0].statusEntry.state, State::kCommitted);
+
+    const auto & acls = reloaded.GetNodeACLList();
+    ASSERT_EQ(acls.size(), 1u);
+    EXPECT_EQ(acls[0].listID, aclListId);
+    EXPECT_EQ(acls[0].ACLEntry.privilege, Privilege::kView);
+    EXPECT_TRUE(acls[0].ACLEntry.subjects == (std::vector<uint64_t>{ 0x1111, 0x2222 }));
+    EXPECT_EQ(acls[0].statusEntry.state, State::kCommitted);
+    EXPECT_FALSE(acls[0].pendingRemoval);
+}
+
+// A removal that is still being synced is resumed after a reboot, not forgotten.
+TEST(JointFabricDatastorePersistenceTest, PendingRemovalSurvivesReload)
+{
+    chip::TestPersistentStorageDelegate storage;
+    uint16_t aclListId = 0;
+    {
+        JointFabricDatastore store;
+        TrackingDelegate delegate;
+        ASSERT_EQ(store.Init(&storage), CHIP_NO_ERROR);
+        ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+        ASSERT_EQ(store.AddPendingNode(123, "node"_span), CHIP_NO_ERROR);
+        ASSERT_EQ(store.AddACLToNode(123, ViewAcl()), CHIP_NO_ERROR);
+        aclListId          = store.GetNodeACLList()[0].listID;
+        delegate.deferKind = SyncKind::kAcl;
+        ASSERT_EQ(store.RemoveACLFromNode(aclListId, 123), CHIP_NO_ERROR);
+        ASSERT_EQ(store.GetNodeACLList().size(), 1u);
+    }
+
+    JointFabricDatastore reloaded;
+    ASSERT_EQ(reloaded.Init(&storage), CHIP_NO_ERROR);
+    ASSERT_EQ(reloaded.GetNodeACLList().size(), 1u);
+    EXPECT_EQ(reloaded.GetNodeACLList()[0].listID, aclListId);
+    EXPECT_TRUE(reloaded.GetNodeACLList()[0].pendingRemoval);
+    EXPECT_EQ(reloaded.GetNodeACLList()[0].statusEntry.state, State::kDeletePending);
+}
+
+// The tombstone of a removal that failed for good survives a reboot, so the next refresh still removes the value
+// instead of adopting it.
+TEST(JointFabricDatastorePersistenceTest, AclTombstoneSurvivesReload)
+{
+    chip::TestPersistentStorageDelegate storage;
+    TrackingDelegate delegate;
+    std::vector<datastore::ACLEntryStruct> heldAcls;
+    {
+        JointFabricDatastore store;
+        ASSERT_EQ(store.Init(&storage), CHIP_NO_ERROR);
+        ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+        ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+        SeedAcl(store, 123, 7, Privilege::kManage, AuthMode::kCase, { 0x1111 }, State::kCommitted);
+        heldAcls                = store.GetNodeACLList();
+        delegate.aclListToFetch = heldAcls;
+
+        delegate.completeWith[SyncKind::kAcl] = CHIP_IM_GLOBAL_STATUS(ConstraintError);
+        ASSERT_EQ(store.RemoveACLFromNode(7, 123), CHIP_NO_ERROR);
+        ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+        EXPECT_EQ(FindAcl(store, 123, 7), nullptr);
+    }
+
+    JointFabricDatastore reloaded;
+    TrackingDelegate reloadedDelegate;
+    ASSERT_EQ(reloaded.Init(&storage), CHIP_NO_ERROR);
+    ASSERT_EQ(reloaded.SetDelegate(&reloadedDelegate), CHIP_NO_ERROR);
+    reloadedDelegate.aclListToFetch = heldAcls;
+    ASSERT_EQ(reloaded.RefreshNode(123), CHIP_NO_ERROR);
+    ASSERT_FALSE(reloadedDelegate.aclListSyncs.empty());
+    for (const auto & written : reloadedDelegate.aclListSyncs.back().second)
+    {
+        EXPECT_FALSE(written.subjects == std::vector<uint64_t>{ 0x1111 });
+    }
+    for (const auto & entry : reloaded.GetNodeACLList())
+    {
+        EXPECT_FALSE(entry.ACLEntry.subjects == std::vector<uint64_t>{ 0x1111 });
+    }
+}
+
+// Stores node 123 with endpoints 1 and 2, and node 456 with endpoint 3.
+void StoreTwoNodesWithEndpoints(chip::TestPersistentStorageDelegate & storage)
+{
+    JointFabricDatastore store;
+    ASSERT_EQ(store.Init(&storage), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(456, "node-b"_span), CHIP_NO_ERROR);
+    ASSERT_EQ(store.TestAddEndpointEntry(1, 123, "first"_span), CHIP_NO_ERROR);
+    ASSERT_EQ(store.TestAddEndpointEntry(2, 123, "second"_span), CHIP_NO_ERROR);
+    ASSERT_EQ(store.TestAddEndpointEntry(3, 456, "third"_span), CHIP_NO_ERROR);
+}
+
+TEST(JointFabricDatastorePersistenceTest, InitDropsUnreadableNodeRecord)
+{
+    chip::TestPersistentStorageDelegate storage;
+    StoreTwoNodesWithEndpoints(storage);
+    const uint8_t garbage[] = { 0xFF };
+    ASSERT_EQ(storage.SyncSetKeyValue(DefaultStorageKeyAllocator::JointFabricDatastoreNodeRecord("ep", 123).KeyName(), garbage,
+                                      sizeof(garbage)),
+              CHIP_NO_ERROR);
+
+    JointFabricDatastore reloaded;
+    ASSERT_EQ(reloaded.Init(&storage), CHIP_NO_ERROR);
+    ASSERT_EQ(reloaded.GetNodeEndpointList().size(), 1u);
+    EXPECT_EQ(reloaded.GetNodeEndpointList()[0].nodeID, 456u);
+}
+
+// A record holding another node's endpoint is dropped without changing the name of that node's loaded endpoint.
+TEST(JointFabricDatastorePersistenceTest, InitKeepsNamesWhenARecordNamesAnotherNode)
+{
+    chip::TestPersistentStorageDelegate storage;
+    StoreTwoNodesWithEndpoints(storage);
+
+    uint8_t buffer[128];
+    TLV::TLVWriter writer;
+    writer.Init(buffer);
+    TLV::TLVType record, array;
+    ASSERT_EQ(writer.StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Structure, record), CHIP_NO_ERROR);
+    ASSERT_EQ(writer.StartContainer(TLV::ContextTag(1), TLV::kTLVType_Array, array), CHIP_NO_ERROR);
+    EndpointEntryType misplaced;
+    misplaced.nodeID       = 123;
+    misplaced.endpointID   = 1;
+    misplaced.friendlyName = "other"_span;
+    ASSERT_EQ(misplaced.Encode(writer, TLV::AnonymousTag()), CHIP_NO_ERROR);
+    ASSERT_EQ(writer.EndContainer(array), CHIP_NO_ERROR);
+    ASSERT_EQ(writer.EndContainer(record), CHIP_NO_ERROR);
+    ASSERT_EQ(writer.Finalize(), CHIP_NO_ERROR);
+    ASSERT_EQ(storage.SyncSetKeyValue(DefaultStorageKeyAllocator::JointFabricDatastoreNodeRecord("ep", 456).KeyName(), buffer,
+                                      static_cast<uint16_t>(writer.GetLengthWritten())),
+              CHIP_NO_ERROR);
+
+    JointFabricDatastore reloaded;
+    ASSERT_EQ(reloaded.Init(&storage), CHIP_NO_ERROR);
+    const auto & endpoints = reloaded.GetNodeEndpointList();
+    ASSERT_EQ(endpoints.size(), 2u);
+    const auto first = std::find_if(endpoints.begin(), endpoints.end(),
+                                    [](const auto & entry) { return entry.nodeID == 123 && entry.endpointID == 1; });
+    ASSERT_NE(first, endpoints.end());
+    EXPECT_TRUE(first->friendlyName.data_equal("first"_span));
+}
+
+// A truncated item makes the whole record unreadable, so the record is dropped instead of loading only the items before it.
+TEST(JointFabricDatastorePersistenceTest, InitDropsRecordWithTruncatedItem)
+{
+    chip::TestPersistentStorageDelegate storage;
+    {
+        JointFabricDatastore store;
+        ASSERT_EQ(store.Init(&storage), CHIP_NO_ERROR);
+        ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    }
+
+    uint8_t buffer[256];
+    TLV::TLVWriter writer;
+    writer.Init(buffer);
+    TLV::TLVType record, array, item;
+    ASSERT_EQ(writer.StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Structure, record), CHIP_NO_ERROR);
+    ASSERT_EQ(writer.StartContainer(TLV::ContextTag(1), TLV::kTLVType_Array, array), CHIP_NO_ERROR);
+
+    ASSERT_EQ(writer.StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Structure, item), CHIP_NO_ERROR);
+    ASSERT_EQ(writer.Put(TLV::ContextTag(1), static_cast<NodeId>(123)), CHIP_NO_ERROR);
+    ASSERT_EQ(writer.Put(TLV::ContextTag(2), static_cast<uint16_t>(7)), CHIP_NO_ERROR);
+    JointFabricCluster::Structs::DatastoreAccessControlEntryStruct::Type value;
+    value.privilege = Privilege::kView;
+    value.authMode  = AuthMode::kCase;
+    value.subjects.SetNull();
+    value.targets.SetNull();
+    ASSERT_EQ(value.Encode(writer, TLV::ContextTag(3)), CHIP_NO_ERROR);
+    JointFabricCluster::Structs::DatastoreStatusEntryStruct::Type status;
+    status.state = State::kCommitted;
+    ASSERT_EQ(status.Encode(writer, TLV::ContextTag(4)), CHIP_NO_ERROR);
+    ASSERT_EQ(writer.PutBoolean(TLV::ContextTag(6), false), CHIP_NO_ERROR);
+    ASSERT_EQ(writer.EndContainer(item), CHIP_NO_ERROR);
+
+    ASSERT_EQ(writer.StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Structure, item), CHIP_NO_ERROR);
+    ASSERT_EQ(writer.Put(TLV::ContextTag(1), static_cast<NodeId>(123)), CHIP_NO_ERROR);
+    ASSERT_EQ(writer.EndContainer(item), CHIP_NO_ERROR);
+
+    ASSERT_EQ(writer.EndContainer(array), CHIP_NO_ERROR);
+    ASSERT_EQ(writer.EndContainer(record), CHIP_NO_ERROR);
+    ASSERT_EQ(writer.Finalize(), CHIP_NO_ERROR);
+    ASSERT_EQ(storage.SyncSetKeyValue(DefaultStorageKeyAllocator::JointFabricDatastoreNodeRecord("ac", 123).KeyName(), buffer,
+                                      static_cast<uint16_t>(writer.GetLengthWritten())),
+              CHIP_NO_ERROR);
+
+    JointFabricDatastore reloaded;
+    ASSERT_EQ(reloaded.Init(&storage), CHIP_NO_ERROR);
+    EXPECT_TRUE(reloaded.GetNodeACLList().empty());
+}
+
+// A read error is not treated as a missing record, which the next PersistLists would delete.
+TEST(JointFabricDatastorePersistenceTest, InitFailsOnStorageReadError)
+{
+    chip::TestPersistentStorageDelegate storage;
+    StoreTwoNodesWithEndpoints(storage);
+    storage.AddPoisonKey(DefaultStorageKeyAllocator::JointFabricDatastoreNodeRecord("ep", 123).KeyName());
+
+    JointFabricDatastore reloaded;
+    EXPECT_NE(reloaded.Init(&storage), CHIP_NO_ERROR);
+    EXPECT_TRUE(reloaded.GetNodeEndpointList().empty());
+}
+
+class WriteCountingStorage : public chip::TestPersistentStorageDelegate
+{
+public:
+    CHIP_ERROR SyncSetKeyValue(const char * key, const void * value, uint16_t size) override
+    {
+        ++mWrites[key];
+        return TestPersistentStorageDelegate::SyncSetKeyValue(key, value, size);
+    }
+    std::map<std::string, int> mWrites;
+};
+
+// The node is stored as Committed only after the lists the refresh changed are stored.
+TEST(JointFabricDatastorePersistenceTest, RefreshLeavesNodePendingWhenListsCannotBeStored)
+{
+    class RejectingStorage : public chip::TestPersistentStorageDelegate
+    {
+    public:
+        CHIP_ERROR SyncSetKeyValue(const char * key, const void * value, uint16_t size) override
+        {
+            if (mRejectedKey == key)
+            {
+                return CHIP_ERROR_PERSISTED_STORAGE_FAILED;
+            }
+            return TestPersistentStorageDelegate::SyncSetKeyValue(key, value, size);
+        }
+        std::string mRejectedKey;
+    };
+
+    RejectingStorage storage;
+    JointFabricDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.Init(&storage), CHIP_NO_ERROR);
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+
+    datastore::ACLEntryStruct held;
+    held.ACLEntry.privilege = Privilege::kAdminister;
+    held.ACLEntry.authMode  = AuthMode::kCase;
+    held.ACLEntry.subjects  = { 0x2222 };
+    delegate.aclListToFetch.push_back(held);
+    storage.mRejectedKey = DefaultStorageKeyAllocator::JointFabricDatastoreNodeRecord("ac", 123).KeyName();
+
+    ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+    EXPECT_EQ(NodeState(store, 123), State::kPending);
+}
+
+// Each node's entries are stored in their own record, so removing an entry doesn't write the other nodes' records.
+TEST(JointFabricDatastorePersistenceTest, RemovalRewritesOnlyTheNodesRecord)
+{
+    WriteCountingStorage storage;
+    JointFabricDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.Init(&storage), CHIP_NO_ERROR);
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(456, "node-b"_span), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddACLToNode(123, ViewAcl()), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddACLToNode(456, ViewAcl()), CHIP_NO_ERROR);
+
+    const auto & acls = store.GetNodeACLList();
+    const auto acl    = std::find_if(acls.begin(), acls.end(), [](const auto & entry) { return entry.nodeID == 123; });
+    ASSERT_NE(acl, acls.end());
+    const uint16_t listId = acl->listID;
+
+    storage.mWrites.clear();
+    ASSERT_EQ(store.RemoveACLFromNode(listId, 123), CHIP_NO_ERROR);
+
+    EXPECT_EQ(storage.mWrites.count(DefaultStorageKeyAllocator::JointFabricDatastoreNodeRecord("ac", 456).KeyName()), 0u);
+    EXPECT_FALSE(storage.HasKey(DefaultStorageKeyAllocator::JointFabricDatastoreNodeRecord("ac", 123).KeyName()));
+
+    JointFabricDatastore reloaded;
+    ASSERT_EQ(reloaded.Init(&storage), CHIP_NO_ERROR);
+    ASSERT_EQ(reloaded.GetNodeACLList().size(), 1u);
+    EXPECT_EQ(reloaded.GetNodeACLList()[0].nodeID, 456u);
 }
 
 } // namespace

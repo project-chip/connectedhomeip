@@ -39,6 +39,8 @@
 #include <lib/support/StringBuilder.h>
 #include <lib/support/logging/CHIPLogging.h>
 
+#include <algorithm>
+
 using namespace chip;
 using namespace chip::app;
 using namespace chip::app::Clusters;
@@ -176,10 +178,8 @@ void JFAManagerBase::RestoreJointFabricState(const FabricInfo & fabricInfo)
     }
 #endif // CHIP_CONFIG_JFA_HAS_COMMISSIONER_ROLE
 
-    if (!datastore.IsAdminEntryPresent(nodeId))
-    {
-        AddDefaultDatastoreEntries(fabricInfo);
-    }
+    // GroupList and NodeKeySetList aren't persisted, so their default entries are added again after a reboot.
+    AddDefaultDatastoreEntries(fabricInfo);
 }
 
 void JFAManagerBase::RemovePendingNodeOnFailure(OnConnectedAction action, NodeId nodeId)
@@ -409,8 +409,16 @@ void JFAManagerBase::AddDefaultDatastoreEntries(const FabricInfo & fabricInfo)
     VendorId vendorId       = fabricInfo.GetVendorId();
     FabricIndex fabricIndex = fabricInfo.GetFabricIndex();
 
-    datastore.SetStatus(Clusters::JointFabricDatastore::DatastoreStateEnum::kPending,
-                        static_cast<uint32_t>(System::SystemClock().GetMonotonicTimestamp().count()), 0);
+    // The anchor's AdminList entry is added only once the initial Status is saved: the restore sets the Status only while
+    // that entry is missing.
+    bool statusSaved = true;
+    if (!datastore.IsAdminEntryPresent(nodeId))
+    {
+        CHIP_ERROR statusErr = datastore.SetStatus(Clusters::JointFabricDatastore::DatastoreStateEnum::kPending,
+                                                   static_cast<uint32_t>(System::SystemClock().GetMonotonicTimestamp().count()), 0);
+        LogErrorOnFailure(statusErr);
+        statusSaved = (statusErr == CHIP_NO_ERROR);
+    }
 
     // Add the GroupKeySet entry (GroupKeySetID=0 is the IPK per spec 11.24.6.5).
     Clusters::JointFabricDatastore::Structs::DatastoreGroupKeySetStruct::Type defaultGroupKeySetEntry{ 0 };
@@ -418,7 +426,7 @@ void JFAManagerBase::AddDefaultDatastoreEntries(const FabricInfo & fabricInfo)
     // Fetch the real Fabric-A IPK from the GroupDataProvider and store it in epochKey0 so the
     // datastore entry carries the actual key material.
     Credentials::GroupDataProvider * gdp = Server::GetInstance().GetGroupDataProvider();
-    if (gdp != nullptr)
+    if (gdp != nullptr && !datastore.IsGroupKeySetEntryPresent(0))
     {
         Credentials::GroupDataProvider::KeySet ipkKeyset;
         CHIP_ERROR ipkErr = gdp->GetIpkKeySet(fabricIndex, ipkKeyset);
@@ -441,30 +449,55 @@ void JFAManagerBase::AddDefaultDatastoreEntries(const FabricInfo & fabricInfo)
         }
     }
 
-    LogErrorOnFailure(datastore.AddGroupKeySetEntry(defaultGroupKeySetEntry));
-    LogErrorOnFailure(datastore.ForceAddNodeKeySetEntry(0, nodeId));
+    // Without the IPK, key set 0 is left out, so that a later start adds it instead of keeping a null key.
+    if (!datastore.IsGroupKeySetEntryPresent(0) && !defaultGroupKeySetEntry.epochKey0.IsNull())
+    {
+        LogErrorOnFailure(datastore.AddGroupKeySetEntry(defaultGroupKeySetEntry));
+    }
+
+    const auto & nodeKeySets = datastore.GetNodeKeySetList();
+    if (std::none_of(nodeKeySets.begin(), nodeKeySets.end(),
+                     [nodeId](const auto & entry) { return entry.nodeID == nodeId && entry.groupKeySetID == 0; }))
+    {
+        LogErrorOnFailure(datastore.ForceAddNodeKeySetEntry(0, nodeId));
+    }
 
     // ForceAddGroup bypasses the CAT restrictions, because the JFA default groups use the Admin and Anchor CATs.
     Clusters::JointFabricDatastore::Commands::AddGroup::DecodableType addGroupCommandData;
-    addGroupCommandData.groupID       = 0;
-    addGroupCommandData.friendlyName  = "Default JFA Group Admin"_span;
     addGroupCommandData.groupKeySetID = 0;
-    addGroupCommandData.groupCAT      = kAdminCATIdentifier;
     addGroupCommandData.groupCATVersion.SetNonNull(1);
     addGroupCommandData.groupPermission = Clusters::JointFabricDatastore::DatastoreAccessControlEntryPrivilegeEnum::kAdminister;
-    LogErrorOnFailure(datastore.ForceAddGroup(addGroupCommandData));
-    addGroupCommandData.friendlyName = "Default JFA Group Anchor"_span;
-    addGroupCommandData.groupID      = 1;
-    addGroupCommandData.groupCAT     = kAnchorCATIdentifier;
-    LogErrorOnFailure(datastore.ForceAddGroup(addGroupCommandData));
+    struct DefaultGroup
+    {
+        GroupId groupId;
+        uint16_t groupCat;
+        CharSpan friendlyName;
+    };
+    const auto & groups = datastore.GetGroupEntries();
+    for (const DefaultGroup & defaultGroup : { DefaultGroup{ 0, kAdminCATIdentifier, "Default JFA Group Admin"_span },
+                                               DefaultGroup{ 1, kAnchorCATIdentifier, "Default JFA Group Anchor"_span } })
+    {
+        if (std::any_of(groups.begin(), groups.end(),
+                        [&defaultGroup](const auto & group) { return group.groupID == defaultGroup.groupId; }))
+        {
+            continue;
+        }
+        addGroupCommandData.groupID      = defaultGroup.groupId;
+        addGroupCommandData.groupCAT     = defaultGroup.groupCat;
+        addGroupCommandData.friendlyName = defaultGroup.friendlyName;
+        LogErrorOnFailure(datastore.ForceAddGroup(addGroupCommandData));
+    }
 
-    Clusters::JointFabricDatastore::Structs::DatastoreAdministratorInformationEntryStruct::Type newAdmin;
-    newAdmin.nodeID       = nodeId;
-    newAdmin.friendlyName = "Default JFA Admin"_span;
-    newAdmin.vendorID     = vendorId;
-    newAdmin.icac         = ByteSpan(mICACBuffer, mICACBufferLen);
+    if (statusSaved && !datastore.IsAdminEntryPresent(nodeId))
+    {
+        Clusters::JointFabricDatastore::Structs::DatastoreAdministratorInformationEntryStruct::Type newAdmin;
+        newAdmin.nodeID       = nodeId;
+        newAdmin.friendlyName = "Default JFA Admin"_span;
+        newAdmin.vendorID     = vendorId;
+        newAdmin.icac         = ByteSpan(mICACBuffer, mICACBufferLen);
 
-    LogErrorOnFailure(datastore.AddAdmin(newAdmin));
+        LogErrorOnFailure(datastore.AddAdmin(newAdmin));
+    }
 }
 
 bool JFAManagerBase::IsDeviceJFAdmin()
