@@ -521,12 +521,42 @@ kotlin_library("kotlin_matter_controller") {
   }
 }
 
+java_library("report_callback_jni_test") {
+  output_name = "ReportCallbackJniTest.jar"
+
+  deps = [
+    ":android_chip_im",
+    "${chip_root}/third_party/java_deps:annotation",
+    "${chip_root}/third_party/java_deps:junit-4",
+  ]
+
+  sources = [ "tests/chip/devicecontroller/ReportCallbackJniTest.java" ]
+
+  javac_flags = [ "-Xlint:deprecation" ]
+}
+
+kotlin_library("kotlin_report_callback_jni_test") {
+  output_name = "KotlinReportCallbackJniTest.jar"
+
+  deps = [
+    ":kotlin_matter_controller",
+    "${chip_root}/third_party/java_deps:junit-4",
+    "${chip_root}/third_party/java_deps:truth",
+  ]
+
+  sources = [ "tests/matter/controller/ReportCallbackJniTest.kt" ]
+
+  kotlinc_flags = [ "-Xlint:deprecation" ]
+}
+
 group("unit_tests") {
   deps = [
     ":chipcluster_test",
     ":json_to_tlv_to_json_test",
+    ":kotlin_report_callback_jni_test",
     ":onboardingpayload_manual_code_test",
     ":onboardingpayload_qr_code_test",
+    ":report_callback_jni_test",
     ":tlv_read_write_test",
     ":tlv_reader_test",
     ":tlv_writer_test",
