@@ -49,7 +49,9 @@ class EncodedReportIBs
 {
 public:
     /// Initialize the report structures required to encode a
-    CHIP_ERROR StartEncoding(app::AttributeReportIBs::Builder & builder);
+    ///
+    /// The encoded report takes at most `maxReportSize` bytes, which must not exceed kMaxTLVBufferSize.
+    CHIP_ERROR StartEncoding(app::AttributeReportIBs::Builder & builder, uint32_t maxReportSize = kMaxTLVBufferSize);
     CHIP_ERROR FinishEncoding(app::AttributeReportIBs::Builder & builder);
 
     /// Decode the embedded attribute report IBs.
@@ -57,12 +59,16 @@ public:
     /// inside the current object)
     CHIP_ERROR Decode(std::vector<DecodedAttributeData> & decoded_items) const;
 
-private:
-    constexpr static size_t kMaxTLVBufferSize = 1024;
+    /// Size of the encoded report. Only valid after FinishEncoding.
+    size_t GetEncodedSize() const { return mDecodeSpan.size(); }
 
+    constexpr static uint32_t kMaxTLVBufferSize = 1024;
+
+private:
     uint8_t mTlvDataBuffer[kMaxTLVBufferSize];
     TLV::TLVType mOuterStructureType;
     TLV::TLVWriter mEncodeWriter;
+    uint32_t mReservedSize = 0;
     ByteSpan mDecodeSpan;
 };
 
@@ -122,14 +128,23 @@ public:
             return *this;
         }
 
+        /// Limits the size of the whole encoded report, to test attributes that do not fit in it.
+        EncodingParams & SetMaxReportSize(uint32_t size)
+        {
+            mMaxReportSize = size;
+            return *this;
+        }
+
         chip::DataVersion GetDataVersion() const { return mDataVersion; }
         bool GetIsFabricFiltered() const { return mIsFabricFiltered; }
         const app::AttributeEncodeState & GetAttributeEncodeState() const { return mAttributeEncodeState; }
+        uint32_t GetMaxReportSize() const { return mMaxReportSize; }
 
     private:
         chip::DataVersion mDataVersion = 0x1234;
         bool mIsFabricFiltered         = false;
         app::AttributeEncodeState mAttributeEncodeState;
+        uint32_t mMaxReportSize = EncodedReportIBs::kMaxTLVBufferSize;
     };
 
     ReadOperation(const app::ConcreteAttributePath & path)

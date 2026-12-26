@@ -97,7 +97,7 @@ std::unique_ptr<app::AttributeValueEncoder> ReadOperation::StartEncoding(const E
     VerifyOrDie((mState == State::kEncoding) || (mState == State::kInitializing));
     mState = State::kEncoding;
 
-    CHIP_ERROR err = mEncodedIBs.StartEncoding(mAttributeReportIBsBuilder);
+    CHIP_ERROR err = mEncodedIBs.StartEncoding(mAttributeReportIBsBuilder, params.GetMaxReportSize());
     if (err != CHIP_NO_ERROR)
     {
         ChipLogError(Test, "FAILURE starting encoding %" CHIP_ERROR_FORMAT, err.Format());
@@ -129,15 +129,24 @@ CHIP_ERROR DecodedAttributeData::DecodeFrom(const app::AttributeDataIB::Parser &
     return CHIP_NO_ERROR;
 }
 
-CHIP_ERROR EncodedReportIBs::StartEncoding(app::AttributeReportIBs::Builder & builder)
+CHIP_ERROR EncodedReportIBs::StartEncoding(app::AttributeReportIBs::Builder & builder, uint32_t maxReportSize)
 {
+    // End of the AttributeReportIBs array and of the structure around it.
+    constexpr uint32_t kEndOfReportSize = 2;
+
+    VerifyOrReturnError(maxReportSize <= kMaxTLVBufferSize, CHIP_ERROR_INVALID_ARGUMENT);
+    mReservedSize = kMaxTLVBufferSize - maxReportSize + kEndOfReportSize;
+
     mEncodeWriter.Init(mTlvDataBuffer);
     ReturnErrorOnFailure(mEncodeWriter.StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Structure, mOuterStructureType));
-    return builder.Init(&mEncodeWriter, to_underlying(app::ReportDataMessage::Tag::kAttributeReportIBs));
+    ReturnErrorOnFailure(builder.Init(&mEncodeWriter, to_underlying(app::ReportDataMessage::Tag::kAttributeReportIBs)));
+    return mEncodeWriter.ReserveBuffer(mReservedSize);
 }
 
 CHIP_ERROR EncodedReportIBs::FinishEncoding(app::AttributeReportIBs::Builder & builder)
 {
+    ReturnErrorOnFailure(mEncodeWriter.UnreserveBuffer(mReservedSize));
+    mReservedSize = 0;
     builder.EndOfContainer();
     ReturnErrorOnFailure(mEncodeWriter.EndContainer(mOuterStructureType));
     ReturnErrorOnFailure(mEncodeWriter.Finalize());

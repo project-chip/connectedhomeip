@@ -126,6 +126,10 @@ public:
     // Will construct the attribute path using the first path returned by `GetPaths()` on the cluster.
     // @returns `CHIP_ERROR_INCORRECT_STATE` if `GetPaths()` doesn't return a list with one path.
     // @returns `CHIP_IM_GLOBAL_STATUS(UnsupportedAttribute)` if the attribute is not present in AttributeList.
+    //
+    // A list with entries is read a second time with too little space in the report for the whole list.
+    // @returns `CHIP_ERROR_INTERNAL` if that read does not return an out-of-space error. The cluster must return the error
+    // from Encode() unchanged, because the reporting engine needs it to send the remaining entries in the next report.
     template <typename T>
     app::DataModel::ActionReturnStatus ReadAttribute(AttributeId attr_id, T & out)
     {
@@ -157,6 +161,11 @@ public:
         std::vector<chip::Testing::DecodedAttributeData> attributeData;
         ReturnErrorOnFailure(readOperationRef.GetEncodedIBs().Decode(attributeData));
         VerifyOrReturnError(attributeData.size() == 1u, CHIP_ERROR_INCORRECT_STATE);
+
+        if (IsListWithEntries(attributeData[0].dataReader))
+        {
+            VerifyOrReturnError(ListReadReportsOutOfSpace(readOperationRef), CHIP_ERROR_INTERNAL);
+        }
 
         return app::DataModel::Decode(attributeData[0].dataReader, out);
     }
@@ -437,6 +446,38 @@ public:
     FabricTestFixture * GetFabricHelper() { return mFabricTestFixture; }
 
 private:
+    static bool IsListWithEntries(TLV::TLVReader reader)
+    {
+        TLV::TLVType outerType;
+        return reader.GetType() == TLV::kTLVType_Array && reader.EnterContainer(outerType) == CHIP_NO_ERROR &&
+            reader.Next() == CHIP_NO_ERROR;
+    }
+
+    // Repeats `fullRead` with a report one byte too small for the whole list.
+    // @returns false if the read does not return an out-of-space error.
+    bool ListReadReportsOutOfSpace(const ReadOperation & fullRead)
+    {
+        const app::ConcreteAttributePath path             = fullRead.GetRequest().path;
+        const Access::SubjectDescriptor subjectDescriptor = mHandler.GetSubjectDescriptor();
+        const uint32_t fullSize                           = static_cast<uint32_t>(fullRead.GetEncodedIBs().GetEncodedSize());
+
+        ReadOperation read(path);
+        read.SetSubjectDescriptor(subjectDescriptor);
+        auto encoder = read.StartEncoding(ReadOperation::EncodingParams().SetMaxReportSize(fullSize - 1));
+        VerifyOrReturnValue(encoder != nullptr, false);
+
+        if (!mCluster.ReadAttribute(read.GetRequest(), *encoder).IsOutOfSpaceEncodingResponse())
+        {
+            ChipLogError(Test,
+                         "Attribute " ChipLogFormatMEI
+                         " does not fit in the report, but reading it did not return an out-of-space error. "
+                         "Check that the cluster returns the error from Encode() unchanged.",
+                         ChipLogValueMEI(path.mAttributeId));
+            return false;
+        }
+        return true;
+    }
+
     bool VerifyClusterPathsValid()
     {
         auto paths = mCluster.GetPaths();

@@ -20,6 +20,7 @@ chip_test_suite("tests") {
 
   test_sources = [
     "TestAttributeListBuilder.cpp",
+    "TestClusterTester.cpp",
     "TestDefaultServerCluster.cpp",
     "TestOptionalAttributeSet.cpp",
     "TestServerClusterExtension.cpp",
