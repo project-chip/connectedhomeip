@@ -24,6 +24,7 @@
 #include "NetworkTestHelpers.h"
 
 #include <errno.h>
+#include <optional>
 
 #include <pw_unit_test/framework.h>
 
@@ -72,6 +73,32 @@ public:
         ReceiveHandlerCallCount++;
     }
 };
+
+class MessageSizeTransportMgrDelegate : public TransportMgrDelegate
+{
+public:
+    void OnMessageReceived(const Transport::PeerAddress & source, System::PacketBufferHandle && msgBuf,
+                           Transport::MessageTransportContext * transCtxt = nullptr) override
+    {
+        mReceivedCount++;
+        mLastMessageSize = msgBuf->TotalLength();
+    }
+
+    int mReceivedCount      = 0;
+    size_t mLastMessageSize = 0;
+};
+
+System::PacketBufferHandle NewMessageOfSize(size_t size)
+{
+    System::PacketBufferHandle buffer = System::PacketBufferHandle::New(size);
+    if (buffer.IsNull() || buffer->AvailableDataLength() < size)
+    {
+        return System::PacketBufferHandle();
+    }
+    memset(buffer->Start(), 0xA5, size);
+    buffer->SetDataLength(size);
+    return buffer;
+}
 
 #if INET_CONFIG_ENABLE_IPV4
 class ConfigurableBindUDPEndPoint : public Inet::UDPEndPoint
@@ -218,6 +245,47 @@ protected:
 
         EXPECT_EQ(ReceiveHandlerCallCount, 1);
     }
+
+    // Spec "Message Size Requirements": a message received over UDP that does not fit in the minimal IPv6 MTU
+    // (1280 bytes, including IPv6 and UDP headers) SHALL NOT be processed. A message larger than
+    // kMaxUDPMessageSizeBytes does not fit even with the minimum headers.
+    //
+    // With `enforce` unset, the UdpListenParameters default applies. Devices use that default, so it must
+    // drop oversized messages.
+    void CheckMessageSizeLimitTest(const IPAddress & addr, std::optional<bool> enforce = std::nullopt)
+    {
+        Transport::UdpListenParameters params(mIOContext->GetUDPEndPointManager());
+        params.SetAddressType(addr.Type()).SetListenPort(0);
+        if (enforce.has_value())
+        {
+            params.SetEnforceMessageSizeLimit(*enforce);
+        }
+
+        Transport::UDP udp;
+        ASSERT_SUCCESS(udp.Init(params));
+
+        MessageSizeTransportMgrDelegate delegate;
+        TransportMgrBase transportMgrBase;
+        transportMgrBase.SetSessionManager(&delegate);
+        ASSERT_SUCCESS(transportMgrBase.Init(&udp));
+
+        System::PacketBufferHandle oversized = NewMessageOfSize(chip::kMaxUDPMessageSizeBytes + 1);
+        System::PacketBufferHandle largest   = NewMessageOfSize(chip::kMaxUDPMessageSizeBytes);
+        ASSERT_FALSE(oversized.IsNull());
+        ASSERT_FALSE(largest.IsNull());
+
+        // Send the oversized message first, so it has been handled by the time the second one arrives.
+        const auto self = Transport::PeerAddress::UDP(addr, udp.GetBoundPort());
+        EXPECT_SUCCESS(udp.SendMessage(self, std::move(oversized)));
+        EXPECT_SUCCESS(udp.SendMessage(self, std::move(largest)));
+
+        const int expectedCount = enforce.value_or(true) ? 1 : 2;
+        mIOContext->DriveIOUntil(System::Clock::Seconds16(1),
+                                 [&delegate, expectedCount]() { return delegate.mReceivedCount >= expectedCount; });
+
+        EXPECT_EQ(delegate.mReceivedCount, expectedCount);
+        EXPECT_EQ(delegate.mLastMessageSize, chip::kMaxUDPMessageSizeBytes);
+    }
 };
 
 IOContext * TestUDP::mIOContext = nullptr;
@@ -246,6 +314,27 @@ TEST_F(TestUDP, CheckMessageTest6)
     IPAddress addr;
     IPAddress::FromString("::1", addr);
     CheckMessageTest(addr);
+}
+
+TEST_F(TestUDP, CheckMessageSizeLimitTest6)
+{
+    IPAddress addr;
+    IPAddress::FromString("::1", addr);
+    CheckMessageSizeLimitTest(addr);
+}
+
+TEST_F(TestUDP, CheckMessageSizeLimitEnabledTest6)
+{
+    IPAddress addr;
+    IPAddress::FromString("::1", addr);
+    CheckMessageSizeLimitTest(addr, /* enforce = */ true);
+}
+
+TEST_F(TestUDP, CheckMessageSizeLimitDisabledTest6)
+{
+    IPAddress addr;
+    IPAddress::FromString("::1", addr);
+    CheckMessageSizeLimitTest(addr, /* enforce = */ false);
 }
 
 TEST_F(TestUDP, UninitializedTransportSafety)
