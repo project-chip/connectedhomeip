@@ -22,6 +22,7 @@
 #import "MTRTestCase.h"
 #import "MTRTestKeys.h"
 #import "MTRTestStorage.h"
+#import <os/lock.h>
 
 static const uint16_t kPairingTimeoutInSeconds = 30;
 static const uint64_t kDeviceId = 0x12344321;
@@ -36,6 +37,37 @@ static MTRDeviceController * sController = nil;
 
 // Keys we can use to restart the controller.
 static MTRTestKeys * sTestKeys = nil;
+
+static os_unfair_lock sFlowLock = OS_UNFAIR_LOCK_INIT;
+static id sIssuerFlow;
+static NSMutableArray * sNOCChainResultFlows;
+
+// The issuer fails with this error.  The framework reads it on the Matter queue, in the handling of the
+// result, so what it records is the flow that handling runs in.
+@interface MTRFlowProbeNOCError : NSError
+@end
+
+@implementation MTRFlowProbeNOCError
+- (void)_note
+{
+    if (MTRTestIsOnMatterQueue()) {
+        id flow = MTRMetrics.currentFlowID ?: NSNull.null;
+        os_unfair_lock_lock(&sFlowLock);
+        [sNOCChainResultFlows addObject:flow];
+        os_unfair_lock_unlock(&sFlowLock);
+    }
+}
+- (NSErrorDomain)domain
+{
+    [self _note];
+    return [super domain];
+}
+- (NSInteger)code
+{
+    [self _note];
+    return [super code];
+}
+@end
 
 @interface MTROperationalCertificateIssureTestDeviceControllerDelegate : NSObject <MTRDeviceControllerDelegate>
 @property (nonatomic, strong) XCTestExpectation * expectation;
@@ -109,6 +141,9 @@ typedef void (^IssuerCompletion)(MTROperationalCertificateChain * _Nullable info
 @interface OperationalCertificateIssuer : NSObject <MTROperationalCertificateIssuer>
 @property (nonatomic, readonly) BOOL shouldSkipAttestationCertificateValidation;
 @property (nonatomic) BOOL releasesCompletionWithoutCalling;
+// Records the flow the issuer is called in, then fails later from another queue, where no flow is current, with an error
+// that records the flow its result is handled in.
+@property (nonatomic) BOOL failsLaterWithFlowProbe;
 @property (nonatomic, copy, nullable) void (^holdCompletion)(IssuerCompletion completion);
 @end
 
@@ -147,6 +182,16 @@ typedef void (^IssuerCompletion)(MTROperationalCertificateChain * _Nullable info
 
     if (self.holdCompletion) {
         self.holdCompletion(completion);
+        return;
+    }
+
+    if (self.failsLaterWithFlowProbe) {
+        os_unfair_lock_lock(&sFlowLock);
+        sIssuerFlow = MTRMetrics.currentFlowID ?: NSNull.null;
+        os_unfair_lock_unlock(&sFlowLock);
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+            completion(nil, [[MTRFlowProbeNOCError alloc] initWithDomain:MTRErrorDomain code:MTRErrorCodeIntegrityCheckFailed userInfo:nil]);
+        });
         return;
     }
 
@@ -255,9 +300,23 @@ typedef void (^IssuerCompletion)(MTROperationalCertificateChain * _Nullable info
 
 - (void)testFailedCertificateIssuance
 {
-    [self runCommissioningWithIssuer:[[OperationalCertificateIssuer alloc] init]
+    __auto_type * certificateIssuer = [[OperationalCertificateIssuer alloc] init];
+    certificateIssuer.failsLaterWithFlowProbe = YES;
+    sNOCChainResultFlows = [NSMutableArray array];
+    [self runCommissioningWithIssuer:certificateIssuer
                    expectedErrorCode:MTRErrorCodeIntegrityCheckFailed
                expectedCHIPErrorCode:nil];
+
+    // The result of the issuer is handled in the flow of the issuer's callback.
+    os_unfair_lock_lock(&sFlowLock);
+    id issuerFlow = sIssuerFlow;
+    NSArray * resultFlows = [sNOCChainResultFlows copy];
+    os_unfair_lock_unlock(&sFlowLock);
+    XCTAssertTrue([issuerFlow isKindOfClass:NSUUID.class], @"%@", issuerFlow);
+    XCTAssertGreaterThan(resultFlows.count, 0, @"the NOC chain result was not handled on the Matter queue");
+    for (id flow in resultFlows) {
+        XCTAssertEqualObjects(flow, issuerFlow, @"NOC chain result handled in flow %@, issuer callback flow %@", flow, issuerFlow);
+    }
 }
 
 - (void)testIssuerReleasesCompletionWithoutCalling
