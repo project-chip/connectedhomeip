@@ -128,6 +128,13 @@ CHIP_ERROR ElectricalProtectionAlarmCluster::ClearAllAlarms()
     return ToChipError(AlarmBaseCluster::SetState(AlarmBase::AlarmMap{}));
 }
 
+CHIP_ERROR ElectricalProtectionAlarmCluster::SetArcCause(const ArcCause::TypeInfo::Type & arcCause)
+{
+    VerifyOrReturnError(mFeatureMap.Has(Feature::kArcFault), CHIP_ERROR_UNSUPPORTED_CHIP_FEATURE);
+    SetAttributeValue(mArcCause, arcCause, ArcCause::Id);
+    return CHIP_NO_ERROR;
+}
+
 void ElectricalProtectionAlarmCluster::SendNotifyEvent(AlarmBase::AlarmMap becameActive, AlarmBase::AlarmMap becameInactive,
                                                        AlarmBase::AlarmMap newState, AlarmBase::AlarmMap mask)
 {
