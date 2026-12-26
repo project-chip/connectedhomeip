@@ -30,6 +30,7 @@
 #include <device/types/air-quality-sensor/AirQualitySensor.h>
 #include <device/types/air-quality-sensor/impl/SimulatedAirQualitySensor.h>
 #include <device/types/ambient-context-sensor/impl/LoggingAmbientContextSensor.h>
+#include <device/types/auxiliary-load-switch/impl/SimulatedAuxiliaryLoadSwitch.h>
 #include <device/types/basic-video-player/impl/SimulatedBasicVideoPlayer.h>
 #include <device/types/battery-storage/impl/SimulatedBatteryStorage.h>
 #include <device/types/boolean-state-sensor/BooleanStateSensor.h>
@@ -520,6 +521,18 @@ private:
             RegisterCreator("ambient-context-sensor", [this]() {
                 VerifyOrDie(mContext.has_value());
                 return MakeDevice<Clusters::AmbientContextSensing::LoggingAmbientContextSensor>(mContext->timerDelegate);
+            });
+        }
+        if constexpr (ALL_DEVICES_ENABLE_AUXILIARY_LOAD_SWITCH)
+        {
+            RegisterCreator("auxiliary-load-switch", [this]() {
+                VerifyOrDie(mContext.has_value());
+                return MakeDevice<SimulatedAuxiliaryLoadSwitch>(AuxiliaryLoadSwitch::Context{
+                    .platformManager = mContext->platformManager,
+                    .bindingTable    = mContext->bindingTable,
+                    .bindingManager  = mContext->bindingManager,
+                    .bindingHandler  = mContext->bindingHandler,
+                });
             });
         }
         if constexpr (ALL_DEVICES_ENABLE_BASIC_VIDEO_PLAYER)
