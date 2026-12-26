@@ -41,6 +41,9 @@
 #include <system/SystemClock.h>
 #include <transport/SecureSession.h>
 
+#include <cstdarg>
+#include <cstdio>
+#include <string>
 #include <vector>
 
 using namespace chip;
@@ -5209,6 +5212,81 @@ TEST_F(TestRead, TestUnsolicitedReportDeletesPendingResubscribeClient)
     EXPECT_EQ(activeCallback.mNumAttributeResponse, 1);
     EXPECT_EQ(engine->GetNumActiveReadClients(), 1u);
 }
+
+#if CHIP_ERROR_LOGGING
+namespace {
+
+std::vector<std::string> gLivenessTimeoutLogLines;
+
+ENFORCE_FORMAT(3, 0) void CaptureLivenessTimeoutLogLine(const char * module, uint8_t category, const char * msg, va_list args)
+{
+    (void) module;
+    (void) category;
+    char line[256];
+    vsnprintf(line, sizeof(line), msg, args);
+    gLivenessTimeoutLogLines.emplace_back(line);
+}
+
+class LivenessTimeoutCallback final : public ReadClient::Callback
+{
+public:
+    void OnSubscriptionEstablished(SubscriptionId) override { mEstablished = true; }
+    void OnError(CHIP_ERROR) override { mErrored = true; }
+    void OnDone(ReadClient *) override { mDone = true; }
+
+    bool mEstablished = false;
+    bool mErrored     = false;
+    bool mDone        = false;
+};
+
+} // namespace
+
+TEST_F(TestRead, TestSubscriptionLivenessTimeoutLogsMaxIntervalAndTimeSinceLivenessTimerStart)
+{
+    auto * engine = InteractionModelEngine::GetInstance();
+    LivenessTimeoutCallback callback;
+
+    AttributePathParams attributePath(kTestEndpointId, Clusters::UnitTesting::Id, Clusters::UnitTesting::Attributes::Boolean::Id);
+    ReadPrepareParams params(GetSessionBobToAlice());
+    params.mpAttributePathParamsList    = &attributePath;
+    params.mAttributePathParamsListSize = 1;
+    params.mMinIntervalFloorSeconds     = 0;
+    params.mMaxIntervalCeilingSeconds   = 7;
+
+    ReadClient client(engine, &GetExchangeManager(), callback, ReadClient::InteractionType::Subscribe);
+    auto cleanup = MakeDefer([&] {
+        chip::Logging::SetLogRedirectCallback(nullptr);
+        engine->ShutdownActiveReads();
+        DrainAndServiceIO();
+    });
+    ASSERT_SUCCESS(client.SendRequest(params));
+    GetIOContext().DriveIOUntil(System::Clock::Milliseconds32(2000), [&]() { return callback.mEstablished; });
+    ASSERT_TRUE(callback.mEstablished);
+
+    uint16_t minInterval = 0;
+    uint16_t maxInterval = 0;
+    ASSERT_SUCCESS(client.GetReportingIntervals(minInterval, maxInterval));
+
+    gLivenessTimeoutLogLines.clear();
+    chip::Logging::SetLogRedirectCallback(&CaptureLivenessTimeoutLogLine);
+    client.OverrideLivenessTimeout(System::Clock::Milliseconds32(50));
+    GetIOContext().DriveIOUntil(System::Clock::Milliseconds32(2000), [&]() { return callback.mDone; });
+    chip::Logging::SetLogRedirectCallback(nullptr);
+    ASSERT_TRUE(callback.mDone);
+
+    std::string livenessLine;
+    for (const auto & line : gLivenessTimeoutLogLines)
+    {
+        if (line.find("Subscription Liveness timeout") != std::string::npos)
+        {
+            livenessLine = line;
+        }
+    }
+    ASSERT_FALSE(livenessLine.empty());
+    EXPECT_NE(livenessLine.find("MaxInterval = " + std::to_string(maxInterval) + " s"), std::string::npos) << livenessLine;
+    EXPECT_NE(livenessLine.find("ms since the liveness timer started"), std::string::npos) << livenessLine;
+}
+#endif // CHIP_ERROR_LOGGING
 
 System::Clock::Timeout TestRead::ComputeSubscriptionTimeout(System::Clock::Seconds16 aMaxInterval)
 {
