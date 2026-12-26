@@ -44,37 +44,35 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader, FabricIndex aAccessingFabricIndex)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, aAccessingFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kGroupID))
-        {
-            err = DataModel::Decode(reader, groupID);
-        }
-        else if (__context_tag == to_underlying(Fields::kSceneID))
-        {
-            err = DataModel::Decode(reader, sceneID);
-        }
-        else if (__context_tag == to_underlying(Fields::kTransitionTime))
-        {
-            err = DataModel::Decode(reader, transitionTime);
-        }
-        else if (__context_tag == to_underlying(Fields::kSceneName))
-        {
-            err = DataModel::Decode(reader, sceneName);
-        }
-        else if (__context_tag == to_underlying(Fields::kExtensionFieldSetStructs))
-        {
-            err = DataModel::Decode(reader, extensionFieldSetStructs);
-        }
+            if (contextTag == to_underlying(Fields::kGroupID))
+            {
+                err = DataModel::Decode(fieldReader, request.groupID);
+            }
+            else if (contextTag == to_underlying(Fields::kSceneID))
+            {
+                err = DataModel::Decode(fieldReader, request.sceneID);
+            }
+            else if (contextTag == to_underlying(Fields::kTransitionTime))
+            {
+                err = DataModel::Decode(fieldReader, request.transitionTime);
+            }
+            else if (contextTag == to_underlying(Fields::kSceneName))
+            {
+                err = DataModel::Decode(fieldReader, request.sceneName);
+            }
+            else if (contextTag == to_underlying(Fields::kExtensionFieldSetStructs))
+            {
+                err = DataModel::Decode(fieldReader, request.extensionFieldSetStructs);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace AddScene
 namespace AddSceneResponse {
@@ -127,25 +125,23 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader, FabricIndex aAccessingFabricIndex)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, aAccessingFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kGroupID))
-        {
-            err = DataModel::Decode(reader, groupID);
-        }
-        else if (__context_tag == to_underlying(Fields::kSceneID))
-        {
-            err = DataModel::Decode(reader, sceneID);
-        }
+            if (contextTag == to_underlying(Fields::kGroupID))
+            {
+                err = DataModel::Decode(fieldReader, request.groupID);
+            }
+            else if (contextTag == to_underlying(Fields::kSceneID))
+            {
+                err = DataModel::Decode(fieldReader, request.sceneID);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace ViewScene
 namespace ViewSceneResponse {
@@ -213,25 +209,23 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader, FabricIndex aAccessingFabricIndex)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, aAccessingFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kGroupID))
-        {
-            err = DataModel::Decode(reader, groupID);
-        }
-        else if (__context_tag == to_underlying(Fields::kSceneID))
-        {
-            err = DataModel::Decode(reader, sceneID);
-        }
+            if (contextTag == to_underlying(Fields::kGroupID))
+            {
+                err = DataModel::Decode(fieldReader, request.groupID);
+            }
+            else if (contextTag == to_underlying(Fields::kSceneID))
+            {
+                err = DataModel::Decode(fieldReader, request.sceneID);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace RemoveScene
 namespace RemoveSceneResponse {
@@ -283,21 +277,19 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader, FabricIndex aAccessingFabricIndex)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, aAccessingFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kGroupID))
-        {
-            err = DataModel::Decode(reader, groupID);
-        }
+            if (contextTag == to_underlying(Fields::kGroupID))
+            {
+                err = DataModel::Decode(fieldReader, request.groupID);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace RemoveAllScenes
 namespace RemoveAllScenesResponse {
@@ -345,25 +337,23 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader, FabricIndex aAccessingFabricIndex)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, aAccessingFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kGroupID))
-        {
-            err = DataModel::Decode(reader, groupID);
-        }
-        else if (__context_tag == to_underlying(Fields::kSceneID))
-        {
-            err = DataModel::Decode(reader, sceneID);
-        }
+            if (contextTag == to_underlying(Fields::kGroupID))
+            {
+                err = DataModel::Decode(fieldReader, request.groupID);
+            }
+            else if (contextTag == to_underlying(Fields::kSceneID))
+            {
+                err = DataModel::Decode(fieldReader, request.sceneID);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace StoreScene
 namespace StoreSceneResponse {
@@ -417,29 +407,27 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader, FabricIndex aAccessingFabricIndex)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, aAccessingFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kGroupID))
-        {
-            err = DataModel::Decode(reader, groupID);
-        }
-        else if (__context_tag == to_underlying(Fields::kSceneID))
-        {
-            err = DataModel::Decode(reader, sceneID);
-        }
-        else if (__context_tag == to_underlying(Fields::kTransitionTime))
-        {
-            err = DataModel::Decode(reader, transitionTime);
-        }
+            if (contextTag == to_underlying(Fields::kGroupID))
+            {
+                err = DataModel::Decode(fieldReader, request.groupID);
+            }
+            else if (contextTag == to_underlying(Fields::kSceneID))
+            {
+                err = DataModel::Decode(fieldReader, request.sceneID);
+            }
+            else if (contextTag == to_underlying(Fields::kTransitionTime))
+            {
+                err = DataModel::Decode(fieldReader, request.transitionTime);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace RecallScene
 namespace GetSceneMembership {
@@ -453,21 +441,19 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader, FabricIndex aAccessingFabricIndex)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, aAccessingFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kGroupID))
-        {
-            err = DataModel::Decode(reader, groupID);
-        }
+            if (contextTag == to_underlying(Fields::kGroupID))
+            {
+                err = DataModel::Decode(fieldReader, request.groupID);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace GetSceneMembership
 namespace GetSceneMembershipResponse {
@@ -528,37 +514,35 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader, FabricIndex aAccessingFabricIndex)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, aAccessingFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kMode))
-        {
-            err = DataModel::Decode(reader, mode);
-        }
-        else if (__context_tag == to_underlying(Fields::kGroupIdentifierFrom))
-        {
-            err = DataModel::Decode(reader, groupIdentifierFrom);
-        }
-        else if (__context_tag == to_underlying(Fields::kSceneIdentifierFrom))
-        {
-            err = DataModel::Decode(reader, sceneIdentifierFrom);
-        }
-        else if (__context_tag == to_underlying(Fields::kGroupIdentifierTo))
-        {
-            err = DataModel::Decode(reader, groupIdentifierTo);
-        }
-        else if (__context_tag == to_underlying(Fields::kSceneIdentifierTo))
-        {
-            err = DataModel::Decode(reader, sceneIdentifierTo);
-        }
+            if (contextTag == to_underlying(Fields::kMode))
+            {
+                err = DataModel::Decode(fieldReader, request.mode);
+            }
+            else if (contextTag == to_underlying(Fields::kGroupIdentifierFrom))
+            {
+                err = DataModel::Decode(fieldReader, request.groupIdentifierFrom);
+            }
+            else if (contextTag == to_underlying(Fields::kSceneIdentifierFrom))
+            {
+                err = DataModel::Decode(fieldReader, request.sceneIdentifierFrom);
+            }
+            else if (contextTag == to_underlying(Fields::kGroupIdentifierTo))
+            {
+                err = DataModel::Decode(fieldReader, request.groupIdentifierTo);
+            }
+            else if (contextTag == to_underlying(Fields::kSceneIdentifierTo))
+            {
+                err = DataModel::Decode(fieldReader, request.sceneIdentifierTo);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace CopyScene
 namespace CopySceneResponse {

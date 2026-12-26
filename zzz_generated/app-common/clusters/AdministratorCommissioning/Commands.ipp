@@ -44,37 +44,35 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kCommissioningTimeout))
-        {
-            err = DataModel::Decode(reader, commissioningTimeout);
-        }
-        else if (__context_tag == to_underlying(Fields::kPAKEPasscodeVerifier))
-        {
-            err = DataModel::Decode(reader, PAKEPasscodeVerifier);
-        }
-        else if (__context_tag == to_underlying(Fields::kDiscriminator))
-        {
-            err = DataModel::Decode(reader, discriminator);
-        }
-        else if (__context_tag == to_underlying(Fields::kIterations))
-        {
-            err = DataModel::Decode(reader, iterations);
-        }
-        else if (__context_tag == to_underlying(Fields::kSalt))
-        {
-            err = DataModel::Decode(reader, salt);
-        }
+            if (contextTag == to_underlying(Fields::kCommissioningTimeout))
+            {
+                err = DataModel::Decode(fieldReader, request.commissioningTimeout);
+            }
+            else if (contextTag == to_underlying(Fields::kPAKEPasscodeVerifier))
+            {
+                err = DataModel::Decode(fieldReader, request.PAKEPasscodeVerifier);
+            }
+            else if (contextTag == to_underlying(Fields::kDiscriminator))
+            {
+                err = DataModel::Decode(fieldReader, request.discriminator);
+            }
+            else if (contextTag == to_underlying(Fields::kIterations))
+            {
+                err = DataModel::Decode(fieldReader, request.iterations);
+            }
+            else if (contextTag == to_underlying(Fields::kSalt))
+            {
+                err = DataModel::Decode(fieldReader, request.salt);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace OpenCommissioningWindow
 namespace OpenBasicCommissioningWindow {
@@ -88,21 +86,19 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kCommissioningTimeout))
-        {
-            err = DataModel::Decode(reader, commissioningTimeout);
-        }
+            if (contextTag == to_underlying(Fields::kCommissioningTimeout))
+            {
+                err = DataModel::Decode(fieldReader, request.commissioningTimeout);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace OpenBasicCommissioningWindow
 namespace RevokeCommissioning {
@@ -115,16 +111,7 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
-
-        ReturnErrorOnFailure(err);
-    }
+    return detail::DecodeRequestFields(reader, this, kUndefinedFabricIndex, nullptr);
 }
 } // namespace RevokeCommissioning
 } // namespace Commands

@@ -987,4 +987,78 @@ TEST_F(TestDataModelSerialization, NullablesOptionalsCommand)
     NullablesOptionalsEncodeDecodeCheck<EncType, DecType>();
 }
 
+// Encodes { 0: value } as an anonymous structure.
+template <typename T>
+void EncodeSingleField(TLV::TLVWriter & writer, T value)
+{
+    ASSERT_SUCCESS(EncodeStruct(writer, TLV::AnonymousTag(), MakeTagValuePair(TLV::ContextTag(0), value)));
+    ASSERT_SUCCESS(writer.Finalize());
+}
+
+TEST_F(TestDataModelSerialization, RequestFieldOfWrongTypeDecodesToInvalidCommand)
+{
+    SetupBuf();
+    EncodeSingleField(mWriter, "x"_span);
+    SetupReader();
+
+    Identify::Commands::Identify::DecodableType request;
+    EXPECT_EQ(DataModel::Decode(mReader, request), CHIP_IM_GLOBAL_STATUS(InvalidCommand));
+}
+
+TEST_F(TestDataModelSerialization, RequestIntegerOutOfRangeDecodesToInvalidCommand)
+{
+    SetupBuf();
+    EncodeSingleField(mWriter, static_cast<uint32_t>(0x10000));
+    SetupReader();
+
+    Identify::Commands::Identify::DecodableType request;
+    EXPECT_EQ(DataModel::Decode(mReader, request), CHIP_IM_GLOBAL_STATUS(InvalidCommand));
+}
+
+TEST_F(TestDataModelSerialization, RequestListFieldThatIsNotAnArrayDecodesToInvalidCommand)
+{
+    SetupBuf();
+    EncodeSingleField(mWriter, static_cast<uint8_t>(1));
+    SetupReader();
+
+    AccessControl::Commands::ReviewFabricRestrictions::DecodableType request;
+    EXPECT_EQ(request.Decode(mReader, 1), CHIP_IM_GLOBAL_STATUS(InvalidCommand));
+}
+
+TEST_F(TestDataModelSerialization, RequestThatIsNotAStructureDecodesToInvalidCommand)
+{
+    SetupBuf();
+    ASSERT_SUCCESS(mWriter.Put(TLV::AnonymousTag(), static_cast<uint8_t>(1)));
+    ASSERT_SUCCESS(mWriter.Finalize());
+    SetupReader();
+
+    Identify::Commands::Identify::DecodableType request;
+    EXPECT_EQ(DataModel::Decode(mReader, request), CHIP_IM_GLOBAL_STATUS(InvalidCommand));
+}
+
+// 0xFF is the reserved null value of a nullable uint8, which decoding reports as ConstraintError.
+TEST_F(TestDataModelSerialization, RequestDecodeKeepsInteractionModelStatus)
+{
+    SetupBuf();
+    EncodeSingleField(mWriter, static_cast<uint8_t>(0xFF));
+    SetupReader();
+
+    UnitTesting::Commands::TestNullableOptionalRequest::DecodableType request;
+    EXPECT_EQ(DataModel::Decode(mReader, request), CHIP_IM_GLOBAL_STATUS(ConstraintError));
+}
+
+TEST_F(TestDataModelSerialization, ResponseAndStructDecodeKeepTlvError)
+{
+    SetupBuf();
+    EncodeSingleField(mWriter, "x"_span);
+    SetupReader();
+
+    TLV::TLVReader structReader(mReader);
+    UnitTesting::Commands::TestSpecificResponse::DecodableType response;
+    EXPECT_EQ(DataModel::Decode(mReader, response), CHIP_ERROR_WRONG_TLV_TYPE);
+
+    UnitTesting::Structs::SimpleStruct::DecodableType simpleStruct;
+    EXPECT_EQ(DataModel::Decode(structReader, simpleStruct), CHIP_ERROR_WRONG_TLV_TYPE);
+}
+
 } // namespace

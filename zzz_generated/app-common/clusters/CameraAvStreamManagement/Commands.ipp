@@ -45,41 +45,39 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kStreamUsage))
-        {
-            err = DataModel::Decode(reader, streamUsage);
-        }
-        else if (__context_tag == to_underlying(Fields::kAudioCodec))
-        {
-            err = DataModel::Decode(reader, audioCodec);
-        }
-        else if (__context_tag == to_underlying(Fields::kChannelCount))
-        {
-            err = DataModel::Decode(reader, channelCount);
-        }
-        else if (__context_tag == to_underlying(Fields::kSampleRate))
-        {
-            err = DataModel::Decode(reader, sampleRate);
-        }
-        else if (__context_tag == to_underlying(Fields::kBitRate))
-        {
-            err = DataModel::Decode(reader, bitRate);
-        }
-        else if (__context_tag == to_underlying(Fields::kBitDepth))
-        {
-            err = DataModel::Decode(reader, bitDepth);
-        }
+            if (contextTag == to_underlying(Fields::kStreamUsage))
+            {
+                err = DataModel::Decode(fieldReader, request.streamUsage);
+            }
+            else if (contextTag == to_underlying(Fields::kAudioCodec))
+            {
+                err = DataModel::Decode(fieldReader, request.audioCodec);
+            }
+            else if (contextTag == to_underlying(Fields::kChannelCount))
+            {
+                err = DataModel::Decode(fieldReader, request.channelCount);
+            }
+            else if (contextTag == to_underlying(Fields::kSampleRate))
+            {
+                err = DataModel::Decode(fieldReader, request.sampleRate);
+            }
+            else if (contextTag == to_underlying(Fields::kBitRate))
+            {
+                err = DataModel::Decode(fieldReader, request.bitRate);
+            }
+            else if (contextTag == to_underlying(Fields::kBitDepth))
+            {
+                err = DataModel::Decode(fieldReader, request.bitDepth);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace AudioStreamAllocate
 namespace AudioStreamAllocateResponse {
@@ -121,21 +119,19 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kAudioStreamID))
-        {
-            err = DataModel::Decode(reader, audioStreamID);
-        }
+            if (contextTag == to_underlying(Fields::kAudioStreamID))
+            {
+                err = DataModel::Decode(fieldReader, request.audioStreamID);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace AudioStreamDeallocate
 namespace VideoStreamAllocate {
@@ -159,61 +155,59 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kStreamUsage))
-        {
-            err = DataModel::Decode(reader, streamUsage);
-        }
-        else if (__context_tag == to_underlying(Fields::kVideoCodec))
-        {
-            err = DataModel::Decode(reader, videoCodec);
-        }
-        else if (__context_tag == to_underlying(Fields::kMinFrameRate))
-        {
-            err = DataModel::Decode(reader, minFrameRate);
-        }
-        else if (__context_tag == to_underlying(Fields::kMaxFrameRate))
-        {
-            err = DataModel::Decode(reader, maxFrameRate);
-        }
-        else if (__context_tag == to_underlying(Fields::kMinResolution))
-        {
-            err = DataModel::Decode(reader, minResolution);
-        }
-        else if (__context_tag == to_underlying(Fields::kMaxResolution))
-        {
-            err = DataModel::Decode(reader, maxResolution);
-        }
-        else if (__context_tag == to_underlying(Fields::kMinBitRate))
-        {
-            err = DataModel::Decode(reader, minBitRate);
-        }
-        else if (__context_tag == to_underlying(Fields::kMaxBitRate))
-        {
-            err = DataModel::Decode(reader, maxBitRate);
-        }
-        else if (__context_tag == to_underlying(Fields::kKeyFrameInterval))
-        {
-            err = DataModel::Decode(reader, keyFrameInterval);
-        }
-        else if (__context_tag == to_underlying(Fields::kWatermarkEnabled))
-        {
-            err = DataModel::Decode(reader, watermarkEnabled);
-        }
-        else if (__context_tag == to_underlying(Fields::kOSDEnabled))
-        {
-            err = DataModel::Decode(reader, OSDEnabled);
-        }
+            if (contextTag == to_underlying(Fields::kStreamUsage))
+            {
+                err = DataModel::Decode(fieldReader, request.streamUsage);
+            }
+            else if (contextTag == to_underlying(Fields::kVideoCodec))
+            {
+                err = DataModel::Decode(fieldReader, request.videoCodec);
+            }
+            else if (contextTag == to_underlying(Fields::kMinFrameRate))
+            {
+                err = DataModel::Decode(fieldReader, request.minFrameRate);
+            }
+            else if (contextTag == to_underlying(Fields::kMaxFrameRate))
+            {
+                err = DataModel::Decode(fieldReader, request.maxFrameRate);
+            }
+            else if (contextTag == to_underlying(Fields::kMinResolution))
+            {
+                err = DataModel::Decode(fieldReader, request.minResolution);
+            }
+            else if (contextTag == to_underlying(Fields::kMaxResolution))
+            {
+                err = DataModel::Decode(fieldReader, request.maxResolution);
+            }
+            else if (contextTag == to_underlying(Fields::kMinBitRate))
+            {
+                err = DataModel::Decode(fieldReader, request.minBitRate);
+            }
+            else if (contextTag == to_underlying(Fields::kMaxBitRate))
+            {
+                err = DataModel::Decode(fieldReader, request.maxBitRate);
+            }
+            else if (contextTag == to_underlying(Fields::kKeyFrameInterval))
+            {
+                err = DataModel::Decode(fieldReader, request.keyFrameInterval);
+            }
+            else if (contextTag == to_underlying(Fields::kWatermarkEnabled))
+            {
+                err = DataModel::Decode(fieldReader, request.watermarkEnabled);
+            }
+            else if (contextTag == to_underlying(Fields::kOSDEnabled))
+            {
+                err = DataModel::Decode(fieldReader, request.OSDEnabled);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace VideoStreamAllocate
 namespace VideoStreamAllocateResponse {
@@ -257,29 +251,27 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kVideoStreamID))
-        {
-            err = DataModel::Decode(reader, videoStreamID);
-        }
-        else if (__context_tag == to_underlying(Fields::kWatermarkEnabled))
-        {
-            err = DataModel::Decode(reader, watermarkEnabled);
-        }
-        else if (__context_tag == to_underlying(Fields::kOSDEnabled))
-        {
-            err = DataModel::Decode(reader, OSDEnabled);
-        }
+            if (contextTag == to_underlying(Fields::kVideoStreamID))
+            {
+                err = DataModel::Decode(fieldReader, request.videoStreamID);
+            }
+            else if (contextTag == to_underlying(Fields::kWatermarkEnabled))
+            {
+                err = DataModel::Decode(fieldReader, request.watermarkEnabled);
+            }
+            else if (contextTag == to_underlying(Fields::kOSDEnabled))
+            {
+                err = DataModel::Decode(fieldReader, request.OSDEnabled);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace VideoStreamModify
 namespace VideoStreamDeallocate {
@@ -293,21 +285,19 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kVideoStreamID))
-        {
-            err = DataModel::Decode(reader, videoStreamID);
-        }
+            if (contextTag == to_underlying(Fields::kVideoStreamID))
+            {
+                err = DataModel::Decode(fieldReader, request.videoStreamID);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace VideoStreamDeallocate
 namespace SnapshotStreamAllocate {
@@ -327,45 +317,43 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kImageCodec))
-        {
-            err = DataModel::Decode(reader, imageCodec);
-        }
-        else if (__context_tag == to_underlying(Fields::kMaxFrameRate))
-        {
-            err = DataModel::Decode(reader, maxFrameRate);
-        }
-        else if (__context_tag == to_underlying(Fields::kMinResolution))
-        {
-            err = DataModel::Decode(reader, minResolution);
-        }
-        else if (__context_tag == to_underlying(Fields::kMaxResolution))
-        {
-            err = DataModel::Decode(reader, maxResolution);
-        }
-        else if (__context_tag == to_underlying(Fields::kQuality))
-        {
-            err = DataModel::Decode(reader, quality);
-        }
-        else if (__context_tag == to_underlying(Fields::kWatermarkEnabled))
-        {
-            err = DataModel::Decode(reader, watermarkEnabled);
-        }
-        else if (__context_tag == to_underlying(Fields::kOSDEnabled))
-        {
-            err = DataModel::Decode(reader, OSDEnabled);
-        }
+            if (contextTag == to_underlying(Fields::kImageCodec))
+            {
+                err = DataModel::Decode(fieldReader, request.imageCodec);
+            }
+            else if (contextTag == to_underlying(Fields::kMaxFrameRate))
+            {
+                err = DataModel::Decode(fieldReader, request.maxFrameRate);
+            }
+            else if (contextTag == to_underlying(Fields::kMinResolution))
+            {
+                err = DataModel::Decode(fieldReader, request.minResolution);
+            }
+            else if (contextTag == to_underlying(Fields::kMaxResolution))
+            {
+                err = DataModel::Decode(fieldReader, request.maxResolution);
+            }
+            else if (contextTag == to_underlying(Fields::kQuality))
+            {
+                err = DataModel::Decode(fieldReader, request.quality);
+            }
+            else if (contextTag == to_underlying(Fields::kWatermarkEnabled))
+            {
+                err = DataModel::Decode(fieldReader, request.watermarkEnabled);
+            }
+            else if (contextTag == to_underlying(Fields::kOSDEnabled))
+            {
+                err = DataModel::Decode(fieldReader, request.OSDEnabled);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace SnapshotStreamAllocate
 namespace SnapshotStreamAllocateResponse {
@@ -409,29 +397,27 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kSnapshotStreamID))
-        {
-            err = DataModel::Decode(reader, snapshotStreamID);
-        }
-        else if (__context_tag == to_underlying(Fields::kWatermarkEnabled))
-        {
-            err = DataModel::Decode(reader, watermarkEnabled);
-        }
-        else if (__context_tag == to_underlying(Fields::kOSDEnabled))
-        {
-            err = DataModel::Decode(reader, OSDEnabled);
-        }
+            if (contextTag == to_underlying(Fields::kSnapshotStreamID))
+            {
+                err = DataModel::Decode(fieldReader, request.snapshotStreamID);
+            }
+            else if (contextTag == to_underlying(Fields::kWatermarkEnabled))
+            {
+                err = DataModel::Decode(fieldReader, request.watermarkEnabled);
+            }
+            else if (contextTag == to_underlying(Fields::kOSDEnabled))
+            {
+                err = DataModel::Decode(fieldReader, request.OSDEnabled);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace SnapshotStreamModify
 namespace SnapshotStreamDeallocate {
@@ -445,21 +431,19 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kSnapshotStreamID))
-        {
-            err = DataModel::Decode(reader, snapshotStreamID);
-        }
+            if (contextTag == to_underlying(Fields::kSnapshotStreamID))
+            {
+                err = DataModel::Decode(fieldReader, request.snapshotStreamID);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace SnapshotStreamDeallocate
 namespace SetStreamPriorities {
@@ -473,21 +457,19 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kStreamPriorities))
-        {
-            err = DataModel::Decode(reader, streamPriorities);
-        }
+            if (contextTag == to_underlying(Fields::kStreamPriorities))
+            {
+                err = DataModel::Decode(fieldReader, request.streamPriorities);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace SetStreamPriorities
 namespace CaptureSnapshot {
@@ -502,25 +484,23 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kSnapshotStreamID))
-        {
-            err = DataModel::Decode(reader, snapshotStreamID);
-        }
-        else if (__context_tag == to_underlying(Fields::kRequestedResolution))
-        {
-            err = DataModel::Decode(reader, requestedResolution);
-        }
+            if (contextTag == to_underlying(Fields::kSnapshotStreamID))
+            {
+                err = DataModel::Decode(fieldReader, request.snapshotStreamID);
+            }
+            else if (contextTag == to_underlying(Fields::kRequestedResolution))
+            {
+                err = DataModel::Decode(fieldReader, request.requestedResolution);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace CaptureSnapshot
 namespace CaptureSnapshotResponse {

@@ -25,6 +25,7 @@
 #include <clusters/Identify/Commands.h>
 #include <clusters/Identify/Metadata.h>
 #include <lib/support/TimerDelegateMock.h>
+#include <lib/support/tests/ExtraPwTestMacros.h>
 
 using namespace chip;
 using namespace chip::app;
@@ -277,6 +278,27 @@ TEST_F(TestIdentifyCluster, InvokeIdentifyCommandTest)
         EXPECT_TRUE(tester.ReadAttribute(IdentifyTime::Id, identifyTime).IsSuccess());
         EXPECT_EQ(identifyTime, kIdentifyTime);
     }
+}
+
+TEST_F(TestIdentifyCluster, InvokeWithFieldOfWrongTypeReturnsInvalidCommand)
+{
+    IdentifyCluster cluster(IdentifyCluster::Config(kTestEndpointId, mMockTimerDelegate));
+    chip::Testing::ClusterTester tester(cluster);
+    ASSERT_SUCCESS(cluster.Startup(tester.GetServerClusterContext()));
+
+    const uint8_t payload[] = { 0x15, 0x2C, 0x00, 0x01, 'x', 0x18 }; // { 0: "x" }
+    TLV::TLVReader reader;
+    reader.Init(payload);
+    ASSERT_SUCCESS(reader.Next());
+
+    const Access::SubjectDescriptor subjectDescriptor = tester.GetCommandHandler().GetSubjectDescriptor();
+    const DataModel::InvokeRequest request({ kTestEndpointId, Identify::Id, Commands::Identify::Id }, subjectDescriptor);
+
+    auto result = cluster.InvokeCommand(request, reader, &tester.GetCommandHandler());
+    ASSERT_TRUE(result.has_value());
+    EXPECT_EQ(result->GetStatusCode(),
+              Protocols::InteractionModel::ClusterStatusCode(Protocols::InteractionModel::Status::InvalidCommand));
+    EXPECT_EQ(cluster.GetIdentifyTime(), 0u);
 }
 
 TEST_F(TestIdentifyCluster, InvokeTriggerEffectCommandTest)

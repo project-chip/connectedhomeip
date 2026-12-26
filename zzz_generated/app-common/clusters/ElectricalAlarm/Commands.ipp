@@ -40,21 +40,19 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kAlarms))
-        {
-            err = DataModel::Decode(reader, alarms);
-        }
+            if (contextTag == to_underlying(Fields::kAlarms))
+            {
+                err = DataModel::Decode(fieldReader, request.alarms);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace Reset
 namespace ModifyEnabledAlarms {
@@ -68,21 +66,19 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kMask))
-        {
-            err = DataModel::Decode(reader, mask);
-        }
+            if (contextTag == to_underlying(Fields::kMask))
+            {
+                err = DataModel::Decode(fieldReader, request.mask);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace ModifyEnabledAlarms
 namespace SetElectricalAlarmThresholds {
@@ -105,57 +101,55 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kOverVoltageThreshold))
-        {
-            err = DataModel::Decode(reader, overVoltageThreshold);
-        }
-        else if (__context_tag == to_underlying(Fields::kUnderVoltageThreshold))
-        {
-            err = DataModel::Decode(reader, underVoltageThreshold);
-        }
-        else if (__context_tag == to_underlying(Fields::kOverFrequencyThreshold))
-        {
-            err = DataModel::Decode(reader, overFrequencyThreshold);
-        }
-        else if (__context_tag == to_underlying(Fields::kUnderFrequencyThreshold))
-        {
-            err = DataModel::Decode(reader, underFrequencyThreshold);
-        }
-        else if (__context_tag == to_underlying(Fields::kOverPowerThreshold))
-        {
-            err = DataModel::Decode(reader, overPowerThreshold);
-        }
-        else if (__context_tag == to_underlying(Fields::kUnderPowerThreshold))
-        {
-            err = DataModel::Decode(reader, underPowerThreshold);
-        }
-        else if (__context_tag == to_underlying(Fields::kOverCurrentThreshold))
-        {
-            err = DataModel::Decode(reader, overCurrentThreshold);
-        }
-        else if (__context_tag == to_underlying(Fields::kUnderCurrentThreshold))
-        {
-            err = DataModel::Decode(reader, underCurrentThreshold);
-        }
-        else if (__context_tag == to_underlying(Fields::kPowerImportThreshold))
-        {
-            err = DataModel::Decode(reader, powerImportThreshold);
-        }
-        else if (__context_tag == to_underlying(Fields::kPowerExportThreshold))
-        {
-            err = DataModel::Decode(reader, powerExportThreshold);
-        }
+            if (contextTag == to_underlying(Fields::kOverVoltageThreshold))
+            {
+                err = DataModel::Decode(fieldReader, request.overVoltageThreshold);
+            }
+            else if (contextTag == to_underlying(Fields::kUnderVoltageThreshold))
+            {
+                err = DataModel::Decode(fieldReader, request.underVoltageThreshold);
+            }
+            else if (contextTag == to_underlying(Fields::kOverFrequencyThreshold))
+            {
+                err = DataModel::Decode(fieldReader, request.overFrequencyThreshold);
+            }
+            else if (contextTag == to_underlying(Fields::kUnderFrequencyThreshold))
+            {
+                err = DataModel::Decode(fieldReader, request.underFrequencyThreshold);
+            }
+            else if (contextTag == to_underlying(Fields::kOverPowerThreshold))
+            {
+                err = DataModel::Decode(fieldReader, request.overPowerThreshold);
+            }
+            else if (contextTag == to_underlying(Fields::kUnderPowerThreshold))
+            {
+                err = DataModel::Decode(fieldReader, request.underPowerThreshold);
+            }
+            else if (contextTag == to_underlying(Fields::kOverCurrentThreshold))
+            {
+                err = DataModel::Decode(fieldReader, request.overCurrentThreshold);
+            }
+            else if (contextTag == to_underlying(Fields::kUnderCurrentThreshold))
+            {
+                err = DataModel::Decode(fieldReader, request.underCurrentThreshold);
+            }
+            else if (contextTag == to_underlying(Fields::kPowerImportThreshold))
+            {
+                err = DataModel::Decode(fieldReader, request.powerImportThreshold);
+            }
+            else if (contextTag == to_underlying(Fields::kPowerExportThreshold))
+            {
+                err = DataModel::Decode(fieldReader, request.powerExportThreshold);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace SetElectricalAlarmThresholds
 } // namespace Commands

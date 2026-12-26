@@ -41,25 +41,23 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kActionID))
-        {
-            err = DataModel::Decode(reader, actionID);
-        }
-        else if (__context_tag == to_underlying(Fields::kInvokeID))
-        {
-            err = DataModel::Decode(reader, invokeID);
-        }
+            if (contextTag == to_underlying(Fields::kActionID))
+            {
+                err = DataModel::Decode(fieldReader, request.actionID);
+            }
+            else if (contextTag == to_underlying(Fields::kInvokeID))
+            {
+                err = DataModel::Decode(fieldReader, request.invokeID);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace InstantAction
 namespace InstantActionWithTransition {
@@ -75,29 +73,27 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kActionID))
-        {
-            err = DataModel::Decode(reader, actionID);
-        }
-        else if (__context_tag == to_underlying(Fields::kInvokeID))
-        {
-            err = DataModel::Decode(reader, invokeID);
-        }
-        else if (__context_tag == to_underlying(Fields::kTransitionTime))
-        {
-            err = DataModel::Decode(reader, transitionTime);
-        }
+            if (contextTag == to_underlying(Fields::kActionID))
+            {
+                err = DataModel::Decode(fieldReader, request.actionID);
+            }
+            else if (contextTag == to_underlying(Fields::kInvokeID))
+            {
+                err = DataModel::Decode(fieldReader, request.invokeID);
+            }
+            else if (contextTag == to_underlying(Fields::kTransitionTime))
+            {
+                err = DataModel::Decode(fieldReader, request.transitionTime);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace InstantActionWithTransition
 namespace StartAction {
@@ -112,25 +108,23 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kActionID))
-        {
-            err = DataModel::Decode(reader, actionID);
-        }
-        else if (__context_tag == to_underlying(Fields::kInvokeID))
-        {
-            err = DataModel::Decode(reader, invokeID);
-        }
+            if (contextTag == to_underlying(Fields::kActionID))
+            {
+                err = DataModel::Decode(fieldReader, request.actionID);
+            }
+            else if (contextTag == to_underlying(Fields::kInvokeID))
+            {
+                err = DataModel::Decode(fieldReader, request.invokeID);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace StartAction
 namespace StartActionWithDuration {
@@ -146,29 +140,27 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kActionID))
-        {
-            err = DataModel::Decode(reader, actionID);
-        }
-        else if (__context_tag == to_underlying(Fields::kInvokeID))
-        {
-            err = DataModel::Decode(reader, invokeID);
-        }
-        else if (__context_tag == to_underlying(Fields::kDuration))
-        {
-            err = DataModel::Decode(reader, duration);
-        }
+            if (contextTag == to_underlying(Fields::kActionID))
+            {
+                err = DataModel::Decode(fieldReader, request.actionID);
+            }
+            else if (contextTag == to_underlying(Fields::kInvokeID))
+            {
+                err = DataModel::Decode(fieldReader, request.invokeID);
+            }
+            else if (contextTag == to_underlying(Fields::kDuration))
+            {
+                err = DataModel::Decode(fieldReader, request.duration);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace StartActionWithDuration
 namespace StopAction {
@@ -183,25 +175,23 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kActionID))
-        {
-            err = DataModel::Decode(reader, actionID);
-        }
-        else if (__context_tag == to_underlying(Fields::kInvokeID))
-        {
-            err = DataModel::Decode(reader, invokeID);
-        }
+            if (contextTag == to_underlying(Fields::kActionID))
+            {
+                err = DataModel::Decode(fieldReader, request.actionID);
+            }
+            else if (contextTag == to_underlying(Fields::kInvokeID))
+            {
+                err = DataModel::Decode(fieldReader, request.invokeID);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace StopAction
 namespace PauseAction {
@@ -216,25 +206,23 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kActionID))
-        {
-            err = DataModel::Decode(reader, actionID);
-        }
-        else if (__context_tag == to_underlying(Fields::kInvokeID))
-        {
-            err = DataModel::Decode(reader, invokeID);
-        }
+            if (contextTag == to_underlying(Fields::kActionID))
+            {
+                err = DataModel::Decode(fieldReader, request.actionID);
+            }
+            else if (contextTag == to_underlying(Fields::kInvokeID))
+            {
+                err = DataModel::Decode(fieldReader, request.invokeID);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace PauseAction
 namespace PauseActionWithDuration {
@@ -250,29 +238,27 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kActionID))
-        {
-            err = DataModel::Decode(reader, actionID);
-        }
-        else if (__context_tag == to_underlying(Fields::kInvokeID))
-        {
-            err = DataModel::Decode(reader, invokeID);
-        }
-        else if (__context_tag == to_underlying(Fields::kDuration))
-        {
-            err = DataModel::Decode(reader, duration);
-        }
+            if (contextTag == to_underlying(Fields::kActionID))
+            {
+                err = DataModel::Decode(fieldReader, request.actionID);
+            }
+            else if (contextTag == to_underlying(Fields::kInvokeID))
+            {
+                err = DataModel::Decode(fieldReader, request.invokeID);
+            }
+            else if (contextTag == to_underlying(Fields::kDuration))
+            {
+                err = DataModel::Decode(fieldReader, request.duration);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace PauseActionWithDuration
 namespace ResumeAction {
@@ -287,25 +273,23 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kActionID))
-        {
-            err = DataModel::Decode(reader, actionID);
-        }
-        else if (__context_tag == to_underlying(Fields::kInvokeID))
-        {
-            err = DataModel::Decode(reader, invokeID);
-        }
+            if (contextTag == to_underlying(Fields::kActionID))
+            {
+                err = DataModel::Decode(fieldReader, request.actionID);
+            }
+            else if (contextTag == to_underlying(Fields::kInvokeID))
+            {
+                err = DataModel::Decode(fieldReader, request.invokeID);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace ResumeAction
 namespace EnableAction {
@@ -320,25 +304,23 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kActionID))
-        {
-            err = DataModel::Decode(reader, actionID);
-        }
-        else if (__context_tag == to_underlying(Fields::kInvokeID))
-        {
-            err = DataModel::Decode(reader, invokeID);
-        }
+            if (contextTag == to_underlying(Fields::kActionID))
+            {
+                err = DataModel::Decode(fieldReader, request.actionID);
+            }
+            else if (contextTag == to_underlying(Fields::kInvokeID))
+            {
+                err = DataModel::Decode(fieldReader, request.invokeID);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace EnableAction
 namespace EnableActionWithDuration {
@@ -354,29 +336,27 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kActionID))
-        {
-            err = DataModel::Decode(reader, actionID);
-        }
-        else if (__context_tag == to_underlying(Fields::kInvokeID))
-        {
-            err = DataModel::Decode(reader, invokeID);
-        }
-        else if (__context_tag == to_underlying(Fields::kDuration))
-        {
-            err = DataModel::Decode(reader, duration);
-        }
+            if (contextTag == to_underlying(Fields::kActionID))
+            {
+                err = DataModel::Decode(fieldReader, request.actionID);
+            }
+            else if (contextTag == to_underlying(Fields::kInvokeID))
+            {
+                err = DataModel::Decode(fieldReader, request.invokeID);
+            }
+            else if (contextTag == to_underlying(Fields::kDuration))
+            {
+                err = DataModel::Decode(fieldReader, request.duration);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace EnableActionWithDuration
 namespace DisableAction {
@@ -391,25 +371,23 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kActionID))
-        {
-            err = DataModel::Decode(reader, actionID);
-        }
-        else if (__context_tag == to_underlying(Fields::kInvokeID))
-        {
-            err = DataModel::Decode(reader, invokeID);
-        }
+            if (contextTag == to_underlying(Fields::kActionID))
+            {
+                err = DataModel::Decode(fieldReader, request.actionID);
+            }
+            else if (contextTag == to_underlying(Fields::kInvokeID))
+            {
+                err = DataModel::Decode(fieldReader, request.invokeID);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace DisableAction
 namespace DisableActionWithDuration {
@@ -425,29 +403,27 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kActionID))
-        {
-            err = DataModel::Decode(reader, actionID);
-        }
-        else if (__context_tag == to_underlying(Fields::kInvokeID))
-        {
-            err = DataModel::Decode(reader, invokeID);
-        }
-        else if (__context_tag == to_underlying(Fields::kDuration))
-        {
-            err = DataModel::Decode(reader, duration);
-        }
+            if (contextTag == to_underlying(Fields::kActionID))
+            {
+                err = DataModel::Decode(fieldReader, request.actionID);
+            }
+            else if (contextTag == to_underlying(Fields::kInvokeID))
+            {
+                err = DataModel::Decode(fieldReader, request.invokeID);
+            }
+            else if (contextTag == to_underlying(Fields::kDuration))
+            {
+                err = DataModel::Decode(fieldReader, request.duration);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace DisableActionWithDuration
 } // namespace Commands

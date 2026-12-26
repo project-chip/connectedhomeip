@@ -46,45 +46,43 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kSearch))
-        {
-            err = DataModel::Decode(reader, search);
-        }
-        else if (__context_tag == to_underlying(Fields::kAutoPlay))
-        {
-            err = DataModel::Decode(reader, autoPlay);
-        }
-        else if (__context_tag == to_underlying(Fields::kData))
-        {
-            err = DataModel::Decode(reader, data);
-        }
-        else if (__context_tag == to_underlying(Fields::kPlaybackPreferences))
-        {
-            err = DataModel::Decode(reader, playbackPreferences);
-        }
-        else if (__context_tag == to_underlying(Fields::kUseCurrentContext))
-        {
-            err = DataModel::Decode(reader, useCurrentContext);
-        }
-        else if (__context_tag == to_underlying(Fields::kContentAppVendorID))
-        {
-            err = DataModel::Decode(reader, contentAppVendorID);
-        }
-        else if (__context_tag == to_underlying(Fields::kContentAppProductID))
-        {
-            err = DataModel::Decode(reader, contentAppProductID);
-        }
+            if (contextTag == to_underlying(Fields::kSearch))
+            {
+                err = DataModel::Decode(fieldReader, request.search);
+            }
+            else if (contextTag == to_underlying(Fields::kAutoPlay))
+            {
+                err = DataModel::Decode(fieldReader, request.autoPlay);
+            }
+            else if (contextTag == to_underlying(Fields::kData))
+            {
+                err = DataModel::Decode(fieldReader, request.data);
+            }
+            else if (contextTag == to_underlying(Fields::kPlaybackPreferences))
+            {
+                err = DataModel::Decode(fieldReader, request.playbackPreferences);
+            }
+            else if (contextTag == to_underlying(Fields::kUseCurrentContext))
+            {
+                err = DataModel::Decode(fieldReader, request.useCurrentContext);
+            }
+            else if (contextTag == to_underlying(Fields::kContentAppVendorID))
+            {
+                err = DataModel::Decode(fieldReader, request.contentAppVendorID);
+            }
+            else if (contextTag == to_underlying(Fields::kContentAppProductID))
+            {
+                err = DataModel::Decode(fieldReader, request.contentAppProductID);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace LaunchContent
 namespace LaunchURL {
@@ -106,53 +104,51 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kContentURL))
-        {
-            err = DataModel::Decode(reader, contentURL);
-        }
-        else if (__context_tag == to_underlying(Fields::kDisplayString))
-        {
-            err = DataModel::Decode(reader, displayString);
-        }
-        else if (__context_tag == to_underlying(Fields::kBrandingInformation))
-        {
-            err = DataModel::Decode(reader, brandingInformation);
-        }
-        else if (__context_tag == to_underlying(Fields::kPlaybackPreferences))
-        {
-            err = DataModel::Decode(reader, playbackPreferences);
-        }
-        else if (__context_tag == to_underlying(Fields::kContentType))
-        {
-            err = DataModel::Decode(reader, contentType);
-        }
-        else if (__context_tag == to_underlying(Fields::kContentHeaders))
-        {
-            err = DataModel::Decode(reader, contentHeaders);
-        }
-        else if (__context_tag == to_underlying(Fields::kOffsetMillisecs))
-        {
-            err = DataModel::Decode(reader, offsetMillisecs);
-        }
-        else if (__context_tag == to_underlying(Fields::kQueueType))
-        {
-            err = DataModel::Decode(reader, queueType);
-        }
-        else if (__context_tag == to_underlying(Fields::kNextURL))
-        {
-            err = DataModel::Decode(reader, nextURL);
-        }
+            if (contextTag == to_underlying(Fields::kContentURL))
+            {
+                err = DataModel::Decode(fieldReader, request.contentURL);
+            }
+            else if (contextTag == to_underlying(Fields::kDisplayString))
+            {
+                err = DataModel::Decode(fieldReader, request.displayString);
+            }
+            else if (contextTag == to_underlying(Fields::kBrandingInformation))
+            {
+                err = DataModel::Decode(fieldReader, request.brandingInformation);
+            }
+            else if (contextTag == to_underlying(Fields::kPlaybackPreferences))
+            {
+                err = DataModel::Decode(fieldReader, request.playbackPreferences);
+            }
+            else if (contextTag == to_underlying(Fields::kContentType))
+            {
+                err = DataModel::Decode(fieldReader, request.contentType);
+            }
+            else if (contextTag == to_underlying(Fields::kContentHeaders))
+            {
+                err = DataModel::Decode(fieldReader, request.contentHeaders);
+            }
+            else if (contextTag == to_underlying(Fields::kOffsetMillisecs))
+            {
+                err = DataModel::Decode(fieldReader, request.offsetMillisecs);
+            }
+            else if (contextTag == to_underlying(Fields::kQueueType))
+            {
+                err = DataModel::Decode(fieldReader, request.queueType);
+            }
+            else if (contextTag == to_underlying(Fields::kNextURL))
+            {
+                err = DataModel::Decode(fieldReader, request.nextURL);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace LaunchURL
 namespace LauncherResponse {
@@ -198,16 +194,7 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
-
-        ReturnErrorOnFailure(err);
-    }
+    return detail::DecodeRequestFields(reader, this, kUndefinedFabricIndex, nullptr);
 }
 } // namespace ContentReplicationRequest
 namespace ContentReplicationResponse {
@@ -254,21 +241,19 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kPresetID))
-        {
-            err = DataModel::Decode(reader, presetID);
-        }
+            if (contextTag == to_underlying(Fields::kPresetID))
+            {
+                err = DataModel::Decode(fieldReader, request.presetID);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace PlayPreset
 } // namespace Commands

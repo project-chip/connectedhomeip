@@ -44,37 +44,35 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kHue))
-        {
-            err = DataModel::Decode(reader, hue);
-        }
-        else if (__context_tag == to_underlying(Fields::kDirection))
-        {
-            err = DataModel::Decode(reader, direction);
-        }
-        else if (__context_tag == to_underlying(Fields::kTransitionTime))
-        {
-            err = DataModel::Decode(reader, transitionTime);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsMask))
-        {
-            err = DataModel::Decode(reader, optionsMask);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsOverride))
-        {
-            err = DataModel::Decode(reader, optionsOverride);
-        }
+            if (contextTag == to_underlying(Fields::kHue))
+            {
+                err = DataModel::Decode(fieldReader, request.hue);
+            }
+            else if (contextTag == to_underlying(Fields::kDirection))
+            {
+                err = DataModel::Decode(fieldReader, request.direction);
+            }
+            else if (contextTag == to_underlying(Fields::kTransitionTime))
+            {
+                err = DataModel::Decode(fieldReader, request.transitionTime);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsMask))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsMask);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsOverride))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsOverride);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace MoveToHue
 namespace MoveHue {
@@ -91,33 +89,31 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kMoveMode))
-        {
-            err = DataModel::Decode(reader, moveMode);
-        }
-        else if (__context_tag == to_underlying(Fields::kRate))
-        {
-            err = DataModel::Decode(reader, rate);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsMask))
-        {
-            err = DataModel::Decode(reader, optionsMask);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsOverride))
-        {
-            err = DataModel::Decode(reader, optionsOverride);
-        }
+            if (contextTag == to_underlying(Fields::kMoveMode))
+            {
+                err = DataModel::Decode(fieldReader, request.moveMode);
+            }
+            else if (contextTag == to_underlying(Fields::kRate))
+            {
+                err = DataModel::Decode(fieldReader, request.rate);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsMask))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsMask);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsOverride))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsOverride);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace MoveHue
 namespace StepHue {
@@ -135,37 +131,35 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kStepMode))
-        {
-            err = DataModel::Decode(reader, stepMode);
-        }
-        else if (__context_tag == to_underlying(Fields::kStepSize))
-        {
-            err = DataModel::Decode(reader, stepSize);
-        }
-        else if (__context_tag == to_underlying(Fields::kTransitionTime))
-        {
-            err = DataModel::Decode(reader, transitionTime);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsMask))
-        {
-            err = DataModel::Decode(reader, optionsMask);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsOverride))
-        {
-            err = DataModel::Decode(reader, optionsOverride);
-        }
+            if (contextTag == to_underlying(Fields::kStepMode))
+            {
+                err = DataModel::Decode(fieldReader, request.stepMode);
+            }
+            else if (contextTag == to_underlying(Fields::kStepSize))
+            {
+                err = DataModel::Decode(fieldReader, request.stepSize);
+            }
+            else if (contextTag == to_underlying(Fields::kTransitionTime))
+            {
+                err = DataModel::Decode(fieldReader, request.transitionTime);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsMask))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsMask);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsOverride))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsOverride);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace StepHue
 namespace MoveToSaturation {
@@ -182,33 +176,31 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kSaturation))
-        {
-            err = DataModel::Decode(reader, saturation);
-        }
-        else if (__context_tag == to_underlying(Fields::kTransitionTime))
-        {
-            err = DataModel::Decode(reader, transitionTime);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsMask))
-        {
-            err = DataModel::Decode(reader, optionsMask);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsOverride))
-        {
-            err = DataModel::Decode(reader, optionsOverride);
-        }
+            if (contextTag == to_underlying(Fields::kSaturation))
+            {
+                err = DataModel::Decode(fieldReader, request.saturation);
+            }
+            else if (contextTag == to_underlying(Fields::kTransitionTime))
+            {
+                err = DataModel::Decode(fieldReader, request.transitionTime);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsMask))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsMask);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsOverride))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsOverride);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace MoveToSaturation
 namespace MoveSaturation {
@@ -225,33 +217,31 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kMoveMode))
-        {
-            err = DataModel::Decode(reader, moveMode);
-        }
-        else if (__context_tag == to_underlying(Fields::kRate))
-        {
-            err = DataModel::Decode(reader, rate);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsMask))
-        {
-            err = DataModel::Decode(reader, optionsMask);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsOverride))
-        {
-            err = DataModel::Decode(reader, optionsOverride);
-        }
+            if (contextTag == to_underlying(Fields::kMoveMode))
+            {
+                err = DataModel::Decode(fieldReader, request.moveMode);
+            }
+            else if (contextTag == to_underlying(Fields::kRate))
+            {
+                err = DataModel::Decode(fieldReader, request.rate);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsMask))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsMask);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsOverride))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsOverride);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace MoveSaturation
 namespace StepSaturation {
@@ -269,37 +259,35 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kStepMode))
-        {
-            err = DataModel::Decode(reader, stepMode);
-        }
-        else if (__context_tag == to_underlying(Fields::kStepSize))
-        {
-            err = DataModel::Decode(reader, stepSize);
-        }
-        else if (__context_tag == to_underlying(Fields::kTransitionTime))
-        {
-            err = DataModel::Decode(reader, transitionTime);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsMask))
-        {
-            err = DataModel::Decode(reader, optionsMask);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsOverride))
-        {
-            err = DataModel::Decode(reader, optionsOverride);
-        }
+            if (contextTag == to_underlying(Fields::kStepMode))
+            {
+                err = DataModel::Decode(fieldReader, request.stepMode);
+            }
+            else if (contextTag == to_underlying(Fields::kStepSize))
+            {
+                err = DataModel::Decode(fieldReader, request.stepSize);
+            }
+            else if (contextTag == to_underlying(Fields::kTransitionTime))
+            {
+                err = DataModel::Decode(fieldReader, request.transitionTime);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsMask))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsMask);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsOverride))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsOverride);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace StepSaturation
 namespace MoveToHueAndSaturation {
@@ -317,37 +305,35 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kHue))
-        {
-            err = DataModel::Decode(reader, hue);
-        }
-        else if (__context_tag == to_underlying(Fields::kSaturation))
-        {
-            err = DataModel::Decode(reader, saturation);
-        }
-        else if (__context_tag == to_underlying(Fields::kTransitionTime))
-        {
-            err = DataModel::Decode(reader, transitionTime);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsMask))
-        {
-            err = DataModel::Decode(reader, optionsMask);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsOverride))
-        {
-            err = DataModel::Decode(reader, optionsOverride);
-        }
+            if (contextTag == to_underlying(Fields::kHue))
+            {
+                err = DataModel::Decode(fieldReader, request.hue);
+            }
+            else if (contextTag == to_underlying(Fields::kSaturation))
+            {
+                err = DataModel::Decode(fieldReader, request.saturation);
+            }
+            else if (contextTag == to_underlying(Fields::kTransitionTime))
+            {
+                err = DataModel::Decode(fieldReader, request.transitionTime);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsMask))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsMask);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsOverride))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsOverride);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace MoveToHueAndSaturation
 namespace MoveToColor {
@@ -365,37 +351,35 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kColorX))
-        {
-            err = DataModel::Decode(reader, colorX);
-        }
-        else if (__context_tag == to_underlying(Fields::kColorY))
-        {
-            err = DataModel::Decode(reader, colorY);
-        }
-        else if (__context_tag == to_underlying(Fields::kTransitionTime))
-        {
-            err = DataModel::Decode(reader, transitionTime);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsMask))
-        {
-            err = DataModel::Decode(reader, optionsMask);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsOverride))
-        {
-            err = DataModel::Decode(reader, optionsOverride);
-        }
+            if (contextTag == to_underlying(Fields::kColorX))
+            {
+                err = DataModel::Decode(fieldReader, request.colorX);
+            }
+            else if (contextTag == to_underlying(Fields::kColorY))
+            {
+                err = DataModel::Decode(fieldReader, request.colorY);
+            }
+            else if (contextTag == to_underlying(Fields::kTransitionTime))
+            {
+                err = DataModel::Decode(fieldReader, request.transitionTime);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsMask))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsMask);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsOverride))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsOverride);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace MoveToColor
 namespace MoveColor {
@@ -412,33 +396,31 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kRateX))
-        {
-            err = DataModel::Decode(reader, rateX);
-        }
-        else if (__context_tag == to_underlying(Fields::kRateY))
-        {
-            err = DataModel::Decode(reader, rateY);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsMask))
-        {
-            err = DataModel::Decode(reader, optionsMask);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsOverride))
-        {
-            err = DataModel::Decode(reader, optionsOverride);
-        }
+            if (contextTag == to_underlying(Fields::kRateX))
+            {
+                err = DataModel::Decode(fieldReader, request.rateX);
+            }
+            else if (contextTag == to_underlying(Fields::kRateY))
+            {
+                err = DataModel::Decode(fieldReader, request.rateY);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsMask))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsMask);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsOverride))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsOverride);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace MoveColor
 namespace StepColor {
@@ -456,37 +438,35 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kStepX))
-        {
-            err = DataModel::Decode(reader, stepX);
-        }
-        else if (__context_tag == to_underlying(Fields::kStepY))
-        {
-            err = DataModel::Decode(reader, stepY);
-        }
-        else if (__context_tag == to_underlying(Fields::kTransitionTime))
-        {
-            err = DataModel::Decode(reader, transitionTime);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsMask))
-        {
-            err = DataModel::Decode(reader, optionsMask);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsOverride))
-        {
-            err = DataModel::Decode(reader, optionsOverride);
-        }
+            if (contextTag == to_underlying(Fields::kStepX))
+            {
+                err = DataModel::Decode(fieldReader, request.stepX);
+            }
+            else if (contextTag == to_underlying(Fields::kStepY))
+            {
+                err = DataModel::Decode(fieldReader, request.stepY);
+            }
+            else if (contextTag == to_underlying(Fields::kTransitionTime))
+            {
+                err = DataModel::Decode(fieldReader, request.transitionTime);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsMask))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsMask);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsOverride))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsOverride);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace StepColor
 namespace MoveToColorTemperature {
@@ -503,33 +483,31 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kColorTemperatureMireds))
-        {
-            err = DataModel::Decode(reader, colorTemperatureMireds);
-        }
-        else if (__context_tag == to_underlying(Fields::kTransitionTime))
-        {
-            err = DataModel::Decode(reader, transitionTime);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsMask))
-        {
-            err = DataModel::Decode(reader, optionsMask);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsOverride))
-        {
-            err = DataModel::Decode(reader, optionsOverride);
-        }
+            if (contextTag == to_underlying(Fields::kColorTemperatureMireds))
+            {
+                err = DataModel::Decode(fieldReader, request.colorTemperatureMireds);
+            }
+            else if (contextTag == to_underlying(Fields::kTransitionTime))
+            {
+                err = DataModel::Decode(fieldReader, request.transitionTime);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsMask))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsMask);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsOverride))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsOverride);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace MoveToColorTemperature
 namespace EnhancedMoveToHue {
@@ -547,37 +525,35 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kEnhancedHue))
-        {
-            err = DataModel::Decode(reader, enhancedHue);
-        }
-        else if (__context_tag == to_underlying(Fields::kDirection))
-        {
-            err = DataModel::Decode(reader, direction);
-        }
-        else if (__context_tag == to_underlying(Fields::kTransitionTime))
-        {
-            err = DataModel::Decode(reader, transitionTime);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsMask))
-        {
-            err = DataModel::Decode(reader, optionsMask);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsOverride))
-        {
-            err = DataModel::Decode(reader, optionsOverride);
-        }
+            if (contextTag == to_underlying(Fields::kEnhancedHue))
+            {
+                err = DataModel::Decode(fieldReader, request.enhancedHue);
+            }
+            else if (contextTag == to_underlying(Fields::kDirection))
+            {
+                err = DataModel::Decode(fieldReader, request.direction);
+            }
+            else if (contextTag == to_underlying(Fields::kTransitionTime))
+            {
+                err = DataModel::Decode(fieldReader, request.transitionTime);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsMask))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsMask);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsOverride))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsOverride);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace EnhancedMoveToHue
 namespace EnhancedMoveHue {
@@ -594,33 +570,31 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kMoveMode))
-        {
-            err = DataModel::Decode(reader, moveMode);
-        }
-        else if (__context_tag == to_underlying(Fields::kRate))
-        {
-            err = DataModel::Decode(reader, rate);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsMask))
-        {
-            err = DataModel::Decode(reader, optionsMask);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsOverride))
-        {
-            err = DataModel::Decode(reader, optionsOverride);
-        }
+            if (contextTag == to_underlying(Fields::kMoveMode))
+            {
+                err = DataModel::Decode(fieldReader, request.moveMode);
+            }
+            else if (contextTag == to_underlying(Fields::kRate))
+            {
+                err = DataModel::Decode(fieldReader, request.rate);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsMask))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsMask);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsOverride))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsOverride);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace EnhancedMoveHue
 namespace EnhancedStepHue {
@@ -638,37 +612,35 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kStepMode))
-        {
-            err = DataModel::Decode(reader, stepMode);
-        }
-        else if (__context_tag == to_underlying(Fields::kStepSize))
-        {
-            err = DataModel::Decode(reader, stepSize);
-        }
-        else if (__context_tag == to_underlying(Fields::kTransitionTime))
-        {
-            err = DataModel::Decode(reader, transitionTime);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsMask))
-        {
-            err = DataModel::Decode(reader, optionsMask);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsOverride))
-        {
-            err = DataModel::Decode(reader, optionsOverride);
-        }
+            if (contextTag == to_underlying(Fields::kStepMode))
+            {
+                err = DataModel::Decode(fieldReader, request.stepMode);
+            }
+            else if (contextTag == to_underlying(Fields::kStepSize))
+            {
+                err = DataModel::Decode(fieldReader, request.stepSize);
+            }
+            else if (contextTag == to_underlying(Fields::kTransitionTime))
+            {
+                err = DataModel::Decode(fieldReader, request.transitionTime);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsMask))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsMask);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsOverride))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsOverride);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace EnhancedStepHue
 namespace EnhancedMoveToHueAndSaturation {
@@ -686,37 +658,35 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kEnhancedHue))
-        {
-            err = DataModel::Decode(reader, enhancedHue);
-        }
-        else if (__context_tag == to_underlying(Fields::kSaturation))
-        {
-            err = DataModel::Decode(reader, saturation);
-        }
-        else if (__context_tag == to_underlying(Fields::kTransitionTime))
-        {
-            err = DataModel::Decode(reader, transitionTime);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsMask))
-        {
-            err = DataModel::Decode(reader, optionsMask);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsOverride))
-        {
-            err = DataModel::Decode(reader, optionsOverride);
-        }
+            if (contextTag == to_underlying(Fields::kEnhancedHue))
+            {
+                err = DataModel::Decode(fieldReader, request.enhancedHue);
+            }
+            else if (contextTag == to_underlying(Fields::kSaturation))
+            {
+                err = DataModel::Decode(fieldReader, request.saturation);
+            }
+            else if (contextTag == to_underlying(Fields::kTransitionTime))
+            {
+                err = DataModel::Decode(fieldReader, request.transitionTime);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsMask))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsMask);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsOverride))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsOverride);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace EnhancedMoveToHueAndSaturation
 namespace ColorLoopSet {
@@ -736,45 +706,43 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kUpdateFlags))
-        {
-            err = DataModel::Decode(reader, updateFlags);
-        }
-        else if (__context_tag == to_underlying(Fields::kAction))
-        {
-            err = DataModel::Decode(reader, action);
-        }
-        else if (__context_tag == to_underlying(Fields::kDirection))
-        {
-            err = DataModel::Decode(reader, direction);
-        }
-        else if (__context_tag == to_underlying(Fields::kTime))
-        {
-            err = DataModel::Decode(reader, time);
-        }
-        else if (__context_tag == to_underlying(Fields::kStartHue))
-        {
-            err = DataModel::Decode(reader, startHue);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsMask))
-        {
-            err = DataModel::Decode(reader, optionsMask);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsOverride))
-        {
-            err = DataModel::Decode(reader, optionsOverride);
-        }
+            if (contextTag == to_underlying(Fields::kUpdateFlags))
+            {
+                err = DataModel::Decode(fieldReader, request.updateFlags);
+            }
+            else if (contextTag == to_underlying(Fields::kAction))
+            {
+                err = DataModel::Decode(fieldReader, request.action);
+            }
+            else if (contextTag == to_underlying(Fields::kDirection))
+            {
+                err = DataModel::Decode(fieldReader, request.direction);
+            }
+            else if (contextTag == to_underlying(Fields::kTime))
+            {
+                err = DataModel::Decode(fieldReader, request.time);
+            }
+            else if (contextTag == to_underlying(Fields::kStartHue))
+            {
+                err = DataModel::Decode(fieldReader, request.startHue);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsMask))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsMask);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsOverride))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsOverride);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace ColorLoopSet
 namespace StopMoveStep {
@@ -789,25 +757,23 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kOptionsMask))
-        {
-            err = DataModel::Decode(reader, optionsMask);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsOverride))
-        {
-            err = DataModel::Decode(reader, optionsOverride);
-        }
+            if (contextTag == to_underlying(Fields::kOptionsMask))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsMask);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsOverride))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsOverride);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace StopMoveStep
 namespace MoveColorTemperature {
@@ -826,41 +792,39 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kMoveMode))
-        {
-            err = DataModel::Decode(reader, moveMode);
-        }
-        else if (__context_tag == to_underlying(Fields::kRate))
-        {
-            err = DataModel::Decode(reader, rate);
-        }
-        else if (__context_tag == to_underlying(Fields::kColorTemperatureMinimumMireds))
-        {
-            err = DataModel::Decode(reader, colorTemperatureMinimumMireds);
-        }
-        else if (__context_tag == to_underlying(Fields::kColorTemperatureMaximumMireds))
-        {
-            err = DataModel::Decode(reader, colorTemperatureMaximumMireds);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsMask))
-        {
-            err = DataModel::Decode(reader, optionsMask);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsOverride))
-        {
-            err = DataModel::Decode(reader, optionsOverride);
-        }
+            if (contextTag == to_underlying(Fields::kMoveMode))
+            {
+                err = DataModel::Decode(fieldReader, request.moveMode);
+            }
+            else if (contextTag == to_underlying(Fields::kRate))
+            {
+                err = DataModel::Decode(fieldReader, request.rate);
+            }
+            else if (contextTag == to_underlying(Fields::kColorTemperatureMinimumMireds))
+            {
+                err = DataModel::Decode(fieldReader, request.colorTemperatureMinimumMireds);
+            }
+            else if (contextTag == to_underlying(Fields::kColorTemperatureMaximumMireds))
+            {
+                err = DataModel::Decode(fieldReader, request.colorTemperatureMaximumMireds);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsMask))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsMask);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsOverride))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsOverride);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace MoveColorTemperature
 namespace StepColorTemperature {
@@ -880,45 +844,43 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kStepMode))
-        {
-            err = DataModel::Decode(reader, stepMode);
-        }
-        else if (__context_tag == to_underlying(Fields::kStepSize))
-        {
-            err = DataModel::Decode(reader, stepSize);
-        }
-        else if (__context_tag == to_underlying(Fields::kTransitionTime))
-        {
-            err = DataModel::Decode(reader, transitionTime);
-        }
-        else if (__context_tag == to_underlying(Fields::kColorTemperatureMinimumMireds))
-        {
-            err = DataModel::Decode(reader, colorTemperatureMinimumMireds);
-        }
-        else if (__context_tag == to_underlying(Fields::kColorTemperatureMaximumMireds))
-        {
-            err = DataModel::Decode(reader, colorTemperatureMaximumMireds);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsMask))
-        {
-            err = DataModel::Decode(reader, optionsMask);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptionsOverride))
-        {
-            err = DataModel::Decode(reader, optionsOverride);
-        }
+            if (contextTag == to_underlying(Fields::kStepMode))
+            {
+                err = DataModel::Decode(fieldReader, request.stepMode);
+            }
+            else if (contextTag == to_underlying(Fields::kStepSize))
+            {
+                err = DataModel::Decode(fieldReader, request.stepSize);
+            }
+            else if (contextTag == to_underlying(Fields::kTransitionTime))
+            {
+                err = DataModel::Decode(fieldReader, request.transitionTime);
+            }
+            else if (contextTag == to_underlying(Fields::kColorTemperatureMinimumMireds))
+            {
+                err = DataModel::Decode(fieldReader, request.colorTemperatureMinimumMireds);
+            }
+            else if (contextTag == to_underlying(Fields::kColorTemperatureMaximumMireds))
+            {
+                err = DataModel::Decode(fieldReader, request.colorTemperatureMaximumMireds);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsMask))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsMask);
+            }
+            else if (contextTag == to_underlying(Fields::kOptionsOverride))
+            {
+                err = DataModel::Decode(fieldReader, request.optionsOverride);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace StepColorTemperature
 } // namespace Commands

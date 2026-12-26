@@ -42,29 +42,27 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kPan))
-        {
-            err = DataModel::Decode(reader, pan);
-        }
-        else if (__context_tag == to_underlying(Fields::kTilt))
-        {
-            err = DataModel::Decode(reader, tilt);
-        }
-        else if (__context_tag == to_underlying(Fields::kZoom))
-        {
-            err = DataModel::Decode(reader, zoom);
-        }
+            if (contextTag == to_underlying(Fields::kPan))
+            {
+                err = DataModel::Decode(fieldReader, request.pan);
+            }
+            else if (contextTag == to_underlying(Fields::kTilt))
+            {
+                err = DataModel::Decode(fieldReader, request.tilt);
+            }
+            else if (contextTag == to_underlying(Fields::kZoom))
+            {
+                err = DataModel::Decode(fieldReader, request.zoom);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace MPTZSetPosition
 namespace MPTZRelativeMove {
@@ -80,29 +78,27 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kPanDelta))
-        {
-            err = DataModel::Decode(reader, panDelta);
-        }
-        else if (__context_tag == to_underlying(Fields::kTiltDelta))
-        {
-            err = DataModel::Decode(reader, tiltDelta);
-        }
-        else if (__context_tag == to_underlying(Fields::kZoomDelta))
-        {
-            err = DataModel::Decode(reader, zoomDelta);
-        }
+            if (contextTag == to_underlying(Fields::kPanDelta))
+            {
+                err = DataModel::Decode(fieldReader, request.panDelta);
+            }
+            else if (contextTag == to_underlying(Fields::kTiltDelta))
+            {
+                err = DataModel::Decode(fieldReader, request.tiltDelta);
+            }
+            else if (contextTag == to_underlying(Fields::kZoomDelta))
+            {
+                err = DataModel::Decode(fieldReader, request.zoomDelta);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace MPTZRelativeMove
 namespace MPTZMoveToPreset {
@@ -116,21 +112,19 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kPresetID))
-        {
-            err = DataModel::Decode(reader, presetID);
-        }
+            if (contextTag == to_underlying(Fields::kPresetID))
+            {
+                err = DataModel::Decode(fieldReader, request.presetID);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace MPTZMoveToPreset
 namespace MPTZSavePreset {
@@ -145,25 +139,23 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kPresetID))
-        {
-            err = DataModel::Decode(reader, presetID);
-        }
-        else if (__context_tag == to_underlying(Fields::kName))
-        {
-            err = DataModel::Decode(reader, name);
-        }
+            if (contextTag == to_underlying(Fields::kPresetID))
+            {
+                err = DataModel::Decode(fieldReader, request.presetID);
+            }
+            else if (contextTag == to_underlying(Fields::kName))
+            {
+                err = DataModel::Decode(fieldReader, request.name);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace MPTZSavePreset
 namespace MPTZRemovePreset {
@@ -177,21 +169,19 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kPresetID))
-        {
-            err = DataModel::Decode(reader, presetID);
-        }
+            if (contextTag == to_underlying(Fields::kPresetID))
+            {
+                err = DataModel::Decode(fieldReader, request.presetID);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace MPTZRemovePreset
 namespace DPTZSetViewport {
@@ -206,25 +196,23 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kVideoStreamID))
-        {
-            err = DataModel::Decode(reader, videoStreamID);
-        }
-        else if (__context_tag == to_underlying(Fields::kViewport))
-        {
-            err = DataModel::Decode(reader, viewport);
-        }
+            if (contextTag == to_underlying(Fields::kVideoStreamID))
+            {
+                err = DataModel::Decode(fieldReader, request.videoStreamID);
+            }
+            else if (contextTag == to_underlying(Fields::kViewport))
+            {
+                err = DataModel::Decode(fieldReader, request.viewport);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace DPTZSetViewport
 namespace DPTZRelativeMove {
@@ -241,33 +229,31 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kVideoStreamID))
-        {
-            err = DataModel::Decode(reader, videoStreamID);
-        }
-        else if (__context_tag == to_underlying(Fields::kDeltaX))
-        {
-            err = DataModel::Decode(reader, deltaX);
-        }
-        else if (__context_tag == to_underlying(Fields::kDeltaY))
-        {
-            err = DataModel::Decode(reader, deltaY);
-        }
-        else if (__context_tag == to_underlying(Fields::kZoomDelta))
-        {
-            err = DataModel::Decode(reader, zoomDelta);
-        }
+            if (contextTag == to_underlying(Fields::kVideoStreamID))
+            {
+                err = DataModel::Decode(fieldReader, request.videoStreamID);
+            }
+            else if (contextTag == to_underlying(Fields::kDeltaX))
+            {
+                err = DataModel::Decode(fieldReader, request.deltaX);
+            }
+            else if (contextTag == to_underlying(Fields::kDeltaY))
+            {
+                err = DataModel::Decode(fieldReader, request.deltaY);
+            }
+            else if (contextTag == to_underlying(Fields::kZoomDelta))
+            {
+                err = DataModel::Decode(fieldReader, request.zoomDelta);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace DPTZRelativeMove
 } // namespace Commands

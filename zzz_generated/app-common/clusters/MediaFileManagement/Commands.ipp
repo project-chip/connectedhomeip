@@ -43,33 +43,31 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kName))
-        {
-            err = DataModel::Decode(reader, name);
-        }
-        else if (__context_tag == to_underlying(Fields::kSize))
-        {
-            err = DataModel::Decode(reader, size);
-        }
-        else if (__context_tag == to_underlying(Fields::kMimeType))
-        {
-            err = DataModel::Decode(reader, mimeType);
-        }
-        else if (__context_tag == to_underlying(Fields::kImageURI))
-        {
-            err = DataModel::Decode(reader, imageURI);
-        }
+            if (contextTag == to_underlying(Fields::kName))
+            {
+                err = DataModel::Decode(fieldReader, request.name);
+            }
+            else if (contextTag == to_underlying(Fields::kSize))
+            {
+                err = DataModel::Decode(fieldReader, request.size);
+            }
+            else if (contextTag == to_underlying(Fields::kMimeType))
+            {
+                err = DataModel::Decode(fieldReader, request.mimeType);
+            }
+            else if (contextTag == to_underlying(Fields::kImageURI))
+            {
+                err = DataModel::Decode(fieldReader, request.imageURI);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace AddFile
 namespace AddFileResponse {
@@ -116,21 +114,19 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kFileID))
-        {
-            err = DataModel::Decode(reader, fileID);
-        }
+            if (contextTag == to_underlying(Fields::kFileID))
+            {
+                err = DataModel::Decode(fieldReader, request.fileID);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace DeleteFile
 namespace RequestSharedFiles {
@@ -146,29 +142,27 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kClientName))
-        {
-            err = DataModel::Decode(reader, clientName);
-        }
-        else if (__context_tag == to_underlying(Fields::kRequestID))
-        {
-            err = DataModel::Decode(reader, requestID);
-        }
-        else if (__context_tag == to_underlying(Fields::kSupportedMimeTypes))
-        {
-            err = DataModel::Decode(reader, supportedMimeTypes);
-        }
+            if (contextTag == to_underlying(Fields::kClientName))
+            {
+                err = DataModel::Decode(fieldReader, request.clientName);
+            }
+            else if (contextTag == to_underlying(Fields::kRequestID))
+            {
+                err = DataModel::Decode(fieldReader, request.requestID);
+            }
+            else if (contextTag == to_underlying(Fields::kSupportedMimeTypes))
+            {
+                err = DataModel::Decode(fieldReader, request.supportedMimeTypes);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace RequestSharedFiles
 namespace GetSharedFile {
@@ -182,21 +176,19 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kResponseID))
-        {
-            err = DataModel::Decode(reader, responseID);
-        }
+            if (contextTag == to_underlying(Fields::kResponseID))
+            {
+                err = DataModel::Decode(fieldReader, request.responseID);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace GetSharedFile
 namespace GetSharedFileResponse {
@@ -247,37 +239,35 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kClientName))
-        {
-            err = DataModel::Decode(reader, clientName);
-        }
-        else if (__context_tag == to_underlying(Fields::kName))
-        {
-            err = DataModel::Decode(reader, name);
-        }
-        else if (__context_tag == to_underlying(Fields::kSize))
-        {
-            err = DataModel::Decode(reader, size);
-        }
-        else if (__context_tag == to_underlying(Fields::kMimeType))
-        {
-            err = DataModel::Decode(reader, mimeType);
-        }
-        else if (__context_tag == to_underlying(Fields::kImageURI))
-        {
-            err = DataModel::Decode(reader, imageURI);
-        }
+            if (contextTag == to_underlying(Fields::kClientName))
+            {
+                err = DataModel::Decode(fieldReader, request.clientName);
+            }
+            else if (contextTag == to_underlying(Fields::kName))
+            {
+                err = DataModel::Decode(fieldReader, request.name);
+            }
+            else if (contextTag == to_underlying(Fields::kSize))
+            {
+                err = DataModel::Decode(fieldReader, request.size);
+            }
+            else if (contextTag == to_underlying(Fields::kMimeType))
+            {
+                err = DataModel::Decode(fieldReader, request.mimeType);
+            }
+            else if (contextTag == to_underlying(Fields::kImageURI))
+            {
+                err = DataModel::Decode(fieldReader, request.imageURI);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace OfferFile
 } // namespace Commands

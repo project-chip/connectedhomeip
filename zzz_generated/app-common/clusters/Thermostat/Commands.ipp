@@ -41,25 +41,23 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kMode))
-        {
-            err = DataModel::Decode(reader, mode);
-        }
-        else if (__context_tag == to_underlying(Fields::kAmount))
-        {
-            err = DataModel::Decode(reader, amount);
-        }
+            if (contextTag == to_underlying(Fields::kMode))
+            {
+                err = DataModel::Decode(fieldReader, request.mode);
+            }
+            else if (contextTag == to_underlying(Fields::kAmount))
+            {
+                err = DataModel::Decode(fieldReader, request.amount);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace SetpointRaiseLower
 namespace GetWeeklyScheduleResponse {
@@ -119,33 +117,31 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kNumberOfTransitionsForSequence))
-        {
-            err = DataModel::Decode(reader, numberOfTransitionsForSequence);
-        }
-        else if (__context_tag == to_underlying(Fields::kDayOfWeekForSequence))
-        {
-            err = DataModel::Decode(reader, dayOfWeekForSequence);
-        }
-        else if (__context_tag == to_underlying(Fields::kModeForSequence))
-        {
-            err = DataModel::Decode(reader, modeForSequence);
-        }
-        else if (__context_tag == to_underlying(Fields::kTransitions))
-        {
-            err = DataModel::Decode(reader, transitions);
-        }
+            if (contextTag == to_underlying(Fields::kNumberOfTransitionsForSequence))
+            {
+                err = DataModel::Decode(fieldReader, request.numberOfTransitionsForSequence);
+            }
+            else if (contextTag == to_underlying(Fields::kDayOfWeekForSequence))
+            {
+                err = DataModel::Decode(fieldReader, request.dayOfWeekForSequence);
+            }
+            else if (contextTag == to_underlying(Fields::kModeForSequence))
+            {
+                err = DataModel::Decode(fieldReader, request.modeForSequence);
+            }
+            else if (contextTag == to_underlying(Fields::kTransitions))
+            {
+                err = DataModel::Decode(fieldReader, request.transitions);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace SetWeeklySchedule
 namespace GetWeeklySchedule {
@@ -160,25 +156,23 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kDaysToReturn))
-        {
-            err = DataModel::Decode(reader, daysToReturn);
-        }
-        else if (__context_tag == to_underlying(Fields::kModeToReturn))
-        {
-            err = DataModel::Decode(reader, modeToReturn);
-        }
+            if (contextTag == to_underlying(Fields::kDaysToReturn))
+            {
+                err = DataModel::Decode(fieldReader, request.daysToReturn);
+            }
+            else if (contextTag == to_underlying(Fields::kModeToReturn))
+            {
+                err = DataModel::Decode(fieldReader, request.modeToReturn);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace GetWeeklySchedule
 namespace AddThermostatSuggestionResponse {
@@ -219,16 +213,7 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
-
-        ReturnErrorOnFailure(err);
-    }
+    return detail::DecodeRequestFields(reader, this, kUndefinedFabricIndex, nullptr);
 }
 } // namespace ClearWeeklySchedule
 namespace SetActiveScheduleRequest {
@@ -242,21 +227,19 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kScheduleHandle))
-        {
-            err = DataModel::Decode(reader, scheduleHandle);
-        }
+            if (contextTag == to_underlying(Fields::kScheduleHandle))
+            {
+                err = DataModel::Decode(fieldReader, request.scheduleHandle);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace SetActiveScheduleRequest
 namespace SetActivePresetRequest {
@@ -270,21 +253,19 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kPresetHandle))
-        {
-            err = DataModel::Decode(reader, presetHandle);
-        }
+            if (contextTag == to_underlying(Fields::kPresetHandle))
+            {
+                err = DataModel::Decode(fieldReader, request.presetHandle);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace SetActivePresetRequest
 namespace AddThermostatSuggestion {
@@ -300,29 +281,27 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kPresetHandle))
-        {
-            err = DataModel::Decode(reader, presetHandle);
-        }
-        else if (__context_tag == to_underlying(Fields::kEffectiveTime))
-        {
-            err = DataModel::Decode(reader, effectiveTime);
-        }
-        else if (__context_tag == to_underlying(Fields::kExpirationInMinutes))
-        {
-            err = DataModel::Decode(reader, expirationInMinutes);
-        }
+            if (contextTag == to_underlying(Fields::kPresetHandle))
+            {
+                err = DataModel::Decode(fieldReader, request.presetHandle);
+            }
+            else if (contextTag == to_underlying(Fields::kEffectiveTime))
+            {
+                err = DataModel::Decode(fieldReader, request.effectiveTime);
+            }
+            else if (contextTag == to_underlying(Fields::kExpirationInMinutes))
+            {
+                err = DataModel::Decode(fieldReader, request.expirationInMinutes);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace AddThermostatSuggestion
 namespace RemoveThermostatSuggestion {
@@ -336,21 +315,19 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kUniqueID))
-        {
-            err = DataModel::Decode(reader, uniqueID);
-        }
+            if (contextTag == to_underlying(Fields::kUniqueID))
+            {
+                err = DataModel::Decode(fieldReader, request.uniqueID);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace RemoveThermostatSuggestion
 namespace AtomicResponse {
@@ -404,29 +381,27 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kRequestType))
-        {
-            err = DataModel::Decode(reader, requestType);
-        }
-        else if (__context_tag == to_underlying(Fields::kAttributeRequests))
-        {
-            err = DataModel::Decode(reader, attributeRequests);
-        }
-        else if (__context_tag == to_underlying(Fields::kTimeout))
-        {
-            err = DataModel::Decode(reader, timeout);
-        }
+            if (contextTag == to_underlying(Fields::kRequestType))
+            {
+                err = DataModel::Decode(fieldReader, request.requestType);
+            }
+            else if (contextTag == to_underlying(Fields::kAttributeRequests))
+            {
+                err = DataModel::Decode(fieldReader, request.attributeRequests);
+            }
+            else if (contextTag == to_underlying(Fields::kTimeout))
+            {
+                err = DataModel::Decode(fieldReader, request.timeout);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace AtomicRequest
 } // namespace Commands

@@ -46,45 +46,43 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader, FabricIndex aAccessingFabricIndex)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, aAccessingFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kAddress))
-        {
-            err = DataModel::Decode(reader, address);
-        }
-        else if (__context_tag == to_underlying(Fields::kTransport))
-        {
-            err = DataModel::Decode(reader, transport);
-        }
-        else if (__context_tag == to_underlying(Fields::kDiscriminator))
-        {
-            err = DataModel::Decode(reader, discriminator);
-        }
-        else if (__context_tag == to_underlying(Fields::kVendorID))
-        {
-            err = DataModel::Decode(reader, vendorID);
-        }
-        else if (__context_tag == to_underlying(Fields::kProductID))
-        {
-            err = DataModel::Decode(reader, productID);
-        }
-        else if (__context_tag == to_underlying(Fields::kTimeout))
-        {
-            err = DataModel::Decode(reader, timeout);
-        }
-        else if (__context_tag == to_underlying(Fields::kWiFiBand))
-        {
-            err = DataModel::Decode(reader, wiFiBand);
-        }
+            if (contextTag == to_underlying(Fields::kAddress))
+            {
+                err = DataModel::Decode(fieldReader, request.address);
+            }
+            else if (contextTag == to_underlying(Fields::kTransport))
+            {
+                err = DataModel::Decode(fieldReader, request.transport);
+            }
+            else if (contextTag == to_underlying(Fields::kDiscriminator))
+            {
+                err = DataModel::Decode(fieldReader, request.discriminator);
+            }
+            else if (contextTag == to_underlying(Fields::kVendorID))
+            {
+                err = DataModel::Decode(fieldReader, request.vendorID);
+            }
+            else if (contextTag == to_underlying(Fields::kProductID))
+            {
+                err = DataModel::Decode(fieldReader, request.productID);
+            }
+            else if (contextTag == to_underlying(Fields::kTimeout))
+            {
+                err = DataModel::Decode(fieldReader, request.timeout);
+            }
+            else if (contextTag == to_underlying(Fields::kWiFiBand))
+            {
+                err = DataModel::Decode(fieldReader, request.wiFiBand);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace ProxyConnectRequest
 namespace ProxyConnectResponse {
@@ -126,21 +124,19 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader, FabricIndex aAccessingFabricIndex)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, aAccessingFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kSessionID))
-        {
-            err = DataModel::Decode(reader, sessionID);
-        }
+            if (contextTag == to_underlying(Fields::kSessionID))
+            {
+                err = DataModel::Decode(fieldReader, request.sessionID);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace ProxyDisconnectRequest
 namespace ProxyScanRequest {
@@ -155,25 +151,23 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kTransport))
-        {
-            err = DataModel::Decode(reader, transport);
-        }
-        else if (__context_tag == to_underlying(Fields::kWiFiBands))
-        {
-            err = DataModel::Decode(reader, wiFiBands);
-        }
+            if (contextTag == to_underlying(Fields::kTransport))
+            {
+                err = DataModel::Decode(fieldReader, request.transport);
+            }
+            else if (contextTag == to_underlying(Fields::kWiFiBands))
+            {
+                err = DataModel::Decode(fieldReader, request.wiFiBands);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace ProxyScanRequest
 namespace ProxyScanResponse {
@@ -222,29 +216,27 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kTransport))
-        {
-            err = DataModel::Decode(reader, transport);
-        }
-        else if (__context_tag == to_underlying(Fields::kTimeout))
-        {
-            err = DataModel::Decode(reader, timeout);
-        }
-        else if (__context_tag == to_underlying(Fields::kWiFiBands))
-        {
-            err = DataModel::Decode(reader, wiFiBands);
-        }
+            if (contextTag == to_underlying(Fields::kTransport))
+            {
+                err = DataModel::Decode(fieldReader, request.transport);
+            }
+            else if (contextTag == to_underlying(Fields::kTimeout))
+            {
+                err = DataModel::Decode(fieldReader, request.timeout);
+            }
+            else if (contextTag == to_underlying(Fields::kWiFiBands))
+            {
+                err = DataModel::Decode(fieldReader, request.wiFiBands);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace ProxyBackGroundScanStartRequest
 namespace ProxyBackGroundScanStopRequest {
@@ -259,25 +251,23 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kTransport))
-        {
-            err = DataModel::Decode(reader, transport);
-        }
-        else if (__context_tag == to_underlying(Fields::kWiFiBands))
-        {
-            err = DataModel::Decode(reader, wiFiBands);
-        }
+            if (contextTag == to_underlying(Fields::kTransport))
+            {
+                err = DataModel::Decode(fieldReader, request.transport);
+            }
+            else if (contextTag == to_underlying(Fields::kWiFiBands))
+            {
+                err = DataModel::Decode(fieldReader, request.wiFiBands);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace ProxyBackGroundScanStopRequest
 namespace ProxyMessageRequest {
@@ -293,29 +283,27 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader, FabricIndex aAccessingFabricIndex)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, aAccessingFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kSessionID))
-        {
-            err = DataModel::Decode(reader, sessionID);
-        }
-        else if (__context_tag == to_underlying(Fields::kResponseTimeout))
-        {
-            err = DataModel::Decode(reader, responseTimeout);
-        }
-        else if (__context_tag == to_underlying(Fields::kMessage))
-        {
-            err = DataModel::Decode(reader, message);
-        }
+            if (contextTag == to_underlying(Fields::kSessionID))
+            {
+                err = DataModel::Decode(fieldReader, request.sessionID);
+            }
+            else if (contextTag == to_underlying(Fields::kResponseTimeout))
+            {
+                err = DataModel::Decode(fieldReader, request.responseTimeout);
+            }
+            else if (contextTag == to_underlying(Fields::kMessage))
+            {
+                err = DataModel::Decode(fieldReader, request.message);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace ProxyMessageRequest
 namespace ProxyMessageResponse {

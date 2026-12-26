@@ -48,53 +48,51 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader, FabricIndex aAccessingFabricIndex)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, aAccessingFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kMessageID))
-        {
-            err = DataModel::Decode(reader, messageID);
-        }
-        else if (__context_tag == to_underlying(Fields::kPriority))
-        {
-            err = DataModel::Decode(reader, priority);
-        }
-        else if (__context_tag == to_underlying(Fields::kMessageControl))
-        {
-            err = DataModel::Decode(reader, messageControl);
-        }
-        else if (__context_tag == to_underlying(Fields::kStartTime))
-        {
-            err = DataModel::Decode(reader, startTime);
-        }
-        else if (__context_tag == to_underlying(Fields::kDuration))
-        {
-            err = DataModel::Decode(reader, duration);
-        }
-        else if (__context_tag == to_underlying(Fields::kMessageText))
-        {
-            err = DataModel::Decode(reader, messageText);
-        }
-        else if (__context_tag == to_underlying(Fields::kResponses))
-        {
-            err = DataModel::Decode(reader, responses);
-        }
-        else if (__context_tag == to_underlying(Fields::kLanguageCode))
-        {
-            err = DataModel::Decode(reader, languageCode);
-        }
-        else if (__context_tag == to_underlying(Fields::kMessageURI))
-        {
-            err = DataModel::Decode(reader, messageURI);
-        }
+            if (contextTag == to_underlying(Fields::kMessageID))
+            {
+                err = DataModel::Decode(fieldReader, request.messageID);
+            }
+            else if (contextTag == to_underlying(Fields::kPriority))
+            {
+                err = DataModel::Decode(fieldReader, request.priority);
+            }
+            else if (contextTag == to_underlying(Fields::kMessageControl))
+            {
+                err = DataModel::Decode(fieldReader, request.messageControl);
+            }
+            else if (contextTag == to_underlying(Fields::kStartTime))
+            {
+                err = DataModel::Decode(fieldReader, request.startTime);
+            }
+            else if (contextTag == to_underlying(Fields::kDuration))
+            {
+                err = DataModel::Decode(fieldReader, request.duration);
+            }
+            else if (contextTag == to_underlying(Fields::kMessageText))
+            {
+                err = DataModel::Decode(fieldReader, request.messageText);
+            }
+            else if (contextTag == to_underlying(Fields::kResponses))
+            {
+                err = DataModel::Decode(fieldReader, request.responses);
+            }
+            else if (contextTag == to_underlying(Fields::kLanguageCode))
+            {
+                err = DataModel::Decode(fieldReader, request.languageCode);
+            }
+            else if (contextTag == to_underlying(Fields::kMessageURI))
+            {
+                err = DataModel::Decode(fieldReader, request.messageURI);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace PresentMessagesRequest
 namespace CancelMessagesRequest {
@@ -108,21 +106,19 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader, FabricIndex aAccessingFabricIndex)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, aAccessingFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kMessageIDs))
-        {
-            err = DataModel::Decode(reader, messageIDs);
-        }
+            if (contextTag == to_underlying(Fields::kMessageIDs))
+            {
+                err = DataModel::Decode(fieldReader, request.messageIDs);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace CancelMessagesRequest
 } // namespace Commands
