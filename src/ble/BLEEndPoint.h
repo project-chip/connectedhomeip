@@ -94,6 +94,7 @@ public:
     CHIP_ERROR StartConnect();
 
     bool IsUnsubscribePending() const;
+    bool IsCentral() const { return mRole == kBleRole_Central; }
     bool ConnectionObjectIs(BLE_CONNECTION_OBJECT connObj) { return connObj == mConnObj; }
     void Close();
     void Abort();

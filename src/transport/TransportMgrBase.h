@@ -53,6 +53,10 @@ public:
     void HandleConnectionClosed(Transport::ActiveTCPConnectionState & conn, CHIP_ERROR conErr) override;
 #endif // INET_CONFIG_ENABLE_TCP_ENDPOINT
 
+#if CONFIG_NETWORK_LAYER_BLE
+    void HandleBleConnectionClosed(CHIP_ERROR conErr) override;
+#endif // CONFIG_NETWORK_LAYER_BLE
+
     void SetSessionManager(TransportMgrDelegate * sessionManager) { mSessionManager = sessionManager; }
 
     TransportMgrDelegate * GetSessionManager() { return mSessionManager; };

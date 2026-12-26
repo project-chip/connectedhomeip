@@ -114,4 +114,14 @@ void TransportMgrBase::HandleConnectionClosed(Transport::ActiveTCPConnectionStat
 }
 #endif // INET_CONFIG_ENABLE_TCP_ENDPOINT
 
+#if CONFIG_NETWORK_LAYER_BLE
+void TransportMgrBase::HandleBleConnectionClosed(CHIP_ERROR conErr)
+{
+    if (mSessionManager != nullptr)
+    {
+        mSessionManager->HandleBleConnectionClosed(conErr);
+    }
+}
+#endif // CONFIG_NETWORK_LAYER_BLE
+
 } // namespace chip

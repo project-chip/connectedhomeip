@@ -215,5 +215,18 @@ TEST_F(TestBleEndPoint, CloseFiresConnectionClosedCallback)
     EXPECT_EQ(mConnectionClosedCalls, 1);
 }
 
+// Losing the BLE link under a connected central end point closes it and passes the error to the transport.
+TEST_F(TestBleEndPoint, ConnectionErrorReportsRemoteDisconnectToTransport)
+{
+    BLEEndPoint * ep = CreateCentralEndPoint();
+    ASSERT_NE(ep, nullptr);
+    ASSERT_EQ(CompleteCentralHandshake(ep), CHIP_NO_ERROR);
+
+    mBleLayer.HandleConnectionError(mPendingConnObj, BLE_ERROR_REMOTE_DEVICE_DISCONNECTED);
+
+    EXPECT_EQ(mConnectionClosedCalls, 1);
+    EXPECT_EQ(mLastCloseErr, BLE_ERROR_REMOTE_DEVICE_DISCONNECTED);
+}
+
 } // namespace Ble
 } // namespace chip
