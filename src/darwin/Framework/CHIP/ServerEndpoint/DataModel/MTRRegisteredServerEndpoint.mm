@@ -32,7 +32,7 @@ using namespace chip::app;
 using namespace chip::app::Clusters;
 
 MTRRegisteredServerEndpoint::MTRRegisteredServerEndpoint(EndpointId endpointId, NSArray<MTRDeviceTypeRevision *> * deviceTypes,
-    NSArray<MTRServerCluster *> * clusters, const std::vector<ServerClusterInterface *> & builtInClusters)
+    NSArray<MTRServerCluster *> * clusters, std::vector<std::unique_ptr<ServerClusterInterface>> builtInClusters)
     : mEndpointId(endpointId)
     , mEndpointRegistration(*this,
           DataModel::EndpointEntry {
@@ -66,8 +66,7 @@ MTRRegisteredServerEndpoint::MTRRegisteredServerEndpoint(EndpointId endpointId, 
     // Descriptor MTRServerCluster, if there is one.
     auto descriptor = std::make_unique<MTRDescriptorCluster>(endpointId, providedDescriptor != nil ? providedDescriptor.attributes : @[]);
     MTRServerClusterInterface * descriptorInterface = descriptor.get();
-    ServerClusterInterface * descriptorCluster = descriptor.get();
-    mClusters.push_back({ Descriptor::Id, std::move(descriptor), descriptorCluster, descriptorInterface });
+    mClusters.push_back({ Descriptor::Id, std::move(descriptor), descriptorInterface });
 
     for (MTRServerCluster * serverCluster in clusters) {
         if (serverCluster == providedDescriptor) {
@@ -77,12 +76,12 @@ MTRRegisteredServerEndpoint::MTRRegisteredServerEndpoint(EndpointId endpointId, 
         auto readOnlyCluster = std::make_unique<MTRReadOnlyServerCluster>(endpointId, clusterId,
             static_cast<uint16_t>(serverCluster.clusterRevision.unsignedLongLongValue), serverCluster.attributes);
         MTRServerClusterInterface * clusterInterface = readOnlyCluster.get();
-        ServerClusterInterface * cluster = readOnlyCluster.get();
-        mClusters.push_back({ clusterId, std::move(readOnlyCluster), cluster, clusterInterface });
+        mClusters.push_back({ clusterId, std::move(readOnlyCluster), clusterInterface });
     }
 
-    for (auto * builtIn : builtInClusters) {
-        mClusters.push_back({ builtIn->GetPaths()[0].mClusterId, nullptr, builtIn, nullptr });
+    for (auto & builtIn : builtInClusters) {
+        auto clusterId = builtIn->GetPaths()[0].mClusterId;
+        mClusters.push_back({ clusterId, std::move(builtIn), nullptr });
     }
 
     mClusterRegistrations.reserve(mClusters.size());

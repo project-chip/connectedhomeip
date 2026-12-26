@@ -18,12 +18,19 @@
 #import <Matter/MTRDeviceController.h>
 #import <Matter/MTRServerEndpoint.h>
 
+#include <lib/core/DataModelTypes.h>
+
+#include <functional>
+#include <memory>
+
 namespace chip {
 namespace app {
     class CodeDrivenDataModelProvider;
     class ServerClusterInterface;
 } // namespace app
 } // namespace chip
+
+using MTRBuiltInServerClusterCreator = std::function<std::unique_ptr<chip::app::ServerClusterInterface>(chip::EndpointId)>;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -43,15 +50,20 @@ NS_ASSUME_NONNULL_BEGIN
 /**
  * Add a built-in cluster to this endpoint: an SDK cluster implementation, as
  * opposed to a cluster defined through MTRServerCluster. Can only be done
- * before the endpoint is associated with a controller. The cluster's only path
- * must be on this endpoint, and its cluster ID must not match another cluster
- * on the endpoint. It must not be a Descriptor cluster: every endpoint provides
- * its own. The caller keeps the cluster alive until the endpoint is
- * unregistered.
+ * before the endpoint is associated with a controller. clusterID must not
+ * match another cluster on the endpoint, and must not be the Descriptor
+ * cluster: every endpoint provides its own.
+ *
+ * Each association calls creator with this endpoint's ID, while holding the
+ * endpoint's lock, so creator must not call into the endpoint. It must return a
+ * cluster whose only path is clusterID on that endpoint, which the endpoint
+ * owns until it is invalidated.
  *
  * accessGrants apply to this cluster in addition to the endpoint-wide grants.
  */
-- (BOOL)addBuiltInServerCluster:(chip::app::ServerClusterInterface &)cluster accessGrants:(NSArray<MTRAccessGrant *> *)accessGrants;
+- (BOOL)addBuiltInServerClusterWithID:(chip::ClusterId)clusterID
+                              creator:(MTRBuiltInServerClusterCreator)creator
+                         accessGrants:(NSArray<MTRAccessGrant *> *)accessGrants;
 
 /**
  * Register this endpoint with the provider.  Always called on the Matter
