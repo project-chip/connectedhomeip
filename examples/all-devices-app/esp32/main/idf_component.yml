@@ -8,6 +8,15 @@ dependencies:
         rules:
             - if: "target == esp32s3"
 
+    ## Plain esp32 defaults to the headless DevKitC, so the target alone must not
+    ## pull the BSP (and LVGL) into every esp32 build; the Kconfig choice gates it.
+    espressif/m5stack_core_2:
+        version: "^3.0.3"
+        rules:
+            - if:
+                  'target == "esp32" && $CONFIG{DEVICE_TYPE_M5STACK_CORE2} ==
+                  True'
+
     ## The Mosaico's USB-C port is the USB OTG controller: a CDC device carries the console.
     espressif/esp_tinyusb:
         version: "^3.0.0-rc2"

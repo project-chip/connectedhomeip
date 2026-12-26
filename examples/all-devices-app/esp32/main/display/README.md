@@ -30,23 +30,23 @@ No graphics library or hardware driver headers are exposed outside the
 │  - InitDeviceDisplay()                                 │
 │  - ShowRestartingMessage()                             │
 │  - InitDisplayDataModelListener()                      │
-└──────────────┬───────────────────────────┬─────────────┘
-               │ (ESP32)                   │ (ESP32-S3, ESP32-S31)
-               ▼                           ▼
-┌───────────────────────────────┐ ┌──────────────────────────┐
-│        tft/ Renderer          │ │      lvgl/ Renderer      │
-│  - Vendored SPI TFT driver    │ │  - LVGL 9                │
-│  - ScreenFramework (C++)      │ │  - Capacitive touch      │
-│  - Mechanical buttons (A/B/C) │ │  - board/DisplayBoard.h  │
-└───────────────────────────────┘ └────────────┬─────────────┘
-                                               │ one backend per board
-                                   ┌───────────┴───────────┐
-                                   ▼                       ▼
-                        ┌────────────────────┐ ┌────────────────────┐
-                        │ CoreS3DisplayBoard │ │ MosaicoDisplayBoard│
-                        │ m5stack_core_s3 BSP│ │ esp-mosaico-bsp    │
-                        │ esp_lvgl_port      │ │ esp_lvgl_adapter   │
-                        └────────────────────┘ └────────────────────┘
+└───────────────────────────┬────────────────────────────┘
+                            │ (ESP32, ESP32-S3, ESP32-S31)
+                            ▼
+                 ┌──────────────────────────┐
+                 │      lvgl/ Renderer      │
+                 │  - LVGL 9                │
+                 │  - Capacitive touch      │
+                 │  - board/DisplayBoard.h  │
+                 └────────────┬─────────────┘
+                              │ one backend per board
+                  ┌───────────────────┼────────────────────┐
+                  ▼                   ▼                    ▼
+       ┌────────────────────┐┌────────────────────┐┌────────────────────┐
+       │ Core2DisplayBoard  ││ CoreS3DisplayBoard ││ MosaicoDisplayBoard│
+       │ m5stack_core_2 BSP ││ m5stack_core_s3 BSP││ esp-mosaico-bsp    │
+       │ esp_lvgl_port      ││ esp_lvgl_port      ││ esp_lvgl_adapter   │
+       └────────────────────┘└────────────────────┘└────────────────────┘
 ```
 
 ---
@@ -58,15 +58,7 @@ display/
 ├── DeviceDisplay.h                 # Public interface (InitDeviceDisplay, ShowRestartingMessage, InitDisplayDataModelListener)
 ├── README.md                       # This document
 │
-├── tft/                            # Button-driven renderer for ESP32
-│   ├── DeviceDisplay.cpp           # Display initialization and main task loop
-│   ├── Button.h / Button.cpp       # Polled mechanical buttons (BtnA, BtnB, BtnC)
-│   └── screens/                    # ScreenFramework subclasses (fixed tab views)
-│       ├── DeviceInfoScreen.h/.cpp
-│       ├── DeviceSelectionScreen.h/.cpp
-│       └── QRCodeScreen.h/.cpp
-│
-└── lvgl/                           # Touch-driven renderer (M5Stack CoreS3, ESP-Mosaico)
+└── lvgl/                           # Touch-driven renderer (M5Stack Core2, CoreS3, ESP-Mosaico)
     ├── DeviceDisplay.cpp           # Display bring-up, lifecycle, and sleep
     ├── Ui.h/.cpp                   # Palette, fonts, size metrics and shared builders (tiles, badges, pills, animations)
     ├── Theme.h/.cpp                # LVGL theme built on the default one: cards, buttons, sliders, dialogs, tables
@@ -74,6 +66,7 @@ display/
     ├── CommissioningMonitor.h/.cpp # Platform events -> stage text on the QR screen, Home on success
     ├── board/                      # Board support package bindings, one backend compiled per board
     │   ├── DisplayBoard.h              # Start, Lock, Unlock, SetBrightness, BoardName, EdgeInset
+    │   ├── Core2DisplayBoard.cpp       # M5Stack Core2: espressif/m5stack_core_2 + esp_lvgl_port
     │   ├── CoreS3DisplayBoard.cpp      # M5Stack CoreS3: espressif/m5stack_core_s3 + esp_lvgl_port
     │   └── MosaicoDisplayBoard.cpp     # ESP-Mosaico: esp-mosaico-bsp + esp_lvgl_adapter
     ├── DisplayNotificationHub.h/.cpp # Bridges Matter DataModel changes to LVGL widgets
@@ -132,32 +125,29 @@ cannot be opened.
 
 ## Build Configuration
 
-Exactly one renderer is compiled per target. `main/Kconfig.projbuild` derives
-`CONFIG_HAVE_DISPLAY` (any board with a panel) and `CONFIG_DISPLAY_LVGL` (CoreS3
-and Mosaico) from the selected board; `main/CMakeLists.txt` switches on those:
+`main/Kconfig.projbuild` derives `CONFIG_HAVE_DISPLAY` from the selected board;
+`main/CMakeLists.txt` compiles the display sources when the config is set:
 
-| Renderer | Supported Targets              | Framework & Dependencies                            |
-| :------- | :----------------------------- | :-------------------------------------------------- |
-| `tft/`   | M5Stack Basic/Gray, WROVER-KIT | `screen-framework` + SPI TFT driver (ESP32 only)    |
-| `lvgl/`  | M5Stack CoreS3                 | LVGL 9 + `espressif/m5stack_core_s3` BSP            |
-| `lvgl/`  | ESP-Mosaico (ESP32-S31)        | LVGL 9 + `esp-mosaico-bsp` (`ESP_MOSAICO_BSP_PATH`) |
+| Board                   | Framework & Dependencies                            |
+| :---------------------- | :-------------------------------------------------- |
+| M5Stack Core2 (ESP32)   | LVGL 9 + `espressif/m5stack_core_2` BSP             |
+| M5Stack CoreS3          | LVGL 9 + `espressif/m5stack_core_s3` BSP            |
+| ESP-Mosaico (ESP32-S31) | LVGL 9 + `esp-mosaico-bsp` (`ESP_MOSAICO_BSP_PATH`) |
 
 The LVGL renderer never includes a BSP header directly. Everything it needs from
 the board (start the panel and LVGL task, take and release the LVGL lock, blank
 and restore the light output) goes through `display/lvgl/board/DisplayBoard.h`,
 and `main/CMakeLists.txt` compiles exactly one backend from
 `display/lvgl/board/` for the selected `CONFIG_DEVICE_TYPE_*`. Each backend
-wraps the LVGL port of its BSP: `esp_lvgl_port` on the CoreS3,
+wraps the LVGL port of its BSP: `esp_lvgl_port` on the Core2 and the CoreS3,
 `esp_lvgl_adapter` on the Mosaico.
 
-The legacy `tft/` driver accesses ESP32 hardware registers directly and does not
-compile for ESP32-S3. Targets using other chips must use `lvgl/` or add a
-dedicated renderer.
+Boards without an LVGL `DisplayBoard` backend build without a display.
 
 Sources are picked up per directory, not per file:
 
 ```cmake
-if (CONFIG_DISPLAY_LVGL)
+if (CONFIG_HAVE_DISPLAY)
     list(APPEND SRC_DIRS_LIST
         "${CMAKE_CURRENT_LIST_DIR}/display/lvgl"
         "${CMAKE_CURRENT_LIST_DIR}/display/lvgl/screens"
@@ -501,7 +491,7 @@ If the board has a touch panel and an ESP-IDF BSP with an LVGL port, reuse the
 1. Add `display/lvgl/board/<Board>DisplayBoard.cpp` implementing the functions
    declared in `DisplayBoard.h` on top of the BSP.
 2. Add a `DEVICE_TYPE_<BOARD>` choice in `main/Kconfig.projbuild` and include it
-   in the `HAVE_DISPLAY` and `DISPLAY_LVGL` defaults.
+   in the `HAVE_DISPLAY` defaults.
 3. Select the backend in the `BOARD_SRCS` block of `main/CMakeLists.txt` and add
    the BSP to `main/idf_component.yml` under a `target ==` rule, or through
    `EXTRA_COMPONENT_DIRS` if it is not on the registry.

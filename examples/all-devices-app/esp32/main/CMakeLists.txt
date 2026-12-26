@@ -35,22 +35,14 @@ set(PRIV_INCLUDE_DIRS_LIST
 )
 
 if (CONFIG_HAVE_DISPLAY)
-    list(APPEND PRIV_INCLUDE_DIRS_LIST "${CMAKE_CURRENT_LIST_DIR}/display")
-    if (CONFIG_DISPLAY_LVGL)
-        list(APPEND PRIV_INCLUDE_DIRS_LIST
-            "${CMAKE_CURRENT_LIST_DIR}/display/lvgl"
-            "${CMAKE_CURRENT_LIST_DIR}/display/lvgl/board"
-            "${CMAKE_CURRENT_LIST_DIR}/display/lvgl/screens"
-            "${CMAKE_CURRENT_LIST_DIR}/display/lvgl/clusters"
-            "${CMAKE_CURRENT_LIST_DIR}/display/lvgl/devices"
-        )
-    else()
-        list(APPEND PRIV_INCLUDE_DIRS_LIST
-            "${CMAKE_CURRENT_LIST_DIR}/display/tft/screens"
-            "${CHIP_ROOT}/examples/common/screen-framework/include"
-            "${CHIP_ROOT}/examples/common/QRCode/repo/c"
-        )
-    endif()
+    list(APPEND PRIV_INCLUDE_DIRS_LIST
+        "${CMAKE_CURRENT_LIST_DIR}/display"
+        "${CMAKE_CURRENT_LIST_DIR}/display/lvgl"
+        "${CMAKE_CURRENT_LIST_DIR}/display/lvgl/board"
+        "${CMAKE_CURRENT_LIST_DIR}/display/lvgl/screens"
+        "${CMAKE_CURRENT_LIST_DIR}/display/lvgl/clusters"
+        "${CMAKE_CURRENT_LIST_DIR}/display/lvgl/devices"
+    )
 endif()
 
 # Keep top-level src/app files explicit to avoid pulling unrelated src/app/*.cpp.
@@ -75,33 +67,26 @@ set(SRC_DIRS_LIST
 )
 
 if (CONFIG_HAVE_DISPLAY)
-    # Exactly one renderer implementation is compiled; it supplies the
-    # display/DeviceDisplay.h interface that main.cpp depends on.
-    if (CONFIG_DISPLAY_LVGL)
-        list(APPEND SRC_DIRS_LIST
-            "${CMAKE_CURRENT_LIST_DIR}/display/lvgl"
-            "${CMAKE_CURRENT_LIST_DIR}/display/lvgl/screens"
-            "${CMAKE_CURRENT_LIST_DIR}/display/lvgl/clusters"
-            "${CMAKE_CURRENT_LIST_DIR}/display/lvgl/devices"
-        )
-    else()
-        list(APPEND SRC_DIRS_LIST
-            "${CMAKE_CURRENT_LIST_DIR}/display/tft"
-            "${CMAKE_CURRENT_LIST_DIR}/display/tft/screens"
-        )
-    endif()
+    list(APPEND SRC_DIRS_LIST
+        "${CMAKE_CURRENT_LIST_DIR}/display/lvgl"
+        "${CMAKE_CURRENT_LIST_DIR}/display/lvgl/screens"
+        "${CMAKE_CURRENT_LIST_DIR}/display/lvgl/clusters"
+        "${CMAKE_CURRENT_LIST_DIR}/display/lvgl/devices"
+    )
 endif()
 
 # display/lvgl/board and devices/chime hold one file per board, so they are not in
 # SRC_DIRS_LIST.
 set(BOARD_SRCS)
-if (CONFIG_DISPLAY_LVGL)
+if (CONFIG_HAVE_DISPLAY)
     if (CONFIG_DEVICE_TYPE_M5STACK_CORES3)
         list(APPEND BOARD_SRCS "${CMAKE_CURRENT_LIST_DIR}/display/lvgl/board/CoreS3DisplayBoard.cpp")
+    elseif (CONFIG_DEVICE_TYPE_M5STACK_CORE2)
+        list(APPEND BOARD_SRCS "${CMAKE_CURRENT_LIST_DIR}/display/lvgl/board/Core2DisplayBoard.cpp")
     elseif (CONFIG_DEVICE_TYPE_ESP_MOSAICO)
         list(APPEND BOARD_SRCS "${CMAKE_CURRENT_LIST_DIR}/display/lvgl/board/MosaicoDisplayBoard.cpp")
     else()
-        message(FATAL_ERROR "CONFIG_DISPLAY_LVGL is set but no DisplayBoard backend exists for this board")
+        message(FATAL_ERROR "CONFIG_HAVE_DISPLAY is set but no DisplayBoard backend exists for this board")
     endif()
 endif()
 

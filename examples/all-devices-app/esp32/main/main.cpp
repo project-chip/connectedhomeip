@@ -55,11 +55,8 @@
 
 #if CONFIG_HAVE_DISPLAY
 #include "DeviceDisplay.h"
-#endif // CONFIG_HAVE_DISPLAY
-
-#if CONFIG_DISPLAY_LVGL
 #include "DeviceScreenRegistry.h"
-#endif // CONFIG_DISPLAY_LVGL
+#endif // CONFIG_HAVE_DISPLAY
 
 #if CONFIG_ENABLE_CHIP_SHELL
 #include <DeviceShellCommands.h>
@@ -258,7 +255,7 @@ chip::app::DataModel::Provider * PopulateCodeDrivenDataModelProvider(PersistentS
 
     gDataModelProvider = &dataModelProvider;
 
-#if CONFIG_DISPLAY_LVGL
+#if CONFIG_HAVE_DISPLAY
     // Device screens record where each endpoint sits in the endpoint tree; give them the
     // provider before the first device registers.
     chip::app::DeviceScreenRegistry::Instance().SetEndpointSource(&dataModelProvider);

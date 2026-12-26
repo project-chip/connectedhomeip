@@ -11,15 +11,28 @@ This application supports **WiFi-based ESP32 SoCs only**
 
 > **Note:** Thread devices are not supported by this example.
 
-Boards with a display get the UI described in
-[main/display/README.md](main/display/README.md): a button-driven menu on the
-M5Stack Basic/Gray and a touch-driven LVGL UI on the others.
+Boards with a display get the touch-driven LVGL UI described in
+[main/display/README.md](main/display/README.md).
 
-| Board              | SoC       | Defaults file                       |
-| :----------------- | :-------- | :---------------------------------- |
-| M5Stack Basic/Gray | ESP32     | `sdkconfig_m5stack.defaults`        |
-| M5Stack CoreS3     | ESP32-S3  | `sdkconfig_m5stack_cores3.defaults` |
-| ESP-Mosaico        | ESP32-S31 | `sdkconfig_mosaico.defaults`        |
+| Board          | SoC       | Defaults file                       |
+| :------------- | :-------- | :---------------------------------- |
+| M5Stack Core2  | ESP32     | `sdkconfig_m5stack_core2.defaults`  |
+| M5Stack CoreS3 | ESP32-S3  | `sdkconfig_m5stack_cores3.defaults` |
+| ESP-Mosaico    | ESP32-S31 | `sdkconfig_mosaico.defaults`        |
+
+### M5Stack Core2 (ESP32)
+
+The Core2 has no `build_examples.py` target. Build it with `idf.py`:
+
+```
+export SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig_m5stack_core2.defaults"
+idf.py set-target esp32
+idf.py build flash monitor
+```
+
+The defaults select the `AXP192` power chip of the Core2 V1.0. A V1.1 board
+carries an `AXP2101`: set `CONFIG_BSP_PMU_AXP2101=y` instead, or the backlight
+stays off.
 
 ### ESP-Mosaico (ESP32-S31)
 
@@ -80,18 +93,17 @@ put it into ROM download mode by hand first:
 
 ### Boards with a dedicated build target
 
-| Board                | Build target                       | Notes                               |
-| -------------------- | ---------------------------------- | ----------------------------------- |
-| ESP32-DevKitC        | `esp32-devkitc-all-devices`        | headless                            |
-| M5Stack Basic / Gray | `esp32-m5stack-all-devices`        | LCD UI with the three front buttons |
-| M5Stack CoreS3       | `esp32-m5stack-cores3-all-devices` | ESP32-S3, 16MB flash, 8MB PSRAM     |
+| Board          | Build target                       | Notes                           |
+| -------------- | ---------------------------------- | ------------------------------- |
+| ESP32-DevKitC  | `esp32-devkitc-all-devices`        | headless                        |
+| M5Stack CoreS3 | `esp32-m5stack-cores3-all-devices` | ESP32-S3, 16MB flash, 8MB PSRAM |
 
-> **Note:** The CoreS3 and the Mosaico have no menu buttons. They are driven
-> entirely through the capacitive touch panel: a breadcrumb-navigated LVGL UI
-> provides the commissioning codes, diagnostics, per-endpoint device screens
-> with live cluster controls, device type switching and reboot/factory reset.
-> The other M5Stack boards keep their button-driven menus. See
-> [main/display/README.md](main/display/README.md) for the display architecture.
+> **Note:** The Core2, the CoreS3 and the Mosaico have no menu buttons. They are
+> driven entirely through the capacitive touch panel: a breadcrumb-navigated
+> LVGL UI provides the commissioning codes, diagnostics, per-endpoint device
+> screens with live cluster controls, device type switching and reboot/factory
+> reset. See [main/display/README.md](main/display/README.md) for the display
+> architecture.
 
 ## Building the Example
 

@@ -43,9 +43,6 @@
 #endif // defined(PW_RPC_BOOLEAN_STATE_SERVICE) && PW_RPC_BOOLEAN_STATE_SERVICE
 
 #if defined(PW_RPC_BUTTON_SERVICE) && PW_RPC_BUTTON_SERVICE
-#if CONFIG_DEVICE_TYPE_M5STACK
-#include "ScreenManager.h"
-#endif // CONFIG_DEVICE_TYPE_M5STACK
 #include "pigweed/rpc_services/Button.h"
 #endif // defined(PW_RPC_BUTTON_SERVICE) && PW_RPC_BUTTON_SERVICE
 
@@ -107,16 +104,7 @@ class Esp32Button final : public Button
 public:
     pw::Status Event(const chip_rpc_ButtonEvent & request, pw_protobuf_Empty & response) override
     {
-#if CONFIG_DEVICE_TYPE_M5STACK
-        if (request.pushed)
-        {
-            ScreenManager::ButtonPressed(1 + request.idx);
-            WakeDisplay();
-        }
-        return pw::OkStatus();
-#else  // CONFIG_DEVICE_TYPE_M5STACK
         return pw::Status::Unimplemented();
-#endif // CONFIG_DEVICE_TYPE_M5STACK
     }
 };
 #endif // defined(PW_RPC_BUTTON_SERVICE) && PW_RPC_BUTTON_SERVICE

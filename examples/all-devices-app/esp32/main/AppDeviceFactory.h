@@ -21,7 +21,7 @@
 #include "sdkconfig.h"
 #include <device-factory/DeviceFactory.h>
 
-#if CONFIG_DISPLAY_LVGL
+#if CONFIG_HAVE_DISPLAY
 #include "DeviceScreenHook.h"
 
 namespace chip::app {

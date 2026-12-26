@@ -15,11 +15,15 @@
 #    limitations under the License.
 #
 #    Description:
-#      CI and local builds use this to select the ESP32 M5Stack for all-devices-app.
+#      Selects the M5Stack Core2 for all-devices-app.
 #
 CONFIG_IDF_TARGET="esp32"
 CONFIG_IDF_TARGET_ESP32=y
-CONFIG_DEVICE_TYPE_M5STACK=y
+CONFIG_DEVICE_TYPE_M5STACK_CORE2=y
+
+# Core2 V1.0 carries an AXP192 PMU; a V1.1 board needs CONFIG_BSP_PMU_AXP2101=y
+# instead, or the backlight stays off.
+CONFIG_BSP_PMU_AXP192=y
 
 # Default to 921600 baud when flashing and monitoring device
 CONFIG_ESPTOOLPY_BAUD_921600B=y
@@ -38,10 +42,10 @@ CONFIG_BT_NIMBLE_ENABLE_CONN_REATTEMPT=n
 # Enable lwip ipv6 autoconfig
 CONFIG_LWIP_IPV6_AUTOCONFIG=y
 
-# Use a custom partition table
+# Use a custom partition table sized for the 16MB flash on the Core2
 CONFIG_PARTITION_TABLE_CUSTOM=y
-CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
-CONFIG_PARTITION_TABLE_FILENAME="partitions.csv"
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_16mb.csv"
+CONFIG_PARTITION_TABLE_FILENAME="partitions_16mb.csv"
 
 # Vendor and product id
 CONFIG_DEVICE_VENDOR_ID=0xFFF1
@@ -58,16 +62,13 @@ CONFIG_LWIP_HOOK_IP6_ROUTE_DEFAULT=y
 CONFIG_LWIP_HOOK_ND6_GET_GW_DEFAULT=y
 
 # Serial Flasher config
-CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
-CONFIG_ESPTOOLPY_FLASHSIZE="4MB"
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE="16MB"
+CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
 
 # Disable softap support by default
 CONFIG_ESP_WIFI_SOFTAP_SUPPORT=n
-
-# Disable Bluetooth modem sleep
-CONFIG_BTDM_CTRL_MODEM_SLEEP=n
-CONFIG_BTDM_CTRL_MODEM_SLEEP_MODE_ORIG=n
-CONFIG_BTDM_CTRL_LPCLK_SEL_MAIN_XTAL=n
 
 # Enable HKDF in mbedtls
 CONFIG_MBEDTLS_HKDF_C=y
@@ -92,12 +93,33 @@ CONFIG_NEWLIB_NANO_FORMAT=y
 # Proximity Ranging support for BLE post-commissioning
 CONFIG_USE_BLE_ONLY_FOR_COMMISSIONING=n
 
-# Enable SPIRAM / PSRAM support (optional, ignore if not found for Basic/Gray boards)
+# Enable SPIRAM / PSRAM support. The Core2 carries 8MB of PSRAM; the ESP32 maps
+# 4MB of it.
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_BOOT_INIT=y
-CONFIG_SPIRAM_IGNORE_NOTFOUND=y
 CONFIG_SPIRAM_USE_MALLOC=y
-CONFIG_SPIRAM_TYPE_AUTO=y
 CONFIG_SPIRAM_ALLOW_STACK_EXTERNAL_MEMORY=y
-CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=16384
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=0
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+
+# NimBLE host allocates from PSRAM; internal DRAM is scarce on the ESP32 with
+# the display buffers and the WiFi stack resident.
+CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
+
+# Let LVGL allocate from the IDF heap, which is backed by PSRAM here, instead of
+# reserving its own 64kB pool in internal RAM.
+CONFIG_LV_USE_CLIB_MALLOC=y
+
+# The commissioning screen renders the onboarding payload as a QR code.
+CONFIG_LV_USE_QRCODE=y
+
+# Navigation widgets
+CONFIG_LV_USE_TABVIEW=y
+CONFIG_LV_USE_MSGBOX=y
+
+# Touch responsiveness: 60Hz polling & refresh, higher scroll threshold to avoid accidental scroll drag
+CONFIG_LV_DEF_REFR_PERIOD=16
+CONFIG_LV_INDEV_DEF_SCROLL_LIMIT=20
+
+# Use dark theme
+CONFIG_LV_THEME_DEFAULT_DARK=y
