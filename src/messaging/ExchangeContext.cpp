@@ -455,6 +455,7 @@ void ExchangeContext::CancelResponseTimer()
     }
 
     lSystemLayer->CancelTimer(HandleResponseTimeout, this);
+    lSystemLayer->CancelTimer(HandleLateResponseTimeout, this);
 }
 
 void ExchangeContext::HandleResponseTimeout(System::Layer * aSystemLayer, void * aAppState)
@@ -464,7 +465,53 @@ void ExchangeContext::HandleResponseTimeout(System::Layer * aSystemLayer, void *
     if (ec == nullptr)
         return;
 
+    aSystemLayer->CancelTimer(HandleLateResponseTimeout, ec);
     ec->NotifyResponseTimeout(/* aCloseIfNeeded = */ true);
+}
+
+void ExchangeContext::HandleLateResponseTimeout(System::Layer * aSystemLayer, void * aAppState)
+{
+    ExchangeContext * ec = reinterpret_cast<ExchangeContext *>(aAppState);
+
+    if (ec == nullptr)
+    {
+        return;
+    }
+
+    aSystemLayer->CancelTimer(HandleResponseTimeout, ec);
+    ec->NotifyResponseTimeout(/* aCloseIfNeeded = */ true);
+}
+
+void ExchangeContext::OnRetransmitFailure()
+{
+    VerifyOrReturn(mFlags.Has(Flags::kFlagShortenResponseWaitOnRetransmitFailure));
+    VerifyOrReturn(IsResponseExpected() && mSession);
+
+    System::Layer * lSystemLayer = mExchangeMgr->GetSessionManager()->SystemLayer();
+    VerifyOrReturn(lSystemLayer != nullptr);
+
+    // The peer may have received the message and lost only our acks: its response can still arrive on its own
+    // retransmissions, spaced on our MRP intervals.  The peer may have received only our first transmission and count
+    // us as idle since then, so assume idle throughout, which gives the longest wait.
+    System::Clock::Timeout lateResponseWait =
+        mSession->GetMessageReceiptTimeout(System::Clock::kZero, /* isFirstMessageOnExchange = */ true);
+
+    // A remaining time of zero means no response timer is running, so there is nothing to shorten.
+    System::Clock::Timeout remaining = lSystemLayer->GetRemainingTime(HandleResponseTimeout, this);
+    VerifyOrReturn(remaining > lateResponseWait);
+
+    // The response timer keeps running, so if this timer cannot be started the wait still ends when it fires.
+    CHIP_ERROR err = lSystemLayer->StartTimer(lateResponseWait, HandleLateResponseTimeout, this);
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(ExchangeManager, "Failed to shorten the response timer for " ChipLogFormatExchange ": %" CHIP_ERROR_FORMAT,
+                     ChipLogValueExchange(this), err.Format());
+        return;
+    }
+
+    ChipLogProgress(ExchangeManager,
+                    "Retransmissions ran out for " ChipLogFormatExchange "; waiting %" PRIu32 " ms for a late response",
+                    ChipLogValueExchange(this), static_cast<uint32_t>(lateResponseWait.count()));
 }
 
 void ExchangeContext::NotifyResponseTimeout(bool aCloseIfNeeded)
