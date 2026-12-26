@@ -31,6 +31,7 @@
 #include <platform/webos/WirelessDefs.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <new>
 #include <string>
@@ -742,7 +743,7 @@ enum nan_service_protocol_type
 
 // Removes the publisher slot if its id is publishId. A successful cancel removes the slot at once, so the
 // terminated signal that wpa_supplicant sends for that publish afterwards finds no slot. The caller holds
-// mWpaSupplicantMutex, which OnReplied and OnDiscoveryResult also hold while they use the slots.
+// mWpaSupplicantMutex, which OnDiscoveryResult also holds while it uses the slots.
 static void RmPublishSession(uint32_t publishId)
 {
     WiFiPAFSession sessionInfo  = { .id = publishId };
@@ -1354,7 +1355,6 @@ void ConnectivityManagerImpl::OnReplied(GVariant * reply_info)
     uint8_t peer_addr[6];
     uint32_t srv_proto_type;
 
-    std::lock_guard<std::mutex> lock(mWpaSupplicantMutex);
     if (g_variant_n_children(reply_info) == 0)
     {
         return;
@@ -1405,34 +1405,19 @@ void ConnectivityManagerImpl::OnReplied(GVariant * reply_info)
                         SetupDiscriminator);
         return;
     }
-    WiFiPAFSession sessionInfo  = { .id = publish_id };
-    WiFiPAFLayer & WiFiPafLayer = WiFiPAFLayer::GetWiFiPAFLayer();
-    auto pPafInfo               = WiFiPafLayer.GetPAFInfo(PafInfoAccess::kAccSessionId, sessionInfo);
-    if (pPafInfo == nullptr)
-    {
-        ChipLogError(DeviceLayer, "WiFi-PAF: OnReplied, no valid session with publish_id: %d", publish_id);
-        return;
-    }
-    if ((pPafInfo->role == WiFiPAF::WiFiPafRole::kWiFiPafRole_Publisher) && (pPafInfo->peer_id == peer_subscribe_id) &&
-        !memcmp(pPafInfo->peer_addr, peer_addr, sizeof(uint8_t) * 6))
-    {
-        ChipLogError(DeviceLayer, "WiFi-PAF: OnReplied, reentrance, publish_id: %u ", publish_id);
-        return;
-    }
-    /*
-        Set the PAF session information
-    */
-    ChipLogProgress(DeviceLayer, "WiFi-PAF: OnReplied, set PafInfo, whose nodeId: %lu", pPafInfo->nodeId);
-    ChipLogProgress(DeviceLayer, "\t (publish_id, peer_subscribe_id): (%u, %u)", publish_id, peer_subscribe_id);
-    ChipLogProgress(DeviceLayer, "\t peer_addr: [%02x:%02x:%02x:%02x:%02x:%02x]", peer_addr[0], peer_addr[1], peer_addr[2],
-                    peer_addr[3], peer_addr[4], peer_addr[5]);
-    ChipLogProgress(DeviceLayer, "\t DevInfo: %x", pPublishSSI->DevInfo);
+    ChipLogProgress(DeviceLayer,
+                    "WiFi-PAF: OnReplied, publish_id %u, peer_subscribe_id %u, peer_addr %02x:%02x:%02x:%02x:%02x:%02x, DevInfo %x",
+                    publish_id, peer_subscribe_id, peer_addr[0], peer_addr[1], peer_addr[2], peer_addr[3], peer_addr[4],
+                    peer_addr[5], pPublishSSI->DevInfo);
 
-    pPafInfo->role    = WiFiPAF::WiFiPafRole::kWiFiPafRole_Publisher;
-    pPafInfo->id      = publish_id;
-    pPafInfo->peer_id = peer_subscribe_id;
-    memcpy(pPafInfo->peer_addr, peer_addr, sizeof(uint8_t) * 6);
-    WiFiPafLayer.HandleTransportConnectionInitiated(*pPafInfo);
+    std::array<uint8_t, 6> peerAddr;
+    memcpy(peerAddr.data(), peer_addr, peerAddr.size());
+    auto startSession = [publish_id, peer_subscribe_id, peerAddr]() {
+        WiFiPAFSession reply = { .id = publish_id, .peer_id = peer_subscribe_id };
+        memcpy(reply.peer_addr, peerAddr.data(), peerAddr.size());
+        LogErrorOnFailure(WiFiPAFLayer::GetWiFiPAFLayer().OnPublisherReplied(reply));
+    };
+    LogErrorOnFailure(DeviceLayer::SystemLayer().ScheduleLambda(startSession));
 }
 
 void ConnectivityManagerImpl::OnNanReceive(GVariant * obj)
