@@ -43,6 +43,7 @@ JniGlobalReference sResolverObject;
 JniGlobalReference sBrowserObject;
 JniGlobalReference sMdnsCallbackObject;
 jmethodID sResolveMethod               = nullptr;
+jmethodID sResolveNoLongerNeededMethod = nullptr;
 jmethodID sBrowseMethod                = nullptr;
 jmethodID sStopBrowseMethod            = nullptr;
 jmethodID sGetTextEntryKeysMethod      = nullptr;
@@ -327,7 +328,35 @@ CHIP_ERROR ChipDnssdResolve(DnssdService * service, Inet::InterfaceId interface,
     return CHIP_NO_ERROR;
 }
 
-void ChipDnssdResolveNoLongerNeeded(const char * instanceName) {}
+void ChipDnssdResolveNoLongerNeeded(const char * instanceName)
+{
+    VerifyOrReturn(instanceName != nullptr);
+    VerifyOrReturn(sResolverObject.HasValidObjectRef() && sResolveNoLongerNeededMethod != nullptr);
+
+    JNIEnv * env = JniReferences::GetInstance().GetEnvForCurrentThread();
+    VerifyOrReturn(env != nullptr, ChipLogError(Discovery, "Failed to GetEnvForCurrentThread for ChipDnssdResolveNoLongerNeeded"));
+
+    UtfString jniInstanceName(env, instanceName);
+    if (env->ExceptionCheck())
+    {
+        env->ExceptionDescribe();
+        env->ExceptionClear();
+        ChipLogError(Discovery, "Java exception creating instanceName in ChipDnssdResolveNoLongerNeeded");
+        return;
+    }
+    VerifyOrReturn(jniInstanceName.jniValue() != nullptr);
+
+    // Keep the Matter stack lock held because callers may invoke this while iterating active
+    // lookups or from destructors; ServiceResolver.resolveNoLongerNeeded must not block or re-enter.
+    env->CallVoidMethod(sResolverObject.ObjectRef(), sResolveNoLongerNeededMethod, jniInstanceName.jniValue());
+
+    if (env->ExceptionCheck())
+    {
+        env->ExceptionDescribe();
+        env->ExceptionClear();
+        ChipLogError(Discovery, "Java exception in ChipDnssdResolveNoLongerNeeded");
+    }
+}
 
 CHIP_ERROR ChipDnssdReconfirmRecord(const char * hostname, chip::Inet::IPAddress address, chip::Inet::InterfaceId interface)
 {
@@ -414,6 +443,13 @@ void InitializeWithObjects(jobject resolverObject, jobject browserObject, jobjec
     {
         ChipLogError(Discovery, "Failed to access Resolver 'finalizeServiceUpdate' method");
         env->ExceptionClear();
+    }
+
+    sResolveNoLongerNeededMethod = env->GetMethodID(resolverClass, "resolveNoLongerNeeded", "(Ljava/lang/String;)V");
+    if (sResolveNoLongerNeededMethod == nullptr)
+    {
+        env->ExceptionClear();
+        ChipLogError(Discovery, "Failed to access Resolver 'resolveNoLongerNeeded' method");
     }
 }
 

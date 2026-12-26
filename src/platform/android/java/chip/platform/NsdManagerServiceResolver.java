@@ -23,38 +23,66 @@ import android.net.nsd.NsdServiceInfo;
 import android.net.wifi.WifiManager;
 import android.net.wifi.WifiManager.MulticastLock;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 import androidx.annotation.Nullable;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 
 public class NsdManagerServiceResolver implements ServiceResolver {
   private static final String TAG = NsdManagerServiceResolver.class.getSimpleName();
-  private static final long RESOLVE_SERVICE_TIMEOUT = 30000;
+  private static final String OPERATIONAL_SERVICE_TYPE = "_matter._tcp";
+  // Matches CHIP_CONFIG_ADDRESS_RESOLVE_MAX_LOOKUP_TIME_MS (45s) so Android keeps listening for
+  // the full operational lookup window (e.g., Thread devices still attaching and publishing via
+  // SRP/mDNS after ConnectNetwork).
+  static final long RESOLVE_SERVICE_TIMEOUT = 45000;
+  // Stays below legacy Android NsdService's 10-request per-client limit (FAILURE_MAX_LIMIT),
+  // leaving room for browsing, service publishing, and in-flight resolution.
+  static final int MAX_CONCURRENT_DISCOVERIES = 4;
+
   private final NsdManager nsdManager;
-  private MulticastLock multicastLock;
-  private MulticastLock publishMulticastLock;
+  private final MulticastLock multicastLock;
+  private final MulticastLock publishMulticastLock;
   private final Object mRegistrationLock = new Object();
   private final Map<String, ActiveRegistration> mActiveRegistrations = new HashMap<>();
+  private final Object mActiveResolversLock = new Object();
+  private final Map<String, List<NsdServiceFinderAndResolver>> mActiveResolvers = new HashMap<>();
+  private final Map<String, Integer> mOperationalConsumerCounts = new HashMap<>();
+  private final Set<NsdServiceFinderAndResolver> mActiveDiscoveries = new HashSet<>();
+  private final Deque<NsdServiceFinderAndResolver> mPendingDiscoveries = new ArrayDeque<>();
   private boolean mSetSubtypesUnavailableLogged = false;
   @Nullable private final NsdManagerResolverAvailState nsdManagerResolverAvailState;
   private final long timeout;
 
-  private ExecutorService mResolveExecutorService;
+  private final ExecutorService mResolveExecutorService;
+  private final ScheduledExecutorService mTimeoutScheduler;
+  private final Executor mCallbackExecutor;
+  @Nullable private final BiConsumer<NsdManager, NsdManager.ResolveListener> mResolutionStopper;
 
   /**
    * @param context application context
@@ -66,23 +94,18 @@ public class NsdManagerServiceResolver implements ServiceResolver {
       Context context,
       @Nullable NsdManagerResolverAvailState nsdManagerResolverAvailState,
       long timeout) {
-    this.nsdManager = (NsdManager) context.getSystemService(Context.NSD_SERVICE);
-
-    this.multicastLock =
-        ((WifiManager) context.getSystemService(Context.WIFI_SERVICE))
-            .createMulticastLock("chipMulticastLock");
-    this.multicastLock.setReferenceCounted(true);
-
-    this.publishMulticastLock =
-        ((WifiManager) context.getSystemService(Context.WIFI_SERVICE))
-            .createMulticastLock("chipPublishMulticastLock");
-    // Held whenever mActiveRegistrations is non-empty; tracked explicitly instead of via refcount.
-    this.publishMulticastLock.setReferenceCounted(false);
-
-    this.nsdManagerResolverAvailState = nsdManagerResolverAvailState;
-    this.timeout = timeout;
-
-    mResolveExecutorService = Executors.newSingleThreadExecutor();
+    this(
+        (NsdManager) context.getSystemService(Context.NSD_SERVICE),
+        createMulticastLock(context, "chipMulticastLock", /* referenceCounted= */ true),
+        // Held whenever mActiveRegistrations is non-empty; tracked explicitly instead of via
+        // refcount.
+        createMulticastLock(context, "chipPublishMulticastLock", /* referenceCounted= */ false),
+        nsdManagerResolverAvailState,
+        timeout,
+        createDefaultResolveExecutor(),
+        createDefaultTimeoutScheduler(),
+        createDefaultCallbackExecutor(),
+        NsdServiceFinderAndResolver.defaultResolutionStopper());
   }
 
   public NsdManagerServiceResolver(Context context) {
@@ -94,6 +117,76 @@ public class NsdManagerServiceResolver implements ServiceResolver {
     this(context, nsdManagerResolverAvailState, RESOLVE_SERVICE_TIMEOUT);
   }
 
+  NsdManagerServiceResolver(
+      NsdManager nsdManager,
+      MulticastLock multicastLock,
+      MulticastLock publishMulticastLock,
+      @Nullable NsdManagerResolverAvailState nsdManagerResolverAvailState,
+      long timeout,
+      ExecutorService resolveExecutorService,
+      ScheduledExecutorService timeoutScheduler,
+      Executor callbackExecutor,
+      @Nullable BiConsumer<NsdManager, NsdManager.ResolveListener> resolutionStopper) {
+    this.nsdManager = nsdManager;
+    this.multicastLock = multicastLock;
+    this.publishMulticastLock = publishMulticastLock;
+    this.nsdManagerResolverAvailState = nsdManagerResolverAvailState;
+    this.timeout = timeout;
+    this.mResolveExecutorService = resolveExecutorService;
+    this.mTimeoutScheduler = timeoutScheduler;
+    this.mCallbackExecutor = callbackExecutor;
+    this.mResolutionStopper = resolutionStopper;
+  }
+
+  long getTimeoutMs() {
+    return timeout;
+  }
+
+  int activeResolverCount(@Nullable String instanceName) {
+    String key = normalizeInstanceKey(instanceName);
+    if (key == null) {
+      return 0;
+    }
+    synchronized (mActiveResolversLock) {
+      List<NsdServiceFinderAndResolver> list = mActiveResolvers.get(key);
+      return list != null ? list.size() : 0;
+    }
+  }
+
+  private static MulticastLock createMulticastLock(
+      Context context, String tag, boolean referenceCounted) {
+    MulticastLock lock =
+        ((WifiManager) context.getSystemService(Context.WIFI_SERVICE)).createMulticastLock(tag);
+    lock.setReferenceCounted(referenceCounted);
+    return lock;
+  }
+
+  private static ExecutorService createDefaultResolveExecutor() {
+    return Executors.newSingleThreadExecutor(
+        r -> {
+          Thread t = new Thread(r, "chip-nsd-resolve");
+          t.setDaemon(true);
+          return t;
+        });
+  }
+
+  private static ScheduledExecutorService createDefaultTimeoutScheduler() {
+    ScheduledThreadPoolExecutor scheduler =
+        new ScheduledThreadPoolExecutor(
+            1,
+            r -> {
+              Thread t = new Thread(r, "chip-nsd-timeout");
+              t.setDaemon(true);
+              return t;
+            });
+    scheduler.setRemoveOnCancelPolicy(true);
+    return scheduler;
+  }
+
+  private static Executor createDefaultCallbackExecutor() {
+    return runnable -> new Handler(Looper.getMainLooper()).post(runnable);
+  }
+
   @Override
   public void resolve(
       final String instanceName,
@@ -101,9 +194,6 @@ public class NsdManagerServiceResolver implements ServiceResolver {
       final long callbackHandle,
       final long contextHandle,
       final ChipMdnsCallback chipMdnsCallback) {
-    NsdServiceInfo serviceInfo = new NsdServiceInfo();
-    serviceInfo.setServiceName(instanceName);
-    serviceInfo.setServiceType(serviceType);
     Log.d(
         TAG,
         "resolve: Starting service resolution for '"
@@ -112,46 +202,241 @@ public class NsdManagerServiceResolver implements ServiceResolver {
             + serviceType
             + "'");
 
-    Runnable timeoutRunnable =
-        new Runnable() {
+    // Only operational (_matter._tcp) lookups are paired with resolveNoLongerNeeded; keeping
+    // non-operational lookups out avoids instance-name collisions and preserves their callbacks.
+    final String operationalKey =
+        OPERATIONAL_SERVICE_TYPE.equals(serviceType) ? normalizeInstanceKey(instanceName) : null;
+    NsdServiceFinderAndResolver.LifecycleListener lifecycleListener =
+        new NsdServiceFinderAndResolver.LifecycleListener() {
           @Override
-          public void run() {
-            // Ensure we always release the multicast lock. It's possible that we release the
-            // multicast lock here before ResolveListener returns, but since NsdManager has no API
-            // to cancel service resolution, there's not much we can do here.
-            Log.d(TAG, "resolve: Timing out");
-            if (multicastLock.isHeld()) {
-              multicastLock.release();
-            }
+          public void onDiscoveryEnded(NsdServiceFinderAndResolver resolver) {
+            releaseDiscoverySlot(resolver);
+          }
 
-            if (nsdManagerResolverAvailState != null) {
-              nsdManagerResolverAvailState.signalFree();
-            }
+          @Override
+          public void onComplete(NsdServiceFinderAndResolver resolver) {
+            onResolverCompleted(operationalKey, resolver);
           }
         };
 
-    mResolveExecutorService.execute(
-        () -> {
-          if (nsdManagerResolverAvailState != null) {
-            nsdManagerResolverAvailState.acquireResolver();
-          }
+    NsdServiceFinderAndResolver serviceFinderResolver =
+        new NsdServiceFinderAndResolver(
+            this.nsdManager,
+            instanceName,
+            serviceType,
+            callbackHandle,
+            contextHandle,
+            chipMdnsCallback,
+            multicastLock,
+            nsdManagerResolverAvailState,
+            timeout,
+            mResolveExecutorService,
+            mTimeoutScheduler,
+            mCallbackExecutor,
+            lifecycleListener,
+            mResolutionStopper);
 
-          ScheduledFuture<?> resolveTimeoutExecutor =
-              Executors.newSingleThreadScheduledExecutor()
-                  .schedule(timeoutRunnable, timeout, TimeUnit.MILLISECONDS);
+    boolean startNow;
+    synchronized (mActiveResolversLock) {
+      if (operationalKey != null) {
+        addActiveOperationalResolverLocked(operationalKey, serviceFinderResolver);
+      }
+      if (mActiveDiscoveries.size() < MAX_CONCURRENT_DISCOVERIES) {
+        mActiveDiscoveries.add(serviceFinderResolver);
+        startNow = true;
+      } else {
+        mPendingDiscoveries.addLast(serviceFinderResolver);
+        startNow = false;
+      }
+    }
 
-          NsdServiceFinderAndResolver serviceFinderResolver =
-              new NsdServiceFinderAndResolver(
-                  this.nsdManager,
-                  serviceInfo,
-                  callbackHandle,
-                  contextHandle,
-                  chipMdnsCallback,
-                  multicastLock,
-                  resolveTimeoutExecutor,
-                  nsdManagerResolverAvailState);
-          serviceFinderResolver.start();
-        });
+    if (startNow) {
+      // Run discovery start on mTimeoutScheduler so it does not wait behind a lookup blocked on
+      // nsdManagerResolverAvailState inside mResolveExecutorService.
+      try {
+        mTimeoutScheduler.execute(serviceFinderResolver::start);
+      } catch (RejectedExecutionException e) {
+        rollbackFailedStart(operationalKey, serviceFinderResolver);
+        throw e;
+      }
+    } else {
+      // Arm the lookup timeout on submission so queue wait counts against the lookup deadline.
+      try {
+        serviceFinderResolver.armTimeout();
+      } catch (RejectedExecutionException e) {
+        rollbackFailedStart(operationalKey, serviceFinderResolver);
+        throw e;
+      }
+    }
+  }
+
+  @Override
+  public void resolveNoLongerNeeded(String instanceName) {
+    String key = normalizeInstanceKey(instanceName);
+    if (key == null) {
+      return;
+    }
+    List<NsdServiceFinderAndResolver> toCancel;
+    synchronized (mActiveResolversLock) {
+      toCancel = decrementOperationalConsumerLocked(key);
+    }
+    if (toCancel != null && !toCancel.isEmpty()) {
+      Log.d(
+          TAG,
+          "resolveNoLongerNeeded: cancelling "
+              + toCancel.size()
+              + " active resolve(s) for '"
+              + instanceName
+              + "'");
+      scheduleCancel(toCancel);
+    }
+  }
+
+  @Nullable
+  private static String normalizeInstanceKey(@Nullable String instanceName) {
+    return instanceName != null ? instanceName.toLowerCase(Locale.ROOT) : null;
+  }
+
+  private void addActiveOperationalResolverLocked(
+      String key, NsdServiceFinderAndResolver resolver) {
+    Integer count = mOperationalConsumerCounts.get(key);
+    mOperationalConsumerCounts.put(key, count != null ? count + 1 : 1);
+    List<NsdServiceFinderAndResolver> list = mActiveResolvers.get(key);
+    if (list == null) {
+      list = new ArrayList<>();
+      mActiveResolvers.put(key, list);
+    }
+    list.add(resolver);
+  }
+
+  private void removeActiveResolverLocked(String key, NsdServiceFinderAndResolver resolver) {
+    List<NsdServiceFinderAndResolver> list = mActiveResolvers.get(key);
+    if (list != null) {
+      list.remove(resolver);
+      if (list.isEmpty()) {
+        mActiveResolvers.remove(key);
+      }
+    }
+  }
+
+  @Nullable
+  private List<NsdServiceFinderAndResolver> decrementOperationalConsumerLocked(String key) {
+    Integer count = mOperationalConsumerCounts.get(key);
+    if (count == null) {
+      return null;
+    }
+    if (count > 1) {
+      mOperationalConsumerCounts.put(key, count - 1);
+      return null;
+    }
+    mOperationalConsumerCounts.remove(key);
+    List<NsdServiceFinderAndResolver> active = mActiveResolvers.remove(key);
+    if (active != null) {
+      for (NsdServiceFinderAndResolver resolver : active) {
+        mPendingDiscoveries.remove(resolver);
+      }
+    }
+    return active;
+  }
+
+  private void onResolverCompleted(
+      @Nullable String operationalKey, NsdServiceFinderAndResolver resolver) {
+    NsdServiceFinderAndResolver next;
+    synchronized (mActiveResolversLock) {
+      if (operationalKey != null) {
+        removeActiveResolverLocked(operationalKey, resolver);
+      }
+      next = releaseDiscoverySlotLocked(resolver);
+    }
+    startNextDiscovery(next);
+  }
+
+  private void releaseDiscoverySlot(NsdServiceFinderAndResolver resolver) {
+    NsdServiceFinderAndResolver next;
+    synchronized (mActiveResolversLock) {
+      next = releaseDiscoverySlotLocked(resolver);
+    }
+    startNextDiscovery(next);
+  }
+
+  @Nullable
+  private NsdServiceFinderAndResolver releaseDiscoverySlotLocked(
+      NsdServiceFinderAndResolver resolver) {
+    if (mActiveDiscoveries.remove(resolver)) {
+      return pollNextPendingDiscoveryLocked();
+    }
+    mPendingDiscoveries.remove(resolver);
+    return null;
+  }
+
+  @Nullable
+  private NsdServiceFinderAndResolver pollNextPendingDiscoveryLocked() {
+    while (mActiveDiscoveries.size() < MAX_CONCURRENT_DISCOVERIES) {
+      NsdServiceFinderAndResolver candidate = mPendingDiscoveries.pollFirst();
+      if (candidate == null) {
+        return null;
+      }
+      if (!candidate.isCancelledOrFinished()) {
+        mActiveDiscoveries.add(candidate);
+        return candidate;
+      }
+    }
+    return null;
+  }
+
+  private void startNextDiscovery(@Nullable NsdServiceFinderAndResolver next) {
+    while (next != null) {
+      final NsdServiceFinderAndResolver current = next;
+      try {
+        mTimeoutScheduler.execute(current::start);
+        return;
+      } catch (RejectedExecutionException e) {
+        Log.e(TAG, "Failed to schedule queued service discovery", e);
+        synchronized (mActiveResolversLock) {
+          mActiveDiscoveries.remove(current);
+          next = pollNextPendingDiscoveryLocked();
+        }
+        current.failToStart();
+      }
+    }
+  }
+
+  private void rollbackFailedStart(
+      @Nullable String operationalKey, NsdServiceFinderAndResolver resolver) {
+    List<NsdServiceFinderAndResolver> toCancel = null;
+    NsdServiceFinderAndResolver next;
+    synchronized (mActiveResolversLock) {
+      if (operationalKey != null) {
+        removeActiveResolverLocked(operationalKey, resolver);
+        toCancel = decrementOperationalConsumerLocked(operationalKey);
+      }
+      next = releaseDiscoverySlotLocked(resolver);
+    }
+    if (toCancel != null && !toCancel.isEmpty()) {
+      scheduleCancel(toCancel);
+    }
+    startNextDiscovery(next);
+  }
+
+  private void scheduleCancel(List<NsdServiceFinderAndResolver> toCancel) {
+    for (NsdServiceFinderAndResolver resolver : toCancel) {
+      resolver.requestCancel();
+    }
+    // Dispatch off the caller thread so Binder IPC and finder locking do not run under the Matter
+    // stack lock, and avoid mResolveExecutorService because it may block waiting on availState.
+    try {
+      mTimeoutScheduler.execute(
+          () -> {
+            for (NsdServiceFinderAndResolver resolver : toCancel) {
+              resolver.cancel();
+            }
+          });
+    } catch (RejectedExecutionException e) {
+      Log.w(TAG, "Timeout scheduler rejected cancel; cancelling inline", e);
+      for (NsdServiceFinderAndResolver resolver : toCancel) {
+        resolver.cancel();
+      }
+    }
   }
 
   @Override
@@ -507,13 +792,56 @@ public class NsdManagerServiceResolver implements ServiceResolver {
       }
     }
 
+    long awaitNanos(long nanos) throws InterruptedException {
+      return condition.awaitNanos(nanos);
+    }
+
+    boolean tryAcquireResolver(BooleanSupplier isCancelled, long timeoutNanos) {
+      lock.lock();
+      try {
+        long nanos = timeoutNanos;
+        boolean waited = false;
+        while (busy) {
+          if (isCancelled.getAsBoolean() || nanos <= 0L) {
+            return false;
+          }
+          Log.d(TAG, "Found NsdManager Resolver busy, waiting");
+          nanos = awaitNanos(nanos);
+          waited = true;
+        }
+        if (isCancelled.getAsBoolean() || (waited && nanos <= 0L)) {
+          return false;
+        }
+        Log.d(TAG, "Found NsdManager Resolver free, using it and marking it as busy");
+        busy = true;
+        return true;
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        Log.e(TAG, "Failure while waiting for condition: " + e);
+        return false;
+      } finally {
+        lock.unlock();
+      }
+    }
+
+    void wakeWaiters() {
+      lock.lock();
+      try {
+        condition.signalAll();
+      } finally {
+        lock.unlock();
+      }
+    }
+
     /** Signals the NsdManager resolver as free */
     public void signalFree() {
       lock.lock();
       try {
         Log.d(TAG, "Signaling NsdManager Resolver as free");
         busy = false;
-        condition.signal();
+        // Wake all waiters so a cancelled tryAcquireResolver waiter cannot consume a wakeup meant
+        // for another waiter.
+        condition.signalAll();
       } finally {
         lock.unlock();
       }
