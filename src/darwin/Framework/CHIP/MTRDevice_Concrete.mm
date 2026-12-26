@@ -1254,6 +1254,28 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
                      poolWorkCompletion:nil];
 }
 
+// Releases the CASE session setup for our node, unless the commissioner is
+// commissioning that node.  The commissioner shares our CASESessionManager, so
+// while it is commissioning the node the setup may be the commissioner's own,
+// and releasing it would make commissioning fail.  This also skips the release
+// while only a PASE session exists; the commissioner has no operational setup
+// to keep fresh then, and we have no session to restart.
+- (void)_releaseCASESessionSetupWithCommissioner:(Controller::DeviceCommissioner *)commissioner
+{
+    assertChipStackLockedByCurrentThread();
+
+    NodeId nodeID = _nodeID.unsignedLongLongValue;
+    CommissioneeDeviceProxy * commissionee = nullptr;
+    if (commissioner->GetDeviceBeingCommissioned(nodeID, &commissionee) == CHIP_NO_ERROR) {
+        MTR_LOG("%@ not releasing CASE session setup: node is being commissioned", self);
+        return;
+    }
+
+    auto caseSessionMgr = commissioner->CASESessionMgr();
+    VerifyOrDie(caseSessionMgr != nullptr);
+    caseSessionMgr->ReleaseSession(commissioner->GetPeerScopedId(nodeID));
+}
+
 // Trigger a resubscribe as needed.  nodeLikelyReachable should be YES if we
 // have reason to suspect the node is now reachable, NO if we have no idea
 // whether it might be.
@@ -1315,9 +1337,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
             mtr_strongify(self);
             VerifyOrReturn(self, MTR_LOG_DEBUG("_triggerResubscribeWithReason asyncGetCommissionerOnMatterQueue called back with nil MTRDevice"));
 
-            auto caseSessionMgr = commissioner->CASESessionMgr();
-            VerifyOrDie(caseSessionMgr != nullptr);
-            caseSessionMgr->ReleaseSession(commissioner->GetPeerScopedId(self->_nodeID.unsignedLongLongValue));
+            [self _releaseCASESessionSetupWithCommissioner:commissioner];
         } errorHandler:nil /* not much we can do */];
     }
 
@@ -5599,10 +5619,9 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
             [self _resetSubscription];
         }
 
+        [self _releaseCASESessionSetupWithCommissioner:commissioner];
+
         auto peerScopeId = commissioner->GetPeerScopedId(self->_nodeID.unsignedLongLongValue);
-        auto caseSessionMgr = commissioner->CASESessionMgr();
-        VerifyOrDie(caseSessionMgr != nullptr);
-        caseSessionMgr->ReleaseSession(peerScopeId);
 
 // TODO: make this configurable - for now use 1.5 second
 #define MTRDEVICE_ACTIVE_SESSION_THRESHOLD_MILLISECONDS (15000)
