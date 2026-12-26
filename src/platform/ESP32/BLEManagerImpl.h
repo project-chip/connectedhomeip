@@ -142,6 +142,29 @@ public:
 #ifdef CONFIG_BT_BLUEDROID_ENABLED
     static void gattc_profile_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if, esp_ble_gattc_cb_param_t * param);
 #endif // CONFIG_BT_BLUEDROID_ENABLED
+
+#ifdef CONFIG_BT_NIMBLE_ENABLED
+    /**
+     * Whether ConfigureBle() selected the central role. The role is fixed before the
+     * BLE host starts, so a Commissioning Proxy that needs to connect to a commissionee
+     * must have been configured as central at boot.
+     */
+    bool IsCentral() const { return mIsCentral; }
+
+    /**
+     * Discovery scan on behalf of the Commissioning Proxy cluster server.
+     *
+     * The scan runs for 65535 seconds (about 18 hours) unless StopProxyScan is called
+     * first. Both calls must be made on the Matter event loop. After StopProxyScan
+     * returns, no result from the stopped scan is delivered, including results already
+     * queued. If StopProxyScan fails, the scanner stays held: StartProxyScan returns
+     * CHIP_ERROR_BUSY until a later StopProxyScan or StartProxyScan stops the scan.
+     */
+    using BleScanResultCallback = void (*)(void * context, const uint8_t bdAddr[6], uint16_t discriminator, uint16_t vendorId,
+                                           uint16_t productId);
+    CHIP_ERROR StartProxyScan(BleScanResultCallback cb, void * context);
+    CHIP_ERROR StopProxyScan();
+#endif // CONFIG_BT_NIMBLE_ENABLED
 #endif // CONFIG_ENABLE_ESP32_BLE_CONTROLLER
 
     CHIP_ERROR ConfigureScanResponseData(ByteSpan data);
