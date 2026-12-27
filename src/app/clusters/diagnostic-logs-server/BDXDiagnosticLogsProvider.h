@@ -62,6 +62,10 @@ public:
 
     void OnExchangeClosing(Messaging::ExchangeContext * ec) override;
 
+protected:
+    CHIP_ERROR OnMessageReceived(Messaging::ExchangeContext * ec, const PayloadHeader & payloadHeader,
+                                 System::PacketBufferHandle && payload) override;
+
 private:
     void OnMsgToSend(bdx::TransferSession::OutputEvent & event);
     void OnAcceptReceived();
