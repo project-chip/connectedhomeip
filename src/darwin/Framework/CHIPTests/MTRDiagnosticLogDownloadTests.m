@@ -346,9 +346,7 @@ static NSString * crashLogContent = nil;
     [self _testDownloadLogWithContent:longLogContent type:MTRDiagnosticLogTypeNetworkDiagnostics testName:@("test009_DownloadAfterTimedOutTransfer")];
 }
 
-// This test and test011 swizzle private methods of MTRDiagnosticLogsDownloader and MTRDownload
-// (and test011 duplicates kMaxBusyRetries), so they are coupled to those names. The alternative,
-// counting the Busy responses at the wire level, needs a server that can answer Busy on demand.
+// This test swizzles a private method of MTRDiagnosticLogsDownloader, so it is coupled to its name.
 - (void)test010_DownloadWhenTimedOutTransferEndsBeforeItsCompletion
 {
     XCTestExpectation * timedOutExpectation = [self expectationWithDescription:@"Download timed out mid-transfer completed"];
@@ -421,78 +419,6 @@ static NSString * crashLogContent = nil;
     XCTAssertEqualObjects([NSString stringWithContentsOfURL:nextURL encoding:NSUTF8StringEncoding error:nil], longLogContent);
     // The device ends the transfer up to 50 ms (its BDX poll) after the last block, see _testDownloadLogWithContent.
     usleep(100 * 1000);
-}
-
-- (void)test011_DownloadStopsRetryingAfterMaxBusyResponses
-{
-    // Must match kMaxBusyRetries in MTRDiagnosticLogsDownloader.mm.
-    const NSUInteger kMaxBusyRetries = 3;
-
-    MTRDevice * device = [MTRDevice deviceWithNodeID:@(kDeviceId) controller:sDeviceController];
-    XCTAssertNotNil(device);
-
-    SEL retrieveLogs = @selector(retrieveLogsRequestWithParams:expectedValues:expectedValueInterval:completion:);
-    Method sendMethod = class_getInstanceMethod([MTRClusterDiagnosticLogs class], retrieveLogs);
-    SEL retry = NSSelectorFromString(@"retryRequestAfterBusy");
-    Method retryMethod = class_getInstanceMethod(NSClassFromString(@"MTRDownload"), retry);
-    XCTAssertTrue(sendMethod != NULL && retryMethod != NULL);
-    if (sendMethod == NULL || retryMethod == NULL) {
-        return;
-    }
-    IMP originalSend = method_getImplementation(sendMethod);
-    IMP originalRetry = method_getImplementation(retryMethod);
-
-    __block NSUInteger sends = 0;
-    NSMutableArray<NSNumber *> * retries = [NSMutableArray array];
-    IMP busySend = imp_implementationWithBlock(^(id cluster, MTRDiagnosticLogsClusterRetrieveLogsRequestParams * params, NSArray * _Nullable expectedValues,
-        NSNumber * _Nullable expectedValueInterval, void (^completion)(MTRDiagnosticLogsClusterRetrieveLogsResponseParams * _Nullable, NSError * _Nullable)) {
-        if (![params.intent isEqual:@(MTRDiagnosticLogTypeNetworkDiagnostics)]) {
-            ((void (*)(id, SEL, id, id, id, id)) originalSend)(cluster, retrieveLogs, params, expectedValues, expectedValueInterval, completion);
-            return;
-        }
-        sends++;
-        MTRDiagnosticLogsClusterRetrieveLogsResponseParams * response = [[MTRDiagnosticLogsClusterRetrieveLogsResponseParams alloc] init];
-        response.status = @(MTRDiagnosticLogsStatusBusy);
-        dispatch_async(dispatch_get_main_queue(), ^{
-            completion(response, nil);
-        });
-    });
-    IMP recordingRetry = imp_implementationWithBlock(^BOOL(id download) {
-        BOOL retried = ((BOOL(*)(id, SEL)) originalRetry)(download, retry);
-        [retries addObject:@(retried)];
-        return retried;
-    });
-    method_setImplementation(sendMethod, busySend);
-    method_setImplementation(retryMethod, recordingRetry);
-    [self addTeardownBlock:^{
-        method_setImplementation(sendMethod, originalSend);
-        method_setImplementation(retryMethod, originalRetry);
-        imp_removeBlock(busySend);
-        imp_removeBlock(recordingRetry);
-    }];
-
-    XCTestExpectation * canceledExpectation = [self _startCrashDownloadAndWaitForTransfer];
-
-    XCTestExpectation * busyExpectation = [self expectationWithDescription:@"Download answered Busy completed"];
-    __block NSURL * busyURL = nil;
-    __block NSError * busyError = nil;
-    [device downloadLogOfType:MTRDiagnosticLogTypeNetworkDiagnostics
-                      timeout:kTimeoutInSeconds
-                        queue:dispatch_get_main_queue()
-                   completion:^(NSURL * _Nullable url, NSError * _Nullable error) {
-                       busyURL = url;
-                       busyError = error;
-                       [busyExpectation fulfill];
-                   }];
-
-    [self waitForExpectations:@[ canceledExpectation, busyExpectation ] timeout:kTimeoutInSeconds];
-
-    XCTAssertNil(busyURL);
-    XCTAssertEqualObjects(busyError.domain, MTRErrorDomain);
-    XCTAssertEqual(busyError.code, MTRErrorCodeBusy);
-    XCTAssertEqual(sends, kMaxBusyRetries + 1);
-    NSArray<NSNumber *> * expectedRetries = @[ @YES, @YES, @YES, @NO ];
-    XCTAssertEqualObjects(retries, expectedRetries);
 }
 
 // Aborting a download that has started its BDX transfer calls the abort

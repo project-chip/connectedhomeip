@@ -42,21 +42,11 @@ static NSString * const kNetworkDiagnostics = @"NetworkDiagnostics";
 static NSString * const kCrash = @"Crash";
 
 constexpr uint8_t kDiagnosticLogsEndPoint = 0;
-// A device can still answer Busy for a short while after the local BDX session of an aborted
-// transfer has ended: it releases its transfer slot only after it has received the abort
-// StatusReport and polled its BDX session again (a 50 ms poll). The retry delay is the default
-// MRP active retransmit interval (about 300 ms), so the 3 retries together cover about 1.2 s, many
-// polls. The Busy status carries no reason, so a device that is genuinely busy also takes about
-// 1.2 s longer to report Busy; that is acceptable. The retries are only a safety net behind the
-// wait for the end of the aborted transfers' sessions.
-constexpr NSUInteger kMaxBusyRetries = 3;
-
 // Upper bound on how long a request is held for an aborted transfer's session to end, and on how
 // long an aborted transfer blocks later downloads of its node. It does not depend on the caller's
 // timeout, which can be 0 (none). The session end of an aborted transfer is normally reported once
 // the abort StatusReport has been delivered, but it is never reported when the StatusReport can
-// not be rejected or the peer has vanished. After this time the request is sent anyway, and the
-// Busy retries apply.
+// not be rejected or the peer has vanished. After this time the request is sent anyway.
 constexpr NSTimeInterval kMaxWaitForAbortedTransfer = 5;
 
 class DiagnosticLogsDownloaderBridge;
@@ -102,15 +92,12 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)cancelTimeoutTimer;
 - (void)cancelRequest;
 - (void)waitForAbortedTransfer;
-- (BOOL)retryRequestAfterBusy;
 - (void)abort:(NSError *)error;
 @end
 
 @interface MTRDownloads : NSObject
 @property (nonatomic, strong) NSMutableArray<MTRDownload *> * downloads;
 @property (nonatomic, strong) NSMutableArray<MTRDownload *> * abortedTransfers;
-// Monotonic time (NSProcessInfo systemUptime) of the last aborted transfer of each node, by key.
-@property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> * lastAbortedTransferTimes;
 
 - (MTRDownload * _Nullable)get:(NSString *)fileDesignator
                    fabricIndex:(NSNumber *)fabricIndex
@@ -129,9 +116,6 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)abortDownloadsForController:(MTRDeviceController_Concrete *)controller nodeID:(nullable NSNumber *)nodeID;
 
 - (BOOL)hasAbortedTransferForFabricIndex:(NSNumber *)fabricIndex nodeID:(NSNumber *)nodeID;
-
-// Whether a transfer of the node was aborted within kMaxWaitForAbortedTransfer, even if its session has ended.
-- (BOOL)hasRecentAbortedTransferForFabricIndex:(NSNumber *)fabricIndex nodeID:(NSNumber *)nodeID;
 
 - (void)forgetExpiredAbortedTransfers;
 
@@ -198,7 +182,6 @@ private:
 @implementation MTRDownload {
     // Guards access to _finalize to make sure we only finalize once.
     os_unfair_lock _lock;
-    NSUInteger _busyRetryCount;
 }
 
 static void OnTransferTimeout(chip::System::Layer * layer, void * context)
@@ -226,16 +209,6 @@ static void OnAbortedTransferWaitTimeout(chip::System::Layer * layer, void * con
 
     MTR_LOG("%@ Gave up waiting for the aborted log transfer to end", download);
     download.waitingForAbortedTransfer = NO;
-    download.request();
-}
-
-static void OnBusyRetryTimer(chip::System::Layer * layer, void * context)
-{
-    assertChipStackLockedByCurrentThread();
-
-    auto * download = (__bridge MTRDownload *) context;
-    VerifyOrReturn(nil != download && nil != download.request);
-
     download.request();
 }
 
@@ -416,7 +389,6 @@ static void OnBusyRetryTimer(chip::System::Layer * layer, void * context)
 - (void)cancelRequest
 {
     assertChipStackLockedByCurrentThread();
-    chip::DeviceLayer::SystemLayer().CancelTimer(OnBusyRetryTimer, (__bridge void *) self);
     chip::DeviceLayer::SystemLayer().CancelTimer(OnAbortedTransferWaitTimeout, (__bridge void *) self);
     _request = nil;
     _waitingForAbortedTransfer = NO;
@@ -435,21 +407,6 @@ static void OnBusyRetryTimer(chip::System::Layer * layer, void * context)
         _waitingForAbortedTransfer = NO;
         _request();
     }
-}
-
-- (BOOL)retryRequestAfterBusy
-{
-    assertChipStackLockedByCurrentThread();
-    VerifyOrReturnValue(nil != _request && _busyRetryCount < kMaxBusyRetries, NO);
-
-    CHIP_ERROR err = chip::DeviceLayer::SystemLayer().StartTimer(
-        chip::GetDefaultMRPConfig().mActiveRetransTimeout, OnBusyRetryTimer, (__bridge void *) self);
-    VerifyOrReturnValue(CHIP_NO_ERROR == err, NO);
-
-    _busyRetryCount++;
-    MTR_LOG("%@ Device busy, retrying log download request (%lu of %lu)", self, static_cast<unsigned long>(_busyRetryCount),
-        static_cast<unsigned long>(kMaxBusyRetries));
-    return YES;
 }
 
 - (void)abort:(NSError *)error
@@ -523,7 +480,6 @@ static void OnBusyRetryTimer(chip::System::Layer * layer, void * context)
     if (self = [super init]) {
         _downloads = [[NSMutableArray alloc] init];
         _abortedTransfers = [[NSMutableArray alloc] init];
-        _lastAbortedTransferTimes = [[NSMutableDictionary alloc] init];
     }
     return self;
 }
@@ -608,7 +564,6 @@ static void OnBusyRetryTimer(chip::System::Layer * layer, void * context)
     if (download.transferAborted) {
         download.transferAborted = NO;
         [download.fileHandle closeAndReturnError:nil];
-        _lastAbortedTransferTimes[[self _keyForFabricIndex:download.fabricIndex nodeID:download.nodeID]] = @(NSProcessInfo.processInfo.systemUptime);
         // If the BDX session has already ended (the abort handler is cleared then), there is
         // no transfer left to wait for.
         if (nil != download.abortHandler) {
@@ -617,20 +572,6 @@ static void OnBusyRetryTimer(chip::System::Layer * layer, void * context)
         }
     }
     [_downloads removeObject:download];
-}
-
-- (NSString *)_keyForFabricIndex:(NSNumber *)fabricIndex nodeID:(NSNumber *)nodeID
-{
-    return [NSString stringWithFormat:@"%@-%@", fabricIndex, nodeID];
-}
-
-- (BOOL)hasRecentAbortedTransferForFabricIndex:(NSNumber *)fabricIndex nodeID:(NSNumber *)nodeID
-{
-    assertChipStackLockedByCurrentThread();
-
-    NSNumber * last = _lastAbortedTransferTimes[[self _keyForFabricIndex:fabricIndex nodeID:nodeID]];
-    VerifyOrReturnValue(nil != last, NO);
-    return NSProcessInfo.processInfo.systemUptime - last.doubleValue <= kMaxWaitForAbortedTransfer;
 }
 
 - (BOOL)hasAbortedTransferForFabricIndex:(NSNumber *)fabricIndex nodeID:(NSNumber *)nodeID
@@ -757,10 +698,6 @@ static void OnBusyRetryTimer(chip::System::Layer * layer, void * context)
         dispatch_async(queue, ^{ completion(nil, [MTRError errorForCHIPErrorCode:CHIP_ERROR_INTERNAL]); }));
 
     BOOL waitForAbortedTransfer = [_downloads hasAbortedTransferForFabricIndex:fabricIndex nodeID:nodeID];
-    // The device can answer Busy for a moment after an aborted transfer's session has ended
-    // locally too, so a recent aborted transfer makes a Busy answer retryable even when there
-    // is nothing left to wait for.
-    BOOL retryOnBusy = waitForAbortedTransfer || [_downloads hasRecentAbortedTransferForFabricIndex:fabricIndex nodeID:nodeID];
 
     // download.request holds sendRequest, which holds interactionModelDone, so both capture the
     // download weakly: the download is kept alive by the download list until it is removed, and
@@ -769,20 +706,6 @@ static void OnBusyRetryTimer(chip::System::Layer * layer, void * context)
     auto interactionModelDone = ^(MTRDiagnosticLogsClusterRetrieveLogsResponseParams * _Nullable response, NSError * _Nullable error) {
         MTRDownload * strongDownload = weakDownload;
         VerifyOrReturn(nil != strongDownload);
-
-        if (retryOnBusy && nil == error && [response.status isEqual:@(MTRDiagnosticLogsStatusBusy)]) {
-            [controller asyncDispatchToMatterQueue:^{
-                if (![strongDownload retryRequestAfterBusy]) {
-                    [strongDownload checkInteractionModelResponse:response error:error];
-                }
-            } errorHandler:^(NSError * dispatchError) {
-                // The controller is shutting down and can not retry. The device did answer
-                // (Busy), and that response, not the dispatch failure, is what the download
-                // reports; error is nil on this path.
-                [strongDownload checkInteractionModelResponse:response error:error];
-            }];
-            return;
-        }
 
         [strongDownload checkInteractionModelResponse:response error:error];
     };
@@ -802,7 +725,7 @@ static void OnBusyRetryTimer(chip::System::Layer * layer, void * context)
             controller.compressedFabricID.unsignedLongLongValue, nodeID.unsignedLongLongValue, nodeID.unsignedLongLongValue);
     };
 
-    // The request is kept so a Busy answer can be retried.
+    // The request is kept so it can be sent once the aborted transfers of the node have ended.
     download.request = sendRequest;
 
     if (waitForAbortedTransfer) {
