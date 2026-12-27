@@ -62,7 +62,7 @@ jobs:
         runs-on: namespace-profile-4x16;overrides.cache-tag=chip-ccache-linux-ipv6only-no-ble-no-wifi-asan
 
         container:
-            image: ghcr.io/project-chip/chip-build:215
+            image: ghcr.io/project-chip/chip-build:224
             volumes:
                 - /var/run/nsc/:/var/run/nsc/
                 # The runner's cache volume is not visible inside a container job
@@ -268,7 +268,7 @@ jobs:
         runs-on: namespace-profile-1x2
 
         container:
-            image: ghcr.io/project-chip/chip-build:215
+            image: ghcr.io/project-chip/chip-build:224
             volumes:
                 - /var/run/nsc/:/var/run/nsc/
             env:
@@ -378,7 +378,7 @@ jobs:
         timeout-minutes: 90
         runs-on: ubuntu-latest
         container:
-            image: ghcr.io/project-chip/chip-build:215
+            image: ghcr.io/project-chip/chip-build:224
             options: --privileged
 
         steps:
@@ -417,7 +417,7 @@ jobs:
         timeout-minutes: 90
         runs-on: ubuntu-latest
         container:
-            image: ghcr.io/project-chip/chip-build:215
+            image: ghcr.io/project-chip/chip-build:224
             options: --privileged
 
         steps:
@@ -533,7 +533,7 @@ jobs:
         runs-on: namespace-profile-4x16
 
         container:
-            image: ghcr.io/project-chip/chip-build:215
+            image: ghcr.io/project-chip/chip-build:224
             volumes:
                 - /var/run/nsc/:/var/run/nsc/
             env:
@@ -582,7 +582,7 @@ jobs:
             BUILD_TYPE: various_features
 
         container:
-            image: ghcr.io/project-chip/chip-build:215
+            image: ghcr.io/project-chip/chip-build:224
             volumes:
                 - "/:/runner-root-volume"
                 - "/tmp/log_output:/tmp/test_logs"
