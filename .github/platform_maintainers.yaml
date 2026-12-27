@@ -146,6 +146,24 @@ nrfconnect:
     - "examples/**/nrfconnect/**"
     - "config/nrfconnect/**"
 
+ti:
+  maintainers:
+    - pradeep-hn
+    - PhanindraInakolluTI
+  paths:
+    - "src/platform/ti/**"
+    - "src/platform/cc32xx/**"
+    - "src/lwip/cc32xx/**"
+    - "examples/platform/ti/**"
+    - "examples/platform/cc32xx/**"
+    - "examples/**/ti/**"
+    - "examples/**/cc32xx/**"
+    - "examples/shell/cc13x4_26x4/**"
+    - "config/ti/**"
+    - "config/cc32xx/**"
+    - "third_party/ti_simplelink_sdk/**"
+    - "docs/platforms/ti/**"
+
 # --- Proposals / Opt-In Templates ---
 # 
 # 
@@ -183,17 +201,3 @@ nrfconnect:
 #     - joonhaengHeo
 #   paths:
 #     - "src/platform/webos/**"
-# 
-# ti:
-#   maintainers:
-#     - s-jain2022
-#     - abiradarti
-#   paths:
-#     - "src/platform/ti/**"
-#     - "src/platform/cc32xx/**"
-#     - "examples/platform/ti/**"
-#     - "examples/platform/cc32xx/**"
-#     - "examples/**/ti/**"
-#     - "examples/**/cc32xx/**"
-#     - "config/ti/**"
-#     - "config/cc32xx/**"
