@@ -7011,11 +7011,24 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
         ;
     } error:nil];
 
+    // Hold the Matter queue while the work gets its slot: the work must give the slot back on the
+    // device queue, not keep it until a setup queued on the Matter queue runs.
+    dispatch_semaphore_t matterQueueBlocker = dispatch_semaphore_create(0);
+    [self addTeardownBlock:^{
+        dispatch_semaphore_signal(matterQueueBlocker);
+    }];
+    [sController asyncDispatchToMatterQueue:^{
+        dispatch_semaphore_wait(matterQueueBlocker, DISPATCH_TIME_FOREVER);
+    } errorHandler:nil];
+
     dispatch_semaphore_signal(deviceQueueBlocker);
 
     [device unitTestSyncRunOnDeviceQueue:^{
         ;
     }];
+    XCTAssertEqual(sController.concurrentSubscriptionPool.itemCount, baselinePoolItemCount);
+
+    dispatch_semaphore_signal(matterQueueBlocker);
     XCTestExpectation * matterQueueDrained = [self expectationWithDescription:@"Matter queue drained"];
     [sController asyncDispatchToMatterQueue:^{
         [matterQueueDrained fulfill];
