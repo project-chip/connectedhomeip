@@ -185,6 +185,18 @@ protected:
         return id;
     }
 
+    bool IsNull(AttributeId attributeId)
+    {
+        Testing::ReadOperation read(kEndpoint, Id, attributeId);
+        AttributeAccessInterface & accessInterface = mInstance;
+        EXPECT_SUCCESS(accessInterface.Read(read.GetRequest().path, *read.StartEncoding()));
+        EXPECT_SUCCESS(read.FinishEncoding());
+
+        std::vector<Testing::DecodedAttributeData> decoded;
+        EXPECT_SUCCESS(read.GetEncodedIBs().Decode(decoded));
+        return decoded.size() == 1 && decoded[0].dataReader.GetType() == TLV::kTLVType_Null;
+    }
+
     uint32_t ReadCurrentDayEntryDate()
     {
         uint32_t date = 0;
@@ -271,6 +283,31 @@ TEST_F(TestCommodityTariffTimeZone, DayWithSkippedHourLasts23Hours)
     }
     SyncAt(At(midnight, 23));
     EXPECT_EQ(ReadCurrentDayEntryID(), 1u);
+}
+
+TEST_F(TestCommodityTariffTimeZone, NextDayEntryIsNullIfItStartsAfterTheDayEnds)
+{
+    mDelegate.mStandardOffset = kHour;
+    mDelegate.mHasDst         = true;
+    const uint32_t midnight   = At(kDstStart, -1);
+
+    for (uint16_t startTime : { uint16_t{ 23 * 60 }, uint16_t{ 23 * 60 + 30 } })
+    {
+        ApplyTariff(startTime, midnight);
+        SyncAt(midnight);
+        EXPECT_EQ(ReadCurrentDayEntryID(), 3u);
+        EXPECT_TRUE(IsNull(Attributes::NextDayEntry::Id));
+        EXPECT_TRUE(IsNull(Attributes::NextDayEntryDate::Id));
+    }
+
+    ApplyTariff(23 * 60 - 1, midnight);
+    SyncAt(midnight);
+    EXPECT_FALSE(IsNull(Attributes::NextDayEntry::Id));
+
+    // The same entry is reachable on a 24-hour day.
+    ApplyTariff(23 * 60 + 30, At(midnight, 23));
+    SyncAt(At(midnight, 23));
+    EXPECT_FALSE(IsNull(Attributes::NextDayEntry::Id));
 }
 
 TEST_F(TestCommodityTariffTimeZone, DayWithRepeatedHourLasts25Hours)

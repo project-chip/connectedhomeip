@@ -1021,13 +1021,21 @@ CHIP_ERROR Instance::UpdateDayEntryInformation(uint32_t matterEpochNow_s)
         return CHIP_ERROR_INTERNAL;
     }
 
-    const uint16_t minutesSinceMidnight =
-        static_cast<uint16_t>((matterEpochNow_s - Utils::GetDayStart(mDelegate, matterEpochNow_s)) / 60);
+    const uint32_t dayStart                  = Utils::GetDayStart(mDelegate, matterEpochNow_s);
+    const uint32_t minutesInDay              = (Utils::GetNextDayStart(mDelegate, dayStart) - dayStart) / 60;
+    const uint16_t minutesSinceMidnight      = static_cast<uint16_t>((matterEpochNow_s - dayStart) / 60);
     uint16_t newCurrentDayEntryMinutesRemain = 0;
     auto & currentDayEntryIDs                = mCurrentDay.Value().dayEntryIDs;
 
     auto [newCurrentDayEntry, newNextDayEntry] =
         Utils::FindDayEntry(mServerTariffAttrsCtx, currentDayEntryIDs, minutesSinceMidnight, &newCurrentDayEntryMinutesRemain);
+
+    // StartTime can be up to 1499 minutes, but the day can be as short as 23 hours.
+    if (newNextDayEntry != nullptr && newNextDayEntry->startTime > newCurrentDayEntry->startTime &&
+        newNextDayEntry->startTime >= minutesInDay)
+    {
+        newNextDayEntry = nullptr;
+    }
 
     DataModel::Nullable<Structs::DayEntryStruct::Type> updDayEntry;
     DataModel::Nullable<uint32_t> updDayEntryDate;
