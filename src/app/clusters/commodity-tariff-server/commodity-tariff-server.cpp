@@ -17,6 +17,7 @@
 #include "commodity-tariff-server.h"
 #include "CommodityTariffConsts.h"
 
+#include <algorithm>
 #include <app/AttributeAccessInterface.h>
 #include <app/AttributeAccessInterfaceRegistry.h>
 #include <app/CommandHandlerInterfaceRegistry.h>
@@ -666,19 +667,44 @@ DayPatternDayOfWeekBitmap GetDayOfWeek(uint32_t matterTimestamp_s)
     return static_cast<DayPatternDayOfWeekBitmap>(1 << utcTime->tm_wday);
 }
 
+uint32_t ToLocalTime(Delegate & aDelegate, uint32_t timestamp)
+{
+    return timestamp + static_cast<uint32_t>(aDelegate.GetUtcOffset(timestamp));
+}
+
+// Returns the UTC timestamp at which the local day containing the given UTC timestamp starts.
+uint32_t GetDayStart(Delegate & aDelegate, uint32_t timestamp)
+{
+    const uint32_t localTime     = ToLocalTime(aDelegate, timestamp);
+    const uint32_t localMidnight = localTime - (localTime % kSecondsPerDay);
+    const uint32_t estimate      = localMidnight - (localTime - timestamp);
+
+    // The offset can change during the day or at midnight. If local midnight occurs twice, the larger offset gives the first one.
+    const int32_t offset = std::max(aDelegate.GetUtcOffset(estimate - 1), aDelegate.GetUtcOffset(estimate));
+    return localMidnight - static_cast<uint32_t>(offset);
+}
+
+uint32_t GetNextDayStart(Delegate & aDelegate, uint32_t dayStart)
+{
+    // Days last 23 to 25 hours, so this time is always within the next day.
+    constexpr uint32_t kSecondsToNextDay = 36 * kSecondsPerHour;
+    return GetDayStart(aDelegate, dayStart + kSecondsToNextDay);
+}
+
 Structs::DayStruct::Type FindDay(CurrentTariffAttrsCtx & aCtx, uint32_t timestamp)
 {
     Structs::DayStruct::Type defaultDay = { .date        = 0,
                                             .dayType     = DayTypeEnum::kUnknownEnumValue,
                                             .dayEntryIDs = DataModel::List<const uint32_t>() };
-    uint32_t DayStartTS                 = timestamp - (timestamp % kSecondsPerDay);
+    const uint32_t DayStartTS           = GetDayStart(*aCtx.mTariffProvider, timestamp);
+    const uint32_t NextDayStartTS       = GetNextDayStart(*aCtx.mTariffProvider, DayStartTS);
 
     // First check IndividualDays
     if (!aCtx.mTariffProvider->GetIndividualDays().IsNull())
     {
         for (const auto & day : aCtx.mTariffProvider->GetIndividualDays().Value())
         {
-            if ((day.date >= DayStartTS) && (day.date < (DayStartTS + kSecondsPerDay)))
+            if ((day.date >= DayStartTS) && (day.date < NextDayStartTS))
             {
                 return day;
             }
@@ -702,7 +728,7 @@ Structs::DayStruct::Type FindDay(CurrentTariffAttrsCtx & aCtx, uint32_t timestam
 
             // Check if entry matches our target day
             const auto entryStart = entry.startDate.Value();
-            if (entryStart >= DayStartTS && entryStart < (DayStartTS + kSecondsPerDay))
+            if (entryStart >= DayStartTS && entryStart < NextDayStartTS)
             {
                 period = &entry; // Found perfect match
                 break;           // No need to continue searching
@@ -715,7 +741,7 @@ Structs::DayStruct::Type FindDay(CurrentTariffAttrsCtx & aCtx, uint32_t timestam
             {
                 auto * pattern =
                     GetListEntryById<Structs::DayPatternStruct::Type>(aCtx.mTariffProvider->GetDayPatterns().Value(), patternID);
-                if ((pattern != nullptr) && pattern->daysOfWeek.Has(GetDayOfWeek(timestamp)))
+                if ((pattern != nullptr) && pattern->daysOfWeek.Has(GetDayOfWeek(ToLocalTime(*aCtx.mTariffProvider, timestamp))))
                 {
                     defaultDay.date        = DayStartTS;
                     defaultDay.dayType     = DayTypeEnum::kStandard;
@@ -977,7 +1003,7 @@ CHIP_ERROR Instance::UpdateDayInformation(uint32_t matterEpochNow_s)
     }
 
     nextDay.SetNonNull(
-        Utils::FindDay(mServerTariffAttrsCtx, (matterEpochNow_s + (kSecondsPerDay - matterEpochNow_s % kSecondsPerDay)) + 1));
+        Utils::FindDay(mServerTariffAttrsCtx, Utils::GetNextDayStart(mDelegate, Utils::GetDayStart(mDelegate, matterEpochNow_s))));
 
     if (Utils::DayIsValid(&nextDay.Value()) && DayIsDifferentFromCurrent(nextDay, mNextDay))
     {
@@ -995,7 +1021,8 @@ CHIP_ERROR Instance::UpdateDayEntryInformation(uint32_t matterEpochNow_s)
         return CHIP_ERROR_INTERNAL;
     }
 
-    const uint16_t minutesSinceMidnight      = static_cast<uint16_t>((matterEpochNow_s % kSecondsPerDay) / 60);
+    const uint16_t minutesSinceMidnight =
+        static_cast<uint16_t>((matterEpochNow_s - Utils::GetDayStart(mDelegate, matterEpochNow_s)) / 60);
     uint16_t newCurrentDayEntryMinutesRemain = 0;
     auto & currentDayEntryIDs                = mCurrentDay.Value().dayEntryIDs;
 
