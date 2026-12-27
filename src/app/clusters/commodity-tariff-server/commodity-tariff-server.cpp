@@ -1022,7 +1022,8 @@ CHIP_ERROR Instance::UpdateDayEntryInformation(uint32_t matterEpochNow_s)
     }
 
     const uint32_t dayStart                  = Utils::GetDayStart(mDelegate, matterEpochNow_s);
-    const uint32_t minutesInDay              = (Utils::GetNextDayStart(mDelegate, dayStart) - dayStart) / 60;
+    const uint32_t nextDayStart              = Utils::GetNextDayStart(mDelegate, dayStart);
+    const uint32_t minutesInDay              = (nextDayStart - dayStart) / 60;
     const uint16_t minutesSinceMidnight      = static_cast<uint16_t>((matterEpochNow_s - dayStart) / 60);
     uint16_t newCurrentDayEntryMinutesRemain = 0;
     auto & currentDayEntryIDs                = mCurrentDay.Value().dayEntryIDs;
@@ -1035,6 +1036,15 @@ CHIP_ERROR Instance::UpdateDayEntryInformation(uint32_t matterEpochNow_s)
         newNextDayEntry->startTime >= minutesInDay)
     {
         newNextDayEntry = nullptr;
+    }
+
+    // mNextDay keeps its previous value when the next day is unknown, so check its date.
+    const bool isNextEntryOnNextDay = newNextDayEntry == nullptr && !mNextDay.IsNull() && mNextDay.Value().date >= nextDayStart &&
+        !mNextDay.Value().dayEntryIDs.empty();
+    if (isNextEntryOnNextDay)
+    {
+        newNextDayEntry = Utils::GetListEntryById<Structs::DayEntryStruct::Type>(mDelegate.GetDayEntries().Value(),
+                                                                                 mNextDay.Value().dayEntryIDs[0]);
     }
 
     DataModel::Nullable<Structs::DayEntryStruct::Type> updDayEntry;
@@ -1097,7 +1107,11 @@ CHIP_ERROR Instance::UpdateDayEntryInformation(uint32_t matterEpochNow_s)
     if (newNextDayEntry != nullptr)
     {
         updDayEntry.SetNonNull(*newNextDayEntry);
-        if (!mCurrentDayEntryDate.IsNull())
+        if (isNextEntryOnNextDay)
+        {
+            updDayEntryDate.SetNonNull(nextDayStart + (newNextDayEntry->startTime * 60));
+        }
+        else if (!mCurrentDayEntryDate.IsNull())
         {
             updDayEntryDate.SetNonNull(mCurrentDayEntryDate.Value() + newCurrentDayEntryMinutesRemain * 60);
         }

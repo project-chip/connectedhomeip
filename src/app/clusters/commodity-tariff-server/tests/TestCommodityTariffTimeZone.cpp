@@ -98,15 +98,16 @@ protected:
 
     // Applies a tariff with these days:
     // - Monday to Saturday: entry 1 from midnight, entry 2 from secondStartTime
-    // - Sunday: entry 3 from midnight, entry 4 from secondStartTime
+    // - Sunday, if hasSundayPattern: entry 3 from midnight, entry 4 from secondStartTime
     // - holidayDate, if not 0: entry 5 from midnight
-    void ApplyTariff(uint16_t secondStartTime, uint32_t now, uint32_t holidayDate = 0)
+    void ApplyTariff(uint16_t secondStartTime, uint32_t now, uint32_t holidayDate = 0, bool hasSundayPattern = true)
     {
         SetTime(now);
 
         const uint32_t dayEntryIDs[]  = { 1, 2, 3, 4, 5 };
         const uint16_t startTimes[]   = { 0, secondStartTime, 0, secondStartTime, 0 };
         const uint32_t componentIDs[] = { 1, 2, 3, 4, 5 };
+        const CharSpan labels[]       = { "1"_span, "2"_span, "3"_span, "4"_span, "5"_span };
         Structs::DayEntryStruct::Type dayEntries[5];
         Structs::TariffComponentStruct::Type tariffComponents[5];
         Structs::TariffPeriodStruct::Type tariffPeriods[5];
@@ -115,6 +116,7 @@ protected:
             dayEntries[i].dayEntryID              = dayEntryIDs[i];
             dayEntries[i].startTime               = startTimes[i];
             tariffComponents[i].tariffComponentID = componentIDs[i];
+            tariffComponents[i].label             = MakeOptional(DataModel::MakeNullable(labels[i]));
             tariffPeriods[i].dayEntryIDs          = DataModel::List<const uint32_t>(&dayEntryIDs[i], 1);
             tariffPeriods[i].tariffComponentIDs   = DataModel::List<const uint32_t>(&componentIDs[i], 1);
         }
@@ -129,7 +131,7 @@ protected:
         dayPatterns[1].dayEntryIDs  = DataModel::List<const uint32_t>(&dayEntryIDs[2], 2);
 
         Structs::CalendarPeriodStruct::Type calendarPeriods[1];
-        calendarPeriods[0].dayPatternIDs = dayPatternIDs;
+        calendarPeriods[0].dayPatternIDs = DataModel::List<const uint32_t>(dayPatternIDs, hasSundayPattern ? 2 : 1);
 
         SetNewValue(AttrType::kTariffInfo, Structs::TariffInformationStruct::Type());
         SetNewValue(AttrType::kTariffUnit, Clusters::Globals::TariffUnitEnum::kKWh);
@@ -177,12 +179,28 @@ protected:
         return date;
     }
 
-    uint32_t ReadCurrentDayEntryID()
+    uint32_t ReadDayEntryID(AttributeId attributeId)
     {
         uint32_t id = 0;
-        ReadValue<Structs::DayEntryStruct::DecodableType>(Attributes::CurrentDayEntry::Id,
-                                                          [&](const auto & entry) { id = entry.dayEntryID; });
+        ReadValue<Structs::DayEntryStruct::DecodableType>(attributeId, [&](const auto & entry) { id = entry.dayEntryID; });
         return id;
+    }
+
+    uint32_t ReadCurrentDayEntryID() { return ReadDayEntryID(Attributes::CurrentDayEntry::Id); }
+
+    // The tariff component of each entry has the same ID as the entry.
+    void ExpectNextDayEntry(uint32_t id, uint32_t date)
+    {
+        EXPECT_EQ(ReadDayEntryID(Attributes::NextDayEntry::Id), id);
+        ReadValue<uint32_t>(Attributes::NextDayEntryDate::Id, [&](uint32_t value) { EXPECT_EQ(value, date); });
+        ReadValue<DataModel::DecodableList<Structs::TariffComponentStruct::DecodableType>>(
+            Attributes::NextTariffComponents::Id, [&](const auto & components) {
+                auto iter = components.begin();
+                ASSERT_TRUE(iter.Next());
+                EXPECT_EQ(iter.GetValue().tariffComponentID, id);
+                EXPECT_FALSE(iter.Next());
+                EXPECT_SUCCESS(iter.GetStatus());
+            });
     }
 
     bool IsNull(AttributeId attributeId)
@@ -285,29 +303,73 @@ TEST_F(TestCommodityTariffTimeZone, DayWithSkippedHourLasts23Hours)
     EXPECT_EQ(ReadCurrentDayEntryID(), 1u);
 }
 
-TEST_F(TestCommodityTariffTimeZone, NextDayEntryIsNullIfItStartsAfterTheDayEnds)
+TEST_F(TestCommodityTariffTimeZone, NextDayEntrySkipsEntriesAfterTheDayEnds)
 {
     mDelegate.mStandardOffset = kHour;
     mDelegate.mHasDst         = true;
     const uint32_t midnight   = At(kDstStart, -1);
 
+    // The day lasts 23 hours, so these entries never start.
     for (uint16_t startTime : { uint16_t{ 23 * 60 }, uint16_t{ 23 * 60 + 30 } })
     {
         ApplyTariff(startTime, midnight);
         SyncAt(midnight);
         EXPECT_EQ(ReadCurrentDayEntryID(), 3u);
-        EXPECT_TRUE(IsNull(Attributes::NextDayEntry::Id));
-        EXPECT_TRUE(IsNull(Attributes::NextDayEntryDate::Id));
+        ExpectNextDayEntry(1, At(midnight, 23));
     }
 
     ApplyTariff(23 * 60 - 1, midnight);
     SyncAt(midnight);
-    EXPECT_FALSE(IsNull(Attributes::NextDayEntry::Id));
+    EXPECT_EQ(ReadDayEntryID(Attributes::NextDayEntry::Id), 4u);
 
-    // The same entry is reachable on a 24-hour day.
+    // The same start time is reached on a 24-hour day.
     ApplyTariff(23 * 60 + 30, At(midnight, 23));
     SyncAt(At(midnight, 23));
-    EXPECT_FALSE(IsNull(Attributes::NextDayEntry::Id));
+    EXPECT_EQ(ReadDayEntryID(Attributes::NextDayEntry::Id), 2u);
+}
+
+// NextDayEntry is the predicted next active entry, and is null only if it is not available
+// (Matter Application Cluster Specification 1.5.1, section 9.12.6.12).
+TEST_F(TestCommodityTariffTimeZone, LastEntryOfDayIsFollowedByFirstEntryOfNextDay)
+{
+    for (int32_t offsetHours : { -5, 0, 1 })
+    {
+        mDelegate.mStandardOffset = offsetHours * kHour;
+        const uint32_t midnight   = At(kDec26, -offsetHours);
+        ApplyTariff(6 * 60, midnight);
+
+        SyncAt(At(midnight, 5, 59));
+        EXPECT_EQ(ReadDayEntryID(Attributes::NextDayEntry::Id), 2u);
+        for (uint32_t now : { At(midnight, 6), At(midnight, 23, 59) })
+        {
+            SyncAt(now);
+            ExpectNextDayEntry(3, At(midnight, 24));
+        }
+        SyncAt(At(midnight, 24));
+        EXPECT_EQ(ReadCurrentDayEntryID(), 3u);
+        EXPECT_EQ(ReadCurrentDayEntryDate(), At(midnight, 24));
+    }
+}
+
+TEST_F(TestCommodityTariffTimeZone, LastEntryOfDayIsFollowedByIndividualDay)
+{
+    ApplyTariff(6 * 60, kDec26, At(kDec26, 24));
+    SyncAt(At(kDec26, 6));
+    ExpectNextDayEntry(5, At(kDec26, 24));
+}
+
+TEST_F(TestCommodityTariffTimeZone, NextDayEntryIsNullIfNextDayIsUnknown)
+{
+    // Friday: the next day is known. Saturday: no day pattern applies to the next day.
+    const uint32_t friday = kDec26 - kSecondsPerDay;
+    ApplyTariff(6 * 60, friday, 0, /* hasSundayPattern = */ false);
+    SyncAt(At(friday, 6));
+    ExpectNextDayEntry(1, kDec26);
+
+    SyncAt(At(kDec26, 6));
+    EXPECT_EQ(ReadCurrentDayEntryID(), 2u);
+    EXPECT_TRUE(IsNull(Attributes::NextDayEntry::Id));
+    EXPECT_TRUE(IsNull(Attributes::NextDayEntryDate::Id));
 }
 
 TEST_F(TestCommodityTariffTimeZone, DayWithRepeatedHourLasts25Hours)
