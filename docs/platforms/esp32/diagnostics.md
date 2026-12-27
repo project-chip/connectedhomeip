@@ -119,12 +119,6 @@ CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
 CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF=y
 ```
 
-## Example Integration
-
-The `examples/temperature-measurement-app/esp32/` demonstrates proper
-integration: For more information related to the retrieval of diagnostics
-through diagnosticlogs cluster refer Readme.md in app folder.
-
 # Using ESP32 Insights Integration
 
 This section describes how to integrate ESP Insights functionality for automatic
