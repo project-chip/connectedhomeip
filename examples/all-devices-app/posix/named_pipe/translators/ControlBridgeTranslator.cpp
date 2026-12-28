@@ -155,8 +155,11 @@ constexpr Field kMoveColor[] = {
     { "OptionsOverride", 3, Type::kUInt },
 };
 constexpr Field kStepColor[] = {
-    { "StepX", 0, Type::kInt },        { "StepY", 1, Type::kInt },            { "TransitionTime", 2, Type::kUInt },
-    { "OptionsMask", 3, Type::kUInt }, { "OptionsOverride", 4, Type::kUInt },
+    { "StepX", 0, Type::kInt },
+    { "StepY", 1, Type::kInt },
+    { "TransitionTime", 2, Type::kUInt },
+    { "OptionsMask", 3, Type::kUInt },
+    { "OptionsOverride", 4, Type::kUInt },
 };
 constexpr Field kMoveToColorTemperature[] = {
     { "ColorTemperatureMireds", 0, Type::kUInt },
@@ -173,8 +176,9 @@ constexpr Field kEnhancedMoveToHueAndSaturation[] = {
     { "OptionsMask", 3, Type::kUInt }, { "OptionsOverride", 4, Type::kUInt },
 };
 constexpr Field kColorLoopSet[] = {
-    { "UpdateFlags", 0, Type::kUInt }, { "Action", 1, Type::kUInt },      { "Direction", 2, Type::kUInt },
-    { "Time", 3, Type::kUInt },        { "StartHue", 4, Type::kUInt },    { "OptionsMask", 5, Type::kUInt },
+    { "UpdateFlags", 0, Type::kUInt },     { "Action", 1, Type::kUInt },
+    { "Direction", 2, Type::kUInt },       { "Time", 3, Type::kUInt },
+    { "StartHue", 4, Type::kUInt },        { "OptionsMask", 5, Type::kUInt },
     { "OptionsOverride", 6, Type::kUInt },
 };
 constexpr Field kMoveColorTemperature[] = {

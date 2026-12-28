@@ -1267,8 +1267,7 @@ TEST_F(TestNamedPipeTranslators, ControlBridgeTranslator)
     }
 
     // Commands without fields still carry an empty tag 2 structure.
-    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "ControlBridgeToggle"})"), mRegistry),
-              CHIP_NO_ERROR);
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "ControlBridgeToggle"})"), mRegistry), CHIP_NO_ERROR);
     {
         TLV::TLVReader reader;
         readFields(reader);
@@ -1287,9 +1286,9 @@ TEST_F(TestNamedPipeTranslators, ControlBridgeTranslator)
         "TransitionTime": 0, "OptionsMask": 0, "OptionsOverride": 0})"),
                                              mRegistry),
               CHIP_ERROR_INVALID_ARGUMENT);
-    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "ControlBridgeIdentify", "IdentifyTim": 10})"),
-                                             mRegistry),
-              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(
+        translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "ControlBridgeIdentify", "IdentifyTim": 10})"), mRegistry),
+        CHIP_ERROR_INVALID_ARGUMENT);
     EXPECT_EQ(translator.TranslateAndExecute(
                   kEndpoint, ParseJson(R"({"Name": "ControlBridgeRecallScene", "GroupID": 1, "SceneID": 2})"), mRegistry),
               CHIP_NO_ERROR);

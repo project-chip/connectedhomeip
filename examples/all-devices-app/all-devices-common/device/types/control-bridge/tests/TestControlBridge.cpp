@@ -79,7 +79,7 @@ using MoveToHueAndSaturation = ColorControl::Commands::MoveToHueAndSaturation::T
 class ActionPayload
 {
 public:
-    explicit ActionPayload(std::optional<EndpointId> endpointId = kControllerEndpoint,
+    explicit ActionPayload(std::optional<EndpointId> endpointId  = kControllerEndpoint,
                            const MoveToHueAndSaturation * fields = nullptr)
     {
         TLV::TLVWriter writer;
@@ -299,9 +299,9 @@ TEST_F(TestControlBridge, RegisterAndUnregister)
 TEST_F(TestControlBridge, ClientClustersFollowConfig)
 {
     ControlBridge minimal(MakeConfig(false /* withOptionalClients */));
-    EXPECT_EQ(ClientClusterIds(minimal),
-              (std::vector<ClusterId>{ Identify::Id, Groups::Id, OnOff::Id, LevelControl::Id, ScenesManagement::Id,
-                                       ColorControl::Id }));
+    EXPECT_EQ(
+        ClientClusterIds(minimal),
+        (std::vector<ClusterId>{ Identify::Id, Groups::Id, OnOff::Id, LevelControl::Id, ScenesManagement::Id, ColorControl::Id }));
 
     ControlBridge full(MakeConfig());
     EXPECT_EQ(ClientClusterIds(full),
@@ -472,8 +472,7 @@ TEST_F(TestControlBridge, OOBAccessorRejectsInvalidActions)
     EXPECT_EQ(mRegistry.HandleAction("SwitchToggle"_span, ActionPayload().Span()), CHIP_ERROR_NOT_FOUND);
     EXPECT_EQ(mRegistry.HandleAction("ControlBridgeToggle"_span, ActionPayload(kOtherEndpoint).Span()), CHIP_ERROR_NOT_FOUND);
 
-    EXPECT_EQ(mRegistry.HandleAction("ControlBridgeToggle"_span, ActionPayload(std::nullopt).Span()),
-              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(mRegistry.HandleAction("ControlBridgeToggle"_span, ActionPayload(std::nullopt).Span()), CHIP_ERROR_INVALID_ARGUMENT);
 
     controller.Unregister(mProvider);
 }
