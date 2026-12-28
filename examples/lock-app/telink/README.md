@@ -387,8 +387,13 @@ revision.
         -DCONFIG_COMPRESS_LZMA=y \
         -DCONFIG_CHIP_FACTORY_DATA=y \
         -DCONFIG_CHIP_FACTORY_DATA_BUILD=y \
-        -DCONFIG_CHIP_FACTORY_DATA_MERGE_WITH_FIRMWARE=y
+        -DCONFIG_CHIP_FACTORY_DATA_MERGE_WITH_FIRMWARE=y \
+        -DCONFIG_CHIP_DEVICE_SOFTWARE_VERSION=1
     ```
+
+    For the OTA target image, repeat the build with a separate build directory
+    and `-DCONFIG_CHIP_DEVICE_SOFTWARE_VERSION=2`. Keep the same flash layout,
+    signing configuration, product identifiers and SR150 firmware.
 
     The build is configured to download the `latest` SDK archive by default. If
     the published SDK is not compatible with the current application, developers
@@ -521,6 +526,17 @@ After provisioning, present the matching NFC credential to the `CLRC663` reader.
 The application accepts the requested lock action only when the transaction is
 authenticated and its endpoint key belongs to an occupied Matter user.
 
+Enable ECP using `CONFIG_ALIRO_NFC_ECP_ENABLE=y`.
+
+ECP (Enhanced Contactless Polling) support enables Apple Wallet Express Mode access with a compatible, provisioned Aliro Home Key. With Express Mode enabled, the user can lock or unlock the door without waking the iPhone, opening Apple Wallet, or manually authenticating with Face ID or a passcode.
+
+1. Bring a locked iPhone with a provisioned Home Key and Express Mode enabled close to the CLRC663 NFC reader. Verify that the requested lock/unlock action completes without manual interaction.
+2. After a successful transaction, the red LED indicates that the phone must be removed. Removal detection prevents repeated transactions while the phone remains in the field during the removal wait.
+3. Move the phone at least 5 cm away from the reader and keep it there for at least 2 seconds. Once removal is confirmed, the red LED turns off and the reader is ready for another tap.
+4. If removal is not confirmed within 5 seconds after the removal wait starts, the reader exits the wait, turns off the red LED, and resumes low-power card detection (LPCD). Remove the phone before the next tap and verify that a subsequent transaction succeeds.
+
+The 5-second recovery timeout prevents an indefinite wait for removal; it is not a guarantee against repeated transactions if a phone is left continuously in the field. The 5 cm separation is a reference test position, not a calibrated detection threshold.
+
 #### Aliro BLE transaction
 
 The following steps describe the previously validated BLE-only transaction with
@@ -552,6 +568,108 @@ The previously tested concurrent platform revisions are Zephyr
 `ccc4b4178e4a4e3e7f473715e65bfe2f60c44116`, HAL
 `bdf0d7927d31809340610b5e1575667e2d862110`, and controller SDK
 `53eb98b32ea79ed7ab38f5daabde0a78a7880cd9`.
+
+### Matter OTA test with Apple Home and chip-tool
+
+This Release 5 test uses an iPhone and Apple Home to commission the Tercel lock, followed by Matter Multi-Admin commissioning into `chip-tool`. The lock remains on its existing Thread network. The Linux OTA Provider must be reachable over IPv6 from that network. This scenario is the preferred validation path for Aliro. Direct `chip-tool` commissioning through a lab OpenThread Border Router has shown intermittent OTA transfer failures; the root cause has not been confirmed.
+
+#### Prerequisites
+
+- Flash the OTA-enabled Release 5 Tercel image (`merged.bin`) with software version 1. Use the same flash layout, signing configuration, product identifiers and SR150 firmware for the target image, with software version 2. The supplied test image `matter-aliro-r5-v11.ota` is an example version-2 OTA artifact; replace it with the appropriate release artifact if needed.
+- Commission the lock in Apple Home and complete Home Key provisioning. Verify NFC and BLE + UWB operation before starting OTA.
+- Build `chip-tool` and the Linux OTA Provider from the matching Matter checkout. The commands below assume `~/connectedhomeip` as the repository root and the following output paths. Follow the Telink Matter Developer's Guide for host and network setup.
+
+```bash
+cd ~/connectedhomeip
+source scripts/activate.sh -p all,telink
+./scripts/examples/gn_build_example.sh examples/ota-provider-app/linux \
+  out/ota-provider-app chip_config_network_layer_ble=false
+```
+
+If `chip-tool` has not been built yet:
+
+```bash
+cd ~/connectedhomeip/examples/chip-tool
+gn gen out
+ninja -C out
+```
+
+#### Step 1 — Terminal 1: Commission the lock into chip-tool
+
+For a clean, dedicated lab test only, stop any previous OTA Provider before clearing old local Matter test state. This deletes saved `chip-tool`/provider data under `/tmp/chip_*`; it does not remove fabrics from the lock. Use a clean test device or remove stale test fabrics as necessary, without deleting the Apple Home fabric. Do not clear state when reusing an existing test fabric.
+
+```bash
+cd ~/connectedhomeip
+pkill -f chip-ota-provider-app
+pgrep -af chip-ota-provider-app
+```
+
+Confirm that no provider process remains before clearing the test state:
+
+```bash
+sudo rm -rf /tmp/chip_*
+```
+
+On the iPhone:
+
+1. Open the Home app and select the lock.
+2. Open Accessory Settings (gear icon).
+3. Scroll down and tap **Turn On Pairing Mode**.
+4. In the **Accessory Ready to Connect** dialog, tap **Copy Code**.
+5. Immediately commission the lock using the newly generated code as `NEW_PAIRING_CODE`:
+
+```bash
+./examples/chip-tool/out/chip-tool pairing code 1 NEW_PAIRING_CODE
+```
+
+#### Step 2 — Terminal 2: Start the OTA Provider
+
+Copy the version-2 OTA file into the Matter repository root. Start the provider with a 512-byte BDX block size, recommended for the current reference test because larger blocks have exhibited transfer retries.
+
+```bash
+cd ~/connectedhomeip
+./out/ota-provider-app/chip-ota-provider-app \
+  -f matter-aliro-r5-v11.ota --maxBDXBlockSize 512
+```
+
+Keep the provider running. A block size of 1024 bytes can also be tested; if transfer issues occur, retry with 512 bytes. Stop the provider before restarting it with another block size.
+
+#### Step 3 — Terminal 1: Commission and configure the OTA Provider
+
+The example uses lock node ID 1, provider node ID 100, and the default `chip-tool` controller node ID 112233. The default provider setup PIN is 20202021. Both nodes must be commissioned into the same `chip-tool` fabric.
+
+```bash
+./examples/chip-tool/out/chip-tool pairing onnetwork 100 20202021
+```
+
+Configure the provider ACL to preserve controller administration (privilege 5) and allow the lock to operate against the provider (privilege 3). The example assumes provider-local fabric index 1 and endpoint 0. Adjust the controller/node IDs and fabric index if your setup differs; do not overwrite unrelated ACL entries on a shared provider.
+
+```bash
+./examples/chip-tool/out/chip-tool accesscontrol write acl \
+  '[{"fabricIndex":1,"privilege":5,"authMode":2,"subjects":[112233],"targets":null},{"fabricIndex":1,"privilege":3,"authMode":2,"subjects":[1],"targets":null}]' \
+  100 0
+```
+
+#### Step 4 — Terminal 1: Trigger OTA
+
+```bash
+./examples/chip-tool/out/chip-tool otasoftwareupdaterequestor \
+  announce-otaprovider 100 0 0 0 1 0
+```
+
+Monitor the provider and device UART logs. Aliro NFC and BLE + UWB remain enabled during the download; verify lock/unlock operations while the image is being transferred. The device reboots when applying the update, so access is temporarily unavailable during reboot.
+
+#### Step 5 — Verify the update
+
+After the device reboots, confirm the target software version in UART and via `chip-tool`:
+
+```bash
+./examples/chip-tool/out/chip-tool basicinformation read software-version 1 0
+```
+
+Expected UART output: `I: SW Version: 2, prerelease`.
+
+Verify that Apple Home and chip-tool access, provisioned Home Key credentials, NFC and BLE + UWB lock/unlock operations still work after reboot. See the Release 5 Aliro SDK technical guide for the full UART example and additional validation details.
 
 ### Current limitations
 
