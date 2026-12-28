@@ -59,6 +59,7 @@
 #include <system/TLVPacketBufferBackingStore.h>
 
 #include <algorithm>
+#include <cstring>
 #include <optional>
 #include <vector>
 
@@ -112,10 +113,27 @@ Platform::UniquePtr<BindingCommand> MakeCommand(CommandType command = {})
     return Platform::UniquePtr<BindingCommand>(Platform::New<SimpleBindingCommand<CommandType>>(std::move(command)));
 }
 
-/// Receives the commands sent to the bound peer and records the path and fields of the last one.
+void ExpectHueAndSaturation(const std::vector<uint8_t> & fields, uint8_t hue, uint8_t saturation)
+{
+    TLV::TLVReader reader;
+    reader.Init(fields.data(), fields.size());
+    ASSERT_SUCCESS(reader.Next());
+    ColorControl::Commands::MoveToHueAndSaturation::DecodableType command;
+    ASSERT_SUCCESS(DataModel::Decode(reader, command));
+    EXPECT_EQ(command.hue, hue);
+    EXPECT_EQ(command.saturation, saturation);
+}
+
+/// Receives the commands sent to the bound peer and records the path and fields of each one.
 class InvokeRecorder : public Messaging::UnsolicitedMessageHandler, public Messaging::ExchangeDelegate
 {
 public:
+    struct Command
+    {
+        ConcreteCommandPath path;
+        std::vector<uint8_t> fields;
+    };
+
     CHIP_ERROR OnUnsolicitedMessageReceived(const PayloadHeader & header, ExchangeDelegate *& delegate) override
     {
         delegate = this;
@@ -145,26 +163,23 @@ public:
         ReturnErrorOnFailure(path.GetEndpointId(&endpoint));
         ReturnErrorOnFailure(path.GetClusterId(&cluster));
         ReturnErrorOnFailure(path.GetCommandId(&commandId));
-        lastPath.emplace(endpoint, cluster, commandId);
 
         TLV::TLVReader fieldsReader;
         ReturnErrorOnFailure(command.GetFields(&fieldsReader));
+        uint8_t fields[64];
         TLV::TLVWriter writer;
-        writer.Init(lastFields);
+        writer.Init(fields);
         ReturnErrorOnFailure(writer.CopyElement(TLV::AnonymousTag(), fieldsReader));
         ReturnErrorOnFailure(writer.Finalize());
-        lastFieldsLength = writer.GetLengthWritten();
-        ++count;
+        received.push_back({ ConcreteCommandPath(endpoint, cluster, commandId),
+                             std::vector<uint8_t>(fields, fields + writer.GetLengthWritten()) });
         // A failure response completes the exchange without requiring a peer cluster implementation.
         return StatusResponse::Send(Protocols::InteractionModel::Status::Failure, exchange, false /* expectResponse */);
     }
 
     void OnResponseTimeout(Messaging::ExchangeContext * exchange) override {}
 
-    size_t count = 0;
-    std::optional<ConcreteCommandPath> lastPath;
-    uint8_t lastFields[64];
-    size_t lastFieldsLength = 0;
+    std::vector<Command> received;
 };
 
 /**
@@ -253,11 +268,11 @@ protected:
     void ExpectCommand(ClusterId cluster, CommandId command, size_t count)
     {
         DrainAndServiceIO();
-        ASSERT_EQ(mRecorder.count, count);
-        ASSERT_TRUE(mRecorder.lastPath.has_value());
-        EXPECT_EQ(mRecorder.lastPath->mEndpointId, kPeerEndpoint);
-        EXPECT_EQ(mRecorder.lastPath->mClusterId, cluster);
-        EXPECT_EQ(mRecorder.lastPath->mCommandId, command);
+        ASSERT_EQ(mRecorder.received.size(), count);
+        const ConcreteCommandPath & path = mRecorder.received.back().path;
+        EXPECT_EQ(path.mEndpointId, kPeerEndpoint);
+        EXPECT_EQ(path.mClusterId, cluster);
+        EXPECT_EQ(path.mCommandId, command);
     }
 
     Testing::TestServerClusterContext mContext;
@@ -335,7 +350,7 @@ TEST_F(TestControlBridge, DispatchSendsToBoundPeer)
     // No binding exists for On/Off, so nothing is sent.
     EXPECT_SUCCESS(controller.Dispatch(MakeCommand<OnOff::Commands::On::Type>()));
     DrainAndServiceIO();
-    EXPECT_EQ(mRecorder.count, 1U);
+    EXPECT_EQ(mRecorder.received.size(), 1U);
 }
 
 TEST_F(TestControlBridge, OOBAccessorSendsCommands)
@@ -431,35 +446,45 @@ TEST_F(TestControlBridge, OOBAccessorSendsCommands)
     ASSERT_SUCCESS(
         mRegistry.HandleAction("ControlBridgeMoveToHueAndSaturation"_span, ActionPayload(kControllerEndpoint, &fields).Span()));
     ExpectCommand(ColorControl::Id, CC::MoveToHueAndSaturation::Id, ++count);
-
-    TLV::TLVReader reader;
-    reader.Init(mRecorder.lastFields, mRecorder.lastFieldsLength);
-    ASSERT_SUCCESS(reader.Next());
-    CC::MoveToHueAndSaturation::DecodableType received;
-    ASSERT_SUCCESS(DataModel::Decode(reader, received));
-    EXPECT_EQ(received.hue, 120);
-    EXPECT_EQ(received.saturation, 254);
+    ExpectHueAndSaturation(mRecorder.received.back().fields, 120, 254);
 }
 
-TEST_F(TestControlBridge, OOBAccessorQueuesUnicastCommands)
+TEST_F(TestControlBridge, OOBAccessorSendsQueuedUnicastCommand)
 {
-    // The binding refers to a fabric the device does not know, so session setup cannot start and the
-    // command stays queued, holding its own copy of the action's fields.
-    constexpr FabricIndex kUnknownFabricIndex = 200;
-    ASSERT_SUCCESS(mBindingManager.GetBindingTable().Add(Binding::TableEntry::ForNode(
-        kUnknownFabricIndex, 0x1234 /* node */, kControllerEndpoint, 1 /* remote */, ColorControl::Id)));
+    // A binding holds at most one pending command, so the queued Color Control command and the
+    // On/Off command that sends it after the session exists use separate bindings to the same peer.
+    AddPeerBinding(ColorControl::Id);
+    AddPeerBinding(OnOff::Id);
+    VerifyOrReturn(!HasFailure());
 
     ControlBridge controller(MakeConfig());
     ASSERT_SUCCESS(controller.Register(kControllerEndpoint, mProvider));
+    auto unregister = MakeDefer([&] { controller.Unregister(mProvider); });
     RegisterOOBAccessors(controller, mRegistry);
 
+    ExpireSessionBobToAlice();
     MoveToHueAndSaturation fields;
-    const uint32_t sentBefore = GetLoopback().mSentMessageCount;
-    EXPECT_SUCCESS(
-        mRegistry.HandleAction("ControlBridgeMoveToHueAndSaturation"_span, ActionPayload(kControllerEndpoint, &fields).Span()));
-    EXPECT_EQ(GetLoopback().mSentMessageCount, sentBefore);
+    fields.hue        = 120;
+    fields.saturation = 254;
+    ActionPayload payload(kControllerEndpoint, &fields);
+    uint8_t action[64];
+    ASSERT_LE(payload.Span().size(), sizeof(action));
+    memcpy(action, payload.Span().data(), payload.Span().size());
+    ASSERT_SUCCESS(mRegistry.HandleAction("ControlBridgeMoveToHueAndSaturation"_span, ByteSpan(action, payload.Span().size())));
+    // The queued command must hold its own copy of the fields.
+    memset(action, 0, sizeof(action));
+    DrainAndServiceIO();
+    EXPECT_TRUE(mRecorder.received.empty());
 
-    controller.Unregister(mProvider);
+    ASSERT_SUCCESS(CreateCASESessionBobToAlice());
+    ASSERT_SUCCESS(mRegistry.HandleAction("ControlBridgeToggle"_span, ActionPayload().Span()));
+    DrainAndServiceIO();
+
+    auto queued = std::find_if(mRecorder.received.begin(), mRecorder.received.end(),
+                               [](const InvokeRecorder::Command & command) { return command.path.mClusterId == ColorControl::Id; });
+    ASSERT_NE(queued, mRecorder.received.end());
+    EXPECT_EQ(queued->path.mCommandId, ColorControl::Commands::MoveToHueAndSaturation::Id);
+    ExpectHueAndSaturation(queued->fields, 120, 254);
 }
 
 TEST_F(TestControlBridge, OOBAccessorRejectsInvalidActions)
