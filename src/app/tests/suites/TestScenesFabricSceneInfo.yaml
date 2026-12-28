@@ -592,6 +592,101 @@ tests:
                   },
               ]
 
+    - label: "Wait for the two-second transition to finish"
+      cluster: "DelayCommands"
+      command: "WaitForMs"
+      arguments:
+          values:
+              - name: "ms"
+                value: 2500
+
+    - label: "Confirm the Off scene restored its own level"
+      cluster: "Level Control"
+      command: "readAttribute"
+      attribute: "CurrentLevel"
+      response:
+          value: 250
+
+    - label: "Replace the scene with an On scene without Level Control"
+      command: "AddScene"
+      arguments:
+          values:
+              - name: "GroupID"
+                value: G2
+              - name: "SceneID"
+                value: 0x01
+              - name: "TransitionTime"
+                value: 0
+              - name: "SceneName"
+                value: "OnOnly"
+              - name: "ExtensionFieldSetStructs"
+                value:
+                    [
+                        {
+                            ClusterID: 0x0006,
+                            AttributeValueList:
+                                [{ AttributeID: 0x0000, ValueUnsigned8: 0x01 }],
+                        },
+                    ]
+      response:
+          values:
+              - name: "Status"
+                value: 0
+
+    - label: "Start a move that would switch the endpoint off at minimum level"
+      cluster: "Level Control"
+      command: "MoveToLevelWithOnOff"
+      arguments:
+          values:
+              - name: "Level"
+                value: 1
+              - name: "TransitionTime"
+                value: 20
+              - name: "OptionsMask"
+                value: 1
+              - name: "OptionsOverride"
+                value: 1
+
+    - label: "TH sends a RecallScene command for Scene 1 Group 2"
+      command: "RecallScene"
+      arguments:
+          values:
+              - name: "GroupID"
+                value: G2
+              - name: "SceneID"
+                value: 0x01
+
+    - label: "Wait for the two-second transition to finish"
+      cluster: "DelayCommands"
+      command: "WaitForMs"
+      arguments:
+          values:
+              - name: "ms"
+                value: 2500
+
+    - label: "The superseded move must not turn the endpoint off"
+      cluster: "On/Off"
+      command: "readAttribute"
+      attribute: "OnOff"
+      response:
+          value: true
+
+    - label: "Confirm the FabricSceneInfo attribute was properly updated"
+      command: "readAttribute"
+      attribute: "FabricSceneInfo"
+      response:
+          value:
+              [
+                  {
+                      SceneCount: 3,
+                      CurrentScene: 0x01,
+                      CurrentGroup: G2,
+                      FabricIndex: th1FabricIndex,
+                      SceneValid: true,
+                      RemainingCapacity: fabricCapacity - 3,
+                  },
+              ]
+
     - label: "Remove Active scene"
       command: "RemoveScene"
       arguments:
