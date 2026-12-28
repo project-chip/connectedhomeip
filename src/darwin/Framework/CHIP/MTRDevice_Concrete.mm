@@ -4028,6 +4028,8 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
                                queue:(dispatch_queue_t)queue
                           completion:(MTRDeviceResponseHandler)completion
 {
+    // Read before the clamp below: MTRDevice.h documents an interval under 1 ms as ignoring the expected values.
+    BOOL expectedValuesCanExpire = expectedValueInterval && [expectedValueInterval compare:@(1)] != NSOrderedAscending;
     if (!expectedValueInterval || ([expectedValueInterval compare:@(0)] == NSOrderedAscending)) {
         expectedValues = nil;
     } else {
@@ -4051,7 +4053,9 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
     NSMutableArray<MTRAttributePath *> * attributePaths = nil;
     NSDate * expectedValuesExpiry;
     if (expectedValues) {
-        expectedValuesExpiry = [NSDate dateWithTimeIntervalSinceNow:(expectedValueInterval.doubleValue / 1000)];
+        if (expectedValuesCanExpire && expectedValues.count > 0) {
+            expectedValuesExpiry = [NSDate dateWithTimeIntervalSinceNow:(expectedValueInterval.doubleValue / 1000)];
+        }
         [self setExpectedValues:expectedValues expectedValueInterval:expectedValueInterval expectedValueID:&expectedValueID];
         attributePaths = [NSMutableArray array];
         for (NSDictionary<NSString *, id> * expectedValue in expectedValues) {

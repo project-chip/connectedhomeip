@@ -6561,6 +6561,26 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
                          withExpectedValue:(BOOL)withExpectedValue
                                 completion:(void (^)(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error, BOOL accessoryIsOn))completion
 {
+    NSArray<NSDictionary<NSString *, id> *> * expectedValues = nil;
+    if (withExpectedValue) {
+        expectedValues = @[ @{
+            MTRAttributePathKey : [MTRAttributePath attributePathWithEndpointID:@(1)
+                                                                      clusterID:@(MTRClusterIDTypeOnOffID)
+                                                                    attributeID:@(MTRAttributeIDTypeClusterOnOffAttributeOnOffID)],
+            MTRDataKey : @ { MTRTypeKey : MTRBooleanValueType, MTRValueKey : @(YES) },
+        } ];
+    }
+    [self _invokeOnBehindHeldQueueForSeconds:holdSeconds
+                       expectedValueInterval:expectedValueInterval
+                              expectedValues:expectedValues
+                                  completion:completion];
+}
+
+- (void)_invokeOnBehindHeldQueueForSeconds:(NSTimeInterval)holdSeconds
+                     expectedValueInterval:(NSNumber * _Nullable)expectedValueInterval
+                            expectedValues:(NSArray<NSDictionary<NSString *, id> *> * _Nullable)expectedValues
+                                completion:(void (^)(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error, BOOL accessoryIsOn))completion
+{
     __auto_type * device = [MTRDevice deviceWithNodeID:kDeviceId1 deviceController:sController];
     MTRBaseDevice * baseDevice = GetConnectedDevice();
     dispatch_queue_t queue = dispatch_get_main_queue();
@@ -6585,16 +6605,6 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
         workCompletion(MTRAsyncWorkComplete);
     }];
     [device.asyncWorkQueue enqueueWorkItem:blockingItem description:@"Blocking work item"];
-
-    NSArray<NSDictionary<NSString *, id> *> * expectedValues = nil;
-    if (withExpectedValue) {
-        expectedValues = @[ @{
-            MTRAttributePathKey : [MTRAttributePath attributePathWithEndpointID:@(1)
-                                                                      clusterID:@(MTRClusterIDTypeOnOffID)
-                                                                    attributeID:@(MTRAttributeIDTypeClusterOnOffAttributeOnOffID)],
-            MTRDataKey : @ { MTRTypeKey : MTRBooleanValueType, MTRValueKey : @(YES) },
-        } ];
-    }
 
     __block NSArray<NSDictionary<NSString *, id> *> * invokeValues = nil;
     __block NSError * invokeError = nil;
@@ -6667,6 +6677,32 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     [self _invokeOnBehindHeldQueueForSeconds:2
                        expectedValueInterval:nil
                            withExpectedValue:NO
+                                  completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error, BOOL accessoryIsOn) {
+                                      XCTAssertTrue(accessoryIsOn);
+                                      XCTAssertNil(error);
+                                      XCTAssertEqual(values.count, 1);
+                                  }];
+}
+
+- (void)test045n_MTRDeviceInvokeWithEmptyExpectedValuesWhileQueued
+{
+    // An empty expectedValues array installs no expected value, so there is nothing to expire and the On is sent.
+    [self _invokeOnBehindHeldQueueForSeconds:2
+                       expectedValueInterval:@(500)
+                              expectedValues:@[]
+                                  completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error, BOOL accessoryIsOn) {
+                                      XCTAssertTrue(accessoryIsOn);
+                                      XCTAssertNil(error);
+                                      XCTAssertEqual(values.count, 1);
+                                  }];
+}
+
+- (void)test045o_MTRDeviceInvokeWithZeroExpectedValueIntervalWhileQueued
+{
+    // An interval below 1 ms is documented as ignoring the expected values, so the On is sent however long it waited.
+    [self _invokeOnBehindHeldQueueForSeconds:2
+                       expectedValueInterval:@(0)
+                           withExpectedValue:YES
                                   completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error, BOOL accessoryIsOn) {
                                       XCTAssertTrue(accessoryIsOn);
                                       XCTAssertNil(error);
