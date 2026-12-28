@@ -173,8 +173,10 @@ Status OnOffServer::getOnOffValue(chip::EndpointId endpoint, bool * currentOnOff
  * @param endpoint   Ver.: always
  * @param command   Ver.: always
  * @param initiatedByLevelChange   Ver.: always
+ * @param initiatedByScene Restore scene state without triggering command effects.
  */
-Status OnOffServer::setOnOffValue(chip::EndpointId endpoint, chip::CommandId command, bool initiatedByLevelChange)
+Status OnOffServer::setOnOffValue(chip::EndpointId endpoint, chip::CommandId command, bool initiatedByLevelChange,
+                                  bool initiatedByScene)
 {
     MATTER_TRACE_SCOPE("setOnOffValue", "OnOff");
     Status status;
@@ -237,19 +239,21 @@ Status OnOffServer::setOnOffValue(chip::EndpointId endpoint, chip::CommandId com
             return status;
         }
 
-        if (!initiatedByLevelChange)
+        if (!initiatedByScene && !initiatedByLevelChange)
         {
             Internal::LevelControl::EffectCallback(endpoint, newValue);
         }
 
-        Internal::ModeSelect::UpdateCurrentModeToOnMode(endpoint);
-        Internal::ModeBase::UpdateCurrentModeToOnMode(endpoint);
+        // Scene handlers restore their own modes.
+        if (!initiatedByScene)
+        {
+            Internal::ModeSelect::UpdateCurrentModeToOnMode(endpoint);
+            Internal::ModeBase::UpdateCurrentModeToOnMode(endpoint);
+        }
     }
     else // Set Off
     {
-        // If initiatedByLevelChange is false, then we assume that the level change
-        // ZCL stuff has not happened and we do it here
-        if (initiatedByLevelChange || !Internal::LevelControl::EffectCallback(endpoint, newValue))
+        if (initiatedByScene || initiatedByLevelChange || !Internal::LevelControl::EffectCallback(endpoint, newValue))
         {
             // write the new on/off value
             status = Attributes::OnOff::Set(endpoint, newValue);
@@ -267,10 +271,10 @@ Status OnOffServer::setOnOffValue(chip::EndpointId endpoint, chip::CommandId com
         }
     }
 
-    //  the scene has been changed (the value of on/off has changed) so
-    //  the current scene as described in the attribute table is invalid,
-    //  so mark it as invalid (just writes the valid/invalid attribute)
-    Internal::Scenes::MarkInvalid(endpoint);
+    if (!initiatedByScene)
+    {
+        Internal::Scenes::MarkInvalid(endpoint);
+    }
 
     // The returned status is based solely on the On/Off cluster.  Errors in the
     // Level Control and/or Scenes cluster are ignored.

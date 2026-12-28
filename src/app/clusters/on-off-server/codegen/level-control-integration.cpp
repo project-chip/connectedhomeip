@@ -22,6 +22,15 @@
 
 namespace chip::app::Clusters::OnOff::Internal::LevelControl {
 
+void CancelOnOffTransition(EndpointId endpoint)
+{
+    if (emberAfContainsServer(endpoint, Clusters::LevelControl::Id) &&
+        LevelControlHasFeature(endpoint, Clusters::LevelControl::Feature::kOnOff))
+    {
+        LevelControlServer::CancelOnOffTransition(endpoint);
+    }
+}
+
 bool EffectCallback(EndpointId endpoint, bool newValue)
 {
     VerifyOrReturnValue(emberAfContainsServer(endpoint, Clusters::LevelControl::Id), false);
