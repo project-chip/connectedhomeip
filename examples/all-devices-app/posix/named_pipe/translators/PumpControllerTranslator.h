@@ -24,7 +24,7 @@ namespace chip::app::NamedPipe {
 /**
  * Translates named-pipe JSON into the Pump Controller OOB actions, which send commands to the peers
  * bound to the controller endpoint. Keys are the Matter field names of the command, and null encodes
- * a null field. Absent keys are not sent, so the bound server rejects a missing mandatory field:
+ * a null field. A missing mandatory key or an unknown key fails with CHIP_ERROR_INVALID_ARGUMENT:
  *
  *   {"Name": "PumpOn", "EndpointId": 1}
  *   {"Name": "PumpMoveToLevel", "EndpointId": 1, "Level": 128, "TransitionTime": null,

@@ -1163,10 +1163,24 @@ TEST_F(TestNamedPipeTranslators, PumpControllerTranslator)
         readFields(reader);
     }
 
-    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "PumpMoveToLevel", "Level": "high"})"), mRegistry),
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "PumpMoveToLevel", "Level": "high",
+        "TransitionTime": null, "OptionsMask": 0, "OptionsOverride": 0})"),
+                                             mRegistry),
               CHIP_ERROR_INVALID_ARGUMENT);
-    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "PumpMoveToLevel", "Level": -1})"), mRegistry),
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "PumpMoveToLevel", "Level": -1,
+        "TransitionTime": null, "OptionsMask": 0, "OptionsOverride": 0})"),
+                                             mRegistry),
               CHIP_ERROR_INVALID_ARGUMENT);
+    // Missing mandatory key, misspelled key, and an optional key left out.
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "PumpMoveToLevel", "TransitionTime": null,
+        "OptionsMask": 0, "OptionsOverride": 0})"),
+                                             mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "PumpIdentify", "IdentifyTim": 10})"), mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "PumpRecallScene", "GroupID": 1, "SceneID": 2})"),
+                                             mRegistry),
+              CHIP_NO_ERROR);
     EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "UnknownAction"})"), mRegistry),
               CHIP_ERROR_NOT_FOUND);
 }

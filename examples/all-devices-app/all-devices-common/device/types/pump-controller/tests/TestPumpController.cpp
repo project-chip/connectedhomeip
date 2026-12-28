@@ -21,7 +21,10 @@
 
 #include <app/CASEClientPool.h>
 #include <app/CASESessionManager.h>
+#include <app/MessageDef/InvokeRequestMessage.h>
 #include <app/OperationalSessionSetupPool.h>
+#include <app/StatusResponse.h>
+#include <app/data-model/Decode.h>
 #include <app/data-model/Encode.h>
 #include <app/server-cluster/testing/TestServerClusterContext.h>
 #include <binding-handler/BindingHandler.h>
@@ -29,6 +32,7 @@
 #include <clusters/Binding/Ids.h>
 #include <clusters/Descriptor/Ids.h>
 #include <clusters/FlowMeasurement/Ids.h>
+#include <clusters/Groups/Commands.h>
 #include <clusters/Groups/Ids.h>
 #include <clusters/Identify/Commands.h>
 #include <clusters/Identify/Ids.h>
@@ -38,20 +42,21 @@
 #include <clusters/OnOff/Ids.h>
 #include <clusters/PressureMeasurement/Ids.h>
 #include <clusters/PumpConfigurationAndControl/Ids.h>
+#include <clusters/ScenesManagement/Commands.h>
 #include <clusters/ScenesManagement/Ids.h>
 #include <clusters/TemperatureMeasurement/Ids.h>
 #include <clusters/Thermostat/Commands.h>
 #include <credentials/GroupDataProviderImpl.h>
-#include <crypto/DefaultSessionKeystore.h>
 #include <data-model-providers/codedriven/CodeDrivenDataModelProvider.h>
 #include <lib/core/TLV.h>
-#include <lib/support/TestGroupData.h>
+#include <lib/support/Defer.h>
 #include <lib/support/TestPersistentStorageDelegate.h>
 #include <lib/support/TimerDelegateMock.h>
 #include <lib/support/tests/ExtraPwTestMacros.h>
 #include <messaging/tests/MessagingContext.h>
 #include <oob-accessors/InMemoryOOBAccessorRegistry.h>
 #include <platform/CHIPDeviceLayer.h>
+#include <system/TLVPacketBufferBackingStore.h>
 
 #include <algorithm>
 #include <optional>
@@ -65,6 +70,7 @@ namespace {
 
 constexpr EndpointId kControllerEndpoint = 1;
 constexpr EndpointId kOtherEndpoint      = 2;
+constexpr EndpointId kPeerEndpoint       = 42;
 
 using MoveToLevel = LevelControl::Commands::MoveToLevel::Type;
 
@@ -105,6 +111,61 @@ Platform::UniquePtr<BindingCommand> MakeCommand(CommandType command = {})
     return Platform::UniquePtr<BindingCommand>(Platform::New<SimpleBindingCommand<CommandType>>(std::move(command)));
 }
 
+/// Receives the commands sent to the bound peer and records the path and fields of the last one.
+class InvokeRecorder : public Messaging::UnsolicitedMessageHandler, public Messaging::ExchangeDelegate
+{
+public:
+    CHIP_ERROR OnUnsolicitedMessageReceived(const PayloadHeader & header, ExchangeDelegate *& delegate) override
+    {
+        delegate = this;
+        return CHIP_NO_ERROR;
+    }
+
+    CHIP_ERROR OnMessageReceived(Messaging::ExchangeContext * exchange, const PayloadHeader & header,
+                                 System::PacketBufferHandle && payload) override
+    {
+        VerifyOrReturnError(header.HasMessageType(Protocols::InteractionModel::MsgType::InvokeCommandRequest),
+                            CHIP_ERROR_INVALID_MESSAGE_TYPE);
+        System::PacketBufferTLVReader reader;
+        reader.Init(std::move(payload));
+        InvokeRequestMessage::Parser request;
+        ReturnErrorOnFailure(request.Init(reader));
+        InvokeRequests::Parser commands;
+        ReturnErrorOnFailure(request.GetInvokeRequests(&commands));
+        ReturnErrorOnFailure(commands.Next());
+        commands.GetReader(&reader);
+        CommandDataIB::Parser command;
+        ReturnErrorOnFailure(command.Init(reader));
+        CommandPathIB::Parser path;
+        ReturnErrorOnFailure(command.GetPath(&path));
+        EndpointId endpoint;
+        ClusterId cluster;
+        CommandId commandId;
+        ReturnErrorOnFailure(path.GetEndpointId(&endpoint));
+        ReturnErrorOnFailure(path.GetClusterId(&cluster));
+        ReturnErrorOnFailure(path.GetCommandId(&commandId));
+        lastPath.emplace(endpoint, cluster, commandId);
+
+        TLV::TLVReader fieldsReader;
+        ReturnErrorOnFailure(command.GetFields(&fieldsReader));
+        TLV::TLVWriter writer;
+        writer.Init(lastFields);
+        ReturnErrorOnFailure(writer.CopyElement(TLV::AnonymousTag(), fieldsReader));
+        ReturnErrorOnFailure(writer.Finalize());
+        lastFieldsLength = writer.GetLengthWritten();
+        ++count;
+        // A failure response completes the exchange without requiring a peer cluster implementation.
+        return StatusResponse::Send(Protocols::InteractionModel::Status::Failure, exchange, false /* expectResponse */);
+    }
+
+    void OnResponseTimeout(Messaging::ExchangeContext * exchange) override {}
+
+    size_t count = 0;
+    std::optional<ConcreteCommandPath> lastPath;
+    uint8_t lastFields[64];
+    size_t lastFieldsLength = 0;
+};
+
 /**
  * PumpController fixture with a BindingHandler initialized on a real Binding::Manager, backed by a
  * loopback messaging stack and a real CASESessionManager.
@@ -116,10 +177,10 @@ public:
     {
         LoopbackMessagingContext::SetUp();
         VerifyOrReturn(!HasFailure());
-
-        mGroupDataProvider.SetStorageDelegate(&mGroupStorage);
-        mGroupDataProvider.SetSessionKeystore(&mKeystore);
-        ASSERT_SUCCESS(mGroupDataProvider.Init());
+        ExpireSessionBobToAlice();
+        ExpireSessionAliceToBob();
+        ASSERT_SUCCESS(CreateCASESessionBobToAlice());
+        ASSERT_SUCCESS(CreateCASESessionAliceToBob());
 
         CASESessionManagerConfig config;
         config.sessionInitParams.sessionManager    = &GetSecureSessionManager();
@@ -132,17 +193,18 @@ public:
 
         ASSERT_SUCCESS(
             mBindingHandler.Init(mBindingManager, { &GetFabricTable(), &mCASESessionManager, &mStorage }, GetExchangeManager()));
+        ASSERT_SUCCESS(
+            GetExchangeManager().RegisterUnsolicitedMessageHandlerForProtocol(Protocols::InteractionModel::Id, &mRecorder));
     }
 
     void TearDown() override
     {
         DrainAndServiceIO();
         mRegistry.Clear();
+        EXPECT_SUCCESS(GetExchangeManager().UnregisterUnsolicitedMessageHandlerForProtocol(Protocols::InteractionModel::Id));
         mBindingHandler.Shutdown();
         mBindingManager.Shutdown();
         mCASESessionManager.Shutdown();
-        Credentials::SetGroupDataProvider(nullptr);
-        mGroupDataProvider.Finish();
         LoopbackMessagingContext::TearDown();
     }
 
@@ -186,20 +248,20 @@ protected:
         return std::vector<ClusterId>(clusters.begin(), clusters.end());
     }
 
-    /// Provisions group keys for the Bob fabric so that group commands reach the loopback transport.
-    void ProvisionGroupKeys()
+    void AddPeerBinding(ClusterId clusterId)
     {
-        Credentials::SetGroupDataProvider(&mGroupDataProvider);
-        uint8_t buffer[sizeof(CompressedFabricId)];
-        MutableByteSpan compressedFabricId(buffer);
-        ASSERT_SUCCESS(GetBobFabric()->GetCompressedFabricIdBytes(compressedFabricId));
-        ASSERT_SUCCESS(GroupTesting::InitData(&mGroupDataProvider, GetBobFabricIndex(), compressedFabricId));
+        ASSERT_SUCCESS(mBindingManager.GetBindingTable().Add(Binding::TableEntry::ForNode(
+            GetBobFabricIndex(), GetAliceFabric()->GetNodeId(), kControllerEndpoint, kPeerEndpoint, clusterId)));
     }
 
-    void AddGroupBinding(ClusterId clusterId)
+    void ExpectCommand(ClusterId cluster, CommandId command, size_t count)
     {
-        ASSERT_SUCCESS(mBindingManager.GetBindingTable().Add(
-            Binding::TableEntry::ForGroup(GetBobFabricIndex(), GetFriendsGroupId(), kControllerEndpoint, clusterId)));
+        DrainAndServiceIO();
+        ASSERT_EQ(mRecorder.count, count);
+        ASSERT_TRUE(mRecorder.lastPath.has_value());
+        EXPECT_EQ(mRecorder.lastPath->mEndpointId, kPeerEndpoint);
+        EXPECT_EQ(mRecorder.lastPath->mClusterId, cluster);
+        EXPECT_EQ(mRecorder.lastPath->mCommandId, command);
     }
 
     Testing::TestServerClusterContext mContext;
@@ -208,14 +270,13 @@ protected:
     InMemoryOOBAccessorRegistry mRegistry;
 
     TestPersistentStorageDelegate mStorage;
-    TestPersistentStorageDelegate mGroupStorage;
-    Crypto::DefaultSessionKeystore mKeystore;
     Credentials::GroupDataProviderImpl mGroupDataProvider;
     CASEClientPool<2> mCASEClientPool;
     OperationalSessionSetupPool<2> mSessionSetupPool;
     CASESessionManager mCASESessionManager;
     Binding::Manager mBindingManager;
     BindingHandler mBindingHandler;
+    InvokeRecorder mRecorder;
 };
 
 TEST_F(TestPumpController, RegisterAndUnregister)
@@ -264,50 +325,101 @@ TEST_F(TestPumpController, DispatchRejectsNullAndDisabledClusters)
     controller.Unregister(mProvider);
 }
 
-TEST_F(TestPumpController, DispatchSendsToGroupBinding)
+TEST_F(TestPumpController, DispatchSendsToBoundPeer)
 {
-    ProvisionGroupKeys();
-    AddGroupBinding(OnOff::Id);
+    AddPeerBinding(OnOff::Id);
+    VerifyOrReturn(!HasFailure());
 
     PumpController controller(MakeConfig());
     ASSERT_SUCCESS(controller.Register(kControllerEndpoint, mProvider));
-    auto & loopback = GetLoopback();
+    auto unregister = MakeDefer([&] { controller.Unregister(mProvider); });
 
-    uint32_t sentBefore = loopback.mSentMessageCount;
     EXPECT_SUCCESS(controller.Dispatch(MakeCommand<OnOff::Commands::On::Type>()));
-    EXPECT_GT(loopback.mSentMessageCount, sentBefore);
+    ExpectCommand(OnOff::Id, OnOff::Commands::On::Id, 1);
 
     // No binding exists for Level Control, so nothing is sent.
-    sentBefore = loopback.mSentMessageCount;
     EXPECT_SUCCESS(controller.Dispatch(MakeCommand<LevelControl::Commands::Stop::Type>()));
-    EXPECT_EQ(loopback.mSentMessageCount, sentBefore);
-
-    controller.Unregister(mProvider);
+    DrainAndServiceIO();
+    EXPECT_EQ(mRecorder.count, 1U);
 }
 
 TEST_F(TestPumpController, OOBAccessorSendsCommands)
 {
-    ProvisionGroupKeys();
-    AddGroupBinding(LevelControl::Id);
-    AddGroupBinding(OnOff::Id);
+    struct ExpectedCommand
+    {
+        CharSpan action;
+        ClusterId cluster;
+        CommandId command;
+    };
+    namespace OO                              = OnOff::Commands;
+    namespace LC                              = LevelControl::Commands;
+    namespace I                               = Identify::Commands;
+    namespace G                               = Groups::Commands;
+    namespace SM                              = ScenesManagement::Commands;
+    const ExpectedCommand kExpectedCommands[] = {
+        { "PumpOff"_span, OnOff::Id, OO::Off::Id },
+        { "PumpOn"_span, OnOff::Id, OO::On::Id },
+        { "PumpToggle"_span, OnOff::Id, OO::Toggle::Id },
+        { "PumpOffWithEffect"_span, OnOff::Id, OO::OffWithEffect::Id },
+        { "PumpOnWithRecallGlobalScene"_span, OnOff::Id, OO::OnWithRecallGlobalScene::Id },
+        { "PumpOnWithTimedOff"_span, OnOff::Id, OO::OnWithTimedOff::Id },
+        { "PumpMoveToLevel"_span, LevelControl::Id, LC::MoveToLevel::Id },
+        { "PumpMove"_span, LevelControl::Id, LC::Move::Id },
+        { "PumpStep"_span, LevelControl::Id, LC::Step::Id },
+        { "PumpStop"_span, LevelControl::Id, LC::Stop::Id },
+        { "PumpMoveToLevelWithOnOff"_span, LevelControl::Id, LC::MoveToLevelWithOnOff::Id },
+        { "PumpMoveWithOnOff"_span, LevelControl::Id, LC::MoveWithOnOff::Id },
+        { "PumpStepWithOnOff"_span, LevelControl::Id, LC::StepWithOnOff::Id },
+        { "PumpStopWithOnOff"_span, LevelControl::Id, LC::StopWithOnOff::Id },
+        { "PumpMoveToClosestFrequency"_span, LevelControl::Id, LC::MoveToClosestFrequency::Id },
+        { "PumpIdentify"_span, Identify::Id, I::Identify::Id },
+        { "PumpTriggerEffect"_span, Identify::Id, I::TriggerEffect::Id },
+        { "PumpAddGroup"_span, Groups::Id, G::AddGroup::Id },
+        { "PumpViewGroup"_span, Groups::Id, G::ViewGroup::Id },
+        { "PumpGetGroupMembership"_span, Groups::Id, G::GetGroupMembership::Id },
+        { "PumpRemoveGroup"_span, Groups::Id, G::RemoveGroup::Id },
+        { "PumpRemoveAllGroups"_span, Groups::Id, G::RemoveAllGroups::Id },
+        { "PumpAddGroupIfIdentifying"_span, Groups::Id, G::AddGroupIfIdentifying::Id },
+        { "PumpAddScene"_span, ScenesManagement::Id, SM::AddScene::Id },
+        { "PumpViewScene"_span, ScenesManagement::Id, SM::ViewScene::Id },
+        { "PumpRemoveScene"_span, ScenesManagement::Id, SM::RemoveScene::Id },
+        { "PumpRemoveAllScenes"_span, ScenesManagement::Id, SM::RemoveAllScenes::Id },
+        { "PumpStoreScene"_span, ScenesManagement::Id, SM::StoreScene::Id },
+        { "PumpRecallScene"_span, ScenesManagement::Id, SM::RecallScene::Id },
+        { "PumpGetSceneMembership"_span, ScenesManagement::Id, SM::GetSceneMembership::Id },
+        { "PumpCopyScene"_span, ScenesManagement::Id, SM::CopyScene::Id },
+    };
+
+    AddPeerBinding(OnOff::Id);
+    AddPeerBinding(LevelControl::Id);
+    AddPeerBinding(Identify::Id);
+    AddPeerBinding(Groups::Id);
+    AddPeerBinding(ScenesManagement::Id);
+    VerifyOrReturn(!HasFailure());
 
     PumpController controller(MakeConfig());
     ASSERT_SUCCESS(controller.Register(kControllerEndpoint, mProvider));
+    auto unregister = MakeDefer([&] { controller.Unregister(mProvider); });
     RegisterOOBAccessors(controller, mRegistry);
-    auto & loopback = GetLoopback();
+
+    size_t count = 0;
+    for (const auto & expected : kExpectedCommands)
+    {
+        ASSERT_SUCCESS(mRegistry.HandleAction(expected.action, ActionPayload().Span()));
+        ExpectCommand(expected.cluster, expected.command, ++count);
+    }
 
     MoveToLevel fields;
-    fields.level        = 128;
-    uint32_t sentBefore = loopback.mSentMessageCount;
-    EXPECT_SUCCESS(mRegistry.HandleAction("PumpMoveToLevel"_span, ActionPayload(kControllerEndpoint, &fields).Span()));
-    EXPECT_GT(loopback.mSentMessageCount, sentBefore);
+    fields.level = 128;
+    ASSERT_SUCCESS(mRegistry.HandleAction("PumpMoveToLevel"_span, ActionPayload(kControllerEndpoint, &fields).Span()));
+    ExpectCommand(LevelControl::Id, LC::MoveToLevel::Id, ++count);
 
-    // A command without fields omits tag 2.
-    sentBefore = loopback.mSentMessageCount;
-    EXPECT_SUCCESS(mRegistry.HandleAction("PumpToggle"_span, ActionPayload().Span()));
-    EXPECT_GT(loopback.mSentMessageCount, sentBefore);
-
-    controller.Unregister(mProvider);
+    TLV::TLVReader reader;
+    reader.Init(mRecorder.lastFields, mRecorder.lastFieldsLength);
+    ASSERT_SUCCESS(reader.Next());
+    LC::MoveToLevel::DecodableType received;
+    ASSERT_SUCCESS(DataModel::Decode(reader, received));
+    EXPECT_EQ(received.level, 128);
 }
 
 TEST_F(TestPumpController, OOBAccessorQueuesUnicastCommands)
