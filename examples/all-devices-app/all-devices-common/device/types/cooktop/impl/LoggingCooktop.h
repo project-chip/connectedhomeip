@@ -21,7 +21,7 @@
 
 namespace chip::app {
 
-class LoggingCookSurfacePart : public Clusters::OnOffDelegate, public Clusters::IdentifyDelegate, public CookSurfacePart
+class LoggingCookSurfacePart : public Clusters::OnOffDelegate, public CookSurfacePart
 {
 public:
     LoggingCookSurfacePart(TimerDelegate & timerDelegate, const char * name);
@@ -30,12 +30,6 @@ public:
     // OnOffDelegate
     void OnOnOffChanged(bool on) override;
     void OnOffStartup(bool on) override;
-
-    // IdentifyDelegate
-    void OnIdentifyStart(Clusters::IdentifyCluster & cluster) override;
-    void OnIdentifyStop(Clusters::IdentifyCluster & cluster) override;
-    void OnTriggerEffect(Clusters::IdentifyCluster & cluster) override;
-    bool IsTriggerEffectEnabled() const override { return true; }
 
 private:
     const char * mName;
