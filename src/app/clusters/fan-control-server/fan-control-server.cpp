@@ -435,9 +435,9 @@ void MatterFanControlClusterServerAttributeChangedCallback(const app::ConcreteAt
             }
 
             // Adjust PercentSetting from a speed value change for SpeedSetting
-            // percent = floor( speed/SpeedMax * 100 )
-            float speed            = speedSetting.Value();
-            Percent percentSetting = static_cast<Percent>(speed / speedMax * 100);
+            // percent = floor( (speed * 100) / SpeedMax )
+            uint16_t speed         = speedSetting.Value();
+            Percent percentSetting = static_cast<Percent>((speed * 100) / speedMax);
 
             status = PercentSetting::Set(attributePath.mEndpointId, percentSetting);
             VerifyOrDo(Status::Success == status,
