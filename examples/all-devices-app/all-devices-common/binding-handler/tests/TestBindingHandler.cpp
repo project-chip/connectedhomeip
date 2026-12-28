@@ -1093,8 +1093,8 @@ public:
         Response response, EndpointId endpointId = 2, ClusterId clusterId = Clusters::OnOff::Id,
         CommandId requestCommandId  = Clusters::OnOff::Commands::Toggle::Type::GetCommandId(),
         CommandId responseCommandId = Clusters::OnOff::Commands::Toggle::Type::GetCommandId()) :
-        mResponse(response), mEndpointId(endpointId), mClusterId(clusterId), mRequestCommandId(requestCommandId),
-        mResponseCommandId(responseCommandId)
+        mResponse(response),
+        mEndpointId(endpointId), mClusterId(clusterId), mRequestCommandId(requestCommandId), mResponseCommandId(responseCommandId)
     {}
 
     ~InteractionModelMessageRecorder() override
