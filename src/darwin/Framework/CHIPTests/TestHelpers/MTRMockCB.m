@@ -45,6 +45,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (instancetype)_initWithMock:(MTRMockCB *)mock;
 - (void)_didUpdateState;
 - (void)_maybeDiscoverPeripheral:(MTRMockCBPeripheralDetails *)details;
+- (void)_didDisconnectPeripheral:(MTRMockCBPeripheralDetails *)details error:(nullable NSError *)error;
 
 #pragma mark - CBManager
 
@@ -385,6 +386,23 @@ static void InterceptClassMethod(__strong os_block_t * inOutCleanup, Class cls, 
     }];
 }
 
+- (void)disconnectMockPeripheralWithIdentifier:(NSUUID *)identifier error:(nullable NSError *)error
+{
+    [self sync:^(BOOL isValid) {
+        if (isValid) {
+            MTRMockCBPeripheralDetails * details = _peripherals[identifier];
+            if (!details || details.state == CBPeripheralStateDisconnected) {
+                return;
+            }
+
+            details.state = CBPeripheralStateDisconnected;
+            for (MTRMockCBCentralManager * manager in _managers) {
+                [manager _didDisconnectPeripheral:details error:error];
+            }
+        }
+    }];
+}
+
 @end
 
 @implementation MTRMockCBPeripheralDetails
@@ -439,6 +457,7 @@ static void InterceptClassMethod(__strong os_block_t * inOutCleanup, Class cls, 
     MTRMockCB * _mock; // retain cycle (broken by stopMocking)
     BOOL _initialized;
     NSMapTable<NSUUID *, MTRMockCBPeripheral *> * _peripherals; // strong to weak
+    NSMutableSet<NSUUID *> * _connectedPeripheralIdentifiers;
 
     id<CBCentralManagerDelegate> __weak _Nullable _delegate;
     dispatch_queue_t _delegateQueue;
@@ -512,6 +531,7 @@ static void InterceptClassMethod(__strong os_block_t * inOutCleanup, Class cls, 
     XCTAssertFalse(_initialized);
     _initialized = YES;
     _peripherals = [NSMapTable strongToWeakObjectsMapTable];
+    _connectedPeripheralIdentifiers = [[NSMutableSet alloc] init];
 
     _delegate = delegate;
     _delegateQueue = queue ?: dispatch_get_main_queue();
@@ -586,6 +606,7 @@ static void InterceptClassMethod(__strong os_block_t * inOutCleanup, Class cls, 
             __auto_type callback = _mock.onConnectPeripheralWithOptions;
             if (callback && callback(peripheral, options)) {
                 details.state = CBPeripheralStateConnected;
+                [_connectedPeripheralIdentifiers addObject:details.identifier];
                 if ([_delegate respondsToSelector:@selector(centralManager:didConnectPeripheral:)]) {
                     os_log(_mock->_log, "%@ didConnectPeripheral %@", self, peripheral);
                     dispatch_async(_delegateQueue, ^{
@@ -652,6 +673,25 @@ static void InterceptClassMethod(__strong os_block_t * inOutCleanup, Class cls, 
 
     // Look up details via identifier to ensure the peripheral has not been removed
     return _mock->_peripherals[mockPeripheral.identifier];
+}
+
+- (void)_didDisconnectPeripheral:(MTRMockCBPeripheralDetails *)details error:(nullable NSError *)error
+{
+    NSUUID * identifier = details.identifier;
+    if (![_connectedPeripheralIdentifiers containsObject:identifier]) {
+        return; // not connected through this manager
+    }
+    [_connectedPeripheralIdentifiers removeObject:identifier];
+
+    MTRMockCBPeripheral * peripheral = [_peripherals objectForKey:identifier];
+    if (peripheral && [_delegate respondsToSelector:@selector(centralManager:didDisconnectPeripheral:error:)]) {
+        os_log(_mock->_log, "%@ didDisconnectPeripheral %@ error %@", self, peripheral, error);
+        dispatch_async(_delegateQueue, ^{
+            [self->_delegate centralManager:(id) self
+                    didDisconnectPeripheral:(id) peripheral
+                                      error:error];
+        });
+    }
 }
 
 - (void)_maybeDiscoverPeripheral:(MTRMockCBPeripheralDetails *)details

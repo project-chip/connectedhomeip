@@ -58,6 +58,12 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (void)removeMockPeripheralWithIdentifier:(NSUUID *)identifier;
 
+// Simulates the link to a connected mocked peripheral dropping, for example because
+// the device went out of range or lost power: any mocked `CBCentralManager` that is
+// connected to this peripheral reports `centralManager:didDisconnectPeripheral:error:`
+// with the provided error.
+- (void)disconnectMockPeripheralWithIdentifier:(NSUUID *)identifier error:(nullable NSError *)error;
+
 /// Mocked state. Defaults to CBManagerStatePoweredOn.
 @property (readwrite, assign) CBManagerState state;
 
