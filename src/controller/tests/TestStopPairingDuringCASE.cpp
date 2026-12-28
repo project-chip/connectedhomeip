@@ -467,6 +467,38 @@ TEST_F(TestStopPairingDuringCASE, StopPairingFromARetryCallbackReleasesTheSessio
     EXPECT_EQ(later.failures, 0);
 }
 
+TEST_F(TestStopPairingDuringCASE, StopPairingFromARetryCallbackReleasesTheSessionSetupOnceAConsumerCancelsDuringNotification)
+{
+    // See StopPairingFromARetryCallbackKeepsTheSessionSetupItIsNotifiedBy.
+    state->delegate.mParams.SetSupportsConcurrentConnection(false);
+    ReachCASEStage();
+    const auto peerId     = state->commissioner.GetPeerScopedId(kDeviceNodeId);
+    auto * sessionManager = state->commissioner.CASESessionMgr();
+
+    // Still waiting for the setup to complete when the stopper below asks for it to be released.
+    OtherConsumer other;
+    EXPECT_SUCCESS(state->commissioner.GetConnectedDevice(kDeviceNodeId, &other.onConnected, &other.onFailure));
+    OneShotRetryWatcher stopper(resolver, [this, &other] {
+        EXPECT_SUCCESS(state->commissioner.StopPairing(kDeviceNodeId));
+        other.onConnected.Cancel();
+        other.onFailure.Cancel();
+    });
+    sessionManager->FindOrEstablishSession(peerId, nullptr, nullptr, /* attemptCount = */ 1, &stopper.onRetry);
+
+    resolver.TimeOutDeviceLookup();
+    ASSERT_EQ(stopper.retries, 1);
+    EXPECT_EQ(state->delegate.mLastError, CHIP_ERROR_CANCELLED);
+    EXPECT_EQ(other.connected, 0);
+    EXPECT_EQ(other.failures, 0);
+
+    // Not while the setup was still notifying its retry handlers...
+    EXPECT_FALSE(stopper.releasedDuringCallback);
+    // ...but the stopper also cancelled the other consumer's callbacks, so once notifying was done
+    // nobody was left waiting for the setup, and it should be gone, along with its retry lookup.
+    EXPECT_EQ(resolver.lookupsStarted, 2);
+    EXPECT_EQ(resolver.lookupsAbandoned, 2);
+}
+
 // Registered after a OneShotRetryWatcher, so notified after it; tells whether that happened even
 // though the OneShotRetryWatcher had got the setup destroyed.
 struct LaterRetryWatcher
