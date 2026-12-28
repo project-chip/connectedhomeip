@@ -16,12 +16,10 @@
 
 #pragma once
 
-#include <app/clusters/identify-server/IdentifyCluster.h>
 #include <app/clusters/operational-state-server/OperationalStateDelegate.h>
 #include <app/clusters/operational-state-server/OvenCavityOperationalStateCluster.h>
 #include <app/clusters/temperature-control-server/TemperatureControlCluster.h>
 #include <device/api/SingleEndpoint.h>
-#include <lib/support/TimerDelegate.h>
 
 namespace chip::app {
 
@@ -38,12 +36,9 @@ public:
         int16_t step                = 10;  // 0.10 °C
     };
 
-    TemperatureControlledCabinetPart(TimerDelegate & timerDelegate,
-                                     Clusters::OperationalState::OperationalStateCluster::Delegate & opStateDelegate,
-                                     Clusters::IdentifyDelegate & identifyDelegate);
-    TemperatureControlledCabinetPart(TimerDelegate & timerDelegate, Config config,
-                                     Clusters::OperationalState::OperationalStateCluster::Delegate & opStateDelegate,
-                                     Clusters::IdentifyDelegate & identifyDelegate);
+    explicit TemperatureControlledCabinetPart(Clusters::OperationalState::OperationalStateCluster::Delegate & opStateDelegate);
+    TemperatureControlledCabinetPart(Config config,
+                                     Clusters::OperationalState::OperationalStateCluster::Delegate & opStateDelegate);
     ~TemperatureControlledCabinetPart() override = default;
 
     CHIP_ERROR Register(EndpointId endpoint, CodeDrivenDataModelProvider & provider, EndpointComposition composition) override;
@@ -56,11 +51,6 @@ public:
         VerifyOrDie(mTemperatureControlCluster.IsConstructed());
         return mTemperatureControlCluster.Cluster();
     }
-    Clusters::IdentifyCluster & IdentifyCluster()
-    {
-        VerifyOrDie(mIdentifyCluster.IsConstructed());
-        return mIdentifyCluster.Cluster();
-    }
     Clusters::OvenCavityOperationalState::OvenCavityOperationalStateCluster & OperationalState()
     {
         VerifyOrDie(mOperationalStateCluster.IsConstructed());
@@ -68,11 +58,8 @@ public:
     }
 
 private:
-    TimerDelegate & mTimerDelegate;
     const Config mConfig;
-    Clusters::IdentifyDelegate & mIdentifyDelegate;
 
-    LazyRegisteredServerCluster<Clusters::IdentifyCluster> mIdentifyCluster;
     LazyRegisteredServerCluster<Clusters::TemperatureControlCluster> mTemperatureControlCluster;
 
     Clusters::OperationalState::OperationalStateCluster::Delegate & mOperationalStateDelegate;

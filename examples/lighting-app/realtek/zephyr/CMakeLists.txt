@@ -70,6 +70,12 @@ target_sources(app PRIVATE ${ZEPHYR_BASE}/tests/boards/realtek/bee/ot-cli/src/al
 zephyr_code_relocate(FILES ${ZEPHYR_BASE}/tests/boards/realtek/bee/ot-cli/src/alarm.c LOCATION ITCM_TEXT)
 zephyr_code_relocate(FILES ${ZEPHYR_BASE}/modules/openthread/platform/radio.c LOCATION ITCM_TEXT)
 
+# The NOR driver runs from ITCM so that no instruction fetch is issued from the
+# flash being erased or programmed: while the SPIC is busy, a fetch from XIP
+# stalls the CPU until the operation completes. The HAL entry points live in
+# ROM, so only the driver's own code needs relocating.
+zephyr_code_relocate(FILES ${ZEPHYR_BASE}/drivers/flash/soc_flash_bee_nor.c LOCATION ITCM_TEXT)
+
 target_link_options(app
               PUBLIC
                   -Wl,--wrap,memcpy
@@ -88,7 +94,6 @@ target_link_options(app
                   -Wl,--wrap,otPlatAlarmMicroStartAt
                   -Wl,--wrap,otPlatAlarmMicroStop
                   -Wl,--wrap,otPlatTimeGet
-                  -Wl,--wrap,otPlatLog
           )
 
 chip_configure_data_model(app

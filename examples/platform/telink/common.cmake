@@ -201,3 +201,11 @@ if(CONFIG_PM AND (CONFIG_SOC_SERIES_RISCV_TELINK_B9X_RETENTION OR CONFIG_SOC_SER
     -Wl,--wrap,bt_is_ready
   )
 endif()
+
+# catch chip::Ble::BleLayer::IndicateBleClosing means NFC commissioning complete
+# see void NetworkCommissioningCluster::SendNonConcurrentConnectNetworkResponse()
+if(CONFIG_CHIP_NFC_BASED_COMMISSIONING AND NOT CONFIG_CHIP_ENABLE_CONCURRENT_CONNECTION)
+  zephyr_link_libraries(
+    -Wl,--wrap,_ZN4chip3Ble8BleLayer18IndicateBleClosingEv
+  )
+endif()
