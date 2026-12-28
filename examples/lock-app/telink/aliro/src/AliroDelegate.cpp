@@ -264,7 +264,7 @@ CHIP_ERROR AliroDelegate::RestoreAliroState()
 
 CHIP_ERROR AliroDelegate::StartAliroTransports()
 {
-    if (!mAliroStorageRestored || !mAliroStateInitialized || !LockMgr().HasAliroAuthorizedEndpoint())
+    if (!mAliroStorageRestored || !mAliroStateInitialized || !LockMgr().HasAliroAuthorizedEndpoint() || mOtaActive)
     {
         return CHIP_NO_ERROR;
     }
@@ -627,4 +627,32 @@ bool AliroDelegate::HasEndpointKey(CredentialTypeEnum type, uint16_t index) cons
 
     const CredentialSlot * slot = FindSlot(index, type);
     return slot != nullptr && slot->status != DlCredentialStatus::kAvailable && slot->dataSize == kAliroCredentialMaxSize;
+}
+
+CHIP_ERROR AliroDelegate::SetOtaActive(bool active)
+{
+    // TODO: Re-evaluate Aliro BLE suspension during OTA
+    return CHIP_NO_ERROR;
+
+    mOtaActive = active;
+
+    if (!active)
+    {
+        return StartAliroTransports();
+    }
+
+#if CONFIG_ALIRO_TRANSPORT_BLE
+    if (mAliroBleStarted)
+    {
+        int err = telink_aliro_ble_stop();
+
+        VerifyOrReturnError(err == 0, CHIP_ERROR_INTERNAL, ChipLogError(Zcl, "Failed to stop Aliro BLE: %d", err));
+
+        mAliroBleStarted = false;
+
+        ChipLogProgress(Zcl, "[Aliro] BLE suspended for OTA");
+    }
+#endif
+
+    return CHIP_NO_ERROR;
 }

@@ -67,6 +67,11 @@ config ALIRO_BLE_UWB_AUTO_LOCK
     depends on ALIRO_BLE_UWB_FLOW_SUPP
     default n
 
+config ALIRO_BLE_IDENTITY
+    depends on ALIRO_TRANSPORT_BLE
+    range 0 254
+    default 0
+
 config ALIRO_NFC_POLLER_THREAD_STACK_SIZE
     depends on ALIRO_TRANSPORT_NFC
     default 4096

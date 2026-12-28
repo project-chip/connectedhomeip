@@ -43,6 +43,48 @@ using namespace ::chip::DeviceLayer::Internal;
 AppTask AppTask::sAppTask;
 
 namespace {
+using DoorLockFeature = chip::app::Clusters::DoorLock::Feature;
+
+constexpr uint32_t FeatureBit(DoorLockFeature feature)
+{
+    return static_cast<uint32_t>(feature);
+}
+
+constexpr uint32_t kAliroLockFeatureMap = FeatureBit(DoorLockFeature::kUser) /* 0x0100 */
+    | FeatureBit(DoorLockFeature::kAliroProvisioning)                        /* 0x2000 */
+#if CONFIG_ALIRO_BLE_UWB_FLOW_SUPP
+    | FeatureBit(DoorLockFeature::kAliroBLEUWB) /* 0x4000 */
+#endif
+    ;
+
+#if CONFIG_CHIP_OTA_REQUESTOR
+void OnOtaStateChanged(const ChipDeviceEvent * event, intptr_t)
+{
+    if (event->Type != DeviceEventType::kOtaStateChanged)
+    {
+        return;
+    }
+
+    LOG_INF("[OTA] State changed: %u", static_cast<unsigned>(event->OtaStateChanged.newState));
+
+    switch (event->OtaStateChanged.newState)
+    {
+    case kOtaDownloadInProgress:
+        LogErrorOnFailure(AliroDelegate::GetInstance().SetOtaActive(true));
+        break;
+
+    case kOtaDownloadComplete:
+    case kOtaDownloadFailed:
+    case kOtaDownloadAborted:
+        LogErrorOnFailure(AliroDelegate::GetInstance().SetOtaActive(false));
+        break;
+
+    default:
+        break;
+    }
+}
+#endif
+
 void ClearAliroStateAfterLastFabric(intptr_t)
 {
     if (Server::GetInstance().GetFabricTable().FabricCount() != 0)
@@ -321,16 +363,10 @@ CHIP_ERROR AppTask::Init(void)
     chip::app::DataModel::Nullable<chip::app::Clusters::DoorLock::DlLockState> state;
     chip::EndpointId endpointId{ kExampleEndpointId };
 
-#if CONFIG_ALIRO_BLE_UWB_FLOW_SUPP
-    constexpr uint32_t featureMap = 0x6100;
-#else
-    constexpr uint32_t featureMap = 0x2100;
-#endif
-
     chip::DeviceLayer::PlatformMgr().LockChipStack();
     chip::app::Clusters::DoorLock::Attributes::LockState::Get(endpointId, state);
 
-    auto status = Attributes::FeatureMap::Set(endpointId, featureMap);
+    auto status = Attributes::FeatureMap::Set(endpointId, kAliroLockFeatureMap);
     if (status != Protocols::InteractionModel::Status::Success)
     {
         LOG_ERR("Failed to update FeatureMap: 0x%02x", to_underlying(status));
@@ -375,6 +411,10 @@ CHIP_ERROR AppTask::Init(void)
     ReturnErrorOnFailure(AliroDelegate::GetInstance().StartAliroTransports());
 
     DoorLockServer::Instance().SetOnFabricRemovedCustomCallback(OnAliroFabricRemoved);
+
+#if CONFIG_CHIP_OTA_REQUESTOR
+    ReturnErrorOnFailure(PlatformMgr().AddEventHandler(OnOtaStateChanged, 0));
+#endif
 
     return CHIP_NO_ERROR;
 }

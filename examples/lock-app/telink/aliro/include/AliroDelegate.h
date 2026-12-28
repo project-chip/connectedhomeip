@@ -46,6 +46,7 @@ public:
                                     const chip::Optional<chip::ByteSpan> & groupResolvingKey) override;
     CHIP_ERROR ClearAliroReaderConfig() override;
 
+    CHIP_ERROR SetOtaActive(bool active);
     CHIP_ERROR RestoreAliroState();
     CHIP_ERROR StartAliroTransports();
 
@@ -71,6 +72,7 @@ private:
     bool mAliroStorageRestored      = false;
     bool mAliroNfcStarted           = false;
     bool mAliroBleStarted           = false;
+    bool mOtaActive                 = false;
 
     // Aliro credential cache, backed by persistent storage
     static constexpr size_t kAliroCredentialMaxSize = 65;
