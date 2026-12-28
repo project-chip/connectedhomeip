@@ -6553,6 +6553,127 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     [self waitForExpectations:@[ invokeDone ] timeout:(10 * kTimeoutInSeconds)];
 }
 
+// Holds the device's work queue for holdSeconds, as an invoke stalled at the head of the queue would, then
+// invokes OnOff On behind it and hands back what the On completed with (the accessory's response values when it was
+// sent, nil when it was not) and the OnOff value read back from the accessory afterwards. OnOff starts out off.
+- (void)_invokeOnBehindHeldQueueForSeconds:(NSTimeInterval)holdSeconds
+                     expectedValueInterval:(NSNumber * _Nullable)expectedValueInterval
+                         withExpectedValue:(BOOL)withExpectedValue
+                                completion:(void (^)(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error, BOOL accessoryIsOn))completion
+{
+    __auto_type * device = [MTRDevice deviceWithNodeID:kDeviceId1 deviceController:sController];
+    MTRBaseDevice * baseDevice = GetConnectedDevice();
+    dispatch_queue_t queue = dispatch_get_main_queue();
+
+    XCTestExpectation * offDone = [self expectationWithDescription:@"OnOff turned off"];
+    [baseDevice invokeCommandWithEndpointID:@(1)
+                                  clusterID:@(MTRClusterIDTypeOnOffID)
+                                  commandID:@(MTRCommandIDTypeClusterOnOffCommandOffID)
+                              commandFields:@{ MTRTypeKey : MTRStructureValueType, MTRValueKey : @[] }
+                         timedInvokeTimeout:nil
+                                      queue:queue
+                                 completion:^(id _Nullable values, NSError * _Nullable error) {
+                                     XCTAssertNil(error);
+                                     [offDone fulfill];
+                                 }];
+    [self waitForExpectations:@[ offDone ] timeout:kTimeoutInSeconds];
+
+    MTRAsyncWorkItem * blockingItem =
+        [[MTRAsyncWorkItem alloc] initWithQueue:dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0)];
+    [blockingItem setReadyHandler:^(id blockedDevice, NSInteger retryCount, MTRAsyncWorkCompletionBlock workCompletion) {
+        [NSThread sleepForTimeInterval:holdSeconds];
+        workCompletion(MTRAsyncWorkComplete);
+    }];
+    [device.asyncWorkQueue enqueueWorkItem:blockingItem description:@"Blocking work item"];
+
+    NSArray<NSDictionary<NSString *, id> *> * expectedValues = nil;
+    if (withExpectedValue) {
+        expectedValues = @[ @{
+            MTRAttributePathKey : [MTRAttributePath attributePathWithEndpointID:@(1)
+                                                                      clusterID:@(MTRClusterIDTypeOnOffID)
+                                                                    attributeID:@(MTRAttributeIDTypeClusterOnOffAttributeOnOffID)],
+            MTRDataKey : @ { MTRTypeKey : MTRBooleanValueType, MTRValueKey : @(YES) },
+        } ];
+    }
+
+    __block NSArray<NSDictionary<NSString *, id> *> * invokeValues = nil;
+    __block NSError * invokeError = nil;
+    XCTestExpectation * invokeDone = [self expectationWithDescription:@"Invoke behind a held queue done"];
+    [device invokeCommandWithEndpointID:@(1)
+                              clusterID:@(MTRClusterIDTypeOnOffID)
+                              commandID:@(MTRCommandIDTypeClusterOnOffCommandOnID)
+                          commandFields:@{ MTRTypeKey : MTRStructureValueType, MTRValueKey : @[] }
+                         expectedValues:expectedValues
+                  expectedValueInterval:expectedValueInterval
+                                  queue:queue
+                             completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+                                 invokeValues = values;
+                                 invokeError = error;
+                                 [invokeDone fulfill];
+                             }];
+    [self waitForExpectations:@[ invokeDone ] timeout:(holdSeconds + kTimeoutInSeconds)];
+
+    // Read the accessory itself: the MTRDevice cache would show the On's expected value.
+    __block BOOL accessoryIsOn = NO;
+    XCTestExpectation * readDone = [self expectationWithDescription:@"OnOff read from the accessory"];
+    [baseDevice readAttributesWithEndpointID:@(1)
+                                   clusterID:@(MTRClusterIDTypeOnOffID)
+                                 attributeID:@(MTRAttributeIDTypeClusterOnOffAttributeOnOffID)
+                                      params:nil
+                                       queue:queue
+                                  completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+                                      XCTAssertNil(error);
+                                      XCTAssertEqual(values.count, 1);
+                                      accessoryIsOn = [values.firstObject[MTRDataKey][MTRValueKey] boolValue];
+                                      [readDone fulfill];
+                                  }];
+    [self waitForExpectations:@[ readDone ] timeout:kTimeoutInSeconds];
+
+    completion(invokeValues, invokeError, accessoryIsOn);
+}
+
+- (void)test045k_MTRDeviceInvokeExpectedValueExpiredWhileQueued
+{
+    // The On's expected value expires while the queue is held, so the On is not sent and completes the way a timed
+    // invoke whose deadline passed in the queue does.
+    [self _invokeOnBehindHeldQueueForSeconds:2
+                       expectedValueInterval:@(500)
+                           withExpectedValue:YES
+                                  completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error, BOOL accessoryIsOn) {
+                                      XCTAssertFalse(accessoryIsOn);
+                                      XCTAssertNil(values);
+                                      XCTAssertNotNil(error);
+                                      XCTAssertEqualObjects(error.domain, MTRInteractionErrorDomain);
+                                      XCTAssertEqual(error.code, MTRInteractionErrorCodeTimeout);
+                                  }];
+}
+
+- (void)test045l_MTRDeviceInvokeExpectedValueUnexpiredWhileQueued
+{
+    // The On's expected value is still live when the queue frees up, so the On is sent.
+    [self _invokeOnBehindHeldQueueForSeconds:1
+                       expectedValueInterval:@(60000)
+                           withExpectedValue:YES
+                                  completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error, BOOL accessoryIsOn) {
+                                      XCTAssertTrue(accessoryIsOn);
+                                      XCTAssertNil(error);
+                                      XCTAssertEqual(values.count, 1);
+                                  }];
+}
+
+- (void)test045m_MTRDeviceInvokeWithoutExpectedValuesWhileQueued
+{
+    // An On with no expected values has nothing to expire, so it is sent however long it waited.
+    [self _invokeOnBehindHeldQueueForSeconds:2
+                       expectedValueInterval:nil
+                           withExpectedValue:NO
+                                  completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error, BOOL accessoryIsOn) {
+                                      XCTAssertTrue(accessoryIsOn);
+                                      XCTAssertNil(error);
+                                      XCTAssertEqual(values.count, 1);
+                                  }];
+}
+
 - (void)test046_MTRCommandWithRequiredResponseEncoding
 {
     // Basic test with no command fields or required response.

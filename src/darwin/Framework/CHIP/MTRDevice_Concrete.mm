@@ -4049,7 +4049,9 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
 
     uint64_t expectedValueID = 0;
     NSMutableArray<MTRAttributePath *> * attributePaths = nil;
+    NSDate * expectedValuesExpiry;
     if (expectedValues) {
+        expectedValuesExpiry = [NSDate dateWithTimeIntervalSinceNow:(expectedValueInterval.doubleValue / 1000)];
         [self setExpectedValues:expectedValues expectedValueInterval:expectedValueInterval expectedValueID:&expectedValueID];
         attributePaths = [NSMutableArray array];
         for (NSDictionary<NSString *, id> * expectedValue in expectedValues) {
@@ -4077,8 +4079,15 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
         };
 
         NSNumber * timedInvokeTimeout = nil;
+        auto * now = [NSDate now];
+        if (!timeout && expectedValuesExpiry && [now compare:expectedValuesExpiry] == NSOrderedDescending) {
+            // The command's expected values expired while it was queued; sending it now would apply a change
+            // the caller has already been told did not happen.
+            MTR_LOG("Invoke work item [%llu] timed out its expected value interval before being dispatched", workItemID);
+            workDone(nil, [MTRError errorForIMStatusCode:Status::Timeout]);
+            return;
+        }
         if (timeout) {
-            auto * now = [NSDate now];
             if ([now compare:cutoffTime] == NSOrderedDescending) {
                 // Our timed invoke timeout has expired already.  Command
                 // was queued for too long.  Do not send it out.
