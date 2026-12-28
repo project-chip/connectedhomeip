@@ -41,7 +41,7 @@ namespace app {
  *   - FanControl
  *   - OnOff (optional, for basic power toggling)
  *   - Identify
- *   - Groups
+ *   - Groups (optional)
  *
  * It exposes public getters for all underlying clusters to allow programmatic state
  * inspection and control by the application and test scripts.
@@ -82,7 +82,8 @@ public:
     {
         Credentials::GroupDataProvider & groupDataProvider;
         TimerDelegate & timerDelegate;
-        bool includeOnOffCluster = true;
+        bool includeOnOffCluster  = true;
+        bool includeGroupsCluster = true;
 
         /// FanControl features and attributes the concrete device type advertises.
         FanControlConfig fanControl;
@@ -96,7 +97,7 @@ public:
     Clusters::FanControlCluster & FanControlCluster() { return mFanControlCluster.Cluster(); }
     Clusters::OnOffCluster * OnOffCluster() { return mContext.includeOnOffCluster ? &mOnOffCluster.Cluster() : nullptr; }
     Clusters::IdentifyCluster & IdentifyCluster() { return mIdentifyCluster.Cluster(); }
-    Clusters::GroupsCluster & GroupsCluster() { return mGroupsCluster.Cluster(); }
+    Clusters::GroupsCluster * GroupsCluster() { return mGroupsCluster.IsConstructed() ? &mGroupsCluster.Cluster() : nullptr; }
 
 protected:
     FanLoad(Span<const DataModel::DeviceTypeEntry> deviceTypes, Clusters::FanControl::Delegate & fanDelegate,
