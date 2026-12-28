@@ -96,8 +96,6 @@ shared_library("ChipDeviceCtrl") {
       "matter/commissioning/PlaceholderOperationalCredentialsIssuer.h",
       "matter/credentials/cert.cpp",
       "matter/credentials/cert.h",
-      "matter/crypto/p256keypair.cpp",
-      "matter/crypto/p256keypair.h",
       "matter/discovery/NodeResolution.cpp",
       "matter/fault_injection/FaultInjection.cpp",
       "matter/icd/PyChipCheckInDelegate.cpp",
@@ -112,8 +110,6 @@ shared_library("ChipDeviceCtrl") {
       "matter/logging/LoggingFilter.cpp",
       "matter/logging/LoggingRedirect.cpp",
       "matter/native/ChipMainLoopWork.h",
-      "matter/native/PyChipError.cpp",
-      "matter/native/PyChipError.h",
       "matter/tracing/TracingSetup.cpp",
       "matter/utils/DeviceProxyUtils.cpp",
     ]
@@ -199,6 +195,8 @@ shared_library("ChipDeviceCtrl") {
       "${chip_root}/src/tracing/perfetto:file_output",
       "${chip_root}/third_party/jsoncpp",
       "matter/bdx:bdx-transfer",
+      "matter/crypto:p256keypair",
+      "matter/native:py-chip-error",
     ]
 
     deps = [

@@ -697,6 +697,7 @@ protected:
 #endif
     // P256PublicKey mPublicKey;
     mutable P256KeypairContext mKeypair;
+    // Subclasses must write mKeypair before setting this to true: Clear() and the destructor may use its contents.
     bool mInitialized = false;
 };
 
