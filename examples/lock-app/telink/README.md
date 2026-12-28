@@ -551,7 +551,7 @@ Enable ECP using `CONFIG_ALIRO_NFC_ECP_ENABLE=y`.
 
 ECP (Enhanced Contactless Polling) support enables Apple Wallet Express Mode access with a compatible, provisioned Aliro Home Key. With Express Mode enabled, the user can lock or unlock the door without waking the iPhone, opening Apple Wallet, or manually authenticating with Face ID or a passcode.
 
-1. Bring a locked iPhone with a provisioned Home Key and Express Mode enabled close to the CLRC663 NFC reader. Verify that the requested lock/unlock action completes without manual interaction.
+1. Bring a locked iPhone with a provisioned Home Key and Express Mode enabled close to the `CLRC663` NFC reader. Verify that the requested lock/unlock action completes without manual interaction.
 2. After a successful transaction, the red LED indicates that the phone must be removed. Removal detection prevents repeated transactions while the phone remains in the field during the removal wait.
 3. Move the phone at least 5 cm away from the reader and keep it there for at least 2 seconds. Once removal is confirmed, the red LED turns off and the reader is ready for another tap.
 4. If removal is not confirmed within 5 seconds after the removal wait starts, the reader exits the wait, turns off the red LED, and resumes low-power card detection (LPCD). Remove the phone before the next tap and verify that a subsequent transaction succeeds.
@@ -592,11 +592,11 @@ The previously tested concurrent platform revisions are Zephyr
 
 ### Matter OTA test with Apple Home and chip-tool
 
-This Release 5 test uses an iPhone and Apple Home to commission the Tercel lock, followed by Matter Multi-Admin commissioning into `chip-tool`. The lock remains on its existing Thread network. The Linux OTA Provider must be reachable over IPv6 from that network. This scenario is the preferred validation path for Aliro. Direct `chip-tool` commissioning through a lab OpenThread Border Router has shown intermittent OTA transfer failures; the root cause has not been confirmed.
+This Release 5 test uses an iPhone and Apple Home to commission the `Tercel` lock, followed by Matter Multi-Admin commissioning into `chip-tool`. The lock remains on its existing Thread network. The Linux OTA Provider must be reachable over IPv6 from that network. This scenario is the preferred validation path for Aliro. Direct `chip-tool` commissioning through a lab OpenThread Border Router has shown intermittent OTA transfer failures; the root cause has not been confirmed.
 
 #### Prerequisites
 
-- Flash the OTA-enabled Release 5 Tercel image (`merged.bin`) with software version 1. Use the same flash layout, signing configuration, product identifiers and SR150 firmware for the target image, with software version 2. The supplied test image `matter-aliro-r5-v11.ota` is an example version-2 OTA artifact; replace it with the appropriate release artifact if needed.
+- Flash the OTA-enabled Release 5 `Tercel` image (`merged.bin`) with software version 1. Use the same flash layout, signing configuration, product identifiers and SR150 firmware for the target image, with software version 2. The supplied test image `matter-aliro-r5-v11.ota` is an example version-2 OTA artifact; replace it with the appropriate release artifact if needed.
 - Commission the lock in Apple Home and complete Home Key provisioning. Verify NFC and BLE + UWB operation before starting OTA.
 - Build `chip-tool` and the Linux OTA Provider from the matching Matter checkout. The commands below assume `~/connectedhomeip` as the repository root and the following output paths. Follow the Telink Matter Developer's Guide for host and network setup.
 
