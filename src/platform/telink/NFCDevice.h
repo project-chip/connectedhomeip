@@ -1,7 +1,6 @@
 /*
  *
- *    Copyright (c) 2023 Project CHIP Authors
- *    All rights reserved.
+ *    Copyright (c) 2026 Project CHIP Authors
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
  *    you may not use this file except in compliance with the License.
@@ -18,23 +17,18 @@
 
 #pragma once
 
-#include "AppTaskCommon.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
 
-class AppTask : public AppTaskCommon
-{
-private:
-    friend AppTask & GetAppTask(void);
-    friend class AppTaskCommon;
+#ifdef CONFIG_PN532
 
-    CHIP_ERROR Init(void);
+#include <pn532.h>
 
-    static void TemperatureMeasurementUpdateTimerTimeoutCallback(k_timer * timer);
-    static void TemperatureMeasurementUpdateTimerEventHandler(AppEvent * aEvent);
+extern struct pn532_data NFCDevice;
 
-    static AppTask sAppTask;
-};
+#endif /* CONFIG_PN532 */
 
-inline AppTask & GetAppTask(void)
-{
-    return AppTask::sAppTask;
+#ifdef __cplusplus
 }
+#endif
