@@ -21,14 +21,19 @@ import("${chip_root}/build/chip/chip_test_suite.gni")
 chip_test_suite("tests") {
   output_name = "libPythonP256KeypairTests"
 
+  sources = [
+    "${chip_root}/src/controller/python/matter/crypto/p256keypair.cpp",
+    "${chip_root}/src/controller/python/matter/crypto/p256keypair.h",
+    "${chip_root}/src/controller/python/matter/native/PyChipError.h",
+  ]
+
   test_sources = [ "TestPythonP256Keypair.cpp" ]
 
   public_deps = [
-    "${chip_root}/src/controller/python/matter/crypto:p256keypair",
     "${chip_root}/src/crypto",
+    "${chip_root}/src/lib/core",
     "${chip_root}/src/lib/core:string-builder-adapters",
     "${chip_root}/src/lib/support",
     "${chip_root}/src/lib/support:testing",
-    "${chip_root}/src/platform",
   ]
 }
