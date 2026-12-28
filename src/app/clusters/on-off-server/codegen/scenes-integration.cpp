@@ -19,6 +19,7 @@
 #ifdef MATTER_DM_PLUGIN_SCENES_MANAGEMENT
 
 #include <app-common/zap-generated/attributes/Accessors.h>
+#include <app/clusters/on-off-server/codegen/level-control-integration.h>
 #include <app/clusters/on-off-server/on-off-server.h>                      // nogncheck
 #include <app/clusters/scenes-server/CodegenAttributeValuePairValidator.h> // nogncheck
 #include <app/clusters/scenes-server/CodegenEndpointToIndex.h>             // nogncheck
@@ -121,6 +122,11 @@ public:
         }
 
         VerifyOrReturnError(mTransitionTimeInterface.sceneEventControl(endpoint) != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
+        // Stop conflicting moves before the scene delay, even for an OnOff-only scene.
+        if (attributeCount != 0)
+        {
+            OnOff::Internal::LevelControl::CancelOnOffTransition(endpoint);
+        }
         OnOffServer::Instance().scheduleTimerCallbackMs(mTransitionTimeInterface.sceneEventControl(endpoint), timeMs);
 
         return CHIP_NO_ERROR;
@@ -136,11 +142,9 @@ static void sceneOnOffCallback(EndpointId endpoint)
     OnOffEndPointPair savedState;
     ReturnOnFailure(sOnOffSceneHandler.mSceneEndpointStatePairs.GetPair(endpoint, savedState));
 
-    // Write the stored OnOff attribute. setOnOffValue() is the command path: it
-    // marks the scene invalid, and with Level Control's OnOff feature it starts
-    // another transition that invalidates the scene after RecallScene has set
-    // SceneValid. The scene's Level Control extension field has its own handler.
-    Status status = Attributes::OnOff::Set(endpoint, savedState.mValue);
+    const CommandId command = savedState.mValue ? Commands::On::Id : Commands::Off::Id;
+    Status status = OnOffServer::Instance().setOnOffValue(endpoint, command, false /* initiatedByLevelChange */,
+                                                          true /* initiatedByScene */);
     if (status != Status::Success)
     {
         ChipLogError(Zcl, "ERR: writing on/off from scene %x", to_underlying(status));

@@ -40,7 +40,11 @@ namespace chip::app::Clusters::OnOff::Internal::LevelControl {
  */
 bool EffectCallback(chip::EndpointId endpoint, bool newValue);
 
+void CancelOnOffTransition(chip::EndpointId endpoint);
+
 #else
+
+inline void CancelOnOffTransition(chip::EndpointId) {}
 
 inline bool EffectCallback(chip::EndpointId endpoint, bool newValue)
 {

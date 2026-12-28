@@ -1297,6 +1297,24 @@ send_default_response:
     commandObj->AddStatus(commandPath, status);
 }
 
+static void stopTransition(EndpointId endpoint, EmberAfLevelControlState * state)
+{
+    cancelEndpointTimerCallback(endpoint);
+    SetCurrentLevelQuietReport(endpoint, state, state->quietCurrentLevel.value(), true /*isEndOfTransition*/);
+    writeRemainingTime(endpoint, 0);
+}
+
+void LevelControlServer::CancelOnOffTransition(EndpointId endpoint)
+{
+    auto * state = getState(endpoint);
+    VerifyOrReturn(state != nullptr);
+    // A scene's own MoveToLevel must survive regardless of handler order.
+    VerifyOrReturn(state->commandId == Commands::MoveToLevelWithOnOff::Id || state->commandId == Commands::MoveWithOnOff::Id ||
+                   state->commandId == Commands::StepWithOnOff::Id);
+    VerifyOrReturn(DeviceLayer::SystemLayer().IsTimerActive(timerCallback, reinterpret_cast<void *>(static_cast<uintptr_t>(endpoint))));
+    stopTransition(endpoint, state);
+}
+
 static void stopHandler(CommandHandler * commandObj, const ConcreteCommandPath & commandPath,
                         chip::Optional<BitMask<OptionsBitmap>> optionsMask, chip::Optional<BitMask<OptionsBitmap>> optionsOverride)
 {
@@ -1316,10 +1334,7 @@ static void stopHandler(CommandHandler * commandObj, const ConcreteCommandPath &
         goto send_default_response;
     }
 
-    // Cancel any currently active command.
-    cancelEndpointTimerCallback(endpoint);
-    SetCurrentLevelQuietReport(endpoint, state, state->quietCurrentLevel.value(), true /*isEndOfTransition*/);
-    writeRemainingTime(endpoint, 0);
+    stopTransition(endpoint, state);
 
 send_default_response:
     commandObj->AddStatus(commandPath, status);
