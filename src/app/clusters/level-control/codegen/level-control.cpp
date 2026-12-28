@@ -1311,7 +1311,8 @@ void LevelControlServer::CancelOnOffTransition(EndpointId endpoint)
     // A scene's own MoveToLevel must survive regardless of handler order.
     VerifyOrReturn(state->commandId == Commands::MoveToLevelWithOnOff::Id || state->commandId == Commands::MoveWithOnOff::Id ||
                    state->commandId == Commands::StepWithOnOff::Id);
-    VerifyOrReturn(DeviceLayer::SystemLayer().IsTimerActive(timerCallback, reinterpret_cast<void *>(static_cast<uintptr_t>(endpoint))));
+    VerifyOrReturn(
+        DeviceLayer::SystemLayer().IsTimerActive(timerCallback, reinterpret_cast<void *>(static_cast<uintptr_t>(endpoint))));
     stopTransition(endpoint, state);
 }
 

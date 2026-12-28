@@ -143,8 +143,8 @@ static void sceneOnOffCallback(EndpointId endpoint)
     ReturnOnFailure(sOnOffSceneHandler.mSceneEndpointStatePairs.GetPair(endpoint, savedState));
 
     const CommandId command = savedState.mValue ? Commands::On::Id : Commands::Off::Id;
-    Status status = OnOffServer::Instance().setOnOffValue(endpoint, command, false /* initiatedByLevelChange */,
-                                                          true /* initiatedByScene */);
+    Status status =
+        OnOffServer::Instance().setOnOffValue(endpoint, command, false /* initiatedByLevelChange */, true /* initiatedByScene */);
     if (status != Status::Success)
     {
         ChipLogError(Zcl, "ERR: writing on/off from scene %x", to_underlying(status));
