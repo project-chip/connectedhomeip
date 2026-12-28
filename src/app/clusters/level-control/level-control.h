@@ -52,6 +52,8 @@ bool LevelControlHasFeature(chip::EndpointId endpoint, chip::app::Clusters::Leve
 
 namespace LevelControlServer {
 
+void CancelOnOffTransition(chip::EndpointId endpoint);
+
 chip::Protocols::InteractionModel::Status
 MoveToLevel(chip::EndpointId endpointId,
             const chip::app::Clusters::LevelControl::Commands::MoveToLevel::DecodableType & commandData);

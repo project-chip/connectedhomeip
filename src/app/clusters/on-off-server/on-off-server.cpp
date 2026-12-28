@@ -233,6 +233,13 @@ public:
         }
 
         VerifyOrReturnError(mTransitionTimeInterface.sceneEventControl(endpoint) != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
+#ifdef MATTER_DM_PLUGIN_LEVEL_CONTROL
+        // Stop conflicting moves before the scene delay, even for an OnOff-only scene.
+        if (attributeCount != 0 && LevelControlWithOnOffFeaturePresent(endpoint))
+        {
+            LevelControlServer::CancelOnOffTransition(endpoint);
+        }
+#endif
         OnOffServer::Instance().scheduleTimerCallbackMs(mTransitionTimeInterface.sceneEventControl(endpoint), timeMs);
 
         return CHIP_NO_ERROR;
@@ -248,11 +255,9 @@ static void sceneOnOffCallback(EndpointId endpoint)
     OnOffEndPointPair savedState;
     ReturnOnFailure(sOnOffSceneHandler.mSceneEndpointStatePairs.GetPair(endpoint, savedState));
 
-    // Write the stored OnOff attribute. setOnOffValue() is the command path: it
-    // marks the scene invalid, and with Level Control's OnOff feature it starts
-    // another transition that invalidates the scene after RecallScene has set
-    // SceneValid. The scene's Level Control extension field has its own handler.
-    Status status = Attributes::OnOff::Set(endpoint, savedState.mValue);
+    const CommandId command = savedState.mValue ? Commands::On::Id : Commands::Off::Id;
+    Status status =
+        OnOffServer::Instance().setOnOffValue(endpoint, command, false /* initiatedByLevelChange */, true /* initiatedByScene */);
     if (status != Status::Success)
     {
         ChipLogError(Zcl, "ERR: writing on/off from scene %x", to_underlying(status));
@@ -367,8 +372,10 @@ Status OnOffServer::getOnOffValue(chip::EndpointId endpoint, bool * currentOnOff
  * @param endpoint   Ver.: always
  * @param command   Ver.: always
  * @param initiatedByLevelChange   Ver.: always
+ * @param initiatedByScene Restore scene state without triggering command effects.
  */
-Status OnOffServer::setOnOffValue(chip::EndpointId endpoint, chip::CommandId command, bool initiatedByLevelChange)
+Status OnOffServer::setOnOffValue(chip::EndpointId endpoint, chip::CommandId command, bool initiatedByLevelChange,
+                                  bool initiatedByScene)
 {
     MATTER_TRACE_SCOPE("setOnOffValue", "OnOff");
     Status status;
@@ -431,6 +438,12 @@ Status OnOffServer::setOnOffValue(chip::EndpointId endpoint, chip::CommandId com
             return status;
         }
 
+        // Scene handlers restore their own levels and modes. Keep the recalled scene valid.
+        if (initiatedByScene)
+        {
+            return Status::Success;
+        }
+
 #ifdef MATTER_DM_PLUGIN_LEVEL_CONTROL
         // If initiatedByLevelChange is false, then we assume that the level change
         // ZCL stuff has not happened and we do it here
@@ -460,9 +473,7 @@ Status OnOffServer::setOnOffValue(chip::EndpointId endpoint, chip::CommandId com
     else // Set Off
     {
 #ifdef MATTER_DM_PLUGIN_LEVEL_CONTROL
-        // If initiatedByLevelChange is false, then we assume that the level change
-        // ZCL stuff has not happened and we do it here
-        if (!initiatedByLevelChange && LevelControlWithOnOffFeaturePresent(endpoint))
+        if (!initiatedByScene && !initiatedByLevelChange && LevelControlWithOnOffFeaturePresent(endpoint))
         {
             emberAfOnOffClusterLevelControlEffectCallback(endpoint, newValue);
         }
@@ -486,11 +497,10 @@ Status OnOffServer::setOnOffValue(chip::EndpointId endpoint, chip::CommandId com
     }
 
 #ifdef MATTER_DM_PLUGIN_SCENES_MANAGEMENT
-    //  the scene has been changed (the value of on/off has changed) so
-    //  the current scene as described in the attribute table is invalid,
-    //  so mark it as invalid (just writes the valid/invalid attribute)
-
-    ScenesManagement::ScenesServer::Instance().MakeSceneInvalidForAllFabrics(endpoint);
+    if (!initiatedByScene)
+    {
+        ScenesManagement::ScenesServer::Instance().MakeSceneInvalidForAllFabrics(endpoint);
+    }
 #endif // MATTER_DM_PLUGIN_SCENES_MANAGEMENT
 
     // The returned status is based solely on the On/Off cluster.  Errors in the
