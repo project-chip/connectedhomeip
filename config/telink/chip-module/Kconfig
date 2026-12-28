@@ -37,6 +37,19 @@ config CHIP_NFC_ONBOARDING_PAYLOAD
 	imply ST25DVXXKC
 	imply NFC
 
+config CHIP_NFC_BASED_COMMISSIONING
+	select PN532
+	help
+	  This opting enables NFC based commissioning on Telink platform.
+
+config CHIP_NFC_BASED_COMMISSIONING_APDU_DEBUG
+	bool "NFC based commissioning APDU hex logging"
+	depends on CHIP_NFC_BASED_COMMISSIONING
+	depends on LOG
+	help
+	  Enables hex dump logging of received command APDUs. General NFC commissioning
+	  messages are logged via ChipLogDetail regardless of this option.
+
 # See config/zephyr/Kconfig for full definition
 config CHIP_OTA_REQUESTOR
 	bool
