@@ -43,26 +43,41 @@ if(TELINK_ENABLE_ALIRO)
 
   include(FetchContent)
 
-  set(TELINK_ALIRO_SDK_URL
-      "https://doc.telink-semi.cn/Zephyr/binaries/public/aliro/telink-aliro-sdk-latest.tar.gz"
-      CACHE STRING "Telink Aliro SDK archive URL"
-  )
+  # latest: latest SDK release (default)
+  # master: latest published master build
+  # vX.Y.Z: specific SDK release
+  # Full commit SHA: specific SDK revision
+  set(TELINK_ALIRO_SDK_VERSION "latest" CACHE STRING
+      "Telink Aliro SDK version: latest, master, release version or commit SHA")
+  set(TELINK_ALIRO_SDK_URL "" CACHE STRING
+      "Override the Telink Aliro SDK archive URL")
 
   if(FETCHCONTENT_SOURCE_DIR_TELINK_ALIRO)
+    message(STATUS "Aliro SDK source: ${FETCHCONTENT_SOURCE_DIR_TELINK_ALIRO}")
     FetchContent_Declare(telink_aliro
       SOURCE_DIR "${FETCHCONTENT_SOURCE_DIR_TELINK_ALIRO}"
       SOURCE_SUBDIR cmake
     )
   else()
-    if(NOT TELINK_ALIRO_SDK_URL)
-      message(FATAL_ERROR
-        "TELINK_ALIRO_SDK_URL is not set. Provide the published SDK URL or "
-        "-DFETCHCONTENT_SOURCE_DIR_TELINK_ALIRO=/path/to/telink_aliro."
-      )
+    if(TELINK_ALIRO_SDK_URL)
+      set(_aliro_sdk_url "${TELINK_ALIRO_SDK_URL}")
+    else()
+      string(LENGTH "${TELINK_ALIRO_SDK_VERSION}" _aliro_version_length)
+
+      if(NOT TELINK_ALIRO_SDK_VERSION MATCHES "^(latest|master|v[0-9]+[.][0-9]+[.][0-9]+)$"
+         AND NOT (TELINK_ALIRO_SDK_VERSION MATCHES "^[0-9a-f]+$"
+                  AND _aliro_version_length EQUAL 40))
+        message(FATAL_ERROR "Invalid Aliro SDK version: ${TELINK_ALIRO_SDK_VERSION}")
+      endif()
+
+      set(_aliro_sdk_base "https://doc.telink-semi.cn/Zephyr/binaries/public/aliro")
+      set(_aliro_sdk_url "${_aliro_sdk_base}/telink-aliro-sdk-${TELINK_ALIRO_SDK_VERSION}.tar.gz")
     endif()
 
+    message(STATUS "Aliro SDK URL: ${_aliro_sdk_url}")
+
     FetchContent_Declare(telink_aliro
-      URL "${TELINK_ALIRO_SDK_URL}"
+      URL "${_aliro_sdk_url}"
       TLS_VERIFY TRUE
       SOURCE_SUBDIR cmake
     )
@@ -70,6 +85,36 @@ if(TELINK_ENABLE_ALIRO)
 
   # Populate bindings before Zephyr processes the overlay; build the SDK below.
   FetchContent_MakeAvailable(telink_aliro)
+
+  # Report the actual SDK revision rather than the requested alias.
+  set(_aliro_sdk_metadata "${telink_aliro_SOURCE_DIR}/SDK_RELEASE.txt")
+  set(_aliro_sdk_revision "unknown")
+
+  if(EXISTS "${_aliro_sdk_metadata}")
+    file(STRINGS "${_aliro_sdk_metadata}" _aliro_sdk_info
+         REGEX "^(SDK_TAG|SDK_REF|SOURCE_GITHUB_SHA)=")
+    foreach(_entry IN LISTS _aliro_sdk_info)
+      message(STATUS "Aliro SDK: ${_entry}")
+      if(_entry MATCHES "^SOURCE_GITHUB_SHA=(.+)$")
+        set(_aliro_sdk_revision "${CMAKE_MATCH_1}")
+      endif()
+    endforeach()
+  elseif(EXISTS "${telink_aliro_SOURCE_DIR}/.git")
+    execute_process(
+      COMMAND git rev-parse HEAD
+      WORKING_DIRECTORY "${telink_aliro_SOURCE_DIR}"
+      OUTPUT_VARIABLE _aliro_git_revision
+      OUTPUT_STRIP_TRAILING_WHITESPACE
+      RESULT_VARIABLE _aliro_git_result
+      ERROR_QUIET
+    )
+    if(_aliro_git_result STREQUAL "0")
+      set(_aliro_sdk_revision "${_aliro_git_revision}")
+    endif()
+  endif()
+
+  message(STATUS "Aliro SDK revision: ${_aliro_sdk_revision}")
+
   list(APPEND DTS_ROOT
     "${telink_aliro_SOURCE_DIR}"
     "${telink_aliro_SOURCE_DIR}/src/drivers/st25r/zephyr"

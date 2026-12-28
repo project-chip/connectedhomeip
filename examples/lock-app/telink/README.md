@@ -395,13 +395,34 @@ revision.
     and `-DCONFIG_CHIP_DEVICE_SOFTWARE_VERSION=2`. Keep the same flash layout,
     signing configuration, product identifiers and SR150 firmware.
 
-    The build is configured to download the `latest` SDK archive by default. If
-    the published SDK is not compatible with the current application, developers
-    with access to the Aliro source repository can add
-    `-DFETCHCONTENT_SOURCE_DIR_TELINK_ALIRO=/absolute/path/to/aliro` after `--`.
-    To select a different published SDK archive, use
-    `-DTELINK_ALIRO_SDK_URL=<sdk_archive_url>`. CSA Test Tool credentials are
-    disabled by default.
+    The build downloads the latest released Aliro SDK by default.
+
+    Select another SDK using a CMake argument:
+
+    | Argument | SDK source |
+    | --- | --- |
+    | `-DTELINK_ALIRO_SDK_VERSION=latest` | Latest release (default) |
+    | `-DTELINK_ALIRO_SDK_VERSION=master` | Latest published master build |
+    | `-DTELINK_ALIRO_SDK_VERSION=v1.4.0` | Specific release |
+    | `-DTELINK_ALIRO_SDK_VERSION=<commit-sha>` | Specific commit (full SHA) |
+    | `-DTELINK_ALIRO_SDK_URL=<archive-url>` | Custom SDK archive |
+    | `-DFETCHCONTENT_SOURCE_DIR_TELINK_ALIRO=/path/to/aliro` | Local sources |
+
+    Local sources take precedence over a custom URL and SDK version.
+    Use a pristine build when changing the SDK or refreshing `latest` or
+    `master`.
+
+    To set a persistent SDK preference for west and the Matter build script:
+
+    ```bash
+    west config build.cmake-args "-DTELINK_ALIRO_SDK_VERSION=master"
+    ```
+
+    Preserve any other required CMake arguments when updating this setting.
+    Remove the local source override to use a published SDK.
+
+    The actual SDK revision is reported during CMake configuration.
+    CSA Test Tool credentials are disabled by default.
 
 4. Flash the generated `<build-directory>/zephyr/merged.bin` using the normal
    procedure for the selected Telink board. The current board definitions do not
