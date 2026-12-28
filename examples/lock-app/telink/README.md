@@ -415,7 +415,7 @@ revision.
     To set a persistent SDK preference for west and the Matter build script:
 
     ```bash
-    west config build.cmake-args "-DTELINK_ALIRO_SDK_VERSION=master"
+    west config build.cmake-args -- "-DTELINK_ALIRO_SDK_VERSION=master"
     ```
 
     Preserve any other required CMake arguments when updating this setting.
