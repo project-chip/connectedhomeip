@@ -427,6 +427,7 @@ TEST_F(TestPumpController, OOBAccessorSendsCommands)
     fields.level = 128;
     ASSERT_SUCCESS(mRegistry.HandleAction("PumpMoveToLevel"_span, ActionPayload(kControllerEndpoint, &fields).Span()));
     ExpectCommand(LevelControl::Id, LC::MoveToLevel::Id, ++count);
+    VerifyOrReturn(!HasFailure());
     ExpectLevel(mRecorder.received.back().fields, 128);
 }
 
@@ -460,9 +461,10 @@ TEST_F(TestPumpController, OOBAccessorSendsQueuedUnicastCommand)
     ASSERT_SUCCESS(mRegistry.HandleAction("PumpToggle"_span, ActionPayload().Span()));
     DrainAndServiceIO();
 
-    auto queued = std::find_if(mRecorder.received.begin(), mRecorder.received.end(),
-                               [](const InvokeRecorder::Command & command) { return command.path.mClusterId == LevelControl::Id; });
-    ASSERT_NE(queued, mRecorder.received.end());
+    auto isLevelControl = [](const InvokeRecorder::Command & command) { return command.path.mClusterId == LevelControl::Id; };
+    ASSERT_EQ(std::count_if(mRecorder.received.begin(), mRecorder.received.end(), isLevelControl), 1);
+    auto queued = std::find_if(mRecorder.received.begin(), mRecorder.received.end(), isLevelControl);
+    EXPECT_EQ(queued->path.mEndpointId, kPeerEndpoint);
     EXPECT_EQ(queued->path.mCommandId, LevelControl::Commands::MoveToLevel::Id);
     ExpectLevel(queued->fields, 128);
 }
