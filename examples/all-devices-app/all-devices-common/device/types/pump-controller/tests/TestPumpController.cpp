@@ -59,6 +59,7 @@
 #include <system/TLVPacketBufferBackingStore.h>
 
 #include <algorithm>
+#include <cstring>
 #include <optional>
 #include <vector>
 
@@ -111,10 +112,26 @@ Platform::UniquePtr<BindingCommand> MakeCommand(CommandType command = {})
     return Platform::UniquePtr<BindingCommand>(Platform::New<SimpleBindingCommand<CommandType>>(std::move(command)));
 }
 
-/// Receives the commands sent to the bound peer and records the path and fields of the last one.
+void ExpectLevel(const std::vector<uint8_t> & fields, uint8_t level)
+{
+    TLV::TLVReader reader;
+    reader.Init(fields.data(), fields.size());
+    ASSERT_SUCCESS(reader.Next());
+    LevelControl::Commands::MoveToLevel::DecodableType command;
+    ASSERT_SUCCESS(DataModel::Decode(reader, command));
+    EXPECT_EQ(command.level, level);
+}
+
+/// Receives the commands sent to the bound peer and records the path and fields of each one.
 class InvokeRecorder : public Messaging::UnsolicitedMessageHandler, public Messaging::ExchangeDelegate
 {
 public:
+    struct Command
+    {
+        ConcreteCommandPath path;
+        std::vector<uint8_t> fields;
+    };
+
     CHIP_ERROR OnUnsolicitedMessageReceived(const PayloadHeader & header, ExchangeDelegate *& delegate) override
     {
         delegate = this;
@@ -144,26 +161,23 @@ public:
         ReturnErrorOnFailure(path.GetEndpointId(&endpoint));
         ReturnErrorOnFailure(path.GetClusterId(&cluster));
         ReturnErrorOnFailure(path.GetCommandId(&commandId));
-        lastPath.emplace(endpoint, cluster, commandId);
 
         TLV::TLVReader fieldsReader;
         ReturnErrorOnFailure(command.GetFields(&fieldsReader));
+        uint8_t fields[64];
         TLV::TLVWriter writer;
-        writer.Init(lastFields);
+        writer.Init(fields);
         ReturnErrorOnFailure(writer.CopyElement(TLV::AnonymousTag(), fieldsReader));
         ReturnErrorOnFailure(writer.Finalize());
-        lastFieldsLength = writer.GetLengthWritten();
-        ++count;
+        received.push_back({ ConcreteCommandPath(endpoint, cluster, commandId),
+                             std::vector<uint8_t>(fields, fields + writer.GetLengthWritten()) });
         // A failure response completes the exchange without requiring a peer cluster implementation.
         return StatusResponse::Send(Protocols::InteractionModel::Status::Failure, exchange, false /* expectResponse */);
     }
 
     void OnResponseTimeout(Messaging::ExchangeContext * exchange) override {}
 
-    size_t count = 0;
-    std::optional<ConcreteCommandPath> lastPath;
-    uint8_t lastFields[64];
-    size_t lastFieldsLength = 0;
+    std::vector<Command> received;
 };
 
 /**
@@ -257,11 +271,11 @@ protected:
     void ExpectCommand(ClusterId cluster, CommandId command, size_t count)
     {
         DrainAndServiceIO();
-        ASSERT_EQ(mRecorder.count, count);
-        ASSERT_TRUE(mRecorder.lastPath.has_value());
-        EXPECT_EQ(mRecorder.lastPath->mEndpointId, kPeerEndpoint);
-        EXPECT_EQ(mRecorder.lastPath->mClusterId, cluster);
-        EXPECT_EQ(mRecorder.lastPath->mCommandId, command);
+        ASSERT_EQ(mRecorder.received.size(), count);
+        const ConcreteCommandPath & path = mRecorder.received.back().path;
+        EXPECT_EQ(path.mEndpointId, kPeerEndpoint);
+        EXPECT_EQ(path.mClusterId, cluster);
+        EXPECT_EQ(path.mCommandId, command);
     }
 
     Testing::TestServerClusterContext mContext;
@@ -340,7 +354,7 @@ TEST_F(TestPumpController, DispatchSendsToBoundPeer)
     // No binding exists for Level Control, so nothing is sent.
     EXPECT_SUCCESS(controller.Dispatch(MakeCommand<LevelControl::Commands::Stop::Type>()));
     DrainAndServiceIO();
-    EXPECT_EQ(mRecorder.count, 1U);
+    EXPECT_EQ(mRecorder.received.size(), 1U);
 }
 
 TEST_F(TestPumpController, OOBAccessorSendsCommands)
@@ -413,33 +427,44 @@ TEST_F(TestPumpController, OOBAccessorSendsCommands)
     fields.level = 128;
     ASSERT_SUCCESS(mRegistry.HandleAction("PumpMoveToLevel"_span, ActionPayload(kControllerEndpoint, &fields).Span()));
     ExpectCommand(LevelControl::Id, LC::MoveToLevel::Id, ++count);
-
-    TLV::TLVReader reader;
-    reader.Init(mRecorder.lastFields, mRecorder.lastFieldsLength);
-    ASSERT_SUCCESS(reader.Next());
-    LC::MoveToLevel::DecodableType received;
-    ASSERT_SUCCESS(DataModel::Decode(reader, received));
-    EXPECT_EQ(received.level, 128);
+    ExpectLevel(mRecorder.received.back().fields, 128);
 }
 
-TEST_F(TestPumpController, OOBAccessorQueuesUnicastCommands)
+TEST_F(TestPumpController, OOBAccessorSendsQueuedUnicastCommand)
 {
-    // The binding refers to a fabric the device does not know, so session setup cannot start and the
-    // command stays queued, holding its own copy of the action's fields.
-    constexpr FabricIndex kUnknownFabricIndex = 200;
-    ASSERT_SUCCESS(mBindingManager.GetBindingTable().Add(Binding::TableEntry::ForNode(
-        kUnknownFabricIndex, 0x1234 /* node */, kControllerEndpoint, 1 /* remote */, LevelControl::Id)));
+    // A binding holds at most one pending command, so the queued Level Control command and the
+    // On/Off command that sends it after the session exists use separate bindings to the same peer.
+    AddPeerBinding(LevelControl::Id);
+    AddPeerBinding(OnOff::Id);
+    VerifyOrReturn(!HasFailure());
 
     PumpController controller(MakeConfig());
     ASSERT_SUCCESS(controller.Register(kControllerEndpoint, mProvider));
+    auto unregister = MakeDefer([&] { controller.Unregister(mProvider); });
     RegisterOOBAccessors(controller, mRegistry);
 
+    ExpireSessionBobToAlice();
     MoveToLevel fields;
-    const uint32_t sentBefore = GetLoopback().mSentMessageCount;
-    EXPECT_SUCCESS(mRegistry.HandleAction("PumpMoveToLevel"_span, ActionPayload(kControllerEndpoint, &fields).Span()));
-    EXPECT_EQ(GetLoopback().mSentMessageCount, sentBefore);
+    fields.level = 128;
+    ActionPayload payload(kControllerEndpoint, &fields);
+    uint8_t action[64];
+    ASSERT_LE(payload.Span().size(), sizeof(action));
+    memcpy(action, payload.Span().data(), payload.Span().size());
+    ASSERT_SUCCESS(mRegistry.HandleAction("PumpMoveToLevel"_span, ByteSpan(action, payload.Span().size())));
+    // The queued command must hold its own copy of the fields.
+    memset(action, 0, sizeof(action));
+    DrainAndServiceIO();
+    EXPECT_TRUE(mRecorder.received.empty());
 
-    controller.Unregister(mProvider);
+    ASSERT_SUCCESS(CreateCASESessionBobToAlice());
+    ASSERT_SUCCESS(mRegistry.HandleAction("PumpToggle"_span, ActionPayload().Span()));
+    DrainAndServiceIO();
+
+    auto queued = std::find_if(mRecorder.received.begin(), mRecorder.received.end(),
+                               [](const InvokeRecorder::Command & command) { return command.path.mClusterId == LevelControl::Id; });
+    ASSERT_NE(queued, mRecorder.received.end());
+    EXPECT_EQ(queued->path.mCommandId, LevelControl::Commands::MoveToLevel::Id);
+    ExpectLevel(queued->fields, 128);
 }
 
 TEST_F(TestPumpController, OOBAccessorRejectsInvalidActions)
