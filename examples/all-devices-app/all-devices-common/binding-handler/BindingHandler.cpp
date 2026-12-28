@@ -94,7 +94,8 @@ class BindingDispatchHandle::TargetOp : public IntrusiveListNodeBase<>,
 public:
     TargetOp(BindingDispatchHandle & handle, const Clusters::Binding::TableEntry & binding, uint8_t bindingEntryId,
              Messaging::ExchangeManager & exchangeManager, const UnicastRequestParams & params) :
-        mOwner(&handle), mBinding(binding), mBindingEntryId(bindingEntryId), mSessionRequest(*this),
+        mOwner(&handle),
+        mBinding(binding), mBindingEntryId(bindingEntryId), mSessionRequest(*this),
         mCommandSender(this, &exchangeManager, OptionalSessionHandleRef{}, params.timedInvoke), mCommandClusterId(params.clusterId),
         mCommandId(params.commandId), mResponseDecoder(params.responseDecoder), mResponseTimeout(params.responseTimeout)
     {}
