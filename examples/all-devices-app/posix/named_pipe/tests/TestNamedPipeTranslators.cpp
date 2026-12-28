@@ -1067,6 +1067,11 @@ TEST_F(TestNamedPipeTranslators, DoorLockControllerTranslator)
     EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "DoorLockGetCredentialStatus", "Credential": 1})"),
                                              mRegistry),
               CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(
+        translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "DoorLockUnlockDoor", "PinCode": "31323334"})"), mRegistry),
+        CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "DoorLockClearCredential"})"), mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
     EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "UnknownAction"})"), mRegistry),
               CHIP_ERROR_NOT_FOUND);
 }

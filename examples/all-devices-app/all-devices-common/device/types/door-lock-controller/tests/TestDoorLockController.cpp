@@ -21,7 +21,10 @@
 
 #include <app/CASEClientPool.h>
 #include <app/CASESessionManager.h>
+#include <app/MessageDef/InvokeRequestMessage.h>
 #include <app/OperationalSessionSetupPool.h>
+#include <app/StatusResponse.h>
+#include <app/data-model/Decode.h>
 #include <app/data-model/Encode.h>
 #include <app/server-cluster/testing/TestServerClusterContext.h>
 #include <binding-handler/BindingHandler.h>
@@ -33,17 +36,18 @@
 #include <clusters/Groups/Commands.h>
 #include <clusters/Groups/Ids.h>
 #include <clusters/OnOff/Commands.h>
+#include <clusters/ScenesManagement/Commands.h>
 #include <clusters/ScenesManagement/Ids.h>
 #include <credentials/GroupDataProviderImpl.h>
-#include <crypto/DefaultSessionKeystore.h>
 #include <data-model-providers/codedriven/CodeDrivenDataModelProvider.h>
 #include <lib/core/TLV.h>
-#include <lib/support/TestGroupData.h>
+#include <lib/support/Defer.h>
 #include <lib/support/TestPersistentStorageDelegate.h>
 #include <lib/support/tests/ExtraPwTestMacros.h>
 #include <messaging/tests/MessagingContext.h>
 #include <oob-accessors/InMemoryOOBAccessorRegistry.h>
 #include <platform/CHIPDeviceLayer.h>
+#include <system/TLVPacketBufferBackingStore.h>
 
 #include <algorithm>
 #include <optional>
@@ -57,6 +61,7 @@ namespace {
 
 constexpr EndpointId kControllerEndpoint = 1;
 constexpr EndpointId kOtherEndpoint      = 2;
+constexpr EndpointId kPeerEndpoint       = 42;
 
 /// Action TLV described in OOBAccessors.h. Tag 1 is omitted when `endpointId` is empty, and tag 2 when
 /// no `fields` are given.
@@ -105,6 +110,66 @@ Platform::UniquePtr<BindingCommand> MakeCommand(CommandType command = {})
     return Platform::UniquePtr<BindingCommand>(Platform::New<SimpleBindingCommand<CommandType>>(std::move(command)));
 }
 
+/// Receives the commands sent to the bound peer and records the path and fields of the last one. Answers
+/// a TimedRequest with Success so that timed commands go on to send their InvokeRequest.
+class InvokeRecorder : public Messaging::UnsolicitedMessageHandler, public Messaging::ExchangeDelegate
+{
+public:
+    CHIP_ERROR OnUnsolicitedMessageReceived(const PayloadHeader & header, ExchangeDelegate *& delegate) override
+    {
+        delegate = this;
+        return CHIP_NO_ERROR;
+    }
+
+    CHIP_ERROR OnMessageReceived(Messaging::ExchangeContext * exchange, const PayloadHeader & header,
+                                 System::PacketBufferHandle && payload) override
+    {
+        if (header.HasMessageType(Protocols::InteractionModel::MsgType::TimedRequest))
+        {
+            return StatusResponse::Send(Protocols::InteractionModel::Status::Success, exchange, true /* expectResponse */);
+        }
+        VerifyOrReturnError(header.HasMessageType(Protocols::InteractionModel::MsgType::InvokeCommandRequest),
+                            CHIP_ERROR_INVALID_MESSAGE_TYPE);
+        System::PacketBufferTLVReader reader;
+        reader.Init(std::move(payload));
+        InvokeRequestMessage::Parser request;
+        ReturnErrorOnFailure(request.Init(reader));
+        InvokeRequests::Parser commands;
+        ReturnErrorOnFailure(request.GetInvokeRequests(&commands));
+        ReturnErrorOnFailure(commands.Next());
+        commands.GetReader(&reader);
+        CommandDataIB::Parser command;
+        ReturnErrorOnFailure(command.Init(reader));
+        CommandPathIB::Parser path;
+        ReturnErrorOnFailure(command.GetPath(&path));
+        EndpointId endpoint;
+        ClusterId cluster;
+        CommandId commandId;
+        ReturnErrorOnFailure(path.GetEndpointId(&endpoint));
+        ReturnErrorOnFailure(path.GetClusterId(&cluster));
+        ReturnErrorOnFailure(path.GetCommandId(&commandId));
+        lastPath.emplace(endpoint, cluster, commandId);
+
+        TLV::TLVReader fieldsReader;
+        ReturnErrorOnFailure(command.GetFields(&fieldsReader));
+        TLV::TLVWriter writer;
+        writer.Init(lastFields);
+        ReturnErrorOnFailure(writer.CopyElement(TLV::AnonymousTag(), fieldsReader));
+        ReturnErrorOnFailure(writer.Finalize());
+        lastFieldsLength = writer.GetLengthWritten();
+        ++count;
+        // A failure response completes the exchange without requiring a peer cluster implementation.
+        return StatusResponse::Send(Protocols::InteractionModel::Status::Failure, exchange, false /* expectResponse */);
+    }
+
+    void OnResponseTimeout(Messaging::ExchangeContext * exchange) override {}
+
+    size_t count = 0;
+    std::optional<ConcreteCommandPath> lastPath;
+    uint8_t lastFields[64];
+    size_t lastFieldsLength = 0;
+};
+
 /**
  * DoorLockController fixture with a BindingHandler initialized on a real Binding::Manager, backed by a
  * loopback messaging stack and a real CASESessionManager.
@@ -116,10 +181,10 @@ public:
     {
         LoopbackMessagingContext::SetUp();
         VerifyOrReturn(!HasFailure());
-
-        mGroupDataProvider.SetStorageDelegate(&mGroupStorage);
-        mGroupDataProvider.SetSessionKeystore(&mKeystore);
-        ASSERT_SUCCESS(mGroupDataProvider.Init());
+        ExpireSessionBobToAlice();
+        ExpireSessionAliceToBob();
+        ASSERT_SUCCESS(CreateCASESessionBobToAlice());
+        ASSERT_SUCCESS(CreateCASESessionAliceToBob());
 
         CASESessionManagerConfig config;
         config.sessionInitParams.sessionManager    = &GetSecureSessionManager();
@@ -132,17 +197,18 @@ public:
 
         ASSERT_SUCCESS(
             mBindingHandler.Init(mBindingManager, { &GetFabricTable(), &mCASESessionManager, &mStorage }, GetExchangeManager()));
+        ASSERT_SUCCESS(
+            GetExchangeManager().RegisterUnsolicitedMessageHandlerForProtocol(Protocols::InteractionModel::Id, &mRecorder));
     }
 
     void TearDown() override
     {
         DrainAndServiceIO();
         mRegistry.Clear();
+        EXPECT_SUCCESS(GetExchangeManager().UnregisterUnsolicitedMessageHandlerForProtocol(Protocols::InteractionModel::Id));
         mBindingHandler.Shutdown();
         mBindingManager.Shutdown();
         mCASESessionManager.Shutdown();
-        Credentials::SetGroupDataProvider(nullptr);
-        mGroupDataProvider.Finish();
         LoopbackMessagingContext::TearDown();
     }
 
@@ -180,20 +246,20 @@ protected:
         return std::vector<ClusterId>(clusters.begin(), clusters.end());
     }
 
-    /// Provisions group keys for the Bob fabric so that group commands reach the loopback transport.
-    void ProvisionGroupKeys()
+    void AddPeerBinding(ClusterId clusterId)
     {
-        Credentials::SetGroupDataProvider(&mGroupDataProvider);
-        uint8_t buffer[sizeof(CompressedFabricId)];
-        MutableByteSpan compressedFabricId(buffer);
-        ASSERT_SUCCESS(GetBobFabric()->GetCompressedFabricIdBytes(compressedFabricId));
-        ASSERT_SUCCESS(GroupTesting::InitData(&mGroupDataProvider, GetBobFabricIndex(), compressedFabricId));
+        ASSERT_SUCCESS(mBindingManager.GetBindingTable().Add(Binding::TableEntry::ForNode(
+            GetBobFabricIndex(), GetAliceFabric()->GetNodeId(), kControllerEndpoint, kPeerEndpoint, clusterId)));
     }
 
-    void AddGroupBinding(ClusterId clusterId)
+    void ExpectCommand(ClusterId cluster, CommandId command, size_t count)
     {
-        ASSERT_SUCCESS(mBindingManager.GetBindingTable().Add(
-            Binding::TableEntry::ForGroup(GetBobFabricIndex(), GetFriendsGroupId(), kControllerEndpoint, clusterId)));
+        DrainAndServiceIO();
+        ASSERT_EQ(mRecorder.count, count);
+        ASSERT_TRUE(mRecorder.lastPath.has_value());
+        EXPECT_EQ(mRecorder.lastPath->mEndpointId, kPeerEndpoint);
+        EXPECT_EQ(mRecorder.lastPath->mClusterId, cluster);
+        EXPECT_EQ(mRecorder.lastPath->mCommandId, command);
     }
 
     Testing::TestServerClusterContext mContext;
@@ -201,14 +267,13 @@ protected:
     InMemoryOOBAccessorRegistry mRegistry;
 
     TestPersistentStorageDelegate mStorage;
-    TestPersistentStorageDelegate mGroupStorage;
-    Crypto::DefaultSessionKeystore mKeystore;
     Credentials::GroupDataProviderImpl mGroupDataProvider;
     CASEClientPool<2> mCASEClientPool;
     OperationalSessionSetupPool<2> mSessionSetupPool;
     CASESessionManager mCASESessionManager;
     Binding::Manager mBindingManager;
     BindingHandler mBindingHandler;
+    InvokeRecorder mRecorder;
 };
 
 TEST_F(TestDoorLockController, RegisterAndUnregister)
@@ -255,27 +320,83 @@ TEST_F(TestDoorLockController, DispatchRejectsNullAndDisabledClusters)
 
 TEST_F(TestDoorLockController, OOBAccessorSendsCommands)
 {
-    ProvisionGroupKeys();
-    AddGroupBinding(DoorLock::Id);
-    AddGroupBinding(Groups::Id);
+    struct ExpectedCommand
+    {
+        CharSpan action;
+        ClusterId cluster;
+        CommandId command;
+    };
+    namespace DL                              = DoorLock::Commands;
+    namespace G                               = Groups::Commands;
+    namespace SM                              = ScenesManagement::Commands;
+    const ExpectedCommand kExpectedCommands[] = {
+        { "DoorLockLockDoor"_span, DoorLock::Id, DL::LockDoor::Id },
+        { "DoorLockUnlockDoor"_span, DoorLock::Id, DL::UnlockDoor::Id },
+        { "DoorLockUnlockWithTimeout"_span, DoorLock::Id, DL::UnlockWithTimeout::Id },
+        { "DoorLockUnboltDoor"_span, DoorLock::Id, DL::UnboltDoor::Id },
+        { "DoorLockSetWeekDaySchedule"_span, DoorLock::Id, DL::SetWeekDaySchedule::Id },
+        { "DoorLockGetWeekDaySchedule"_span, DoorLock::Id, DL::GetWeekDaySchedule::Id },
+        { "DoorLockClearWeekDaySchedule"_span, DoorLock::Id, DL::ClearWeekDaySchedule::Id },
+        { "DoorLockSetYearDaySchedule"_span, DoorLock::Id, DL::SetYearDaySchedule::Id },
+        { "DoorLockGetYearDaySchedule"_span, DoorLock::Id, DL::GetYearDaySchedule::Id },
+        { "DoorLockClearYearDaySchedule"_span, DoorLock::Id, DL::ClearYearDaySchedule::Id },
+        { "DoorLockSetHolidaySchedule"_span, DoorLock::Id, DL::SetHolidaySchedule::Id },
+        { "DoorLockGetHolidaySchedule"_span, DoorLock::Id, DL::GetHolidaySchedule::Id },
+        { "DoorLockClearHolidaySchedule"_span, DoorLock::Id, DL::ClearHolidaySchedule::Id },
+        { "DoorLockSetUser"_span, DoorLock::Id, DL::SetUser::Id },
+        { "DoorLockGetUser"_span, DoorLock::Id, DL::GetUser::Id },
+        { "DoorLockClearUser"_span, DoorLock::Id, DL::ClearUser::Id },
+        { "DoorLockSetCredential"_span, DoorLock::Id, DL::SetCredential::Id },
+        { "DoorLockGetCredentialStatus"_span, DoorLock::Id, DL::GetCredentialStatus::Id },
+        { "DoorLockClearCredential"_span, DoorLock::Id, DL::ClearCredential::Id },
+        { "DoorLockSetAliroReaderConfig"_span, DoorLock::Id, DL::SetAliroReaderConfig::Id },
+        { "DoorLockClearAliroReaderConfig"_span, DoorLock::Id, DL::ClearAliroReaderConfig::Id },
+        { "DoorLockAddGroup"_span, Groups::Id, G::AddGroup::Id },
+        { "DoorLockViewGroup"_span, Groups::Id, G::ViewGroup::Id },
+        { "DoorLockGetGroupMembership"_span, Groups::Id, G::GetGroupMembership::Id },
+        { "DoorLockRemoveGroup"_span, Groups::Id, G::RemoveGroup::Id },
+        { "DoorLockRemoveAllGroups"_span, Groups::Id, G::RemoveAllGroups::Id },
+        { "DoorLockAddGroupIfIdentifying"_span, Groups::Id, G::AddGroupIfIdentifying::Id },
+        { "DoorLockAddScene"_span, ScenesManagement::Id, SM::AddScene::Id },
+        { "DoorLockViewScene"_span, ScenesManagement::Id, SM::ViewScene::Id },
+        { "DoorLockRemoveScene"_span, ScenesManagement::Id, SM::RemoveScene::Id },
+        { "DoorLockRemoveAllScenes"_span, ScenesManagement::Id, SM::RemoveAllScenes::Id },
+        { "DoorLockStoreScene"_span, ScenesManagement::Id, SM::StoreScene::Id },
+        { "DoorLockRecallScene"_span, ScenesManagement::Id, SM::RecallScene::Id },
+        { "DoorLockGetSceneMembership"_span, ScenesManagement::Id, SM::GetSceneMembership::Id },
+        { "DoorLockCopyScene"_span, ScenesManagement::Id, SM::CopyScene::Id },
+    };
+
+    AddPeerBinding(DoorLock::Id);
+    AddPeerBinding(Groups::Id);
+    AddPeerBinding(ScenesManagement::Id);
+    VerifyOrReturn(!HasFailure());
 
     DoorLockController controller(MakeConfig());
     ASSERT_SUCCESS(controller.Register(kControllerEndpoint, mProvider));
+    auto unregister = MakeDefer([&] { controller.Unregister(mProvider); });
     RegisterOOBAccessors(controller, mRegistry);
-    auto & loopback = GetLoopback();
 
-    DoorLock::Commands::ClearHolidaySchedule::Type fields;
-    fields.holidayIndex = 1;
-    uint32_t sentBefore = loopback.mSentMessageCount;
-    EXPECT_SUCCESS(mRegistry.HandleAction("DoorLockClearHolidaySchedule"_span, ActionPayload(kControllerEndpoint, fields).Span()));
-    EXPECT_GT(loopback.mSentMessageCount, sentBefore);
+    size_t count = 0;
+    for (const auto & expected : kExpectedCommands)
+    {
+        ASSERT_SUCCESS(mRegistry.HandleAction(expected.action, ActionPayload().Span()));
+        ExpectCommand(expected.cluster, expected.command, ++count);
+    }
 
-    // A command without fields omits tag 2.
-    sentBefore = loopback.mSentMessageCount;
-    EXPECT_SUCCESS(mRegistry.HandleAction("DoorLockRemoveAllGroups"_span, ActionPayload().Span()));
-    EXPECT_GT(loopback.mSentMessageCount, sentBefore);
+    const uint8_t kPINCode[] = { '1', '2', '3', '4' };
+    DL::LockDoor::Type fields;
+    fields.PINCode.SetValue(ByteSpan(kPINCode));
+    ASSERT_SUCCESS(mRegistry.HandleAction("DoorLockLockDoor"_span, ActionPayload(kControllerEndpoint, fields).Span()));
+    ExpectCommand(DoorLock::Id, DL::LockDoor::Id, ++count);
 
-    controller.Unregister(mProvider);
+    TLV::TLVReader reader;
+    reader.Init(mRecorder.lastFields, mRecorder.lastFieldsLength);
+    ASSERT_SUCCESS(reader.Next());
+    DL::LockDoor::DecodableType received;
+    ASSERT_SUCCESS(DataModel::Decode(reader, received));
+    ASSERT_TRUE(received.PINCode.HasValue());
+    EXPECT_TRUE(received.PINCode.Value().data_equal(ByteSpan(kPINCode)));
 }
 
 TEST_F(TestDoorLockController, OOBAccessorQueuesUnicastCommands)

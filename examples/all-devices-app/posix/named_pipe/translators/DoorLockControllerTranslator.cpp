@@ -50,7 +50,13 @@ struct Field
     Type type;
     const Field * structFields = nullptr;
     size_t structFieldCount    = 0;
+    bool optional              = false;
 };
+
+constexpr Field Optional(const char * key, uint8_t id, Type type)
+{
+    return { key, id, type, nullptr, 0, true };
+}
 
 template <size_t N>
 constexpr Field Struct(const char * key, uint8_t id, const Field (&structFields)[N])
@@ -70,9 +76,11 @@ constexpr Field kCredentialFields[] = {
 };
 
 constexpr Field kAttributeValuePairFields[] = {
-    { "AttributeID", 0, Type::kUInt },     { "ValueUnsigned8", 1, Type::kUInt },  { "ValueSigned8", 2, Type::kInt },
-    { "ValueUnsigned16", 3, Type::kUInt }, { "ValueSigned16", 4, Type::kInt },    { "ValueUnsigned32", 5, Type::kUInt },
-    { "ValueSigned32", 6, Type::kInt },    { "ValueUnsigned64", 7, Type::kUInt }, { "ValueSigned64", 8, Type::kInt },
+    { "AttributeID", 0, Type::kUInt },        Optional("ValueUnsigned8", 1, Type::kUInt),
+    Optional("ValueSigned8", 2, Type::kInt),  Optional("ValueUnsigned16", 3, Type::kUInt),
+    Optional("ValueSigned16", 4, Type::kInt), Optional("ValueUnsigned32", 5, Type::kUInt),
+    Optional("ValueSigned32", 6, Type::kInt), Optional("ValueUnsigned64", 7, Type::kUInt),
+    Optional("ValueSigned64", 8, Type::kInt),
 };
 
 constexpr Field kExtensionFieldSetFields[] = {
@@ -80,8 +88,8 @@ constexpr Field kExtensionFieldSetFields[] = {
     StructList("AttributeValueList", 1, kAttributeValuePairFields),
 };
 
-constexpr Field kPINCode[]            = { { "PINCode", 0, Type::kHexBytes } };
-constexpr Field kUnlockWithTimeout[]  = { { "Timeout", 0, Type::kUInt }, { "PINCode", 1, Type::kHexBytes } };
+constexpr Field kPINCode[]            = { Optional("PINCode", 0, Type::kHexBytes) };
+constexpr Field kUnlockWithTimeout[]  = { { "Timeout", 0, Type::kUInt }, Optional("PINCode", 1, Type::kHexBytes) };
 constexpr Field kSetWeekDaySchedule[] = {
     { "WeekDayIndex", 0, Type::kUInt }, { "UserIndex", 1, Type::kUInt },   { "DaysMask", 2, Type::kUInt },
     { "StartHour", 3, Type::kUInt },    { "StartMinute", 4, Type::kUInt }, { "EndHour", 5, Type::kUInt },
@@ -117,7 +125,7 @@ constexpr Field kSetAliroReaderConfig[] = {
     { "SigningKey", 0, Type::kHexBytes },
     { "VerificationKey", 1, Type::kHexBytes },
     { "GroupIdentifier", 2, Type::kHexBytes },
-    { "GroupResolvingKey", 3, Type::kHexBytes },
+    Optional("GroupResolvingKey", 3, Type::kHexBytes),
 };
 constexpr Field kGroup[]      = { { "GroupID", 0, Type::kUInt } };
 constexpr Field kNamedGroup[] = { { "GroupID", 0, Type::kUInt }, { "GroupName", 1, Type::kString } };
@@ -132,7 +140,7 @@ constexpr Field kAddScene[]   = {
 };
 constexpr Field kRecallScene[] = { { "GroupID", 0, Type::kUInt },
                                    { "SceneID", 1, Type::kUInt },
-                                   { "TransitionTime", 2, Type::kUInt } };
+                                   Optional("TransitionTime", 2, Type::kUInt) };
 constexpr Field kCopyScene[]   = {
     { "Mode", 0, Type::kUInt },
     { "GroupIdentifierFrom", 1, Type::kUInt },
@@ -241,19 +249,24 @@ CHIP_ERROR WriteValue(TLV::TLVWriter & writer, TLV::Tag tag, const Json::Value &
     return CHIP_ERROR_INTERNAL;
 }
 
-/// Writes the fields present in `json` as a TLV structure. Keys not in `fields` are ignored.
+/// Writes `json` as a TLV structure. Fails on a missing mandatory key or a key not in `fields`.
 CHIP_ERROR WriteStruct(TLV::TLVWriter & writer, TLV::Tag tag, const Json::Value & json, Span<const Field> fields)
 {
     VerifyOrReturnError(json.isObject(), CHIP_ERROR_INVALID_ARGUMENT);
     TLV::TLVType outerType;
     ReturnErrorOnFailure(writer.StartContainer(tag, TLV::kTLVType_Structure, outerType));
+    size_t writtenCount = 0;
     for (const Field & field : fields)
     {
-        if (json.isMember(field.key))
+        if (!json.isMember(field.key))
         {
-            ReturnErrorOnFailure(WriteValue(writer, TLV::ContextTag(field.id), json[field.key], field));
+            VerifyOrReturnError(field.optional, CHIP_ERROR_INVALID_ARGUMENT);
+            continue;
         }
+        ReturnErrorOnFailure(WriteValue(writer, TLV::ContextTag(field.id), json[field.key], field));
+        writtenCount++;
     }
+    VerifyOrReturnError(writtenCount == json.size(), CHIP_ERROR_INVALID_ARGUMENT);
     return writer.EndContainer(outerType);
 }
 
@@ -273,12 +286,16 @@ CHIP_ERROR DoorLockControllerTranslator::TranslateAndExecute(EndpointId endpoint
             continue;
         }
 
+        Json::Value commandFields = json;
+        commandFields.removeMember("Name");
+        commandFields.removeMember("EndpointId");
+
         TlvMessageBuffer message(kMaxFieldsSize);
         TLV::TLVWriter & writer = message.Writer();
         TLV::TLVType outerType;
         ReturnErrorOnFailure(writer.StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Structure, outerType));
         ReturnErrorOnFailure(writer.Put(TLV::ContextTag(1), endpointId));
-        ReturnErrorOnFailure(WriteStruct(writer, TLV::ContextTag(2), json, action.fields));
+        ReturnErrorOnFailure(WriteStruct(writer, TLV::ContextTag(2), commandFields, action.fields));
         ReturnErrorOnFailure(writer.EndContainer(outerType));
 
         ByteSpan payload;
