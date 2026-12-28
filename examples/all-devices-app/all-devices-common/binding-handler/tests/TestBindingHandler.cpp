@@ -623,6 +623,39 @@ TEST_F(TestBindingHandlerWithManager, ResponseDecoderGetterRemovingBindingDoesNo
     EXPECT_FALSE(handle.IsInProgress());
 }
 
+TEST_F(TestBindingHandlerWithManager, DispatchFromResponseDecoderGetterCancelsOuterDispatch)
+{
+    PendingResolver resolver;
+    ASSERT_EQ(AddUnicastBinding(Clusters::OnOff::Id), CHIP_NO_ERROR);
+    const uint8_t bindingIndex = mBindingManager.GetBindingTable().begin().GetIndex();
+
+    BindingDispatchHandle handle;
+    TestBindingDispatchDelegate outerDelegate;
+    TestBindingDispatchDelegate nestedDelegate;
+    bool nestedDispatched = false;
+    Platform::UniquePtr<BindingCommand> command(Platform::New<ResponseDecoderGetterHookCommand>([&] {
+        VerifyOrReturn(!nestedDispatched);
+        nestedDispatched = true;
+        EXPECT_EQ(mHandler.DispatchSimple(handle, kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{}, nestedDelegate),
+                  CHIP_NO_ERROR);
+    }));
+    ASSERT_NE(command, nullptr);
+
+    EXPECT_EQ(mHandler.Dispatch(handle, kLocalEndpoint, std::move(command), outerDelegate), CHIP_NO_ERROR);
+    ASSERT_TRUE(nestedDispatched);
+    EXPECT_EQ(handle.PendingCount(), 1u);
+
+    EXPECT_EQ(mBindingManager.UnicastBindingRemoved(bindingIndex), CHIP_NO_ERROR);
+
+    EXPECT_TRUE(outerDelegate.results.empty());
+    EXPECT_EQ(outerDelegate.allCompleteCount, 0);
+    ASSERT_EQ(nestedDelegate.results.size(), 1u);
+    ASSERT_TRUE(std::holds_alternative<CHIP_ERROR>(nestedDelegate.results[0]));
+    EXPECT_EQ(std::get<CHIP_ERROR>(nestedDelegate.results[0]), CHIP_ERROR_NOT_FOUND);
+    EXPECT_EQ(nestedDelegate.allCompleteCount, 1);
+    EXPECT_FALSE(handle.IsInProgress());
+}
+
 TEST_F(TestBindingHandlerWithManager, UnencodedUnicastRequestFailsWhenSessionIsReady)
 {
     PendingResolver resolver;

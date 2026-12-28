@@ -435,20 +435,22 @@ CHIP_ERROR BindingHandler::Dispatch(BindingDispatchHandle & handle, EndpointId l
     Clusters::Binding::Manager & bindingManager  = *mBindingManager;
     Messaging::ExchangeManager & exchangeManager = *mExchangeManager;
 
+    BindingDispatchHandle::CallbackScope dispatchScope(handle);
     const UnicastRequestParams requestParams{ .clusterId       = command->GetClusterId(),
                                               .commandId       = command->GetCommandId(),
                                               .responseDecoder = command->GetResponseDecoder(),
                                               .timedInvoke     = command->IsTimedInvoke(),
                                               .responseTimeout = options.invokeResponseTimeout };
-    const ClusterId clusterId = requestParams.clusterId;
-    auto & bindingTable       = bindingManager.GetBindingTable();
-    auto matches              = [=](const Clusters::Binding::TableEntry & binding) {
+    VerifyOrReturnError(!dispatchScope.WasCancelled(), CHIP_NO_ERROR);
+    BindingDispatchHandle & targetHandle = dispatchScope.GetHandle();
+    const ClusterId clusterId            = requestParams.clusterId;
+    auto & bindingTable                  = bindingManager.GetBindingTable();
+    auto matches                         = [=](const Clusters::Binding::TableEntry & binding) {
         return binding.local == localEndpointId && binding.clusterId.value_or(clusterId) == clusterId;
     };
 
     // Build every target without calling the command, so a command method that changes the binding table
     // cannot change the number of targets that report a result.
-    BindingDispatchHandle::CallbackScope dispatchScope(handle);
     size_t targetCount = 0;
     for (auto iter = bindingTable.begin(); iter != bindingTable.end(); ++iter)
     {
@@ -459,16 +461,16 @@ CHIP_ERROR BindingHandler::Dispatch(BindingDispatchHandle & handle, EndpointId l
 
         if (iter->type == Clusters::Binding::MATTER_UNICAST_BINDING)
         {
-            auto * operation =
-                Platform::New<BindingDispatchHandle::TargetOp>(handle, *iter, iter.GetIndex(), exchangeManager, requestParams);
-            VerifyOrReturnError(operation != nullptr, CHIP_ERROR_NO_MEMORY, handle.Cancel());
-            handle.mActiveOps.PushBack(operation);
+            auto * operation = Platform::New<BindingDispatchHandle::TargetOp>(targetHandle, *iter, iter.GetIndex(), exchangeManager,
+                                                                              requestParams);
+            VerifyOrReturnError(operation != nullptr, CHIP_ERROR_NO_MEMORY, targetHandle.Cancel());
+            targetHandle.mActiveOps.PushBack(operation);
         }
         else if (iter->type == Clusters::Binding::MATTER_MULTICAST_BINDING)
         {
             auto * operation = Platform::New<BindingDispatchHandle::GroupOp>(*iter, iter.GetIndex());
-            VerifyOrReturnError(operation != nullptr, CHIP_ERROR_NO_MEMORY, handle.Cancel());
-            handle.mGroupOps.PushBack(operation);
+            VerifyOrReturnError(operation != nullptr, CHIP_ERROR_NO_MEMORY, targetHandle.Cancel());
+            targetHandle.mGroupOps.PushBack(operation);
         }
         else
         {
@@ -477,10 +479,10 @@ CHIP_ERROR BindingHandler::Dispatch(BindingDispatchHandle & handle, EndpointId l
         ++targetCount;
     }
 
-    handle.Begin(delegate, targetCount);
+    targetHandle.Begin(delegate, targetCount);
     if (targetCount == 0)
     {
-        handle.CompleteEmptyDispatch();
+        targetHandle.CompleteEmptyDispatch();
         return CHIP_NO_ERROR;
     }
 

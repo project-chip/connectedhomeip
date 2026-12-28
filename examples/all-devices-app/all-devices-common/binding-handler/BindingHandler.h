@@ -194,8 +194,9 @@ public:
      * On error, the handle remains inactive and no callbacks run. A unicast request that cannot be encoded
      * fails the dispatch before any target is sent.
      *
-     * The targets are the matching bindings when Dispatch is called. A target whose binding is removed
-     * before it is sent reports CHIP_ERROR_NOT_FOUND.
+     * The targets are the bindings that match once the command's cluster ID and other properties have been
+     * read. A target reports CHIP_ERROR_NOT_FOUND if, when it is sent, the table no longer holds an identical
+     * entry at that binding's index.
      */
     CHIP_ERROR Dispatch(BindingDispatchHandle & handle, EndpointId localEndpointId, Platform::UniquePtr<BindingCommand> command,
                         BindingDispatchDelegate & delegate, const BindingDispatchOptions & options = {});
