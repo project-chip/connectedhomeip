@@ -41,7 +41,7 @@ jobs:
         if: github.actor != 'restyled-io[bot]'
 
         container:
-            image: ghcr.io/project-chip/chip-build-zephyr:223
+            image: ghcr.io/project-chip/chip-build-zephyr:224
 
         permissions:
             contents: read
