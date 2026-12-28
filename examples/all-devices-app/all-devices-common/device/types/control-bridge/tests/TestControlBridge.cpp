@@ -446,6 +446,7 @@ TEST_F(TestControlBridge, OOBAccessorSendsCommands)
     ASSERT_SUCCESS(
         mRegistry.HandleAction("ControlBridgeMoveToHueAndSaturation"_span, ActionPayload(kControllerEndpoint, &fields).Span()));
     ExpectCommand(ColorControl::Id, CC::MoveToHueAndSaturation::Id, ++count);
+    VerifyOrReturn(!HasFailure());
     ExpectHueAndSaturation(mRecorder.received.back().fields, 120, 254);
 }
 
@@ -480,9 +481,10 @@ TEST_F(TestControlBridge, OOBAccessorSendsQueuedUnicastCommand)
     ASSERT_SUCCESS(mRegistry.HandleAction("ControlBridgeToggle"_span, ActionPayload().Span()));
     DrainAndServiceIO();
 
-    auto queued = std::find_if(mRecorder.received.begin(), mRecorder.received.end(),
-                               [](const InvokeRecorder::Command & command) { return command.path.mClusterId == ColorControl::Id; });
-    ASSERT_NE(queued, mRecorder.received.end());
+    auto isColorControl = [](const InvokeRecorder::Command & command) { return command.path.mClusterId == ColorControl::Id; };
+    ASSERT_EQ(std::count_if(mRecorder.received.begin(), mRecorder.received.end(), isColorControl), 1);
+    auto queued = std::find_if(mRecorder.received.begin(), mRecorder.received.end(), isColorControl);
+    EXPECT_EQ(queued->path.mEndpointId, kPeerEndpoint);
     EXPECT_EQ(queued->path.mCommandId, ColorControl::Commands::MoveToHueAndSaturation::Id);
     ExpectHueAndSaturation(queued->fields, 120, 254);
 }
