@@ -5777,9 +5777,13 @@ static bool MTRTestPhysFootprint(uint64_t * footprint)
     });
     // The fetch thread is about to call the fetch. Keep the queue held long enough that a fetch that reads the node
     // index without waiting for the storage queue returns before the queued store runs.
-    XCTAssertEqual(dispatch_semaphore_wait(fetchStarting, dispatch_time(DISPATCH_TIME_NOW, (int64_t) (kTimeoutInSeconds * NSEC_PER_SEC))), 0);
-    usleep(200000);
-    dispatch_semaphore_signal(releaseQueue);
+    @try {
+        XCTAssertEqual(dispatch_semaphore_wait(fetchStarting, dispatch_time(DISPATCH_TIME_NOW, (int64_t) (kTimeoutInSeconds * NSEC_PER_SEC))), 0);
+        usleep(200000);
+    } @finally {
+        // Release the queue even if the assertion above stops the test, so teardown's shutdown does not wait on it forever.
+        dispatch_semaphore_signal(releaseQueue);
+    }
     [self waitForExpectations:@[ fetchReturned ] timeout:kTimeoutInSeconds];
 
     XCTAssertEqualObjects(delivered, @{ @(3) : clusterData });
