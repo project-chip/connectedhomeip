@@ -86,6 +86,9 @@ config ALL_DEVICES_DEVICE_DISHWASHER
 config ALL_DEVICES_DEVICE_DOORBELL
 	bool "Doorbell"
 
+config ALL_DEVICES_DEVICE_DOOR_LOCK_CONTROLLER
+	bool "Door lock controller"
+
 config ALL_DEVICES_DEVICE_ELECTRICAL_ENERGY_TARIFF
 	bool "Electrical energy tariff"
 
