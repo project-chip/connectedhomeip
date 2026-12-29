@@ -34,7 +34,7 @@
 #include <device/types/battery-storage/impl/SimulatedBatteryStorage.h>
 #include <device/types/boolean-state-sensor/BooleanStateSensor.h>
 #include <device/types/bridged-node/BridgedNode.h>
-#include <device/types/chime/Chime.h>
+#include <device/types/chime/impl/LoggingChime.h>
 #include <device/types/closure-controller/ClosureController.h>
 #include <device/types/closure/impl/ClosureVariants.h>
 #include <device/types/closure/impl/SimulatedClosure.h>
@@ -46,6 +46,7 @@
 #include <device/types/dimmable-plug-in-unit/impl/LoggingDimmablePlugInUnit.h>
 #include <device/types/dimmer-switch/DimmerSwitch.h>
 #include <device/types/dishwasher/impl/EmulatedDishwasher.h>
+#include <device/types/door-lock-controller/DoorLockController.h>
 #include <device/types/doorbell/Doorbell.h>
 #include <device/types/electrical-energy-tariff/impl/SimulatedElectricalEnergyTariff.h>
 #include <device/types/electrical-sensor/impl/SimulatedElectricalSensor.h>
@@ -550,11 +551,11 @@ private:
         {
             RegisterCreator("chime", [this]() {
                 VerifyOrDie(mContext.has_value());
-                static const Chime::Sound kDefaultSounds[] = {
+                static const LoggingChime::Sound kDefaultSounds[] = {
                     { 0, "Ding Dong"_span },
                     { 1, "Ring Ring"_span },
                 };
-                return MakeDevice<Chime>(mContext->timerDelegate, Span<const Chime::Sound>(kDefaultSounds));
+                return MakeDevice<LoggingChime>(mContext->timerDelegate, Span<const LoggingChime::Sound>(kDefaultSounds));
             });
         }
         if constexpr (ALL_DEVICES_ENABLE_CLOSURE)
@@ -730,6 +731,20 @@ private:
                     },
                     LoggingMountedDimmableLoadControl::Config{ .levelControl =
                                                                    DimmableLoad::LevelControlConfig::CiPicsDefaults() });
+            });
+        }
+        if constexpr (ALL_DEVICES_ENABLE_DOOR_LOCK_CONTROLLER)
+        {
+            RegisterCreator("door-lock-controller", [this]() {
+                VerifyOrDie(mContext.has_value());
+                return MakeDevice<DoorLockController>(DoorLockController::Config{
+                    .bindingTable               = mContext->bindingTable,
+                    .bindingManager             = mContext->bindingManager,
+                    .platformManager            = mContext->platformManager,
+                    .bindingHandler             = mContext->bindingHandler,
+                    .withGroupsClient           = true,
+                    .withScenesManagementClient = true,
+                });
             });
         }
         if constexpr (ALL_DEVICES_ENABLE_DOORBELL)
