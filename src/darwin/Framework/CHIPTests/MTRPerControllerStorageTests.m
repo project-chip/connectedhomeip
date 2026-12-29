@@ -5575,11 +5575,15 @@ static bool MTRTestPhysFootprint(uint64_t * footprint)
     atomic_store(&peak, before);
     [sampler start];
     __block NSUInteger nodesLoaded = 0;
+    NSUInteger samplesBeforeFetch = 0;
+    NSUInteger samplesAfterFetch = 0;
     @try {
         @autoreleasepool {
+            samplesBeforeFetch = atomic_load(&samples);
             [controller.controllerDataStore fetchAttributeDataForAllDevices:^(NSDictionary * clusterDataByNode) {
                 nodesLoaded += clusterDataByNode.count;
             }];
+            samplesAfterFetch = atomic_load(&samples);
         }
     } @finally {
         atomic_store(&sampling, false);
@@ -5589,7 +5593,8 @@ static bool MTRTestPhysFootprint(uint64_t * footprint)
     double peakRise = ((double) atomic_load(&peak) - (double) before) / 1048576.0;
     double largestNode = (double) largestNodeBytes / 1048576.0;
     XCTAssertEqual(nodesLoaded, nodeCount);
-    XCTAssertGreaterThan(atomic_load(&samples), 0);
+    // At least one sample has to land while the fetch runs, or the peak below was never measured.
+    XCTAssertGreaterThan(samplesAfterFetch, samplesBeforeFetch);
     // The handler keeps nothing, so loading every node should cost about one node's data at a time, not all of them at once.
     XCTAssertLessThanOrEqual(peakRise, 2.0 * largestNode + 2.0,
         @"peak footprint rise %.2f MB over %lu stored cluster rows (%.2f MB stored, largest node %.2f MB)", peakRise,
@@ -5762,13 +5767,17 @@ static bool MTRTestPhysFootprint(uint64_t * footprint)
 
     NSMutableDictionary<NSNumber *, NSDictionary<MTRClusterPath *, MTRDeviceClusterData *> *> * delivered = [NSMutableDictionary dictionary];
     XCTestExpectation * fetchReturned = [self expectationWithDescription:@"Fetch returned"];
+    dispatch_semaphore_t fetchStarting = dispatch_semaphore_create(0);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+        dispatch_semaphore_signal(fetchStarting);
         [controller.controllerDataStore fetchAttributeDataForAllDevices:^(NSDictionary * clusterDataByNode) {
             [delivered addEntriesFromDictionary:clusterDataByNode];
         }];
         [fetchReturned fulfill];
     });
-    // Give a fetch that does not wait for the queue time to return before the store runs.
+    // The fetch thread is about to call the fetch. Keep the queue held long enough that a fetch that reads the node
+    // index without waiting for the storage queue returns before the queued store runs.
+    XCTAssertEqual(dispatch_semaphore_wait(fetchStarting, dispatch_time(DISPATCH_TIME_NOW, (int64_t) (kTimeoutInSeconds * NSEC_PER_SEC))), 0);
     usleep(200000);
     dispatch_semaphore_signal(releaseQueue);
     [self waitForExpectations:@[ fetchReturned ] timeout:kTimeoutInSeconds];
