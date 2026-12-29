@@ -25,6 +25,7 @@
 #include <device/types/closure-controller/NamedPipeTranslators.h>
 #include <device/types/dimmable-light/NamedPipeTranslators.h>
 #include <device/types/dimmable-plug-in-unit/NamedPipeTranslators.h>
+#include <device/types/door-lock-controller/NamedPipeTranslators.h>
 #include <device/types/doorbell/NamedPipeTranslators.h>
 #include <device/types/electrical-sensor/NamedPipeTranslators.h>
 #include <device/types/heat-pump/impl/NamedPipeTranslators.h>
