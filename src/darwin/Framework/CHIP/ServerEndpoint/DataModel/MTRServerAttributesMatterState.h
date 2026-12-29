@@ -52,7 +52,7 @@ public:
      * clusters list it with the other global attributes.
      *
      * An entry is marked as a list attribute exactly when the attribute's
-     * current serializedValue is a list, since MTRServerAttribute has no
+     * current matterSerializedValue is a list, since MTRServerAttribute has no
      * declared type.
      */
     CHIP_ERROR AppendAttributeEntries(chip::ReadOnlyBufferBuilder<chip::app::DataModel::AttributeEntry> & builder) const;

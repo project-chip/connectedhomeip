@@ -100,6 +100,34 @@ class MTRApplicationCallback : public app::ReadHandler::ApplicationCallback {
     }
 };
 
+namespace {
+
+/**
+ * A PersistentStorageDelegate that is always empty: reads and deletes return
+ * CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND, and writes log an error and
+ * return CHIP_ERROR_NOT_IMPLEMENTED.
+ */
+class MTREmptyStorage : public PersistentStorageDelegate {
+public:
+    CHIP_ERROR SyncGetKeyValue(const char * key, void * buffer, uint16_t & size) override
+    {
+        return CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND;
+    }
+
+    CHIP_ERROR SyncSetKeyValue(const char * key, const void * value, uint16_t size) override
+    {
+        MTR_LOG_ERROR("MTREmptyStorage cannot store key: %s", key);
+        return CHIP_ERROR_NOT_IMPLEMENTED;
+    }
+
+    CHIP_ERROR SyncDeleteKeyValue(const char * key) override
+    {
+        return CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND;
+    }
+};
+
+} // anonymous namespace
+
 MTR_DIRECT_MEMBERS
 @interface MTRDeviceControllerFactory ()
 - (void)preWarmCommissioningSessionDone;
@@ -170,6 +198,9 @@ MTR_DIRECT_MEMBERS
     // C. Apart from item A, accesses on the Matter queue must be reads only and
     //    must lock.
     // D. Locking around reads not from the Matter queue is OK but not required.
+    // E. Never call into a controller, take another lock or dispatch_sync while
+    //    holding this lock: controllers call controllerShuttingDown: while
+    //    holding their own locks.
     os_unfair_lock _controllersLock;
     NSMutableArray<MTRDeviceController_Concrete *> * _controllers;
     MTRDeviceController_Concrete * _controllerBeingStarted;
@@ -186,8 +217,12 @@ MTR_DIRECT_MEMBERS
     MTRServerEndpoint * _otaProviderEndpoint;
     std::unique_ptr<MTROTAProviderDelegateBridge> _otaProviderDelegateBridge;
 
-    // Exist while the factory is running.  Only used on the Matter queue.
-    std::unique_ptr<app::DefaultAttributePersistenceProvider> _attributePersistenceProvider;
+    // Storage for the clusters _dataModelProvider serves.  Matter.framework does
+    // not store server cluster state in the API client's storage.
+    MTREmptyStorage _serverClusterStorage;
+    app::DefaultAttributePersistenceProvider _attributePersistenceProvider;
+
+    // Exists while the factory is running.  Only used on the Matter queue.
     std::unique_ptr<app::CodeDrivenDataModelProvider> _dataModelProvider;
 
     MTRDiagnosticLogsDownloader * _Nullable _diagnosticLogsDownloader;
@@ -247,6 +282,8 @@ MTR_DIRECT_MEMBERS
     CHIP_ERROR err = _groupDataProvider.Init();
     VerifyOrDieWithMsg(err == CHIP_NO_ERROR, NotSpecified,
         "GroupDataProviderImpl::Init() failed: %" CHIP_ERROR_FORMAT, err.Format());
+
+    SuccessOrDie(_attributePersistenceProvider.Init(&_serverClusterStorage));
 
     _controllersLock = OS_UNFAIR_LOCK_INIT;
     _controllers = [[NSMutableArray alloc] init];
@@ -308,7 +345,6 @@ MTR_DIRECT_MEMBERS
         app::InteractionModelEngine::GetInstance()->SetDataModelProvider(nullptr);
     }
     _dataModelProvider.reset();
-    _attributePersistenceProvider.reset();
 
     if (_persistentStorageDelegate) {
         delete _persistentStorageDelegate;
@@ -431,9 +467,7 @@ MTR_DIRECT_MEMBERS
             params.opCertStore = _opCertStore;
             params.certificateValidityPolicy = &_certificateValidityPolicy;
             params.sessionResumptionStorage = _sessionResumptionStorage;
-            _attributePersistenceProvider = std::make_unique<app::DefaultAttributePersistenceProvider>();
-            SuccessOrExit(err = _attributePersistenceProvider->Init(_persistentStorageDelegate));
-            _dataModelProvider = std::make_unique<app::CodeDrivenDataModelProvider>(*_persistentStorageDelegate, *_attributePersistenceProvider);
+            _dataModelProvider = std::make_unique<app::CodeDrivenDataModelProvider>(_serverClusterStorage, _attributePersistenceProvider);
             params.dataModelProvider = _dataModelProvider.get();
             SuccessOrExit(err = _controllerFactory->Init(params));
         }
@@ -1150,14 +1184,9 @@ MTR_DIRECT_MEMBERS
 
 - (nullable MTRDeviceController_Concrete *)_findPendingShutdownControllerWithOperationalCertificate:(nullable MTRCertificateDERBytes)operationalCertificate andRootCertificate:(nullable MTRCertificateDERBytes)rootCertificate
 {
-    std::lock_guard lock(_controllersLock);
-    for (MTRDeviceController_Concrete * controller in _controllers) {
-        // TODO: Once we know our controllers are MTRDeviceController_Concrete, move
-        // matchesPendingShutdownControllerWithOperationalCertificate and clearPendingShutdown to that
-        // interface and remove them from base MTRDeviceController_Internal.
-        if ([controller matchesPendingShutdownControllerWithOperationalCertificate:operationalCertificate andRootCertificate:rootCertificate]) {
+    for (MTRDeviceController_Concrete * controller in [self getRunningControllers]) {
+        if ([controller claimPendingShutdownWithOperationalCertificate:operationalCertificate andRootCertificate:rootCertificate]) {
             MTR_LOG("%@ Found existing controller %@ that is pending shutdown and matching parameters, re-using it", self, controller);
-            [controller clearPendingShutdown];
             return controller;
         }
     }

@@ -761,6 +761,141 @@ static void OnBrowse(DNSServiceRef serviceRef, DNSServiceFlags flags, uint32_t i
     XCTAssertFalse([controller isRunning]);
 }
 
+// Make sure that we don't deadlock due to different orderings of controllers taking
+// their own lock and the factory's lock during startup and shutdown.
+//
+// This runs a start and a shutdown on two threads, but the factory is still not safe to use
+// concurrently: this covers only this one lock ordering. The second controller uses the same
+// identity so that its start also depends on the first shutdown finishing.
+- (void)testShutdownWhileStartingControllerDoesNotDeadlock
+{
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+
+    __auto_type * operationalKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(operationalKeys);
+
+    __auto_type * storageDelegate = [[MTRTestPerControllerStorage alloc] initWithControllerID:[NSUUID UUID]];
+
+    NSNumber * nodeID = @(123);
+    NSNumber * fabricID = @(456);
+
+    NSError * error;
+    MTRDeviceController * controller = [self startControllerWithRootKeys:rootKeys
+                                                         operationalKeys:operationalKeys
+                                                                fabricID:fabricID
+                                                                  nodeID:nodeID
+                                                                 storage:storageDelegate
+                                                                   error:&error];
+    XCTAssertNil(error);
+    XCTAssertNotNil(controller);
+    XCTAssertTrue([controller isRunning]);
+
+    // The shutdown flushes storage synchronously on the storage queue before it tells the factory, so suspending that
+    // queue holds the shutdown there with the controller's lock held.
+    dispatch_queue_t storageQueue = _storageQueue;
+    dispatch_suspend(storageQueue);
+    __block BOOL storageQueueSuspended = YES;
+    [self addTeardownBlock:^{
+        if (storageQueueSuspended) {
+            dispatch_resume(storageQueue);
+        }
+    }];
+
+    XCTestExpectation * shutdownReturned = [self expectationWithDescription:@"shutdown returned"];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+        [controller shutdown];
+        [shutdownReturned fulfill];
+    });
+    // Nothing reports that the shutdown has reached the flush, so allow it time to get there.
+    [NSThread sleepForTimeInterval:1];
+
+    XCTestExpectation * startReturned = [self expectationWithDescription:@"start returned"];
+    __block MTRDeviceController * secondController;
+    __block NSError * startError;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+        NSError * error;
+        secondController = [self startControllerWithRootKeys:rootKeys
+                                             operationalKeys:operationalKeys
+                                                    fabricID:fabricID
+                                                      nodeID:nodeID
+                                                     storage:storageDelegate
+                                                       error:&error];
+        startError = error;
+        [startReturned fulfill];
+    });
+    // Allow the start time to look for a controller pending shutdown while the shutdown is still held.
+    [NSThread sleepForTimeInterval:1];
+
+    storageQueueSuspended = NO;
+    dispatch_resume(storageQueue);
+
+    [self waitForExpectations:@[ shutdownReturned, startReturned ] timeout:10];
+    XCTAssertFalse([controller isRunning]);
+    XCTAssertNil(startError);
+    XCTAssertNotNil(secondController);
+    XCTAssertTrue([secondController isRunning]);
+    [secondController shutdown];
+}
+
+// A controller whose shutdown is pending because of a run assertion is reused by a start with the same identity.
+// Two concurrent starts should not both be able to claim it.
+- (void)testPendingShutdownControllerIsClaimedOnce
+{
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+
+    __auto_type * operationalKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(operationalKeys);
+
+    __auto_type * storageDelegate = [[MTRTestPerControllerStorage alloc] initWithControllerID:[NSUUID UUID]];
+
+    NSNumber * nodeID = @(123);
+    NSNumber * fabricID = @(456);
+
+    NSError * error;
+    MTRDeviceController * controller = [self startControllerWithRootKeys:rootKeys
+                                                         operationalKeys:operationalKeys
+                                                                fabricID:fabricID
+                                                                  nodeID:nodeID
+                                                                 storage:storageDelegate
+                                                                   error:&error];
+    XCTAssertNil(error);
+    XCTAssertNotNil(controller);
+
+    [controller addRunAssertion];
+    // If the test stops early, drop the assertion so the pending shutdown completes before the factory stops.
+    [self addTeardownBlock:^{
+        [controller removeRunAssertion];
+    }];
+    [controller shutdown];
+    XCTAssertTrue([controller isRunning]);
+
+    MTRDeviceController * reused = [self startControllerWithRootKeys:rootKeys
+                                                     operationalKeys:operationalKeys
+                                                            fabricID:fabricID
+                                                              nodeID:nodeID
+                                                             storage:storageDelegate
+                                                               error:&error];
+    XCTAssertNil(error);
+    XCTAssertEqual(reused, controller);
+
+    // The pending shutdown was claimed, so this fails as in test002_TryStartingTwoControllersWithSameNodeID.
+    MTRDeviceController * other = [self startControllerWithRootKeys:rootKeys
+                                                    operationalKeys:operationalKeys
+                                                           fabricID:fabricID
+                                                             nodeID:nodeID
+                                                            storage:storageDelegate
+                                                              error:&error];
+    XCTAssertNil(other);
+    XCTAssertNotNil(error);
+
+    [controller removeRunAssertion];
+    XCTAssertTrue([controller isRunning]);
+    [controller shutdown];
+    XCTAssertFalse([controller isRunning]);
+}
+
 - (void)test002_TryStartingTwoControllersWithSameNodeID
 {
     __auto_type * rootKeys = [[MTRTestKeys alloc] init];
@@ -3020,6 +3155,51 @@ static void OnBrowse(DNSServiceRef serviceRef, DNSServiceFlags flags, uint32_t i
     XCTAssertEqual(pathError.code, expectedError);
 }
 
+// Whatever queuedChange dispatches to the Matter queue runs after endpoint is
+// removed and added back; detachedChange runs while endpoint is removed.
+- (void)reAddServerEndpoint:(MTRServerEndpoint *)endpoint
+               toController:(MTRDeviceController *)controller
+           withQueuedChange:(dispatch_block_t)queuedChange
+             detachedChange:(dispatch_block_t)detachedChange
+{
+    dispatch_semaphore_t releaseRemoval = dispatch_semaphore_create(0);
+    dispatch_semaphore_t releaseQueuedChange = dispatch_semaphore_create(0);
+
+    XCTestExpectation * removalReleased = [self expectationWithDescription:@"Removal released before its hold expired"];
+    [controller asyncDispatchToMatterQueue:^{
+        if (dispatch_semaphore_wait(releaseRemoval, dispatch_time(DISPATCH_TIME_NOW, (int64_t) (kTimeoutInSeconds * NSEC_PER_SEC))) == 0) {
+            [removalReleased fulfill];
+        }
+    }
+                              errorHandler:nil];
+
+    XCTestExpectation * removed = [self expectationWithDescription:@"Endpoint removed"];
+    [controller removeServerEndpoint:endpoint
+                               queue:dispatch_get_main_queue()
+                          completion:^{
+                              [removed fulfill];
+                          }];
+
+    XCTestExpectation * removalRan = [self expectationWithDescription:@"Removal ran on the Matter queue"];
+    XCTestExpectation * queuedChangeReleased = [self expectationWithDescription:@"Queued change released before its hold expired"];
+    [controller asyncDispatchToMatterQueue:^{
+        [removalRan fulfill];
+        if (dispatch_semaphore_wait(releaseQueuedChange, dispatch_time(DISPATCH_TIME_NOW, (int64_t) (kTimeoutInSeconds * NSEC_PER_SEC))) == 0) {
+            [queuedChangeReleased fulfill];
+        }
+    }
+                              errorHandler:nil];
+
+    queuedChange();
+    dispatch_semaphore_signal(releaseRemoval);
+    [self waitForExpectations:@[ removalReleased, removalRan, removed ] timeout:kTimeoutInSeconds];
+
+    detachedChange();
+    XCTAssertTrue([controller addServerEndpoint:endpoint]);
+    dispatch_semaphore_signal(releaseQueuedChange);
+    [self waitForExpectations:@[ queuedChangeReleased ] timeout:kTimeoutInSeconds];
+}
+
 static NSDictionary<NSString *, id> * ServerTestUnsignedValue(NSUInteger value)
 {
     return @{
@@ -3295,6 +3475,105 @@ static MTRServerEndpoint * ServerTestEndpoint(NSNumber * endpointID, NSNumber * 
                      fromNodeID:nodeIDServer
                      controller:controllerClient
                      givesValue:ServerTestUnsignedValue(6)];
+
+    [controllerClient shutdown];
+    [controllerServer shutdown];
+}
+
+- (void)testControllerServerLateEndpointGrantUpdateAfterReAdd
+{
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+    NSNumber * fabricID = @(456);
+    NSNumber * nodeIDServer = @(123);
+    NSNumber * nodeIDClient = @(789);
+    __auto_type * controllerServer = [self startServerTestControllerWithRootKeys:rootKeys fabricID:fabricID nodeID:nodeIDServer];
+    __auto_type * controllerClient = [self startServerTestControllerWithRootKeys:rootKeys fabricID:fabricID nodeID:nodeIDClient];
+
+    __auto_type * clientManageGrant = [MTRAccessGrant accessGrantForNodeID:nodeIDClient privilege:MTRAccessControlEntryPrivilegeManage];
+    __auto_type * endpoint = ServerTestEndpoint(@(82), @(0), 5, MTRAccessControlEntryPrivilegeManage, nil);
+    XCTAssertTrue([controllerServer addServerEndpoint:endpoint]);
+    [self reAddServerEndpoint:endpoint
+        toController:controllerServer
+        withQueuedChange:^{
+            [endpoint addAccessGrant:clientManageGrant];
+        }
+        detachedChange:^{
+            [endpoint removeAccessGrant:clientManageGrant];
+        }];
+
+    __auto_type * attributePath = [MTRAttributeRequestPath requestPathWithEndpointID:@(82) clusterID:@(0xFFF1FC02) attributeID:@(0)];
+    [self checkServerTestReadOf:attributePath fromNodeID:nodeIDServer controller:controllerClient givesError:MTRInteractionErrorCodeUnsupportedAccess];
+
+    // A removed endpoint also fails the access check, so show that the
+    // endpoint is back and grants still take effect.
+    [endpoint addAccessGrant:clientManageGrant];
+    [self checkServerTestReadOf:attributePath fromNodeID:nodeIDServer controller:controllerClient givesValue:ServerTestUnsignedValue(5)];
+
+    [controllerClient shutdown];
+    [controllerServer shutdown];
+}
+
+- (void)testControllerServerLateClusterGrantUpdateAfterReAdd
+{
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+    NSNumber * fabricID = @(456);
+    NSNumber * nodeIDServer = @(123);
+    NSNumber * nodeIDClient = @(789);
+    __auto_type * controllerServer = [self startServerTestControllerWithRootKeys:rootKeys fabricID:fabricID nodeID:nodeIDServer];
+    __auto_type * controllerClient = [self startServerTestControllerWithRootKeys:rootKeys fabricID:fabricID nodeID:nodeIDClient];
+
+    __auto_type * clientManageGrant = [MTRAccessGrant accessGrantForNodeID:nodeIDClient privilege:MTRAccessControlEntryPrivilegeManage];
+    __auto_type * endpoint = ServerTestEndpoint(@(83), @(0), 5, MTRAccessControlEntryPrivilegeManage, nil);
+    MTRServerCluster * cluster = endpoint.serverClusters[0];
+    XCTAssertTrue([controllerServer addServerEndpoint:endpoint]);
+    [self reAddServerEndpoint:endpoint
+        toController:controllerServer
+        withQueuedChange:^{
+            [cluster addAccessGrant:clientManageGrant];
+        }
+        detachedChange:^{
+            [cluster removeAccessGrant:clientManageGrant];
+        }];
+
+    __auto_type * attributePath = [MTRAttributeRequestPath requestPathWithEndpointID:@(83) clusterID:@(0xFFF1FC02) attributeID:@(0)];
+    [self checkServerTestReadOf:attributePath fromNodeID:nodeIDServer controller:controllerClient givesError:MTRInteractionErrorCodeUnsupportedAccess];
+
+    // A removed endpoint also fails the access check, so show that the
+    // endpoint is back and grants still take effect.
+    [cluster addAccessGrant:clientManageGrant];
+    [self checkServerTestReadOf:attributePath fromNodeID:nodeIDServer controller:controllerClient givesValue:ServerTestUnsignedValue(5)];
+
+    [controllerClient shutdown];
+    [controllerServer shutdown];
+}
+
+- (void)testControllerServerLateValueUpdateAfterReAdd
+{
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+    NSNumber * fabricID = @(456);
+    NSNumber * nodeIDServer = @(123);
+    __auto_type * controllerServer = [self startServerTestControllerWithRootKeys:rootKeys fabricID:fabricID nodeID:nodeIDServer];
+    __auto_type * controllerClient = [self startServerTestControllerWithRootKeys:rootKeys fabricID:fabricID nodeID:@(789)];
+
+    MTRServerAttribute * attribute;
+    __auto_type * endpoint = ServerTestEndpoint(@(84), @(0), 5, MTRAccessControlEntryPrivilegeView, &attribute);
+    XCTAssertTrue([controllerServer addServerEndpoint:endpoint]);
+    [self reAddServerEndpoint:endpoint
+        toController:controllerServer
+        withQueuedChange:^{
+            XCTAssertTrue([attribute setValue:ServerTestUnsignedValue(6)]);
+        }
+        detachedChange:^{
+            XCTAssertTrue([attribute setValue:ServerTestUnsignedValue(7)]);
+        }];
+
+    [self checkServerTestReadOf:[MTRAttributeRequestPath requestPathWithEndpointID:@(84) clusterID:@(0xFFF1FC02) attributeID:@(0)]
+                     fromNodeID:nodeIDServer
+                     controller:controllerClient
+                     givesValue:ServerTestUnsignedValue(7)];
 
     [controllerClient shutdown];
     [controllerServer shutdown];
