@@ -12,9 +12,9 @@ co-processor for
 ## Add ESP-Hosted to the application
 
 The Matter SDK does not depend on a version of ESP-Hosted itself; it uses the
-headers of ESP-Hosted when the application includes the component. ESP-Hosted 3.x
-is required (ESP-IDF v5.5 or later). Add ESP-Hosted and `esp_wifi_remote` to the
-application, in its project directory:
+headers of ESP-Hosted when the application includes the component. ESP-Hosted
+3.x is required (ESP-IDF v5.5 or later). Add ESP-Hosted and `esp_wifi_remote` to
+the application, in its project directory:
 
 ```
 idf.py add-dependency "espressif/esp_hosted^3.1.0"
