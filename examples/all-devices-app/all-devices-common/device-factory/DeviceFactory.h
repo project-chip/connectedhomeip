@@ -46,6 +46,7 @@
 #include <device/types/dimmable-plug-in-unit/impl/LoggingDimmablePlugInUnit.h>
 #include <device/types/dimmer-switch/DimmerSwitch.h>
 #include <device/types/dishwasher/impl/EmulatedDishwasher.h>
+#include <device/types/door-lock-controller/DoorLockController.h>
 #include <device/types/doorbell/Doorbell.h>
 #include <device/types/electrical-energy-tariff/impl/SimulatedElectricalEnergyTariff.h>
 #include <device/types/electrical-sensor/impl/SimulatedElectricalSensor.h>
@@ -730,6 +731,20 @@ private:
                     },
                     LoggingMountedDimmableLoadControl::Config{ .levelControl =
                                                                    DimmableLoad::LevelControlConfig::CiPicsDefaults() });
+            });
+        }
+        if constexpr (ALL_DEVICES_ENABLE_DOOR_LOCK_CONTROLLER)
+        {
+            RegisterCreator("door-lock-controller", [this]() {
+                VerifyOrDie(mContext.has_value());
+                return MakeDevice<DoorLockController>(DoorLockController::Config{
+                    .bindingTable               = mContext->bindingTable,
+                    .bindingManager             = mContext->bindingManager,
+                    .platformManager            = mContext->platformManager,
+                    .bindingHandler             = mContext->bindingHandler,
+                    .withGroupsClient           = true,
+                    .withScenesManagementClient = true,
+                });
             });
         }
         if constexpr (ALL_DEVICES_ENABLE_DOORBELL)
