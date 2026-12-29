@@ -55,7 +55,7 @@ using ObfuscateBleDeviceIdFunction = CHIP_ERROR (*)(uint64_t bleDeviceId, uint16
 
 /**
  * Produces the ObfuscatedBLEDeviceId according to the Proximity Ranging cluster specification
- * using HMAC-SHA256(sessionKey, BLEDeviceID (big-endian) || messageCounter (big-endian)).
+ * using HMAC-SHA256(sessionKey, BLEDeviceID || messageCounter), both little-endian, truncated to 16 bytes.
  *
  * @return CHIP_NO_ERROR on success; CHIP_ERROR_INVALID_ARGUMENT if @p sessionKey
  *         is empty; CHIP_ERROR_BUFFER_TOO_SMALL if @p outObfuscatedId is too small;
