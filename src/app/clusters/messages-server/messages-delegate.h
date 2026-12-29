@@ -18,10 +18,13 @@
 
 #pragma once
 
-#include <app-common/zap-generated/cluster-objects.h>
-
 #include <app/AttributeValueEncoder.h>
-#include <app/CommandResponseHelper.h>
+#include <clusters/Messages/Enums.h>
+#include <clusters/Messages/Structs.h>
+#include <lib/core/DataModelTypes.h>
+#include <lib/core/Optional.h>
+#include <lib/support/Span.h>
+#include <lib/support/TypeTraits.h>
 
 namespace chip {
 namespace app {
@@ -60,28 +63,18 @@ public:
     virtual CHIP_ERROR HandleGetSupportedMimeTypes(app::AttributeValueEncoder & aEncoder)     = 0;
 
     // Global Attributes
-    bool HasFeature(chip::EndpointId endpoint, Feature feature);
+    bool HasFeature(chip::EndpointId endpoint, Feature feature)
+    {
+        return (GetFeatureMap(endpoint) & chip::to_underlying(feature)) != 0;
+    }
+
+    /// Called on every FeatureMap read, on every PresentMessagesRequest, and each time the
+    /// attribute list of the cluster is built, which happens for most reads and reports.
+    /// Keep the implementation cheap and do not log from it.
     virtual uint32_t GetFeatureMap(chip::EndpointId endpoint) = 0;
 
     virtual ~Delegate() = default;
 };
-
-// Logs a MessageNotPresented event for the given endpoint.
-CHIP_ERROR LogMessageNotPresentedEvent(chip::EndpointId endpoint, const ByteSpan & messageId, bool removedFromQueue,
-                                       chip::FabricIndex fabricIndex);
-
-// Logs a MessageQueued event for the given endpoint.
-CHIP_ERROR LogMessageQueuedEvent(chip::EndpointId endpoint, const ByteSpan & messageId);
-
-// Logs a MessagePresented event for the given endpoint.
-CHIP_ERROR LogMessagePresentedEvent(chip::EndpointId endpoint, const ByteSpan & messageId);
-
-// Logs a MessageComplete event for the given endpoint. responseId/reply/futureMessagesPreference
-// are null when the message was auto-dismissed rather than answered by a real user response.
-CHIP_ERROR LogMessageCompleteEvent(chip::EndpointId endpoint, const ByteSpan & messageId,
-                                   const chip::Optional<DataModel::Nullable<uint32_t>> & responseId,
-                                   const chip::Optional<DataModel::Nullable<CharSpan>> & reply,
-                                   const DataModel::Nullable<FutureMessagePreferenceEnum> & futureMessagesPreference);
 
 } // namespace Messages
 } // namespace Clusters
