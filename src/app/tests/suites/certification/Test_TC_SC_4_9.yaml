@@ -19,7 +19,7 @@ name:
 
 PICS:
     - MCORE.ROLE.COMMISSIONEE
-    - MCORE.SC.LWIP
+    - (MCORE.COM.WIFI || MCORE.COM.ETH)
 
 config:
     nodeId: 0x12344321
