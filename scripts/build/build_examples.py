@@ -138,6 +138,12 @@ def ValidateTargetNames(context, parameter, values):
     type=click.Path(file_okay=False, resolve_path=True),
     help='Directory where generated files have been pre-generated.')
 @click.option(
+    '--gn-args-file',
+    default=None,
+    type=click.Path(exists=True, dir_okay=False, resolve_path=True),
+    help=('GN file with additional build arguments, e.g. build/config/debug/debug_args.gni. '
+          'Arguments set by the target itself take precedence. Only supported for GN-based targets.'))
+@click.option(
     '--clean',
     default=False,
     is_flag=True,
@@ -164,8 +170,8 @@ def ValidateTargetNames(context, parameter, values):
         'for using ccache when building examples.'))
 @click.pass_context
 def main(context, log_level, verbose, quiet, target, build_profile, enable_link_map_file, repo, out_prefix, ninja_jobs,
-         concurrent_generation: int, concurrent_builders: int, pregen_dir, clean, dry_run, dry_run_output, enable_flashbundle,
-         log_timestamps, pw_command_launcher):
+         concurrent_generation: int, concurrent_builders: int, pregen_dir, gn_args_file, clean, dry_run,
+         dry_run_output, enable_flashbundle, log_timestamps, pw_command_launcher):
     # Ensures somewhat pretty logging of what is going on
     if log_timestamps:
         log_fmt = '%(asctime)s.%(msecs)03d %(levelname)-7s %(threadName)s: %(message)s'
@@ -212,6 +218,7 @@ before running this script.
         enable_flashbundle=enable_flashbundle,
         pw_command_launcher=pw_command_launcher,
         pregen_dir=pregen_dir,
+        gn_args_file=gn_args_file,
     ))
 
     if clean:

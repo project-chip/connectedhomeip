@@ -36,6 +36,9 @@ class GnBuilder(Builder):
     def GnBuildArgs(self) -> list[str]:
         """Argument list passed to GN `--args` option."""
         args = []
+        if self.options.gn_args_file:
+            # Has to be first: GN rejects imports that conflict with earlier assignments.
+            args.append(f'import("{self.options.gn_args_file}")')
         match self.options.build_profile:
             case BuildProfile.DEFAULT:
                 pass  # Profile defined by the build system, no overrides.

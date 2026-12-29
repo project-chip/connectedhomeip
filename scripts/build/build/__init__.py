@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from collections.abc import Sequence
 
 from builders.builder import BuilderOptions, Builder, OutDirLock
+from builders.gn import GnBuilder
 from runner.runner import Runner
 
 from .targets import BUILD_TARGETS
@@ -91,6 +92,8 @@ class Context:
                 builder = choice.Create(target, self.runner, self.repository_path, self.output_prefix, self.verbose, self.quiet,
                                         self.ninja_jobs, options, self.out_dir_lock)
                 if builder:
+                    if options.gn_args_file and not isinstance(builder, GnBuilder):
+                        raise Exception(f"--gn-args-file is not supported for '{target}': not a GN-based target")
                     self.builders.append(builder)
                     found_choice = choice
                     # assume a single match. we do not support wildcards

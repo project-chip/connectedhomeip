@@ -57,6 +57,16 @@ Usage examples:
     ./scripts/build/build_examples.py --log-level fatal targets
     ```
 
+5. Compile with the common debug arguments (fixed session keys, so that captured
+   traffic can be decrypted). Never use this for release builds. All nodes that
+   talk to each other have to be built this way. Only GN-based targets support
+   `--gn-args-file`.
+
+    ```sh
+    ./scripts/build/build_examples.py --target linux-arm64-ota-requestor-ipv6only \
+        --gn-args-file build/config/debug/debug_args.gni build
+    ```
+
 ## Static OpenSSL on Linux
 
 Native Linux builds using `chip_crypto="openssl"` can select an installation
