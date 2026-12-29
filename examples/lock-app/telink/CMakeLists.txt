@@ -47,7 +47,7 @@ if(TELINK_ENABLE_ALIRO)
   # master: latest published master build
   # vX.Y.Z: specific SDK release
   # Full commit SHA: specific SDK revision
-  set(TELINK_ALIRO_SDK_VERSION "master" CACHE STRING
+  set(TELINK_ALIRO_SDK_VERSION "latest" CACHE STRING
       "Telink Aliro SDK version: latest, master, release version or commit SHA")
   set(TELINK_ALIRO_SDK_URL "" CACHE STRING
       "Override the Telink Aliro SDK archive URL")
