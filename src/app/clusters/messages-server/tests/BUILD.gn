@@ -12,37 +12,20 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import("//build_overrides/build.gni")
 import("//build_overrides/chip.gni")
-import("//build_overrides/pigweed.gni")
-
 import("${chip_root}/build/chip/chip_test_suite.gni")
 
 chip_test_suite("tests") {
-  import(
-      "${chip_root}/src/app/clusters/messages-server/app_config_dependent_sources.gni")
-
-  output_name = "libTestMessagesCluster"
+  output_name = "TestMessagesCluster"
 
   test_sources = [ "TestMessagesCluster.cpp" ]
-
-  # messages-server.cpp is normally compiled directly into whichever example app
-  # includes it (via app_config_dependent_sources.gni), rather than as its own
-  # linkable library, so it's listed here directly for the test binary.
-  sources = []
-  foreach(file, app_config_dependent_sources) {
-    sources += [ "../" + file ]
-  }
 
   cflags = [ "-Wconversion" ]
 
   public_deps = [
-    "${chip_root}/src/app/common:cluster-objects",
+    "${chip_root}/src/app/clusters/messages-server",
+    "${chip_root}/src/app/data-model-provider/tests:encode-decode",
     "${chip_root}/src/app/server-cluster/testing",
-    "${chip_root}/src/app/tests:app-test-stubs",
-    "${chip_root}/src/app/util/mock:mock_codegen_data_model",
-    "${chip_root}/src/app/util/mock:mock_ember",
-    "${chip_root}/src/lib/core",
     "${chip_root}/src/lib/support",
   ]
 }
