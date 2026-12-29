@@ -8914,13 +8914,26 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     [device unitTestInjectAttributeReport:[self _testAttributeReportWithValue:1 dataVersion:200001] fromSubscription:YES];
     [self waitForExpectations:@[ primingReportPersisted ] timeout:60];
 
+    // Wait until every report below has been handled, so the checks after it see the detector's final state.
+    const NSUInteger excessiveReportCount = 40;
+    XCTestExpectation * reportsHandled = [self expectationWithDescription:@"Excessive reports handled"];
+    reportsHandled.expectedFulfillmentCount = excessiveReportCount;
+    delegate.onReportEnd = ^{
+        [reportsHandled fulfill];
+    };
+
     unsigned int testValue = 2;
-    for (int i = 0; i < 40; i++) {
+    for (NSUInteger i = 0; i < excessiveReportCount; i++) {
         [device unitTestInjectAttributeReport:[self _testAttributeReportWithValue:testValue dataVersion:testValue + 200000] fromSubscription:YES];
         testValue++;
         usleep((useconds_t) (0.2 * USEC_PER_SEC));
     }
-    usleep((useconds_t) (2 * USEC_PER_SEC));
+    [self waitForExpectations:@[ reportsHandled ] timeout:60];
+    delegate.onReportEnd = nil;
+
+    // The reports were excessive for longer than the threshold, so the floor would have been raised if a
+    // subscription had been established.
+    XCTAssertTrue([device unitTestDeviceIsReportingExcessively]);
 
     // With no established subscription there is nothing to resubscribe: the floor stays unset and nothing is reset.
     XCTAssertEqual([device unitTestSubscriptionMinIntervalFloorSeconds], 0);

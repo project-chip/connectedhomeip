@@ -2284,6 +2284,12 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     return _subscriptionMinIntervalFloorSeconds;
 }
 
+- (BOOL)unitTestDeviceIsReportingExcessively
+{
+    std::lock_guard lock(_lock);
+    return [self _deviceIsReportingExcessively];
+}
+
 - (void)unitTestSetMostRecentReportTimes:(NSMutableArray<NSDate *> *)mostRecentReportTimes
 {
     _mostRecentReportTimes = mostRecentReportTimes;

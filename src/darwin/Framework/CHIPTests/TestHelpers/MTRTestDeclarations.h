@@ -152,6 +152,7 @@ MTR_TESTABLE_DIRECT_MEMBERS
     deviceReportingExcessivelyIntervalThreshold:(NSTimeInterval)deviceReportingExcessivelyIntervalThreshold;
 - (void)unitTestSetMostRecentReportTimes:(NSMutableArray<NSDate *> *)mostRecentReportTimes;
 - (uint16_t)unitTestSubscriptionMinIntervalFloorSeconds;
+- (BOOL)unitTestDeviceIsReportingExcessively;
 - (NSUInteger)unitTestNonnullDelegateCount;
 - (void)unitTestResetSubscription;
 // Must be called on the Matter queue. nil if there is no ReadClient with an active subscription.
