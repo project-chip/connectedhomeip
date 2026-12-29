@@ -432,7 +432,6 @@ private:
                 VerifyOrDie(mContext.has_value());
                 return MakeDevice<LoggingAirPurifier>(LoggingAirPurifier::Context{
                     .groupDataProvider = mContext->groupDataProvider,
-                    .fabricTable       = mContext->fabricTable,
                     .timerDelegate     = mContext->timerDelegate,
                     .fanControl        = FanLoad::FanControlConfig::Defaults(),
                 });
@@ -644,10 +643,14 @@ private:
         {
             RegisterCreator("device-energy-management", [this]() {
                 VerifyOrDie(mContext.has_value());
-                return MakeDevice<EnergyManagement>(EnergyManagement::Context{
-                    .timerDelegate            = mContext->timerDelegate,
-                    .testEventTriggerDelegate = mContext->testEventTriggerDelegate,
-                });
+                return MakeDevice<EnergyManagement>(
+                    EnergyManagement::Context{
+                        .timerDelegate            = mContext->timerDelegate,
+                        .testEventTriggerDelegate = mContext->testEventTriggerDelegate,
+                    },
+                    EnergyManagement::Config{
+                        .featureFlags = BitMask<EnergyManagement::Feature>(EnergyManagement::Feature::kPowerAdjustment),
+                    });
             });
         }
         if constexpr (ALL_DEVICES_ENABLE_DIMMABLE_LIGHT)
@@ -1122,11 +1125,16 @@ private:
             RegisterCreator("extractor-hood", [this]() {
                 VerifyOrDie(mContext.has_value());
                 return MakeDevice<LoggingExtractorHood>(LoggingExtractorHood::Context{
-                    .groupDataProvider   = mContext->groupDataProvider,
-                    .fabricTable         = mContext->fabricTable,
-                    .timerDelegate       = mContext->timerDelegate,
-                    .includeOnOffCluster = true,
-                    .fanControl          = FanLoad::FanControlConfig::Defaults(),
+                    .groupDataProvider    = mContext->groupDataProvider,
+                    .timerDelegate        = mContext->timerDelegate,
+                    .includeOnOffCluster  = false,
+                    .includeGroupsCluster = false,
+                    .fanControl =
+                        FanLoad::FanControlConfig{
+                            .fanModeSequence = Clusters::FanControl::FanModeSequenceEnum::kOffLowHigh,
+                            .speedMax        = 10,
+                            .step            = true,
+                        },
                 });
             });
         }
@@ -1149,7 +1157,6 @@ private:
                 };
                 return MakeDevice<LoggingFan>(FanLoad::Context{
                     .groupDataProvider   = mContext->groupDataProvider,
-                    .fabricTable         = mContext->fabricTable,
                     .timerDelegate       = mContext->timerDelegate,
                     .includeOnOffCluster = true,
                     .fanControl          = FanLoad::FanControlConfig::Defaults(),
@@ -1166,7 +1173,6 @@ private:
                 };
                 return MakeDevice<LoggingFan>(FanLoad::Context{
                     .groupDataProvider   = mContext->groupDataProvider,
-                    .fabricTable         = mContext->fabricTable,
                     .timerDelegate       = mContext->timerDelegate,
                     .includeOnOffCluster = false,
                     .fanControl          = FanLoad::FanControlConfig::Defaults(),

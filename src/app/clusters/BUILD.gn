@@ -78,6 +78,7 @@ source_set("clusters") {
     "localization-configuration-server",
     "media-file-management-server",
     "media-playback-server",
+    "messages-server",
     "meter-identification-server",
     "microwave-oven-control-server",
     "mode-base-server",

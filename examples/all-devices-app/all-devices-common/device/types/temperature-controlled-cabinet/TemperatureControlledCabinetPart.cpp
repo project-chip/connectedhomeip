@@ -21,16 +21,14 @@
 namespace chip::app {
 
 TemperatureControlledCabinetPart::TemperatureControlledCabinetPart(
-    TimerDelegate & timerDelegate, Clusters::OperationalState::OperationalStateCluster::Delegate & opStateDelegate,
-    Clusters::IdentifyDelegate & identifyDelegate) :
-    TemperatureControlledCabinetPart(timerDelegate, Config{}, opStateDelegate, identifyDelegate)
+    Clusters::OperationalState::OperationalStateCluster::Delegate & opStateDelegate) :
+    TemperatureControlledCabinetPart(Config{}, opStateDelegate)
 {}
 
 TemperatureControlledCabinetPart::TemperatureControlledCabinetPart(
-    TimerDelegate & timerDelegate, Config config, Clusters::OperationalState::OperationalStateCluster::Delegate & opStateDelegate,
-    Clusters::IdentifyDelegate & identifyDelegate) :
+    Config config, Clusters::OperationalState::OperationalStateCluster::Delegate & opStateDelegate) :
     SingleEndpoint(Span<const DataModel::DeviceTypeEntry>(&Device::Type::kTemperatureControlledCabinet, 1)),
-    mTimerDelegate(timerDelegate), mConfig(config), mIdentifyDelegate(identifyDelegate), mOperationalStateDelegate(opStateDelegate)
+    mConfig(config), mOperationalStateDelegate(opStateDelegate)
 {}
 
 CHIP_ERROR TemperatureControlledCabinetPart::Register(EndpointId endpoint, CodeDrivenDataModelProvider & provider,
@@ -40,7 +38,6 @@ CHIP_ERROR TemperatureControlledCabinetPart::Register(EndpointId endpoint, CodeD
 
     ReturnErrorOnFailure(RegisterDescriptor(endpoint, provider, composition));
 
-    mIdentifyCluster.Create(Clusters::IdentifyCluster::Config(endpoint, mTimerDelegate).WithDelegate(&mIdentifyDelegate));
     mTemperatureControlCluster.Create(
         endpoint, BitFlags<Clusters::TemperatureControl::Feature>(Clusters::TemperatureControl::Feature::kTemperatureNumber),
         Clusters::TemperatureControlCluster::StartupConfiguration{
@@ -50,7 +47,6 @@ CHIP_ERROR TemperatureControlledCabinetPart::Register(EndpointId endpoint, CodeD
             .step                = mConfig.step,
         });
 
-    ReturnErrorOnFailure(provider.AddCluster(mIdentifyCluster.Registration()));
     ReturnErrorOnFailure(provider.AddCluster(mTemperatureControlCluster.Registration()));
 
     mOperationalStateCluster.Create(endpoint, mOperationalStateDelegate);
@@ -76,12 +72,6 @@ void TemperatureControlledCabinetPart::Unregister(CodeDrivenDataModelProvider & 
     {
         LogErrorOnFailure(provider.RemoveCluster(&mTemperatureControlCluster.Cluster()));
         mTemperatureControlCluster.Destroy();
-    }
-
-    if (mIdentifyCluster.IsConstructed())
-    {
-        LogErrorOnFailure(provider.RemoveCluster(&mIdentifyCluster.Cluster()));
-        mIdentifyCluster.Destroy();
     }
 }
 

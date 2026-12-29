@@ -36,7 +36,7 @@ public:
 
     /**
      * The value the Matter stack serves for one of the cluster's
-     * MTRServerAttributes (its serializedValue) has changed.
+     * MTRServerAttributes (its matterSerializedValue) has changed.
      */
     virtual void AttributeValueChanged(chip::AttributeId attributeId) = 0;
 };
