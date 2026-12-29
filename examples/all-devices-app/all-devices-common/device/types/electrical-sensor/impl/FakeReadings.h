@@ -26,7 +26,8 @@
 
 class FakeReadings : public chip::TimerContext, public chip::TestEventTriggerHandler
 {
-    // Values match the energy-reporting test helpers in src/python_testing/TC_EnergyReporting_Utils.py (send_test_event_trigger_*).
+    // Values match the energy-reporting test helpers in
+    // src/python_testing/support_modules/energy_reporting_utils.py (send_test_event_trigger_*).
     enum class EnergyReportingTrigger : uint64_t
     {
         // Stop Fake readings
@@ -99,6 +100,7 @@ public:
     int64_t GetCumulativeEnergyExported() { return mTotalEnergyExported; }
     void SetEEMCluster(ElectricalEnergyMeasurementCluster * eemCluster) { mEEMCluster = eemCluster; }
     ElectricalEnergyMeasurementCluster * GetEEMCluster() { return mEEMCluster; }
+    void SetEndpointId(chip::EndpointId endpointId) { mEndpointId = endpointId; }
 
     // TimerContext override
     void TimerFired() override { FakeReadingsUpdate(); }
@@ -155,6 +157,8 @@ private:
 
     // EEM cluster to call `GenerateSnapshot()` on
     ElectricalEnergyMeasurementCluster * mEEMCluster = nullptr;
+
+    chip::EndpointId mEndpointId = chip::kInvalidEndpointId;
 
     // For faking and testing purposes, insead of random values, we will incrementally change the value in a range
     uint32_t mDeterministicOffsetStep = 0;

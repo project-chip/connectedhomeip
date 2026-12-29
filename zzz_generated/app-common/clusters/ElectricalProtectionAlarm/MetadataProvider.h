@@ -57,8 +57,6 @@ struct ClusterMetadataProvider<DataModel::AcceptedCommandEntry, Clusters::Electr
         using namespace Clusters::ElectricalProtectionAlarm::Commands;
         switch (commandId)
         {
-        case ModifyEnabledAlarms::Id:
-            return ModifyEnabledAlarms::kMetadataEntry;
 
         default:
             return std::nullopt;

@@ -74,8 +74,8 @@ exit:
 
 void CommandResponseSender::OnResponseTimeout(Messaging::ExchangeContext * apExchangeContext)
 {
-    ChipLogDetail(DataManagement, "CommandResponseSender: Timed out waiting for response from requester mState=[%10.10s]",
-                  GetStateStr());
+    ChipLogError(DataManagement, "CommandResponseSender: Timed out waiting for response from requester mState=[%10.10s]",
+                 GetStateStr());
     Close();
 }
 

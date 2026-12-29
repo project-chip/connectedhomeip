@@ -148,11 +148,11 @@ public:
 #endif // CONFIG_NETWORK_LAYER_BLE
 
 #if CHIP_SUPPORT_THREAD_MESHCOP
-    void SetThreadMeshcopCommissionParamsAndProxy(ThreadMeshcopCommissionParameters & meshcopCommissionParams,
+    void SetThreadMeshcopCommissionParamsAndProxy(const Optional<ThreadMeshcopCommissionParameters> & meshcopCommissionParams,
                                                   ThreadMeshcopCommissionProxy * proxy)
     {
-        mThreadMeshcopCommissionProxy = proxy;
-        mThreadMeshcopCommissionParams.SetValue(meshcopCommissionParams);
+        mThreadMeshcopCommissionParams = meshcopCommissionParams;
+        mThreadMeshcopCommissionProxy  = meshcopCommissionParams.HasValue() ? proxy : nullptr;
     }
 #endif
 
@@ -167,6 +167,8 @@ private:
                            const std::optional<SetupPayload> & setupPayload) override;
     void OnPairingDeleted(CHIP_ERROR error) override;
     void OnCommissioningComplete(NodeId deviceId, CHIP_ERROR error) override;
+    void OnCommissioningSuccess(PeerId peerId) override;
+    void OnCommissioningFailure(PeerId peerId, const CompletionStatus & completionStatus) override;
 
 #if CHIP_DEVICE_CONFIG_ENABLE_NFC_BASED_COMMISSIONING
     // Nfc::NFCReaderTransportDelegate implementation

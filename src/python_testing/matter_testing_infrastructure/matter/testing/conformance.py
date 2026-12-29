@@ -85,12 +85,24 @@ class BasicConformanceException(ConformanceException):
 
 @dataclass(frozen=True)
 class Choice:
+    """Choice conformance O.<marker><count><+|->: exactly `count` elements of the choice set,
+    at least `count` if `more` ("+"), or at most `count` if `less` ("-")."""
     marker: str
     more: bool
+    less: bool = False
+    count: int = 1
 
     def __str__(self):
-        more_str = '+' if self.more else ''
-        return '.' + self.marker + more_str
+        count_str = str(self.count) if self.count != 1 else ''
+        sign_str = '+' if self.more else '-' if self.less else ''
+        return '.' + self.marker + count_str + sign_str
+
+    def is_met(self, selected: int) -> bool:
+        if self.more:
+            return selected >= self.count
+        if self.less:
+            return selected <= self.count
+        return selected == self.count
 
 
 def parse_choice(element: ElementTree.Element) -> Choice | None:
@@ -100,7 +112,11 @@ def parse_choice(element: ElementTree.Element) -> Choice | None:
     if element.tag != OPTIONAL_CONFORM:
         raise ChoiceConformanceException('Choice conformance on non-optional attribute')
     more = element.get('more', 'false') == 'true'
-    return Choice(choice, more)
+    less = 'max' in element.attrib
+    if less and (more or 'min' in element.attrib):
+        raise ChoiceConformanceException('Choice conformance with both a lower and an upper bound is not supported')
+    count = int(element.get('max' if less else 'min', '1'))
+    return Choice(choice, more, less, count)
 
 
 class ConformanceDecision(Enum):
@@ -164,11 +180,11 @@ class EmptyClusterGlobalAttributes(ConformanceAssessmentData):
 EMPTY_CLUSTER_GLOBAL_ATTRIBUTES = EmptyClusterGlobalAttributes()
 
 
-def conformance_allowed(conformance_decision: ConformanceDecisionWithChoice, allow_provisional_test_event_only_disallowed_for_certification: bool):
+def conformance_allowed(conformance_decision: ConformanceDecisionWithChoice, allow_provisional_test_event_and_sve_only_disallowed_for_certification: bool):
     if conformance_decision.decision in [ConformanceDecision.NOT_APPLICABLE, ConformanceDecision.DISALLOWED]:
         return False
     if conformance_decision.decision == ConformanceDecision.PROVISIONAL:
-        return allow_provisional_test_event_only_disallowed_for_certification
+        return allow_provisional_test_event_and_sve_only_disallowed_for_certification
     return True
 
 
@@ -463,8 +479,9 @@ class and_operation(Conformance):
     def __call__(self, conformance_assessment_data: ConformanceAssessmentData) -> ConformanceDecisionWithChoice:
         for op in self.op_list:
             decision_with_choice = op(conformance_assessment_data)
-            # and operations can't happen on optional or disallowed
-            if decision_with_choice.decision == ConformanceDecision.OPTIONAL and all(type(op) == device_feature for op in self.op_list):
+            # and operations can't happen on optional or disallowed, but if this is a device, it's a condition and we're just
+            # going to treat it as entirely optional because we have no way to evaluate conditions
+            if decision_with_choice.decision == ConformanceDecision.OPTIONAL and any(type(op) == device_feature for op in self.op_list):
                 return decision_with_choice
             if decision_with_choice.decision in [ConformanceDecision.OPTIONAL, ConformanceDecision.DISALLOWED, ConformanceDecision.PROVISIONAL]:
                 raise ConformanceException('AND operation on optional or disallowed item')

@@ -170,15 +170,17 @@ public:
                                     ServerClusterContext * aContext, NodeId aSourceNodeId = kUndefinedNodeId,
                                     uint64_t aSourceStartTimestampUs = 0);
 
-    CHIP_ERROR InitialTriggeringContextDetected(uint16_t aSessionId,
-                                                const std::vector<AvAnalysis::Structs::TrackedContext::Type> & aTriggeringContext,
-                                                ServerClusterContext * aContext);
+    CHIP_ERROR
+    InitialTriggeringContextDetected(uint16_t aSessionId,
+                                     const std::vector<AvAnalysis::Structs::TrackedContextStruct::Type> & aTriggeringContext,
+                                     ServerClusterContext * aContext);
 
-    CHIP_ERROR NewContextDetected(uint16_t aSessionId, const std::vector<AvAnalysis::Structs::TrackedContext::Type> & aNewContext,
+    CHIP_ERROR NewContextDetected(uint16_t aSessionId,
+                                  const std::vector<AvAnalysis::Structs::TrackedContextStruct::Type> & aNewContext,
                                   ServerClusterContext * aContext);
 
     CHIP_ERROR ContextNoLongerDetected(uint16_t aSessionId,
-                                       const std::vector<AvAnalysis::Structs::TrackedContext::Type> & aOldContext,
+                                       const std::vector<AvAnalysis::Structs::TrackedContextStruct::Type> & aOldContext,
                                        ServerClusterContext * aContext);
 
     CHIP_ERROR AnalysisSessionEnd(uint16_t aSessionId, ServerClusterContext * aContext);
@@ -234,7 +236,7 @@ private:
                         const AvAnalysis::ActiveAmbientContextSession & aSession);
     bool ZoneIDListContains(const DataModel::DecodableList<uint16_t> list, uint16_t value);
     bool AreAllZoneIdsFound(const std::vector<uint16_t> & subset, const std::vector<uint16_t> & target);
-    bool IsContextPartOfActiveContextTriggers(const std::vector<AvAnalysis::Structs::TrackedContext::Type> & aContext);
+    bool IsContextPartOfActiveContextTriggers(const std::vector<AvAnalysis::Structs::TrackedContextStruct::Type> & aContext);
 
     /**
      * Helper functions to handle persistent data and the KVS.

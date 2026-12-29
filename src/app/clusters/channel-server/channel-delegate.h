@@ -18,9 +18,14 @@
 
 #pragma once
 
-#include <app-common/zap-generated/cluster-objects.h>
 #include <app/AttributeValueEncoder.h>
 #include <app/CommandResponseHelper.h>
+#include <clusters/Channel/Commands.h>
+#include <clusters/Channel/Enums.h>
+#include <clusters/Channel/Structs.h>
+#include <lib/core/DataModelTypes.h>
+#include <lib/core/Optional.h>
+#include <lib/support/Span.h>
 
 namespace chip {
 namespace app {
@@ -33,6 +38,11 @@ using PageToken      = chip::app::Clusters::Channel::Structs::PageTokenStruct::T
 
 /** @brief
  *    Defines methods for implementing application-specific logic for the Channel Cluster.
+ *
+ * Each attribute read calls the matching `HandleGet*` method, which must encode a value, or null for
+ * nullable attributes. The cluster does not report value changes.
+ * `HandleChangeChannel` and `HandleGetProgramGuide` must answer through `helper`; if they don't, the
+ * cluster returns `Failure`. The other command handlers return false to get a `Failure` status.
  */
 class Delegate
 {
@@ -62,8 +72,10 @@ public:
                                            const chip::ByteSpan & data) = 0;
 
     bool HasFeature(chip::EndpointId endpoint, Feature feature);
-    virtual uint32_t GetFeatureMap(chip::EndpointId endpoint)      = 0;
-    virtual uint16_t GetClusterRevision(chip::EndpointId endpoint) = 0;
+
+    /// Returns the FeatureMap for `endpoint`. Do not read this cluster's FeatureMap through the data
+    /// model here: that read calls this method again.
+    virtual uint32_t GetFeatureMap(chip::EndpointId endpoint) = 0;
 
     virtual ~Delegate() = default;
 };

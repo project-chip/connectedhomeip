@@ -36,7 +36,7 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
     TLV::TLVType outer;
     ReturnErrorOnFailure(aWriter.StartContainer(aTag, TLV::kTLVType_Structure, outer));
     ReturnErrorOnFailure(DataModel::Encode(aWriter, TLV::ContextTag(Fields::kSessionID), sessionID));
-    ReturnErrorOnFailure(DataModel::Encode(aWriter, TLV::ContextTag(Fields::kSourceNodeId), sourceNodeId));
+    ReturnErrorOnFailure(DataModel::Encode(aWriter, TLV::ContextTag(Fields::kSourceNodeID), sourceNodeID));
     ReturnErrorOnFailure(DataModel::Encode(aWriter, TLV::ContextTag(Fields::kTriggeredZones), triggeredZones));
     return aWriter.EndContainer(outer);
 }
@@ -55,9 +55,9 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         {
             err = DataModel::Decode(reader, sessionID);
         }
-        else if (__context_tag == to_underlying(Fields::kSourceNodeId))
+        else if (__context_tag == to_underlying(Fields::kSourceNodeID))
         {
-            err = DataModel::Decode(reader, sourceNodeId);
+            err = DataModel::Decode(reader, sourceNodeID);
         }
         else if (__context_tag == to_underlying(Fields::kTriggeredZones))
         {
@@ -77,7 +77,7 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
     TLV::TLVType outer;
     ReturnErrorOnFailure(aWriter.StartContainer(aTag, TLV::kTLVType_Structure, outer));
     ReturnErrorOnFailure(DataModel::Encode(aWriter, TLV::ContextTag(Fields::kSessionID), sessionID));
-    ReturnErrorOnFailure(DataModel::Encode(aWriter, TLV::ContextTag(Fields::kSourceNodeId), sourceNodeId));
+    ReturnErrorOnFailure(DataModel::Encode(aWriter, TLV::ContextTag(Fields::kSourceNodeID), sourceNodeID));
     return aWriter.EndContainer(outer);
 }
 
@@ -95,9 +95,9 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         {
             err = DataModel::Decode(reader, sessionID);
         }
-        else if (__context_tag == to_underlying(Fields::kSourceNodeId))
+        else if (__context_tag == to_underlying(Fields::kSourceNodeID))
         {
-            err = DataModel::Decode(reader, sourceNodeId);
+            err = DataModel::Decode(reader, sourceNodeID);
         }
         else
         {
@@ -113,7 +113,7 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
     TLV::TLVType outer;
     ReturnErrorOnFailure(aWriter.StartContainer(aTag, TLV::kTLVType_Structure, outer));
     ReturnErrorOnFailure(DataModel::Encode(aWriter, TLV::ContextTag(Fields::kSessionID), sessionID));
-    ReturnErrorOnFailure(DataModel::Encode(aWriter, TLV::ContextTag(Fields::kSourceNodeId), sourceNodeId));
+    ReturnErrorOnFailure(DataModel::Encode(aWriter, TLV::ContextTag(Fields::kSourceNodeID), sourceNodeID));
     ReturnErrorOnFailure(DataModel::Encode(aWriter, TLV::ContextTag(Fields::kSourceStartTimestamp), sourceStartTimestamp));
     ReturnErrorOnFailure(DataModel::Encode(aWriter, TLV::ContextTag(Fields::kNewIdentifiedContexts), newIdentifiedContexts));
     ReturnErrorOnFailure(
@@ -136,9 +136,9 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
         {
             err = DataModel::Decode(reader, sessionID);
         }
-        else if (__context_tag == to_underlying(Fields::kSourceNodeId))
+        else if (__context_tag == to_underlying(Fields::kSourceNodeID))
         {
-            err = DataModel::Decode(reader, sourceNodeId);
+            err = DataModel::Decode(reader, sourceNodeID);
         }
         else if (__context_tag == to_underlying(Fields::kSourceStartTimestamp))
         {

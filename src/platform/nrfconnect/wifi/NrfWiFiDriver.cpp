@@ -110,7 +110,7 @@ CHIP_ERROR NrfWiFiDriver::Init(NetworkStatusChangeCallback * networkStatusChange
         WiFiManager::ConnectionHandling handling{ [](const wifi_conn_status & connStatus) {
                                                      Instance().OnNetworkConnStatusChanged(connStatus);
                                                  },
-                                                  System::Clock::Seconds32{ kWiFiConnectNetworkTimeoutSeconds } };
+                                                  System::Clock::Seconds32{ kWiFiConnectRequestTimeoutSeconds } };
         ReturnErrorOnFailure(
             WiFiManager::Instance().Connect(mStagingNetwork.GetSsidSpan(), mStagingNetwork.GetPassSpan(), handling));
     }
@@ -155,6 +155,17 @@ void NrfWiFiDriver::OnNetworkConnStatusChanged(const wifi_conn_status & connStat
 
     if (mpConnectCallback)
     {
+        if (status != Status::kSuccess)
+        {
+            // On an early failure the supplicant keeps retrying until its timeout and could connect after
+            // ConnectNetwork has failed. Init and RevertConfiguration connections are left to retry.
+            CHIP_ERROR err = WiFiManager::Instance().Disconnect();
+            if (err != CHIP_NO_ERROR)
+            {
+                ChipLogError(DeviceLayer, "Disconnect after connection failure failed: %" CHIP_ERROR_FORMAT, err.Format());
+            }
+        }
+
         mpConnectCallback->OnResult(status, CharSpan(), 0);
         mpConnectCallback = nullptr;
     }
@@ -175,6 +186,10 @@ CHIP_ERROR NrfWiFiDriver::CommitConfiguration()
 
 CHIP_ERROR NrfWiFiDriver::RevertConfiguration()
 {
+    // ConnectNetwork is abandoned on fail-safe expiry, so its callback must not be called afterwards.
+    mpConnectCallback = nullptr;
+
+    WiFiManager::Instance().AbortConnectionRecovery();
     LoadFromStorage();
 
     if (WiFiManager::StationStatus::CONNECTING <= WiFiManager::Instance().GetStationStatus())
@@ -195,9 +210,14 @@ CHIP_ERROR NrfWiFiDriver::RevertConfiguration()
         WiFiManager::ConnectionHandling handling{ [](const wifi_conn_status & connStatus) {
                                                      Instance().OnNetworkConnStatusChanged(connStatus);
                                                  },
-                                                  System::Clock::Seconds32{ kWiFiConnectNetworkTimeoutSeconds } };
-        ReturnErrorOnFailure(
-            WiFiManager::Instance().Connect(mStagingNetwork.GetSsidSpan(), mStagingNetwork.GetPassSpan(), handling));
+                                                  System::Clock::Seconds32{ kWiFiConnectRequestTimeoutSeconds } };
+        CHIP_ERROR err = WiFiManager::Instance().Connect(mStagingNetwork.GetSsidSpan(), mStagingNetwork.GetPassSpan(), handling);
+        if (err != CHIP_NO_ERROR)
+        {
+            // Connect() has already set the saved network as the wanted one, so recovery retries it.
+            WiFiManager::Instance().ScheduleConnectionRecovery();
+        }
+        return err;
     }
 
     return CHIP_NO_ERROR;
@@ -250,13 +270,14 @@ void NrfWiFiDriver::ConnectNetwork(ByteSpan networkId, ConnectCallback * callbac
     WiFiManager::ConnectionHandling handling{ [](const wifi_conn_status & connStatus) {
                                                  Instance().OnNetworkConnStatusChanged(connStatus);
                                              },
-                                              System::Clock::Seconds32{ kWiFiConnectNetworkTimeoutSeconds } };
+                                              System::Clock::Seconds32{ kWiFiConnectRequestTimeoutSeconds } };
 
     VerifyOrExit(mpConnectCallback == nullptr, status = Status::kUnknownError);
     mpConnectCallback = callback;
 
     VerifyOrExit(WiFiManager::StationStatus::CONNECTING != WiFiManager::Instance().GetStationStatus(),
                  status = Status::kOtherConnectionFailure);
+    VerifyOrExit(!WiFiManager::Instance().IsScanInProgress(), status = Status::kOtherConnectionFailure);
     VerifyOrExit(networkId.data_equal(mStagingNetwork.GetSsidSpan()), status = Status::kNetworkIDNotFound);
 
     {

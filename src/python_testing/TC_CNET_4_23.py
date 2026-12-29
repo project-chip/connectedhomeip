@@ -14,6 +14,30 @@
 #    See the License for the specific language governing permissions and
 #    limitations under the License.
 #
+# See https://github.com/project-chip/connectedhomeip/blob/master/docs/testing/python.md#defining-the-ci-test-arguments
+# for details about the block below.
+
+# === BEGIN CI TEST ARGUMENTS ===
+# test-runner-runs:
+#   run1:
+#     app: ${ALL_DEVICES_BLE_WIFI_APP}
+#     factory-reset: true
+#     quiet: true
+#     app-ready-pattern: "APP STATUS: Starting event loop"
+#     app-args: --discriminator 3840 --KVS /tmp/cnet_4_23_kvs --ble-controller 0 --wifi --interface-id -1
+#     script-args: >
+#       --storage-path /tmp/cnet_4_23_admin_storage.json
+#       --in-test-commissioning-method ble-wifi
+#       --discriminator 3840
+#       --passcode 20202021
+#       --dut-node-id 0x12344321
+#       --endpoint 0
+#       --ble-controller 1
+#       --wifi-ssid MatterAP
+#       --wifi-passphrase MatterAPPassword
+#       --PICS src/app/tests/suites/certification/ci-pics-values
+# === END CI TEST ARGUMENTS ===
+
 
 import asyncio
 import contextlib
@@ -21,7 +45,7 @@ import logging
 import socket
 
 from mobly import asserts
-from zeroconf import ServiceBrowser, ServiceListener, Zeroconf
+from zeroconf import IPVersion, ServiceBrowser, ServiceListener, Zeroconf
 
 import matter.clusters as Clusters
 from matter.commissioning import ROOT_ENDPOINT_ID
@@ -60,7 +84,7 @@ class MatterServiceListener(ServiceListener):
             service_info = zc.get_service_info(type_, name)
             if service_info:
                 addresses = []
-                for addr in service_info.addresses:
+                for addr in service_info.addresses_by_version(IPVersion.All):
                     if len(addr) == 4:  # IPv4
                         addresses.append(socket.inet_ntoa(addr))
                     elif len(addr) == 16:  # IPv6
@@ -119,7 +143,11 @@ async def find_matter_devices_mdns(target_device_id: int = None) -> list:
         zc = None
         try:
             found_event = asyncio.Event()
-            zc = Zeroconf()
+            # IPv6 is mandatory for Matter devices while IPv4 is optional; zeroconf browses IPv4 only by default.
+            try:
+                zc = Zeroconf(ip_version=IPVersion.All)
+            except OSError:
+                zc = Zeroconf(ip_version=IPVersion.V4Only)
             listener = MatterServiceListener(target_device_id, found_event)
             browsers = [ServiceBrowser(zc, stype, listener) for stype in service_types]
 
@@ -152,6 +180,8 @@ async def find_matter_devices_mdns(target_device_id: int = None) -> list:
 
 
 class TC_CNET_4_23(MatterTestCommissioner):
+
+    disable_wildcard_subscription = True
 
     async def _validate_network_config_response(
         self,

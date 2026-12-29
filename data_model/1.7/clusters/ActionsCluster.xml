@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <!--
-Copyright (C) Connectivity Standards Alliance (2025). All rights reserved.
+Copyright (C) Connectivity Standards Alliance (2026). All rights reserved.
 The information within this document is the property of the Connectivity
 Standards Alliance and its use and disclosure are restricted, except as
 expressly set forth herein.
@@ -262,7 +262,7 @@ Davis, CA 95616, USA
       <field id="1" name="InvokeID" type="uint32">
         <optionalConform/>
       </field>
-      <field id="2" name="TransitionTime" type="uint16" default="MS">
+      <field id="2" name="TransitionTime" type="uint16">
         <mandatoryConform/>
       </field>
     </command>
@@ -285,7 +285,7 @@ Davis, CA 95616, USA
       <field id="1" name="InvokeID" type="uint32">
         <optionalConform/>
       </field>
-      <field id="2" name="Duration" type="uint32" default="MS">
+      <field id="2" name="Duration" type="uint32">
         <mandatoryConform/>
       </field>
     </command>
@@ -318,7 +318,7 @@ Davis, CA 95616, USA
       <field id="1" name="InvokeID" type="uint32">
         <optionalConform/>
       </field>
-      <field id="2" name="Duration" type="uint32" default="MS">
+      <field id="2" name="Duration" type="uint32">
         <mandatoryConform/>
       </field>
     </command>
@@ -351,7 +351,7 @@ Davis, CA 95616, USA
       <field id="1" name="InvokeID" type="uint32">
         <optionalConform/>
       </field>
-      <field id="2" name="Duration" type="uint32" default="MS">
+      <field id="2" name="Duration" type="uint32">
         <mandatoryConform/>
       </field>
     </command>
@@ -374,7 +374,7 @@ Davis, CA 95616, USA
       <field id="1" name="InvokeID" type="uint32">
         <optionalConform/>
       </field>
-      <field id="2" name="Duration" type="uint32" default="MS">
+      <field id="2" name="Duration" type="uint32">
         <mandatoryConform/>
       </field>
     </command>

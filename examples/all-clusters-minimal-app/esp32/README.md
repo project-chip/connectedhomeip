@@ -42,8 +42,7 @@ Usage:
 This demo app illustrates controlling OnOff cluster (Server) attributes of an
 endpoint. For `ESP32-DevKitC`, `ESP32-WROVER-KIT_V4.1` and `ESP32C3-DevKitM`, a
 GPIO (configurable through `STATUS_LED_GPIO_NUM` in `main/main.cpp`) is updated
-through the on/off/toggle commands from the `python-controller`. For `M5Stack`,
-a virtual Green LED on the display is used for the same.
+through the on/off/toggle commands from the `python-controller` or `chip-tool`.
 
 If you wish to see the actual effect of the commands on `ESP32-DevKitC`,
 `ESP32-WROVER-KIT_V4.1`, you will have to connect an external LED to GPIO

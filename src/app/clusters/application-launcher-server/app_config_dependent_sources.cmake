@@ -20,7 +20,8 @@ TARGET_SOURCES(
     "${CLUSTER_DIR}/../../app-platform/ContentApp.h"
     "${CLUSTER_DIR}/../../app-platform/ContentAppPlatform.cpp"
     "${CLUSTER_DIR}/../../app-platform/ContentAppPlatform.h"
-    "${CLUSTER_DIR}/application-launcher-delegate.h"
-    "${CLUSTER_DIR}/application-launcher-server.cpp"
     "${CLUSTER_DIR}/application-launcher-server.h"
+    "${CLUSTER_DIR}/application-launcher-delegate.h"
+    "${CLUSTER_DIR}/CodegenIntegration.cpp"
+    "${CLUSTER_DIR}/CodegenIntegration.h"
 )

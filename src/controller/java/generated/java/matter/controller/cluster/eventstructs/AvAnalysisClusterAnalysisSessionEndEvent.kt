@@ -25,12 +25,12 @@ import matter.tlv.TlvWriter
 
 class AvAnalysisClusterAnalysisSessionEndEvent(
   val sessionID: UShort,
-  val sourceNodeId: Optional<ULong>,
+  val sourceNodeID: Optional<ULong>,
 ) {
   override fun toString(): String = buildString {
     append("AvAnalysisClusterAnalysisSessionEndEvent {\n")
     append("\tsessionID : $sessionID\n")
-    append("\tsourceNodeId : $sourceNodeId\n")
+    append("\tsourceNodeID : $sourceNodeID\n")
     append("}\n")
   }
 
@@ -38,9 +38,9 @@ class AvAnalysisClusterAnalysisSessionEndEvent(
     tlvWriter.apply {
       startStructure(tlvTag)
       put(ContextSpecificTag(TAG_SESSION_ID), sessionID)
-      if (sourceNodeId.isPresent) {
-        val optsourceNodeId = sourceNodeId.get()
-        put(ContextSpecificTag(TAG_SOURCE_NODE_ID), optsourceNodeId)
+      if (sourceNodeID.isPresent) {
+        val optsourceNodeID = sourceNodeID.get()
+        put(ContextSpecificTag(TAG_SOURCE_NODE_ID), optsourceNodeID)
       }
       endStructure()
     }
@@ -53,7 +53,7 @@ class AvAnalysisClusterAnalysisSessionEndEvent(
     fun fromTlv(tlvTag: Tag, tlvReader: TlvReader): AvAnalysisClusterAnalysisSessionEndEvent {
       tlvReader.enterStructure(tlvTag)
       val sessionID = tlvReader.getUShort(ContextSpecificTag(TAG_SESSION_ID))
-      val sourceNodeId =
+      val sourceNodeID =
         if (tlvReader.isNextTag(ContextSpecificTag(TAG_SOURCE_NODE_ID))) {
           Optional.of(tlvReader.getULong(ContextSpecificTag(TAG_SOURCE_NODE_ID)))
         } else {
@@ -62,7 +62,7 @@ class AvAnalysisClusterAnalysisSessionEndEvent(
 
       tlvReader.exitContainer()
 
-      return AvAnalysisClusterAnalysisSessionEndEvent(sessionID, sourceNodeId)
+      return AvAnalysisClusterAnalysisSessionEndEvent(sessionID, sourceNodeID)
     }
   }
 }

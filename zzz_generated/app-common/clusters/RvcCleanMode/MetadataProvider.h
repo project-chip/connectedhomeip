@@ -27,8 +27,6 @@ struct ClusterMetadataProvider<DataModel::AttributeEntry, Clusters::RvcCleanMode
             return SupportedModes::kMetadataEntry;
         case CurrentMode::Id:
             return CurrentMode::kMetadataEntry;
-        case CoreModeTags::Id:
-            return CoreModeTags::kMetadataEntry;
         default:
             return std::nullopt;
         }
@@ -45,8 +43,6 @@ struct ClusterMetadataProvider<DataModel::AcceptedCommandEntry, Clusters::RvcCle
         {
         case ChangeToMode::Id:
             return ChangeToMode::kMetadataEntry;
-        case ChangeToModeByCoreTag::Id:
-            return ChangeToModeByCoreTag::kMetadataEntry;
 
         default:
             return std::nullopt;

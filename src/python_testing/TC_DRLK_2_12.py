@@ -33,9 +33,11 @@
 #       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
 #     factory-reset: true
 #     quiet: true
+#     # Takes about 38 seconds.
+#     tags: [slow]
 # === END CI TEST ARGUMENTS ===
 
-from drlk_2_x_common import DRLK_COMMON
+from support_modules.drlk_2_x_common import DRLK_COMMON
 
 from matter.testing.decorators import async_test_body
 from matter.testing.matter_testing import MatterTestCommissionedDevice

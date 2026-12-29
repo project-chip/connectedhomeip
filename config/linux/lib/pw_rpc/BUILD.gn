@@ -16,6 +16,30 @@ import("//build_overrides/chip.gni")
 import("//build_overrides/pigweed.gni")
 import("$dir_pw_build/target_types.gni")
 
+# The Joint Fabric RPC messages carry several certificates in one packet:
+# JF_MATERIALS (RequestOptions) carries the cross-signed ICAC, the Fabric-A
+# RCAC and the IPK, and a DEVICE_NOC reply (Response) carries the NOC, ICAC,
+# RCAC and IPK. With the nanopb limits in joint_fabric_service.options (600
+# bytes per certificate field, 16 for the IPK) the largest message is about
+# 1850 bytes including protobuf field overhead, plus the pw_rpc packet header.
+# The pw_rpc default PW_RPC_ENCODING_BUFFER_SIZE_BYTES of 512 is too small and
+# the encode fails with "stream full", so the buffer is sized for the largest
+# message. It matches the 2048-byte HDLC decode buffers (kMaxTransmissionUnit)
+# in examples/platform/linux/system_rpc_server.cc and RpcClientProcessor.cpp.
+# Only the buffer size is changed: the pw_rpc global mutex stays enabled (the
+# Pigweed default), because the RPC client receives packets on its own thread.
+config("large_encoding_buffer_config") {
+  defines = [
+    "PW_RPC_USE_GLOBAL_MUTEX=1",
+    "PW_RPC_ENCODING_BUFFER_SIZE_BYTES=2048",
+  ]
+}
+
+# Use this target as pw_rpc_CONFIG to get the larger encoding buffer.
+group("large_encoding_buffer") {
+  public_configs = [ ":large_encoding_buffer_config" ]
+}
+
 static_library("pw_rpc") {
   output_name = "libPwRpc"
 

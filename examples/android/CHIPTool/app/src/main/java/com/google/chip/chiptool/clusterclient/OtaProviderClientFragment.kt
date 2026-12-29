@@ -668,7 +668,8 @@ class OtaProviderClientFragment : Fragment() {
       if (skipped > 0) {
         remaining -= skipped
       } else if (stream.read() >= 0) {
-        // skip() may return 0 before end of stream; read() distinguishes the two cases.
+        // skip() may return 0 before end of stream; reading one byte skips it
+        // and detects end of stream.
         remaining--
       } else {
         return
@@ -1436,6 +1437,11 @@ class OtaProviderClientFragment : Fragment() {
       offset: Long,
     ) {
       Log.d(TAG, "handleBDXTransferSessionBegin, $nodeId, $fileDesignator, $offset")
+      if (offset < 0 || (offset > 0 && offset >= fileSize)) {
+        // Throwing rejects the transfer with START_OFFSET_NOT_SUPPORTED, so the requestor downloads
+        // from offset 0. A non-zero offset is honored only when the image size is known.
+        throw IllegalArgumentException("Cannot serve the image from offset $offset")
+      }
       onTransferSessionStarted(nodeId)
       // A redundant QueryImage/BDX Init from the same node supersedes its previous session.
       deviceInputStreams.remove(nodeId)?.closeQuietly()

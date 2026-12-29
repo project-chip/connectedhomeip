@@ -129,6 +129,14 @@ static void HandleNodeBrowse(void * context, DnssdService * services, size_t ser
     }
 }
 
+/// Sets service.mName from a kInstanceName filter. Fails if the filter's name is not a valid instance name.
+CHIP_ERROR SetInstanceNameFromFilter(DnssdService & service, const DiscoveryFilter & filter)
+{
+    VerifyOrReturnError(IsValidCommissionInstanceName(filter.instanceName), CHIP_ERROR_INVALID_ARGUMENT);
+    Platform::CopyString(service.mName, filter.instanceName);
+    return CHIP_NO_ERROR;
+}
+
 CHIP_ERROR AddPtrRecord(DiscoveryFilter filter, const char ** entries, size_t & entriesCount, char * buffer, size_t bufferLen)
 {
     ReturnErrorOnFailure(MakeServiceSubtype(buffer, bufferLen, filter));
@@ -362,6 +370,10 @@ void DiscoveryImplPlatform::HandleNodeIdResolve(void * context, DnssdService * r
     nodeData.resolutionData.port        = result->mPort;
     nodeData.operationalData.peerId     = peerId;
 
+    // We may not be able to fit all of addresses we have in the fixed-size array below; sort the
+    // addresses so we start by putting the best ones in first.
+    IPAddressSorter::Sort(addresses, result->mInterface);
+
     size_t addressesFound = 0;
     for (auto & ip : addresses)
     {
@@ -403,6 +415,8 @@ void DnssdService::ToDiscoveredCommissionNodeData(const Span<Inet::IPAddress> & 
     Platform::CopyString(discoveredData.hostName, mHostName);
     Platform::CopyString(discoveredData.instanceName, mName);
 
+    // We may not be able to fit all of addresses we have in the fixed-size array below; sort the
+    // addresses so we start by putting the best ones in first.
     IPAddressSorter::Sort(addresses, mInterface);
 
     size_t addressesFound = 0;
@@ -721,7 +735,7 @@ CHIP_ERROR DiscoveryImplPlatform::DiscoverCommissionableNodes(DiscoveryFilter fi
         // When we have the instance name, no need to browse, only need to resolve.
         DnssdService service;
 
-        ReturnErrorOnFailure(MakeServiceSubtype(service.mName, sizeof(service.mName), filter));
+        ReturnErrorOnFailure(SetInstanceNameFromFilter(service, filter));
         Platform::CopyString(service.mType, kCommissionableServiceName);
         service.mProtocol    = DnssdServiceProtocol::kDnssdProtocolUdp;
         service.mAddressType = Inet::IPAddressType::kAny;
@@ -767,7 +781,7 @@ CHIP_ERROR DiscoveryImplPlatform::DiscoverCommissioners(DiscoveryFilter filter, 
         // When we have the instance name, no need to browse, only need to resolve.
         DnssdService service;
 
-        ReturnErrorOnFailure(MakeServiceSubtype(service.mName, sizeof(service.mName), filter));
+        ReturnErrorOnFailure(SetInstanceNameFromFilter(service, filter));
         Platform::CopyString(service.mType, kCommissionerServiceName);
         service.mProtocol    = DnssdServiceProtocol::kDnssdProtocolUdp;
         service.mAddressType = Inet::IPAddressType::kAny;
@@ -779,6 +793,8 @@ CHIP_ERROR DiscoveryImplPlatform::DiscoverCommissioners(DiscoveryFilter filter, 
         {
             context.Release();
         }
+
+        return error;
     }
 
     char serviceName[kMaxCommissionerServiceNameSize];

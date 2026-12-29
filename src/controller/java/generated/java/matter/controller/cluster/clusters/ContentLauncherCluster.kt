@@ -48,7 +48,7 @@ class ContentLauncherCluster(
 
   class ContentReplicationResponse(
     val status: UByte,
-    val replicationInfo: ContentLauncherClusterReplicationInfo?,
+    val replicationInfo: ContentLauncherClusterReplicationInfoStruct?,
   )
 
   class AcceptHeaderAttribute(val value: List<String>?)
@@ -205,7 +205,7 @@ class ContentLauncherCluster(
     contentHeaders: List<String>?,
     offsetMillisecs: UInt?,
     queueType: UByte?,
-    nextUrl: String?,
+    nextURL: String?,
     timedInvokeTimeout: Duration? = null,
   ): LauncherResponse {
     val commandId: UInt = 1u
@@ -250,7 +250,7 @@ class ContentLauncherCluster(
     queueType?.let { tlvWriter.put(ContextSpecificTag(TAG_QUEUE_TYPE_REQ), queueType) }
 
     val TAG_NEXT_URL_REQ: Int = 8
-    nextUrl?.let { tlvWriter.put(ContextSpecificTag(TAG_NEXT_URL_REQ), nextUrl) }
+    nextURL?.let { tlvWriter.put(ContextSpecificTag(TAG_NEXT_URL_REQ), nextURL) }
     tlvWriter.endStructure()
 
     val request: InvokeRequest =
@@ -327,7 +327,7 @@ class ContentLauncherCluster(
     var status_decoded: UByte? = null
 
     val TAG_REPLICATION_INFO: Int = 1
-    var replicationInfo_decoded: ContentLauncherClusterReplicationInfo? = null
+    var replicationInfo_decoded: ContentLauncherClusterReplicationInfoStruct? = null
 
     while (!tlvReader.isEndOfContainer()) {
       val tag = tlvReader.peekElement().tag
@@ -342,7 +342,7 @@ class ContentLauncherCluster(
           } else {
             if (!tlvReader.isNull()) {
               if (tlvReader.isNextTag(tag)) {
-                ContentLauncherClusterReplicationInfo.fromTlv(tag, tlvReader)
+                ContentLauncherClusterReplicationInfoStruct.fromTlv(tag, tlvReader)
               } else {
                 null
               }

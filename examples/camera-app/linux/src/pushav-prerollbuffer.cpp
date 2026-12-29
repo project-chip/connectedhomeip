@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cstring>
 #include <lib/support/logging/CHIPLogging.h>
+#include <vector>
 
 PreRollBuffer::PreRollBuffer() : mMaxTotalBytes(4096), mContentBufferSize(0) {}
 
@@ -38,9 +39,10 @@ void PreRollBuffer::PushFrameToBuffer(const std::string & streamKey, const uint8
         frame->streamKey = streamKey;
         frame->data      = std::make_unique<uint8_t[]>(size);
         memcpy(frame->data.get(), data, size);
-        frame->size  = size;
-        frame->ptsMs = timestampMs;
-        auto & queue = mBuffers[streamKey]; // Get or create the queue for this stream key
+        frame->size     = size;
+        frame->ptsMs    = timestampMs;
+        frame->sequence = mNextFrameSequence++;
+        auto & queue    = mBuffers[streamKey]; // Get or create the queue for this stream key
         queue.push_back(frame);
         mContentBufferSize += size; // Track total bytes in buffer for all streams
     }                               // lock_guard released here
@@ -90,7 +92,7 @@ void PreRollBuffer::PushBufferToTransport()
             }
             for (const auto & frame : it->second)
             {
-                if (frame->ptsMs < minTimeToDeliver)
+                if (frame->ptsMs < minTimeToDeliver || frame->sequence < sink->firstDeliverableSequence)
                 {
                     continue;
                 }
@@ -134,7 +136,8 @@ void PreRollBuffer::RegisterTransportToBuffer(BufferSink * sink, const std::unor
 {
     std::lock_guard<std::mutex> lock(mBufferMutex);
     ChipLogProgress(Camera, "Registering transport to buffer %p", sink);
-    mSinkSubscriptions[sink] = streamKeys;
+    sink->firstDeliverableSequence = mFirstSequenceForNewSinks;
+    mSinkSubscriptions[sink]       = streamKeys;
 }
 
 void PreRollBuffer::DeregisterTransportFromBuffer(BufferSink * sink)
@@ -142,6 +145,58 @@ void PreRollBuffer::DeregisterTransportFromBuffer(BufferSink * sink)
     std::lock_guard<std::mutex> lock(mBufferMutex);
     ChipLogProgress(Camera, "Deregistering transport from buffer %p", sink);
     mSinkSubscriptions.erase(sink);
+}
+
+void PreRollBuffer::SetSinkPreBufferLength(BufferSink * sink, int64_t preBufferLengthMs)
+{
+    std::lock_guard<std::mutex> lock(mBufferMutex);
+    if (sink != nullptr)
+    {
+        sink->requestedPreBufferLengthMs = preBufferLengthMs;
+    }
+}
+
+void PreRollBuffer::DropBufferedFrames(BufferSink * sink)
+{
+    std::lock_guard<std::mutex> lock(mBufferMutex);
+    if (sink != nullptr)
+    {
+        sink->firstDeliverableSequence = mNextFrameSequence;
+    }
+}
+
+void PreRollBuffer::DropBufferedFramesForNewSinks()
+{
+    std::lock_guard<std::mutex> lock(mBufferMutex);
+    mFirstSequenceForNewSinks = mNextFrameSequence;
+}
+
+int64_t PreRollBuffer::ResetSinkState(BufferSink * sink)
+{
+    std::lock_guard<std::mutex> lock(mBufferMutex);
+    if (sink == nullptr)
+    {
+        return 0;
+    }
+    sink->registrationTimeMs     = NowMs();
+    sink->hasDeliveredFirstFrame = false;
+    const int64_t windowStartMs  = sink->registrationTimeMs -
+        ((sink->requestedPreBufferLengthMs == 0) ? sink->minKeyframeIntervalMs : sink->requestedPreBufferLengthMs);
+    for (auto & entry : mBuffers)
+    {
+        for (const auto & frame : entry.second)
+        {
+            if (frame->ptsMs < windowStartMs)
+            {
+                frame->deliveredTo.insert(sink);
+            }
+            else
+            {
+                frame->deliveredTo.erase(sink);
+            }
+        }
+    }
+    return sink->registrationTimeMs;
 }
 
 void PreRollBuffer::TrimBuffer()

@@ -101,7 +101,8 @@ public:
 
     void setPlatformDelegate(PlatformDelegate * platformDelegate) { mPlatformDelegate = platformDelegate; }
 
-    void SetApplicationStatus(ApplicationBasic::ApplicationStatusEnum status) { mAppBasicDelegate->SetApplicationStatus(status); }
+    /// Sets the Application Basic Status of this app and reports the change to subscribers.
+    void SetApplicationStatus(ApplicationBasic::ApplicationStatusEnum status);
 
     ApplicationBasic::ApplicationStatusEnum GetApplicationStatus() const { return mAppBasicDelegate->GetApplicationStatus(); }
 

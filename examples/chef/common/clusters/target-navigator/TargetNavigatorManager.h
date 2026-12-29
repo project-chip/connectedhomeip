@@ -35,7 +35,6 @@ public:
     uint8_t HandleGetCurrentTarget() override;
     void HandleNavigateTarget(chip::app::CommandResponseHelper<NavigateTargetResponseType> & responser, const uint64_t & target,
                               const chip::CharSpan & data) override;
-    uint16_t GetClusterRevision(chip::EndpointId endpoint) override;
     void SetEndpointId(chip::EndpointId endpoint) { mEndpoint = endpoint; }
 
 protected:
@@ -44,7 +43,4 @@ protected:
     chip::EndpointId mEndpoint            = chip::kInvalidEndpointId;
     std::list<std::string> mTargets;
     uint8_t mCurrentTarget;
-
-private:
-    static constexpr uint16_t kClusterRevision = 2;
 };

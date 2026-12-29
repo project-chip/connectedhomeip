@@ -32,10 +32,11 @@
 namespace chip {
 namespace Encoding {
 
-class BufferReader
+class CHIP_LIFETIME_VIEW BufferReader
 {
 public:
-    BufferReader(const uint8_t * buffer, size_t buf_len) : mBufStart(buffer), mReadPtr(buffer), mAvailable(buf_len)
+    BufferReader(const uint8_t * buffer CHIP_LIFETIME_BOUND, size_t buf_len) :
+        mBufStart(buffer), mReadPtr(buffer), mAvailable(buf_len)
     {
         if (mBufStart == nullptr)
         {
@@ -83,7 +84,7 @@ public:
      *       the sequence of reads that has been performed succeeded.
      */
     CHECK_RETURN_VALUE
-    BufferReader & ReadBytes(uint8_t * dest, size_t size);
+    BufferReader & ReadBytes(uint8_t * dest, size_t size) CHIP_LIFETIME_BOUND;
 
     /**
      * Access bytes of size length, useful for in-place processing of strings
@@ -94,7 +95,7 @@ public:
      * If len is greater than the number of available bytes, the object enters in a failed status.
      */
     CHECK_RETURN_VALUE
-    BufferReader & ZeroCopyProcessBytes(size_t len, const uint8_t ** data_ptr)
+    BufferReader & ZeroCopyProcessBytes(size_t len, const uint8_t ** data_ptr) CHIP_LIFETIME_BOUND
     {
         if (len > mAvailable)
         {
@@ -121,7 +122,7 @@ public:
      *       remaining, the Reader will advance to the end of the buffer
      *       without entering a failed-status state.
      */
-    BufferReader & Skip(size_t len)
+    BufferReader & Skip(size_t len) CHIP_LIFETIME_BOUND
     {
         len = std::min(len, mAvailable);
         mReadPtr += len;
@@ -163,7 +164,7 @@ namespace LittleEndian {
  *
  *  Simple reader for reading little-endian things out of buffers.
  */
-class Reader : public BufferReader
+class CHIP_LIFETIME_VIEW Reader : public BufferReader
 {
 public:
     /**
@@ -175,7 +176,7 @@ public:
      *               length is automatically overridden to zero, to avoid accesses.
      * @param buf_len The number of octets in the buffer.
      */
-    Reader(const uint8_t * buffer, size_t buf_len) : BufferReader(buffer, buf_len) {}
+    Reader(const uint8_t * buffer CHIP_LIFETIME_BOUND, size_t buf_len) : BufferReader(buffer, buf_len) {}
 
     /**
      * Create a buffer reader from a given byte span.
@@ -197,7 +198,7 @@ public:
      *       the sequence of reads that has been performed succeeded.
      */
     CHECK_RETURN_VALUE
-    Reader & ReadBool(bool * dest)
+    Reader & ReadBool(bool * dest) CHIP_LIFETIME_BOUND
     {
         static_assert(sizeof(bool) == 1, "Expect single-byte bools");
         RawReadLowLevelBeCareful(dest);
@@ -215,7 +216,7 @@ public:
      *       the sequence of reads that has been performed succeeded.
      */
     CHECK_RETURN_VALUE
-    Reader & ReadChar(char * dest)
+    Reader & ReadChar(char * dest) CHIP_LIFETIME_BOUND
     {
         static_assert(sizeof(char) == 1, "Expect single-byte chars");
         RawReadLowLevelBeCareful(dest);
@@ -233,7 +234,7 @@ public:
      *       the sequence of reads that has been performed succeeded.
      */
     CHECK_RETURN_VALUE
-    Reader & Read8(uint8_t * dest)
+    Reader & Read8(uint8_t * dest) CHIP_LIFETIME_BOUND
     {
         RawReadLowLevelBeCareful(dest);
         return *this;
@@ -250,7 +251,7 @@ public:
      *       the sequence of reads that has been performed succeeded.
      */
     CHECK_RETURN_VALUE
-    Reader & Read16(uint16_t * dest)
+    Reader & Read16(uint16_t * dest) CHIP_LIFETIME_BOUND
     {
         RawReadLowLevelBeCareful(dest);
         return *this;
@@ -267,7 +268,7 @@ public:
      *       the sequence of reads that has been performed succeeded.
      */
     CHECK_RETURN_VALUE
-    Reader & Read32(uint32_t * dest)
+    Reader & Read32(uint32_t * dest) CHIP_LIFETIME_BOUND
     {
         RawReadLowLevelBeCareful(dest);
         return *this;
@@ -284,7 +285,7 @@ public:
      *       the sequence of reads that has been performed succeeded.
      */
     CHECK_RETURN_VALUE
-    Reader & Read64(uint64_t * dest)
+    Reader & Read64(uint64_t * dest) CHIP_LIFETIME_BOUND
     {
         RawReadLowLevelBeCareful(dest);
         return *this;
@@ -301,7 +302,7 @@ public:
      *       the sequence of reads that has been performed succeeded.
      */
     CHECK_RETURN_VALUE
-    Reader & ReadSigned8(int8_t * dest)
+    Reader & ReadSigned8(int8_t * dest) CHIP_LIFETIME_BOUND
     {
         RawReadLowLevelBeCareful(dest);
         return *this;
@@ -318,7 +319,7 @@ public:
      *       the sequence of reads that has been performed succeeded.
      */
     CHECK_RETURN_VALUE
-    Reader & ReadSigned16(int16_t * dest)
+    Reader & ReadSigned16(int16_t * dest) CHIP_LIFETIME_BOUND
     {
         RawReadLowLevelBeCareful(dest);
         return *this;
@@ -335,7 +336,7 @@ public:
      *       the sequence of reads that has been performed succeeded.
      */
     CHECK_RETURN_VALUE
-    Reader & ReadSigned32(int32_t * dest)
+    Reader & ReadSigned32(int32_t * dest) CHIP_LIFETIME_BOUND
     {
         RawReadLowLevelBeCareful(dest);
         return *this;
@@ -352,7 +353,7 @@ public:
      *       the sequence of reads that has been performed succeeded.
      */
     CHECK_RETURN_VALUE
-    Reader & ReadSigned64(int64_t * dest)
+    Reader & ReadSigned64(int64_t * dest) CHIP_LIFETIME_BOUND
     {
         RawReadLowLevelBeCareful(dest);
         return *this;
@@ -378,7 +379,7 @@ namespace BigEndian {
  *
  *  Simple reader for reading big-endian things out of buffers.
  */
-class Reader : public BufferReader
+class CHIP_LIFETIME_VIEW Reader : public BufferReader
 {
 public:
     /**
@@ -390,7 +391,7 @@ public:
      *               length is automatically overridden to zero, to avoid accesses.
      * @param buf_len The number of octets in the buffer.
      */
-    Reader(const uint8_t * buffer, size_t buf_len) : BufferReader(buffer, buf_len) {}
+    Reader(const uint8_t * buffer CHIP_LIFETIME_BOUND, size_t buf_len) : BufferReader(buffer, buf_len) {}
 
     /**
      * Create a buffer reader from a given byte span.
@@ -412,21 +413,21 @@ public:
      *       the sequence of reads that has been performed succeeded.
      */
     CHECK_RETURN_VALUE
-    Reader & Read8(uint8_t * dest)
+    Reader & Read8(uint8_t * dest) CHIP_LIFETIME_BOUND
     {
         (void) ReadBytes(dest, 1);
         return *this;
     }
 
     CHECK_RETURN_VALUE
-    Reader & ReadChar(char * dest)
+    Reader & ReadChar(char * dest) CHIP_LIFETIME_BOUND
     {
         (void) ReadBytes(reinterpret_cast<uint8_t *>(dest), 1);
         return *this;
     }
 
     CHECK_RETURN_VALUE
-    Reader & ReadBool(char * dest)
+    Reader & ReadBool(char * dest) CHIP_LIFETIME_BOUND
     {
         (void) ReadBytes(reinterpret_cast<uint8_t *>(dest), 1);
         return *this;
@@ -434,10 +435,10 @@ public:
 
     /// NOTE: only a subset of reads are supported here, more can be added if used/needed
     CHECK_RETURN_VALUE
-    Reader & Read16(uint16_t * dest);
+    Reader & Read16(uint16_t * dest) CHIP_LIFETIME_BOUND;
 
     CHECK_RETURN_VALUE
-    Reader & Read32(uint32_t * dest);
+    Reader & Read32(uint32_t * dest) CHIP_LIFETIME_BOUND;
 };
 
 } // namespace BigEndian

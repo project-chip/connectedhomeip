@@ -105,7 +105,7 @@ constructor sets `kNumericMeasurement` automatically when either is requested.
 `kMediumLevel` and `kCriticalLevel` imply `kLevelIndication` similarly.
 
 See
-[examples/air-quality-sensor-app/air-quality-sensor-common/include/air-quality-sensor-manager.h](../../../../examples/air-quality-sensor-app/air-quality-sensor-common/include/air-quality-sensor-manager.h)
+[examples/all-devices-app/all-devices-common/device/types/air-quality-sensor/AirQualitySensor.h](../../../../examples/all-devices-app/all-devices-common/device/types/air-quality-sensor/AirQualitySensor.h)
 and the corresponding `.cpp` for a full working example.
 
 ## Backwards Compatibility

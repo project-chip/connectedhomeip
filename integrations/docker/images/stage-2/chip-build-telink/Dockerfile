@@ -18,7 +18,7 @@ RUN set -x \
     && : # last line
 
 # Setup Zephyr version: 4.1.0; branch: dev-tlk_v4.1
-ARG ZEPHYR_REVISION=1c96e97f5295d038f5e2fbd17b448fdeaec9e2b5
+ARG ZEPHYR_REVISION=00463b5c20723aa4d734c76079864cb8eba28923
 ARG N22_BIN_REVISION=cb408c3fa44bfe97af6df70516b4882ea639939c
 WORKDIR /opt/telink/zephyrproject
 RUN set -x \

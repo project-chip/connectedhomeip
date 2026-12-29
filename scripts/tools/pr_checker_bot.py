@@ -64,6 +64,15 @@ IGNORED_STALE_SUITE_APPS = {
     "coderabbitai",
 }
 
+# Workflows whose unexecuted pull_request_review runs from specific actors (such as
+# Copilot hitting fork-PR approval gates as action_required, then expiring to a 0-job
+# failure after 30 days) should not block mergeability.
+IGNORED_UNEXECUTED_WORKFLOW_ACTORS: dict[str, set[str]] = {
+    ".github/workflows/check_label_reviewers.yaml": {"copilot"},
+}
+
+MAX_DISPLAYED_CI_FAILURES = 10
+
 
 class ValidationCheck(Enum):
     CI = "ci"
@@ -128,6 +137,109 @@ class UnresolvedThread:
     author: str
     body_preview: str
     url: str
+
+
+@dataclass
+class CIFailure:
+    """Describes a single pending or failing CI check on HEAD."""
+
+    name: str
+    state: str
+    url: str = ""
+
+
+@dataclass
+class CIAnalysisResult:
+    """Outcome of evaluating statuses, workflow runs, and check suites on HEAD."""
+
+    passed: bool
+    failures: list[CIFailure] = field(default_factory=list)
+
+
+def _as_utc(value: Any) -> datetime:
+    if not isinstance(value, datetime):
+        return datetime.min.replace(tzinfo=UTC)
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value
+
+
+def _workflow_run_actor(run: Any) -> str:
+    """Returns lowercased actor login without triggering lazy REST fetches."""
+    actor = getattr(run, "actor", None)
+    login = getattr(actor, "login", None)
+    if isinstance(login, str):
+        return login.lower()
+    # PyGithub 2.3 lacks WorkflowRun.actor, and .raw_data triggers a per-run GET.
+    raw_data = getattr(run, "_rawData", None)
+    if not isinstance(raw_data, dict):
+        raw_data = getattr(run, "raw_data", None)
+    if isinstance(raw_data, dict):
+        raw_actor = raw_data.get("actor")
+        if isinstance(raw_actor, dict) and isinstance(raw_actor.get("login"), str):
+            return raw_actor["login"].lower()
+    return ""
+
+
+def _workflow_run_check_suite_id(run: Any) -> int | None:
+    """Returns check_suite_id without triggering lazy REST fetches."""
+    suite_id = getattr(run, "check_suite_id", None)
+    if isinstance(suite_id, int) and not isinstance(suite_id, bool):
+        return suite_id
+    check_suite_url = getattr(run, "check_suite_url", None)
+    if isinstance(check_suite_url, str):
+        tail = check_suite_url.rstrip("/").rsplit("/", 1)[-1]
+        if tail.isdigit():
+            return int(tail)
+    raw_data = getattr(run, "_rawData", None)
+    if not isinstance(raw_data, dict):
+        raw_data = getattr(run, "raw_data", None)
+    if isinstance(raw_data, dict):
+        raw_id = raw_data.get("check_suite_id")
+        if isinstance(raw_id, int) and not isinstance(raw_id, bool):
+            return raw_id
+    return None
+
+
+def _workflow_run_sort_key(run: Any) -> tuple[datetime, datetime, int]:
+    """Orders runs by execution start time so an older approved run beats a cancelled one."""
+    started = getattr(run, "run_started_at", None)
+    created = getattr(run, "created_at", None)
+    updated = getattr(run, "updated_at", None)
+    start_ts = _as_utc(started) if isinstance(started, datetime) else _as_utc(created)
+    updated_ts = _as_utc(updated) if isinstance(updated, datetime) else _as_utc(created)
+    run_id = getattr(run, "id", 0)
+    return (
+        start_ts,
+        updated_ts,
+        run_id if isinstance(run_id, int) and not isinstance(run_id, bool) else 0,
+    )
+
+
+def _is_ignored_unexecuted_workflow_run(
+    run: Any, suites_by_id: dict[int, Any]
+) -> bool:
+    """Returns True for unexecuted review-triggered workflow runs from ignored actors."""
+    path = getattr(run, "path", "") or ""
+    ignored_actors = IGNORED_UNEXECUTED_WORKFLOW_ACTORS.get(path)
+    if not ignored_actors:
+        return False
+    if getattr(run, "event", "") != "pull_request_review":
+        return False
+
+    status = getattr(run, "status", "") or ""
+    conclusion = getattr(run, "conclusion", "") or ""
+    unexecuted = status == "action_required" or conclusion == "action_required"
+    if not unexecuted and conclusion == "failure":
+        suite_id = _workflow_run_check_suite_id(run)
+        suite = suites_by_id.get(suite_id) if suite_id is not None else None
+        unexecuted = (
+            suite is not None and getattr(suite, "latest_check_runs_count", None) == 0
+        )
+    if not unexecuted:
+        return False
+
+    return _workflow_run_actor(run) in ignored_actors
 
 
 class PRContext:
@@ -361,12 +473,20 @@ class PRContext:
         return unresolved
 
     @cached_property
-    def ci_passed(self) -> bool:
-        return self._check_ci_passed()
+    def ci_analysis(self) -> CIAnalysisResult:
+        return self._analyze_ci()
 
-    def _check_ci_passed(self) -> bool:
+    @property
+    def ci_passed(self) -> bool:
+        return self.ci_analysis.passed
+
+    def _analyze_ci(self) -> CIAnalysisResult:
         commit = self.commit
         combined_status = commit.get_combined_status()
+        # Fetch workflow runs before check suites so latest_check_runs_count is
+        # observed at or after any workflow conclusion, and any suite created in
+        # between falls through to the check_suites loop.
+        workflow_runs = list(self.repo.get_workflow_runs(head_sha=commit.sha))
         check_suites = list(commit.get_check_suites())
 
         # Guard against empty checks / premature success when commit is fresh.
@@ -379,7 +499,17 @@ class PRContext:
                 commit.sha[:8],
                 total_checks,
             )
-            return False
+            return CIAnalysisResult(
+                passed=False,
+                failures=[
+                    CIFailure(
+                        name="CI registration",
+                        state=f"only {total_checks} check(s) registered (expected >= 10)",
+                    )
+                ],
+            )
+
+        failures: list[CIFailure] = []
 
         ignored_contexts = {"pullapprove"}
         for status in combined_status.statuses:
@@ -394,36 +524,138 @@ class PRContext:
                     status.state,
                     status.description,
                 )
-                return False
+                target_url = getattr(status, "target_url", None)
+                failures.append(
+                    CIFailure(
+                        name=str(status.context),
+                        state=str(status.state),
+                        url=target_url if isinstance(target_url, str) else "",
+                    )
+                )
+
+        suites_by_id = {
+            suite.id: suite
+            for suite in check_suites
+            if isinstance(getattr(suite, "id", None), int)
+            and not isinstance(suite.id, bool)
+        }
+        covered_suite_ids: set[int] = set()
+
+        # Evaluate GitHub Actions via workflow runs grouped by (workflow_id, event)
+        # so superseded runs (e.g. concurrency-cancelled reviews or PR body edits)
+        # do not permanently poison HEAD after a later run succeeds.
+        if workflow_runs:
+            latest_runs: dict[tuple[Any, str], Any] = {}
+            for run in workflow_runs:
+                suite_id = _workflow_run_check_suite_id(run)
+                if suite_id is not None:
+                    covered_suite_ids.add(suite_id)
+
+                if _is_ignored_unexecuted_workflow_run(run, suites_by_id):
+                    log.info(
+                        "PR #%d HEAD commit %s workflow run '%s' (%s, actor=%s, conclusion=%s) ignored as unexecuted review run",
+                        self.pr.number,
+                        commit.sha[:8],
+                        getattr(run, "id", ""),
+                        getattr(run, "name", "") or getattr(run, "path", ""),
+                        _workflow_run_actor(run),
+                        getattr(run, "conclusion", ""),
+                    )
+                    continue
+
+                wf_key = (
+                    getattr(run, "workflow_id", None)
+                    or getattr(run, "path", None)
+                    or getattr(run, "name", None)
+                    or getattr(run, "id", None),
+                    str(getattr(run, "event", "") or ""),
+                )
+                prev = latest_runs.get(wf_key)
+                if prev is None or _workflow_run_sort_key(run) >= _workflow_run_sort_key(
+                    prev
+                ):
+                    latest_runs[wf_key] = run
+
+            for run in latest_runs.values():
+                run_name = (
+                    getattr(run, "name", None)
+                    or getattr(run, "path", None)
+                    or f"workflow {getattr(run, 'workflow_id', 'unknown')}"
+                )
+                run_url = getattr(run, "html_url", None)
+                url_str = run_url if isinstance(run_url, str) else ""
+                if run.status != "completed":
+                    log.info(
+                        "PR #%d HEAD commit %s workflow '%s' (run %s) is not completed (status: '%s')",
+                        self.pr.number,
+                        commit.sha[:8],
+                        run_name,
+                        getattr(run, "id", ""),
+                        run.status,
+                    )
+                    failures.append(
+                        CIFailure(
+                            name=str(run_name),
+                            state=str(run.status or "pending"),
+                            url=url_str,
+                        )
+                    )
+                elif run.conclusion not in ("success", "neutral", "skipped"):
+                    log.info(
+                        "PR #%d HEAD commit %s workflow '%s' (run %s) failed (conclusion: '%s')",
+                        self.pr.number,
+                        commit.sha[:8],
+                        run_name,
+                        getattr(run, "id", ""),
+                        run.conclusion,
+                    )
+                    failures.append(
+                        CIFailure(
+                            name=str(run_name),
+                            state=str(run.conclusion or "unknown"),
+                            url=url_str,
+                        )
+                    )
 
         now = datetime.now(UTC)
         for suite in check_suites:
-            app_name = suite.app.name if suite.app else ""
-            if suite.status != "completed":
-                created_at = suite.created_at
-                if created_at.tzinfo is None:
-                    created_at = created_at.replace(tzinfo=UTC)
+            suite_id = getattr(suite, "id", None)
+            if (
+                isinstance(suite_id, int)
+                and not isinstance(suite_id, bool)
+                and suite_id in covered_suite_ids
+            ):
+                continue
 
-                age = now - created_at
-                # Some external integrations automatically create a CheckSuite for every commit but never start or complete it
-                # on certain PRs. For example, Mergify can registers a check that remains queued indefinitely without ever running.
-                # To prevent otherwise merge-ready PRs from requiring manual intervention, we ignore incomplete check suites only if:
-                # 1. The check suite belongs to a known external app in `IGNORED_STALE_SUITE_APPS`.
-                # 2. The check suite has been queued/pending for longer than `STALE_SUITE_TIMEOUT`.
-                if (
-                    app_name in IGNORED_STALE_SUITE_APPS
-                    and age > STALE_SUITE_TIMEOUT
-                ):
-                    log.info(
-                        "PR #%d HEAD commit %s check suite '%s' (%s) is pending but ignored (queued for %s > %s threshold)",
-                        self.pr.number,
-                        commit.sha[:8],
-                        suite.id,
-                        app_name,
-                        age,
-                        STALE_SUITE_TIMEOUT,
-                    )
-                    continue
+            app_name = suite.app.name if suite.app else ""
+            display_app = (
+                app_name if isinstance(app_name, str) and app_name else "Check suite"
+            )
+            suite_label = (
+                f"{display_app} (suite {suite_id})"
+                if isinstance(suite_id, int) and not isinstance(suite_id, bool)
+                else display_app
+            )
+            if suite.status != "completed":
+                if app_name in IGNORED_STALE_SUITE_APPS:
+                    created_at = suite.created_at
+                    if created_at.tzinfo is None:
+                        created_at = created_at.replace(tzinfo=UTC)
+                    age = now - created_at
+                    # Some external integrations register a CheckSuite on every commit
+                    # but never start or complete it. Ignore them once queued past
+                    # STALE_SUITE_TIMEOUT.
+                    if age > STALE_SUITE_TIMEOUT:
+                        log.info(
+                            "PR #%d HEAD commit %s check suite '%s' (%s) is pending but ignored (queued for %s > %s threshold)",
+                            self.pr.number,
+                            commit.sha[:8],
+                            suite.id,
+                            app_name,
+                            age,
+                            STALE_SUITE_TIMEOUT,
+                        )
+                        continue
 
                 log.info(
                     "PR #%d HEAD commit %s check suite '%s' (%s) is not completed (status: '%s')",
@@ -433,7 +665,13 @@ class PRContext:
                     app_name,
                     suite.status,
                 )
-                return False
+                failures.append(
+                    CIFailure(
+                        name=suite_label,
+                        state=str(suite.status or "pending"),
+                    )
+                )
+                continue
             if suite.conclusion not in ("success", "neutral", "skipped"):
                 log.info(
                     "PR #%d HEAD commit %s check suite '%s' (%s) failed (conclusion: '%s')",
@@ -443,9 +681,15 @@ class PRContext:
                     app_name,
                     suite.conclusion,
                 )
-                return False
+                failures.append(
+                    CIFailure(
+                        name=suite_label,
+                        state=str(suite.conclusion or "unknown"),
+                    )
+                )
 
-        return True
+        failures.sort(key=lambda item: (item.name.lower(), item.state, item.url))
+        return CIAnalysisResult(passed=not failures, failures=failures)
 
     @cached_property
     def is_pullapprove_green(self) -> bool:
@@ -646,13 +890,36 @@ def gate_pullapprove_pending(context: PRContext) -> bool:
 # --- Check Functions ---
 
 
+def _format_ci_failure_summary(failure: CIFailure) -> str:
+    if failure.url:
+        return f"{failure.name} ({failure.state}: {failure.url})"
+    return f"{failure.name} ({failure.state})"
+
+
 def check_ci(context: PRContext) -> CheckResult:
     """Check: evaluates whether all CI checks have passed."""
     if ValidationCheck.CI in context.skip_checks:
         return CheckResult(passed=True, message="CI check skipped")
-    if context.ci_passed:
+    analysis = context.ci_analysis
+    if analysis.passed:
         return CheckResult(passed=True)
-    return CheckResult(passed=False, message="CI checks are pending or failed.")
+    summary_items = [
+        _format_ci_failure_summary(failure)
+        for failure in analysis.failures[:MAX_DISPLAYED_CI_FAILURES]
+    ]
+    remaining = len(analysis.failures) - MAX_DISPLAYED_CI_FAILURES
+    if remaining > 0:
+        summary_items.append(f"+{remaining} more")
+    message = (
+        f"CI checks are pending or failed: {', '.join(summary_items)}"
+        if summary_items
+        else "CI checks are pending or failed."
+    )
+    return CheckResult(
+        passed=False,
+        message=message,
+        details={"failures": analysis.failures},
+    )
 
 
 def check_unresolved_comments(context: PRContext) -> CheckResult:
@@ -798,7 +1065,9 @@ def action_post_platform_eligibility(context: PRContext) -> None:
     unresolved_threads = [] if comments_skipped else context.unresolved_threads
 
     ci_skipped = ValidationCheck.CI in context.skip_checks
-    ci_passed = False if ci_skipped else context.ci_passed
+    ci_analysis = (
+        CIAnalysisResult(passed=True) if ci_skipped else context.ci_analysis
+    )
     mergeable = context.mergeable
 
     for group_name, files in active_groups.items():
@@ -831,8 +1100,16 @@ def action_post_platform_eligibility(context: PRContext) -> None:
     else:
         comment_body += "- ✅ All review conversations resolved.\n"
 
-    if ci_passed or ci_skipped:
+    if ci_analysis.passed:
         comment_body += "- ✅ All CI status and check suites passed.\n"
+    elif ci_analysis.failures:
+        comment_body += "- ❌ CI checks are pending or failed:\n"
+        for failure in ci_analysis.failures[:MAX_DISPLAYED_CI_FAILURES]:
+            link_part = f" ([Link]({failure.url}))" if failure.url else ""
+            comment_body += f"  * `{failure.name}`: `{failure.state}`{link_part}\n"
+        remaining = len(ci_analysis.failures) - MAX_DISPLAYED_CI_FAILURES
+        if remaining > 0:
+            comment_body += f"  * ... and {remaining} more.\n"
     else:
         comment_body += "- ❌ CI checks are pending or failed.\n"
 

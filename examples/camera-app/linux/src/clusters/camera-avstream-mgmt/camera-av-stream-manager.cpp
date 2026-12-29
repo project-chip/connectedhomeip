@@ -49,6 +49,15 @@ void CameraAVStreamManager::SetCameraDeviceHAL(CameraDeviceInterface * aCameraDe
     mCameraDeviceHAL = aCameraDeviceHAL;
 }
 
+void CameraAVStreamManager::SyncCurrentFrameRateFromHAL()
+{
+    if (GetCameraAVStreamManagementCluster() != nullptr && mCameraDeviceHAL != nullptr)
+    {
+        TEMPORARY_RETURN_IGNORED GetCameraAVStreamManagementCluster()->SetCurrentFrameRate(
+            mCameraDeviceHAL->GetCameraHALInterface().GetCurrentFrameRate());
+    }
+}
+
 CHIP_ERROR CameraAVStreamManager::ValidateStreamUsage(StreamUsageEnum streamUsage, Optional<std::vector<uint16_t>> & videoStreams,
                                                       Optional<std::vector<uint16_t>> & audioStreams)
 {
@@ -399,8 +408,7 @@ Protocols::InteractionModel::Status CameraAVStreamManager::VideoStreamAllocate(c
             mCameraDeviceHAL->GetCameraAVSettingsUserLevelMgmtDelegate().VideoStreamAllocated(outStreamID);
 
             // Set the current frame rate attribute from HAL
-            TEMPORARY_RETURN_IGNORED GetCameraAVStreamManagementCluster()->SetCurrentFrameRate(
-                mCameraDeviceHAL->GetCameraHALInterface().GetCurrentFrameRate());
+            SyncCurrentFrameRateFromHAL();
 
             return Status::Success;
         }
@@ -419,8 +427,7 @@ void CameraAVStreamManager::OnVideoStreamAllocated(const VideoStreamStruct & all
         mCameraDeviceHAL->GetCameraHALInterface().StartVideoStream(allocatedStream);
 
         // Set the current frame rate attribute from HAL once stream has started
-        TEMPORARY_RETURN_IGNORED GetCameraAVStreamManagementCluster()->SetCurrentFrameRate(
-            mCameraDeviceHAL->GetCameraHALInterface().GetCurrentFrameRate());
+        SyncCurrentFrameRateFromHAL();
         break;
 
     case StreamAllocationAction::kModification:
@@ -433,13 +440,32 @@ void CameraAVStreamManager::OnVideoStreamAllocated(const VideoStreamStruct & all
                 ChipLogProgress(Camera, "Restarting video stream with ID: %u due to modifications", allocatedStream.videoStreamID);
                 mCameraDeviceHAL->GetCameraHALInterface().StopVideoStream(allocatedStream.videoStreamID);
                 mCameraDeviceHAL->GetCameraHALInterface().StartVideoStream(allocatedStream);
+                SyncCurrentFrameRateFromHAL();
                 break;
             }
         }
         break;
 
     case StreamAllocationAction::kReuse:
-        ChipLogProgress(Camera, "Reusing existing video stream with ID: %u without changes", allocatedStream.videoStreamID);
+        for (VideoStream & stream : mCameraDeviceHAL->GetCameraHALInterface().GetAvailableVideoStreams())
+        {
+            if (stream.videoStreamParams.videoStreamID == allocatedStream.videoStreamID && stream.isAllocated)
+            {
+                if (stream.videoContext == nullptr)
+                {
+                    ChipLogProgress(Camera, "Restarting inactive allocated video stream with ID: %u on reuse",
+                                    allocatedStream.videoStreamID);
+                    mCameraDeviceHAL->GetCameraHALInterface().StartVideoStream(allocatedStream);
+                    SyncCurrentFrameRateFromHAL();
+                }
+                else
+                {
+                    ChipLogProgress(Camera, "Reusing existing video stream with ID: %u without changes",
+                                    allocatedStream.videoStreamID);
+                }
+                break;
+            }
+        }
         break;
     }
 }
@@ -479,6 +505,7 @@ Protocols::InteractionModel::Status CameraAVStreamManager::VideoStreamDeallocate
         {
             // Stop the video stream
             mCameraDeviceHAL->GetCameraHALInterface().StopVideoStream(streamID);
+            SyncCurrentFrameRateFromHAL();
 
             stream.isAllocated = false;
 
@@ -577,8 +604,8 @@ Protocols::InteractionModel::Status CameraAVStreamManager::SnapshotStreamAllocat
         {
             if (stream.snapshotStreamParams.snapshotStreamID == outStreamID && stream.isAllocated)
             {
-                uint16_t origMinWidth  = stream.snapshotStreamParams.minResolution.width;
-                uint16_t origMinHeight = stream.snapshotStreamParams.minResolution.height;
+                const VideoResolutionStruct origMinResolution = stream.snapshotStreamParams.minResolution;
+                const VideoResolutionStruct origMaxResolution = stream.snapshotStreamParams.maxResolution;
 
                 stream.snapshotStreamParams.minResolution.width =
                     std::max(stream.snapshotStreamParams.minResolution.width, allocateArgs.minResolution.width);
@@ -589,12 +616,26 @@ Protocols::InteractionModel::Status CameraAVStreamManager::SnapshotStreamAllocat
                 stream.snapshotStreamParams.maxResolution.height =
                     std::min(stream.snapshotStreamParams.maxResolution.height, allocateArgs.maxResolution.height);
 
-                if ((origMinWidth != stream.snapshotStreamParams.minResolution.width ||
-                     origMinHeight != stream.snapshotStreamParams.minResolution.height) &&
+                if ((origMinResolution.width != stream.snapshotStreamParams.minResolution.width ||
+                     origMinResolution.height != stream.snapshotStreamParams.minResolution.height) &&
                     stream.snapshotContext != nullptr)
                 {
-                    mCameraDeviceHAL->GetCameraHALInterface().StopSnapshotStream(outStreamID);
-                    mCameraDeviceHAL->GetCameraHALInterface().StartSnapshotStream(outStreamID);
+                    CameraError stopError  = mCameraDeviceHAL->GetCameraHALInterface().StopSnapshotStream(outStreamID);
+                    CameraError startError = (stopError == CameraError::SUCCESS)
+                        ? mCameraDeviceHAL->GetCameraHALInterface().StartSnapshotStream(outStreamID)
+                        : stopError;
+                    if (stopError != CameraError::SUCCESS || startError != CameraError::SUCCESS)
+                    {
+                        stream.snapshotStreamParams.minResolution = origMinResolution;
+                        stream.snapshotStreamParams.maxResolution = origMaxResolution;
+                        if (stream.snapshotContext == nullptr &&
+                            mCameraDeviceHAL->GetCameraHALInterface().StartSnapshotStream(outStreamID) != CameraError::SUCCESS)
+                        {
+                            ChipLogError(Camera, "Failed to restore snapshot stream %u after failed restart", outStreamID);
+                        }
+                        outStreamID = kInvalidStreamID;
+                        return Status::Failure;
+                    }
                 }
                 break;
             }
@@ -698,101 +739,102 @@ void CameraAVStreamManager::OnStreamUsagePrioritiesChanged()
         GetCameraAVStreamManagementCluster()->GetStreamUsagePriorities());
 }
 
-void CameraAVStreamManager::OnAttributeChanged(AttributeId attributeId)
+void CameraAVStreamManager::SyncAttributeToHAL(AttributeId attributeId)
 {
-    ChipLogProgress(Camera, "Attribute changed for AttributeId = " ChipLogFormatMEI, ChipLogValueMEI(attributeId));
+    auto & hal    = mCameraDeviceHAL->GetCameraHALInterface();
+    auto * server = GetCameraAVStreamManagementCluster();
 
     switch (attributeId)
     {
     case HDRModeEnabled::Id: {
-
-        mCameraDeviceHAL->GetCameraHALInterface().SetHDRMode(GetCameraAVStreamManagementCluster()->GetHDRModeEnabled());
+        hal.SetHDRMode(server->GetHDRModeEnabled());
         break;
     }
     case SoftRecordingPrivacyModeEnabled::Id: {
-        mCameraDeviceHAL->GetCameraHALInterface().SetSoftRecordingPrivacyModeEnabled(
-            GetCameraAVStreamManagementCluster()->GetSoftRecordingPrivacyModeEnabled());
+        hal.SetSoftRecordingPrivacyModeEnabled(server->GetSoftRecordingPrivacyModeEnabled());
         break;
     }
     case SoftLivestreamPrivacyModeEnabled::Id: {
-        mCameraDeviceHAL->GetCameraHALInterface().SetSoftLivestreamPrivacyModeEnabled(
-            GetCameraAVStreamManagementCluster()->GetSoftLivestreamPrivacyModeEnabled());
+        hal.SetSoftLivestreamPrivacyModeEnabled(server->GetSoftLivestreamPrivacyModeEnabled());
         break;
     }
     case HardPrivacyModeOn::Id: {
-        mCameraDeviceHAL->GetCameraHALInterface().SetHardPrivacyMode(GetCameraAVStreamManagementCluster()->GetHardPrivacyModeOn());
+        hal.SetHardPrivacyMode(server->GetHardPrivacyModeOn());
         break;
     }
     case NightVision::Id: {
-        mCameraDeviceHAL->GetCameraHALInterface().SetNightVision(GetCameraAVStreamManagementCluster()->GetNightVision());
+        hal.SetNightVision(server->GetNightVision());
         break;
     }
     case NightVisionIllum::Id: {
         break;
     }
     case Viewport::Id: {
-        // Update the device default
-        mCameraDeviceHAL->GetCameraHALInterface().SetViewport(GetCameraAVStreamManagementCluster()->GetViewport());
-
-        // Update the per stream viewports on the camera
-        for (VideoStream & stream : mCameraDeviceHAL->GetCameraHALInterface().GetAvailableVideoStreams())
-        {
-            mCameraDeviceHAL->GetCameraHALInterface().SetViewport(stream, GetCameraAVStreamManagementCluster()->GetViewport());
-        }
-
-        // Inform DPTZ (the server) that the camera default viewport has changed
-        mCameraDeviceHAL->GetCameraAVSettingsUserLevelMgmtDelegate().DefaultViewportUpdated(
-            GetCameraAVStreamManagementCluster()->GetViewport());
+        hal.SetViewport(server->GetViewport());
         break;
     }
     case SpeakerMuted::Id: {
-        mCameraDeviceHAL->GetCameraHALInterface().SetSpeakerMuted(GetCameraAVStreamManagementCluster()->GetSpeakerMuted());
+        hal.SetSpeakerMuted(server->GetSpeakerMuted());
         break;
     }
     case SpeakerVolumeLevel::Id: {
-        mCameraDeviceHAL->GetCameraHALInterface().SetSpeakerVolume(GetCameraAVStreamManagementCluster()->GetSpeakerVolumeLevel());
+        hal.SetSpeakerVolume(server->GetSpeakerVolumeLevel());
         break;
     }
     case MicrophoneMuted::Id: {
-        mCameraDeviceHAL->GetCameraHALInterface().SetMicrophoneMuted(GetCameraAVStreamManagementCluster()->GetMicrophoneMuted());
+        hal.SetMicrophoneMuted(server->GetMicrophoneMuted());
         break;
     }
     case MicrophoneVolumeLevel::Id: {
-        mCameraDeviceHAL->GetCameraHALInterface().SetMicrophoneVolume(
-            GetCameraAVStreamManagementCluster()->GetMicrophoneVolumeLevel());
+        hal.SetMicrophoneVolume(server->GetMicrophoneVolumeLevel());
         break;
     }
     case LocalVideoRecordingEnabled::Id: {
-        mCameraDeviceHAL->GetCameraHALInterface().SetLocalVideoRecordingEnabled(
-            GetCameraAVStreamManagementCluster()->GetLocalVideoRecordingEnabled());
+        hal.SetLocalVideoRecordingEnabled(server->GetLocalVideoRecordingEnabled());
         break;
     }
     case LocalSnapshotRecordingEnabled::Id: {
-        mCameraDeviceHAL->GetCameraHALInterface().SetLocalSnapshotRecordingEnabled(
-            GetCameraAVStreamManagementCluster()->GetLocalSnapshotRecordingEnabled());
+        hal.SetLocalSnapshotRecordingEnabled(server->GetLocalSnapshotRecordingEnabled());
         break;
     }
     case StatusLightEnabled::Id: {
-        mCameraDeviceHAL->GetCameraHALInterface().SetStatusLightEnabled(
-            GetCameraAVStreamManagementCluster()->GetStatusLightEnabled());
+        hal.SetStatusLightEnabled(server->GetStatusLightEnabled());
         break;
     }
     case ImageRotation::Id: {
-        mCameraDeviceHAL->GetCameraHALInterface().SetImageRotation(GetCameraAVStreamManagementCluster()->GetImageRotation());
+        hal.SetImageRotation(server->GetImageRotation());
         break;
     }
     case ImageFlipHorizontal::Id: {
-        mCameraDeviceHAL->GetCameraHALInterface().SetImageFlipHorizontal(
-            GetCameraAVStreamManagementCluster()->GetImageFlipHorizontal());
+        hal.SetImageFlipHorizontal(server->GetImageFlipHorizontal());
         break;
     }
     case ImageFlipVertical::Id: {
-        mCameraDeviceHAL->GetCameraHALInterface().SetImageFlipVertical(
-            GetCameraAVStreamManagementCluster()->GetImageFlipVertical());
+        hal.SetImageFlipVertical(server->GetImageFlipVertical());
         break;
     }
     default:
         ChipLogProgress(Camera, "Unknown Attribute with AttributeId = " ChipLogFormatMEI, ChipLogValueMEI(attributeId));
+    }
+}
+
+void CameraAVStreamManager::OnAttributeChanged(AttributeId attributeId)
+{
+    ChipLogProgress(Camera, "Attribute changed for AttributeId = " ChipLogFormatMEI, ChipLogValueMEI(attributeId));
+
+    SyncAttributeToHAL(attributeId);
+
+    if (attributeId == Viewport::Id)
+    {
+        // Propagate runtime global viewport changes to all video streams and DPTZ;
+        // startup sync must not overwrite DPTZ's persisted per-stream viewports.
+        const auto & viewport = GetCameraAVStreamManagementCluster()->GetViewport();
+        auto & hal            = mCameraDeviceHAL->GetCameraHALInterface();
+        for (VideoStream & stream : hal.GetAvailableVideoStreams())
+        {
+            hal.SetViewport(stream, viewport);
+        }
+        mCameraDeviceHAL->GetCameraAVSettingsUserLevelMgmtDelegate().DefaultViewportUpdated(viewport);
     }
 }
 
@@ -960,6 +1002,40 @@ CameraAVStreamManager::PersistentAttributesLoadedCallback()
 {
     ChipLogDetail(Camera, "Successfully loaded persistent attributes");
 
+    // Startup() does not report which keys differed from defaults,
+    // so push all enabled persisted attributes to the HAL before starting streams.
+    auto & hal = mCameraDeviceHAL->GetCameraHALInterface();
+    struct AttributeSyncEntry
+    {
+        bool enabled;
+        AttributeId id;
+    };
+    const AttributeSyncEntry attributesToSync[] = {
+        { hal.GetCameraSupportsHDR(), HDRModeEnabled::Id },
+        { hal.GetCameraSupportsSoftPrivacy(), SoftRecordingPrivacyModeEnabled::Id },
+        { hal.GetCameraSupportsSoftPrivacy(), SoftLivestreamPrivacyModeEnabled::Id },
+        { hal.GetCameraSupportsNightVision(), NightVision::Id },
+        { true, Viewport::Id },
+        { hal.HasSpeaker(), SpeakerMuted::Id },
+        { hal.HasSpeaker(), SpeakerVolumeLevel::Id },
+        { hal.HasMicrophone(), MicrophoneMuted::Id },
+        { hal.HasMicrophone(), MicrophoneVolumeLevel::Id },
+        { hal.HasLocalStorage(), LocalVideoRecordingEnabled::Id },
+        { hal.HasLocalStorage(), LocalSnapshotRecordingEnabled::Id },
+        { hal.HasStatusLight(), StatusLightEnabled::Id },
+        { hal.GetCameraSupportsImageControl(), ImageRotation::Id },
+        { hal.GetCameraSupportsImageControl(), ImageFlipHorizontal::Id },
+        { hal.GetCameraSupportsImageControl(), ImageFlipVertical::Id },
+    };
+    for (const auto & entry : attributesToSync)
+    {
+        if (entry.enabled)
+        {
+            SyncAttributeToHAL(entry.id);
+        }
+    }
+    hal.SetStreamUsagePriorities(GetCameraAVStreamManagementCluster()->GetStreamUsagePriorities());
+
     CHIP_ERROR err = AllocatedVideoStreamsLoaded();
     if (err != CHIP_NO_ERROR)
     {
@@ -1022,6 +1098,24 @@ CameraAVStreamManager::OnTransportAcquireAudioVideoStreams(const std::vector<uin
         {
             if (stream.videoStreamParams.videoStreamID == videoStreamID && stream.isAllocated)
             {
+                if (stream.videoContext == nullptr)
+                {
+                    const VideoStreamStruct * restartParams = &stream.videoStreamParams;
+                    if (GetCameraAVStreamManagementCluster() != nullptr)
+                    {
+                        const auto & allocatedStreams = GetCameraAVStreamManagementCluster()->GetAllocatedVideoStreams();
+                        auto allocIt =
+                            std::find_if(allocatedStreams.begin(), allocatedStreams.end(),
+                                         [videoStreamID](const VideoStreamStruct & s) { return s.videoStreamID == videoStreamID; });
+                        if (allocIt != allocatedStreams.end())
+                        {
+                            restartParams = &(*allocIt);
+                        }
+                    }
+                    ChipLogProgress(Camera, "Restarting inactive allocated video stream %u on transport acquire", videoStreamID);
+                    mCameraDeviceHAL->GetCameraHALInterface().StartVideoStream(*restartParams);
+                    SyncCurrentFrameRateFromHAL();
+                }
                 if (stream.videoStreamParams.referenceCount < UINT8_MAX)
                 {
                     stream.videoStreamParams.referenceCount++;

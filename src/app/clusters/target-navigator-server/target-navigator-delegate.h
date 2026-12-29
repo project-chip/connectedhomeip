@@ -18,10 +18,11 @@
 
 #pragma once
 
-#include <app-common/zap-generated/cluster-objects.h>
-
 #include <app/AttributeValueEncoder.h>
 #include <app/CommandResponseHelper.h>
+#include <clusters/TargetNavigator/Commands.h>
+#include <clusters/TargetNavigator/Structs.h>
+#include <lib/support/Span.h>
 
 namespace chip {
 namespace app {
@@ -30,6 +31,10 @@ namespace TargetNavigator {
 
 /** @brief
  *    Defines methods for implementing application-specific logic for the Target Navigator Cluster.
+ *
+ * `HandleGetTargetList` must encode a list. The delegate owns the attribute values: when one
+ * changes, call `TargetNavigatorCluster::NotifyAttributeChanged` with the attribute ID.
+ * `HandleNavigateTarget` must answer through `helper`; if it doesn't, the cluster returns `Failure`.
  */
 class Delegate
 {
@@ -38,7 +43,6 @@ public:
     virtual uint8_t HandleGetCurrentTarget()                                          = 0;
     virtual void HandleNavigateTarget(CommandResponseHelper<Commands::NavigateTargetResponse::Type> & helper,
                                       const uint64_t & target, const CharSpan & data) = 0;
-    virtual uint16_t GetClusterRevision(chip::EndpointId endpoint)                    = 0;
 
     virtual ~Delegate() = default;
 };

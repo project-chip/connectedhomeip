@@ -54,6 +54,13 @@ ClosureDimensionCluster::ClosureDimensionCluster(const Config & config) :
     VerifyOrDieWithMsg(mFeatureMap.Has(Feature::kPositioning) || mFeatureMap.Has(Feature::kMotionLatching), AppServer,
                        "Validation failed: Neither Positioning nor MotionLatching is enabled.");
 
+    // Resolution and StepValue are percent100ths with a minimum of 1; 0 would divide-by-zero on % resolution checks.
+    if (mFeatureMap.Has(Feature::kPositioning))
+    {
+        VerifyOrDieWithMsg(mResolution >= 1 && mStepValue >= 1, AppServer,
+                           "Validation failed: Resolution and StepValue must be at least 1.");
+    }
+
     // If Unit, Limitation or speed is enabled, Positioning must be enabled
     if (mFeatureMap.Has(Feature::kUnit) || mFeatureMap.Has(Feature::kLimitation) || mFeatureMap.Has(Feature::kSpeed))
     {

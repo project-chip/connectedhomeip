@@ -23,7 +23,15 @@
 
 #pragma once
 
+#include <lib/core/CHIPError.h>
+#include <platform/CHIPDeviceConfig.h>
 #include <platform/CHIPDeviceEvent.h>
+
+#if CHIP_DEVICE_CONFIG_ENABLE_CHIPOBLE
+#include <ble/Ble.h>
+#include <cstddef>
+#include <cstdint>
+#endif
 
 namespace chip {
 namespace DeviceLayer {
@@ -43,6 +51,14 @@ enum PublicPlatformSpecificEventTypes
  */
 enum InternalPlatformSpecificEventTypes
 {
+    kPlatformAndroidEvent = kRange_InternalPlatformSpecific,
+    kPlatformAndroidBLEWriteConfirmation,
+    kPlatformAndroidBLEIndicationReceived,
+    kPlatformAndroidBLESubscribeComplete,
+    kPlatformAndroidBLEUnsubscribeComplete,
+    kPlatformAndroidBLEConnectionError,
+    kPlatformAndroidBLEConnectSuccess,
+    kPlatformAndroidBLEConnectFailed,
 };
 
 } // namespace DeviceEventType
@@ -52,6 +68,40 @@ enum InternalPlatformSpecificEventTypes
  */
 struct ChipDevicePlatformEvent
 {
+#if CHIP_DEVICE_CONFIG_ENABLE_CHIPOBLE
+    union
+    {
+        struct
+        {
+            BLE_CONNECTION_OBJECT mConnection;
+            chip::Ble::ChipBleUUID mSvcId;
+            chip::Ble::ChipBleUUID mCharId;
+        } BLECharacteristicEvent;
+        struct
+        {
+            BLE_CONNECTION_OBJECT mConnection;
+            chip::Ble::ChipBleUUID mSvcId;
+            chip::Ble::ChipBleUUID mCharId;
+            uint8_t * mData;
+            size_t mDataLength;
+        } BLEIndicationReceived;
+        struct
+        {
+            BLE_CONNECTION_OBJECT mConnection;
+            CHIP_ERROR mError;
+        } BLEConnectionError;
+        struct
+        {
+            void * mAppState;
+            BLE_CONNECTION_OBJECT mConnection;
+        } BLEConnectSuccess;
+        struct
+        {
+            void * mAppState;
+            CHIP_ERROR mError;
+        } BLEConnectFailed;
+    };
+#endif // CHIP_DEVICE_CONFIG_ENABLE_CHIPOBLE
 };
 
 } // namespace DeviceLayer

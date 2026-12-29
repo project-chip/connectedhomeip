@@ -18,10 +18,11 @@
 
 #pragma once
 
-#include <app-common/zap-generated/cluster-objects.h>
-
 #include <app/AttributeValueEncoder.h>
+#include <clusters/ApplicationBasic/Enums.h>
+#include <clusters/ApplicationBasic/Structs.h>
 #include <lib/support/CHIPMemString.h>
+#include <lib/support/DLLUtil.h>
 
 #include <list>
 #include <string>
@@ -67,6 +68,13 @@ public:
 
 /** @brief
  *    Defines methods for implementing application-specific logic for the Application Basic Cluster.
+ *
+ * Each attribute read calls the matching `HandleGet*` method. The methods that take an encoder must
+ * encode a value.
+ *
+ * The delegate owns the attribute values, so the delegate (or the application) reports changes.
+ * Status is the only attribute that is not fixed: after `SetApplicationStatus` changes the value,
+ * call `ApplicationBasicCluster::NotifyAttributeChanged` with the Status attribute ID.
  */
 class Delegate
 {
@@ -78,8 +86,8 @@ public:
     virtual uint16_t HandleGetVendorId()                                               = 0;
     virtual CHIP_ERROR HandleGetApplicationName(app::AttributeValueEncoder & aEncoder) = 0;
     virtual uint16_t HandleGetProductId()                                              = 0;
-    CHIP_ERROR HandleGetApplication(app::AttributeValueEncoder & aEncoder);
-    inline ApplicationStatusEnum HandleGetStatus() { return mApplicationStatus; }
+    virtual CHIP_ERROR HandleGetApplication(app::AttributeValueEncoder & aEncoder);
+    virtual ApplicationStatusEnum HandleGetStatus() { return mApplicationStatus; }
     virtual CHIP_ERROR HandleGetApplicationVersion(app::AttributeValueEncoder & aEncoder) = 0;
     virtual CHIP_ERROR HandleGetAllowedVendorList(app::AttributeValueEncoder & aEncoder)  = 0;
 

@@ -1,11 +1,26 @@
+import("//build_overrides/build.gni")
 import("//build_overrides/chip.gni")
 import("//build_overrides/openthread.gni")
 
+import("${build_root}/config/compiler/compiler.gni")
 import("${chip_root}/src/platform/device.gni")
 
 declare_args() {
   # Use a different target, such as a prebuilt Thread library.
   chip_openthread_target = ""
+}
+
+config("openthread_disable_lifetime_safety_warnings") {
+  if (is_clang || current_os == "mac" || current_os == "ios") {
+    # OpenThread annotates non-owning OT_GSL_POINTER accessors with OT_LIFETIME_BOUND,
+    # causing false-positive -Wlifetime-safety-return-stack-addr.
+    # https://github.com/openthread/openthread/issues/14109
+    cflags_cc = [ "-Wno-lifetime-safety-permissive" ]
+  }
+}
+
+group("openthread_core_warnings_config") {
+  public_configs = [ ":openthread_disable_lifetime_safety_warnings" ]
 }
 
 group("openthread-platform") {

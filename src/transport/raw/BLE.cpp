@@ -161,7 +161,7 @@ exit:
 void BLEBase::OnBleConnectionError(CHIP_ERROR err)
 {
     ClearPendingPackets();
-    ChipLogDetail(Inet, "BleConnection Error: %" CHIP_ERROR_FORMAT, err.Format());
+    ChipLogError(Inet, "BleConnection Error: %" CHIP_ERROR_FORMAT, err.Format());
 }
 
 void BLEBase::OnEndPointMessageReceived(BLEEndPoint * endPoint, PacketBufferHandle && buffer)

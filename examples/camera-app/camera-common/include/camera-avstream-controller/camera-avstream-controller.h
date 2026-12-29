@@ -19,6 +19,7 @@
 #pragma once
 
 #include <app/clusters/camera-av-stream-management-server/CameraAVStreamManagementCluster.h>
+#include <lib/support/CodeUtils.h>
 #include <vector>
 
 namespace chip {
@@ -52,6 +53,35 @@ public:
     virtual CHIP_ERROR IsSoftLivestreamPrivacyModeActive(bool & isActive) = 0;
 
     virtual CHIP_ERROR SetHardPrivacyModeOn(bool hardPrivacyMode) = 0;
+
+    // True when the current privacy modes pause media of this StreamUsage:
+    // - HardPrivacyModeOn pauses every usage.
+    // - SoftRecordingPrivacyModeEnabled pauses Recording and Analysis.
+    // - SoftLivestreamPrivacyModeEnabled pauses LiveView.
+    bool IsStreamUsagePausedByPrivacy(StreamUsageEnum streamUsage)
+    {
+        bool hardPrivacy       = false;
+        bool recordingPrivacy  = false;
+        bool livestreamPrivacy = false;
+        LogErrorOnFailure(IsHardPrivacyModeActive(hardPrivacy));
+        LogErrorOnFailure(IsSoftRecordingPrivacyModeActive(recordingPrivacy));
+        LogErrorOnFailure(IsSoftLivestreamPrivacyModeActive(livestreamPrivacy));
+
+        if (hardPrivacy)
+        {
+            return true;
+        }
+        switch (streamUsage)
+        {
+        case StreamUsageEnum::kRecording:
+        case StreamUsageEnum::kAnalysis:
+            return recordingPrivacy;
+        case StreamUsageEnum::kLiveView:
+            return livestreamPrivacy;
+        default:
+            return false;
+        }
+    }
 
     virtual bool HasAllocatedVideoStreams() = 0;
 

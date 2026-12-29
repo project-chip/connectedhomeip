@@ -26,13 +26,13 @@ import matter.tlv.TlvWriter
 
 class AvAnalysisClusterAnalysisSessionStartEvent(
   val sessionID: UInt,
-  val sourceNodeId: Optional<ULong>,
+  val sourceNodeID: Optional<ULong>,
   val triggeredZones: List<UInt>?,
 ) {
   override fun toString(): String = buildString {
     append("AvAnalysisClusterAnalysisSessionStartEvent {\n")
     append("\tsessionID : $sessionID\n")
-    append("\tsourceNodeId : $sourceNodeId\n")
+    append("\tsourceNodeID : $sourceNodeID\n")
     append("\ttriggeredZones : $triggeredZones\n")
     append("}\n")
   }
@@ -41,9 +41,9 @@ class AvAnalysisClusterAnalysisSessionStartEvent(
     tlvWriter.apply {
       startStructure(tlvTag)
       put(ContextSpecificTag(TAG_SESSION_ID), sessionID)
-      if (sourceNodeId.isPresent) {
-        val optsourceNodeId = sourceNodeId.get()
-        put(ContextSpecificTag(TAG_SOURCE_NODE_ID), optsourceNodeId)
+      if (sourceNodeID.isPresent) {
+        val optsourceNodeID = sourceNodeID.get()
+        put(ContextSpecificTag(TAG_SOURCE_NODE_ID), optsourceNodeID)
       }
       if (triggeredZones != null) {
         startArray(ContextSpecificTag(TAG_TRIGGERED_ZONES))
@@ -66,7 +66,7 @@ class AvAnalysisClusterAnalysisSessionStartEvent(
     fun fromTlv(tlvTag: Tag, tlvReader: TlvReader): AvAnalysisClusterAnalysisSessionStartEvent {
       tlvReader.enterStructure(tlvTag)
       val sessionID = tlvReader.getUInt(ContextSpecificTag(TAG_SESSION_ID))
-      val sourceNodeId =
+      val sourceNodeID =
         if (tlvReader.isNextTag(ContextSpecificTag(TAG_SOURCE_NODE_ID))) {
           Optional.of(tlvReader.getULong(ContextSpecificTag(TAG_SOURCE_NODE_ID)))
         } else {
@@ -88,7 +88,7 @@ class AvAnalysisClusterAnalysisSessionStartEvent(
 
       tlvReader.exitContainer()
 
-      return AvAnalysisClusterAnalysisSessionStartEvent(sessionID, sourceNodeId, triggeredZones)
+      return AvAnalysisClusterAnalysisSessionStartEvent(sessionID, sourceNodeID, triggeredZones)
     }
   }
 }

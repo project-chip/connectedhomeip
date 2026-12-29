@@ -35,26 +35,16 @@
 #include <platform/OpenThread/GenericNetworkCommissioningThreadDriver.h>
 #endif
 
+#if CONFIG_CHIP_NFC_BASED_COMMISSIONING
+#include <platform/internal/NFCCommissioningManager.h>
+#endif
+
 #ifdef CONFIG_USB_DEVICE_STACK
 #include <zephyr/usb/usb_device.h>
 #endif /* CONFIG_USB_DEVICE_STACK */
 
 #ifdef CONFIG_CHIP_PW_RPC
 #include "Rpc.h"
-#endif
-
-#if CHIP_DEVICE_CONFIG_ENABLE_THREAD && !CHIP_DEVICE_CONFIG_SUPPORTS_CONCURRENT_CONNECTION
-K_SEM_DEFINE(gThreadPrescanDoneSem, 0, 1);
-
-class InitScanCallback : public DeviceLayer::NetworkCommissioning::ThreadDriver::ScanCallback
-{
-public:
-    void OnFinished(NetworkCommissioning::Status err, CharSpan debugText,
-                    NetworkCommissioning::ThreadScanResponseIterator * networks) override
-    {
-        k_sem_give(&gThreadPrescanDoneSem);
-    }
-};
 #endif
 
 LOG_MODULE_REGISTER(app, CONFIG_CHIP_APP_LOG_LEVEL);
@@ -197,15 +187,6 @@ int main(void)
     LogErrorOnFailure(sThreadNetworkDriver.Init());
 #endif
 
-#if !CHIP_DEVICE_CONFIG_SUPPORTS_CONCURRENT_CONNECTION
-    if (!chip::DeviceLayer::ConnectivityMgr().IsThreadProvisioned())
-    {
-        static InitScanCallback sInitScanCallback;
-        LogErrorOnFailure(chip::DeviceLayer::ThreadStackMgrImpl().StartThreadScan(&sInitScanCallback));
-        k_sem_take(&gThreadPrescanDoneSem, K_SECONDS(15));
-    }
-#endif
-
 #elif CHIP_DEVICE_CONFIG_ENABLE_WIFI
 #ifndef CONFIG_CHIP_TELINK_ALL_DEVICES_APP
     LogErrorOnFailure(sWiFiCommissioningInstance.Init());
@@ -214,6 +195,14 @@ int main(void)
     err = CHIP_ERROR_INTERNAL;
     goto exit;
 #endif /* CHIP_DEVICE_CONFIG_ENABLE_THREAD */
+
+#if CONFIG_CHIP_NFC_BASED_COMMISSIONING
+    err = DeviceLayer::Internal::NFCCommissioningMgrImpl().ConfigureOnboardingPayload();
+    if (err != CHIP_NO_ERROR)
+    {
+        LOG_ERR("ConfigureOnboardingPayload fail");
+    }
+#endif /* CONFIG_CHIP_NFC_BASED_COMMISSIONING */
 
     err = GetAppTask().StartApp();
 

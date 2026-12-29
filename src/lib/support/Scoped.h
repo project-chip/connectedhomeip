@@ -43,6 +43,9 @@ private:
     friend class ScopedChange<T>;
 };
 
+template <typename T>
+explicit ScopedChangeOnly(T) -> ScopedChangeOnly<T>;
+
 /// Allows a scoped mutation to occur on a variable.
 ///
 /// When an instance of this class goes out of scope, the variable
@@ -95,5 +98,17 @@ private:
     T & mValue;
     T mOriginal;
 };
+
+template <typename T>
+ScopedChange(ScopedChangeOnly<T> &) -> ScopedChange<T>;
+
+template <typename T>
+ScopedChange(ScopedChangeOnly<T> &, T) -> ScopedChange<T>;
+
+template <typename T>
+ScopedChange(T &) -> ScopedChange<T>;
+
+template <typename T>
+ScopedChange(T &, T) -> ScopedChange<T>;
 
 } // namespace chip

@@ -39,6 +39,13 @@ action("build_libdatachannel") {
     args += [ "--clang" ]
   }
 
+  # TSAN sees neither the memory accesses nor the atomics of uninstrumented
+  # code, so it misses races inside these libraries and their reports have no
+  # source lines.
+  if (is_tsan) {
+    args += [ "--tsan" ]
+  }
+
   # check for cross compilation - use target_cc/target_cxx from args.gn if set
   if (host_cpu != current_cpu) {
     args += [ "--cross-compile-cpu-type=${current_cpu}" ]

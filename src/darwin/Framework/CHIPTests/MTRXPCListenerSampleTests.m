@@ -696,15 +696,17 @@ static BOOL sStackInitRan = NO;
     dispatch_queue_t queue = dispatch_get_main_queue();
 
     NSDictionary * fields = @{
-        @"type" : @"Structure",
-        @"value" : @[
-            @{ @"contextTag" : @0, @"data" : @ { @"type" : @"UnsignedInteger", @"value" : @0 } },
-            @{ @"contextTag" : @1, @"data" : @ { @"type" : @"UnsignedInteger", @"value" : @10 } }
-        ]
+        MTRTypeKey : MTRStructureValueType,
+        MTRValueKey : @[
+            // Field 0 (Level): 0 clamps to minLevel (1) and turns OnOff off.
+            @{ MTRContextTagKey : @0, MTRDataKey : @ { MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : @0 } },
+            // Field 1 (TransitionTime): 0 tenths of a second (immediate transition).
+            @{ MTRContextTagKey : @1, MTRDataKey : @ { MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : @0 } },
+        ],
     };
     [device invokeCommandWithEndpointID:@1
-                              clusterID:@8
-                              commandID:@4
+                              clusterID:@(MTRClusterIDTypeLevelControlID)
+                              commandID:@(MTRCommandIDTypeClusterLevelControlCommandMoveToLevelWithOnOffID)
                           commandFields:fields
                      timedInvokeTimeout:nil
                                   queue:queue
@@ -718,10 +720,10 @@ static BOOL sStackInitRan = NO;
                                      NSArray * resultArray = values;
                                      for (NSDictionary * result in resultArray) {
                                          MTRCommandPath * path = result[@"commandPath"];
-                                         XCTAssertEqual([path.endpoint unsignedIntegerValue], 1);
-                                         XCTAssertEqual([path.cluster unsignedIntegerValue], 8);
-                                         XCTAssertEqual([path.command unsignedIntegerValue], 4);
-                                         XCTAssertNil(result[@"error"]);
+                                         XCTAssertEqualObjects(path.endpoint, @1);
+                                         XCTAssertEqualObjects(path.cluster, @(MTRClusterIDTypeLevelControlID));
+                                         XCTAssertEqualObjects(path.command, @(MTRCommandIDTypeClusterLevelControlCommandMoveToLevelWithOnOffID));
+                                         XCTAssertNil(result[MTRErrorKey]);
                                      }
                                      XCTAssertEqual([resultArray count], 1);
                                  }
@@ -1007,6 +1009,154 @@ static void (^globalReportHandler)(id _Nullable values, NSError * _Nullable erro
     [self waitForExpectationsWithTimeout:kTimeoutInSeconds handler:nil];
 }
 
+// Polls an attribute until it equals expectedValue (bounded by kTimeoutInSeconds).
+// Needed because MoveToLevelWithOnOff(transitionTime=0) applies on an async 0ms server timer.
+- (void)waitForAttributeOnDevice:(MTRBaseDevice *)device
+                      endpointID:(NSNumber *)endpointID
+                       clusterID:(NSNumber *)clusterID
+                     attributeID:(NSNumber *)attributeID
+                   expectedValue:(NSNumber *)expectedValue
+                expectedDataType:(NSString *)expectedDataType
+                           queue:(dispatch_queue_t)queue
+{
+    NSDate * deadline = [NSDate dateWithTimeIntervalSinceNow:kTimeoutInSeconds];
+    while (YES) {
+        __block NSNumber * currentValue = nil;
+        XCTestExpectation * readExpectation = [self expectationWithDescription:@"read attribute while waiting for reset"];
+        [device readAttributesWithEndpointID:endpointID
+                                   clusterID:clusterID
+                                 attributeID:attributeID
+                                      params:nil
+                                       queue:queue
+                                  completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+                                      XCTAssertNil(error);
+                                      XCTAssertNotNil(values);
+                                      XCTAssertEqual([values count], 1);
+                                      NSDictionary<NSString *, id> * result = values[0];
+                                      XCTAssertNil(result[MTRErrorKey]);
+                                      NSDictionary * data = result[MTRDataKey];
+                                      XCTAssertTrue([data isKindOfClass:[NSDictionary class]]);
+                                      XCTAssertEqualObjects(data[MTRTypeKey], expectedDataType);
+                                      currentValue = data[MTRValueKey];
+                                      [readExpectation fulfill];
+                                  }];
+        [self waitForExpectations:@[ readExpectation ] timeout:kTimeoutInSeconds];
+
+        if ([currentValue isEqual:expectedValue]) {
+            return;
+        }
+        if ([deadline timeIntervalSinceNow] <= 0) {
+            XCTFail("Timed out waiting for cluster %@ attribute %@ to reach %@ (last value: %@)", clusterID, attributeID,
+                expectedValue, currentValue);
+            return;
+        }
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    }
+}
+
+// Resets endpoint 1 to an idle known state (OnLevel=200, CurrentLevel=minLevel, OnOff=NO)
+// and waits for the reset to settle before returning so OnOff::On transitions CurrentLevel 1 -> 200.
+- (void)resetOnOffAndLevelStateForDevice:(MTRBaseDevice *)device queue:(dispatch_queue_t)queue
+{
+    XCTestExpectation * writeExpectation = [self expectationWithDescription:@"write LevelControl OnLevel attribute"];
+    NSDictionary * writeValue = @{
+        MTRTypeKey : MTRUnsignedIntegerValueType,
+        MTRValueKey : @200,
+    };
+    [device writeAttributeWithEndpointID:@1
+                               clusterID:@(MTRClusterIDTypeLevelControlID)
+                             attributeID:@(MTRAttributeIDTypeClusterLevelControlAttributeOnLevelID)
+                                   value:writeValue
+                       timedWriteTimeout:nil
+                                   queue:queue
+                              completion:^(id _Nullable values, NSError * _Nullable error) {
+                                  NSLog(@"reset write attribute: OnLevel values: %@, error: %@", values, error);
+                                  XCTAssertNil(error);
+                                  XCTAssertTrue([values isKindOfClass:[NSArray class]]);
+                                  NSArray * resultArray = values;
+                                  XCTAssertEqual([resultArray count], 1);
+                                  NSDictionary * result = resultArray[0];
+                                  XCTAssertNil(result[MTRErrorKey]);
+                                  [writeExpectation fulfill];
+                              }];
+    [self waitForExpectations:@[ writeExpectation ] timeout:kTimeoutInSeconds];
+
+    XCTestExpectation * moveExpectation = [self expectationWithDescription:@"invoke MoveToLevelWithOnOff to reset level and OnOff"];
+    NSDictionary * fields = @{
+        MTRTypeKey : MTRStructureValueType,
+        MTRValueKey : @[
+            // Field 0 (Level): 0 clamps to minLevel (1) and turns OnOff off.
+            @{ MTRContextTagKey : @0, MTRDataKey : @ { MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : @0 } },
+            // Field 1 (TransitionTime): 0 tenths of a second (immediate transition).
+            @{ MTRContextTagKey : @1, MTRDataKey : @ { MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : @0 } },
+        ],
+    };
+    [device invokeCommandWithEndpointID:@1
+                              clusterID:@(MTRClusterIDTypeLevelControlID)
+                              commandID:@(MTRCommandIDTypeClusterLevelControlCommandMoveToLevelWithOnOffID)
+                          commandFields:fields
+                     timedInvokeTimeout:nil
+                                  queue:queue
+                             completion:^(id _Nullable values, NSError * _Nullable error) {
+                                 NSLog(@"reset invoke command: MoveToLevelWithOnOff values: %@, error: %@", values, error);
+                                 XCTAssertNil(error);
+                                 XCTAssertTrue([values isKindOfClass:[NSArray class]]);
+                                 NSArray * resultArray = values;
+                                 XCTAssertEqual([resultArray count], 1);
+                                 NSDictionary * result = resultArray[0];
+                                 XCTAssertNil(result[MTRErrorKey]);
+                                 [moveExpectation fulfill];
+                             }];
+    [self waitForExpectations:@[ moveExpectation ] timeout:kTimeoutInSeconds];
+
+    [self waitForAttributeOnDevice:device
+                        endpointID:@1
+                         clusterID:@(MTRClusterIDTypeLevelControlID)
+                       attributeID:@(MTRAttributeIDTypeClusterLevelControlAttributeCurrentLevelID)
+                     expectedValue:@1
+                  expectedDataType:MTRUnsignedIntegerValueType
+                             queue:queue];
+    [self waitForAttributeOnDevice:device
+                        endpointID:@1
+                         clusterID:@(MTRClusterIDTypeOnOffID)
+                       attributeID:@(MTRAttributeIDTypeClusterOnOffAttributeOnOffID)
+                     expectedValue:@NO
+                  expectedDataType:MTRBooleanValueType
+                             queue:queue];
+}
+
+// Asserts the report is a valid endpoint 1 OnOff Boolean report and returns its value.
+- (BOOL)extractOnOffValueFromReport:(id _Nullable)values error:(NSError * _Nullable)error
+{
+    XCTAssertNil(error);
+    XCTAssertTrue([values isKindOfClass:[NSArray class]]);
+    NSDictionary * result = values[0];
+    MTRAttributePath * path = result[MTRAttributePathKey];
+    XCTAssertEqualObjects(path.endpoint, @1);
+    XCTAssertEqualObjects(path.cluster, @(MTRClusterIDTypeOnOffID));
+    XCTAssertEqualObjects(path.attribute, @(MTRAttributeIDTypeClusterOnOffAttributeOnOffID));
+    NSDictionary * data = result[MTRDataKey];
+    XCTAssertTrue([data isKindOfClass:[NSDictionary class]]);
+    XCTAssertEqualObjects(data[MTRTypeKey], MTRBooleanValueType);
+    return [data[MTRValueKey] boolValue];
+}
+
+// Asserts the report is a valid endpoint 1 CurrentLevel UnsignedInteger report and returns its value.
+- (NSUInteger)extractCurrentLevelValueFromReport:(id _Nullable)values error:(NSError * _Nullable)error
+{
+    XCTAssertNil(error);
+    XCTAssertTrue([values isKindOfClass:[NSArray class]]);
+    NSDictionary * result = values[0];
+    MTRAttributePath * path = result[MTRAttributePathKey];
+    XCTAssertEqualObjects(path.endpoint, @1);
+    XCTAssertEqualObjects(path.cluster, @(MTRClusterIDTypeLevelControlID));
+    XCTAssertEqualObjects(path.attribute, @(MTRAttributeIDTypeClusterLevelControlAttributeCurrentLevelID));
+    NSDictionary * data = result[MTRDataKey];
+    XCTAssertTrue([data isKindOfClass:[NSDictionary class]]);
+    XCTAssertEqualObjects(data[MTRTypeKey], MTRUnsignedIntegerValueType);
+    return [data[MTRValueKey] unsignedIntegerValue];
+}
+
 - (void)test010_SubscribeWithNoParams
 {
     MTRBaseDevice * device = GetConnectedDevice();
@@ -1019,6 +1169,8 @@ static void (^globalReportHandler)(id _Nullable values, NSError * _Nullable erro
                                    }];
     [self waitForExpectations:@[ clearExpectation ] timeout:kTimeoutInSeconds];
 
+    [self resetOnOffAndLevelStateForDevice:device queue:queue];
+
     __block void (^firstReportHandler)(id _Nullable values, NSError * _Nullable error) = nil;
     __block void (^secondReportHandler)(id _Nullable values, NSError * _Nullable error) = nil;
 
@@ -1026,8 +1178,8 @@ static void (^globalReportHandler)(id _Nullable values, NSError * _Nullable erro
     XCTestExpectation * subscribeExpectation = [self expectationWithDescription:@"subscribe OnOff attribute"];
     __auto_type * params = [[MTRSubscribeParams alloc] initWithMinInterval:@(0) maxInterval:@(10)];
     [device subscribeToAttributesWithEndpointID:@1
-        clusterID:@6
-        attributeID:@0
+        clusterID:@(MTRClusterIDTypeOnOffID)
+        attributeID:@(MTRAttributeIDTypeClusterOnOffAttributeOnOffID)
         params:params
         queue:queue
         reportHandler:^(id _Nullable values, NSError * _Nullable error) {
@@ -1051,8 +1203,8 @@ static void (^globalReportHandler)(id _Nullable values, NSError * _Nullable erro
     subscribeExpectation = [self expectationWithDescription:@"subscribe CurrentLevel attribute"];
     params = [[MTRSubscribeParams alloc] initWithMinInterval:@(0) maxInterval:@(10)];
     [device subscribeToAttributesWithEndpointID:@1
-        clusterID:@8
-        attributeID:@0
+        clusterID:@(MTRClusterIDTypeLevelControlID)
+        attributeID:@(MTRAttributeIDTypeClusterLevelControlAttributeCurrentLevelID)
         params:params
         queue:queue
         reportHandler:^(id _Nullable values, NSError * _Nullable error) {
@@ -1073,80 +1225,27 @@ static void (^globalReportHandler)(id _Nullable values, NSError * _Nullable erro
     // Wait till establishment
     [self waitForExpectations:@[ subscribeExpectation ] timeout:kTimeoutInSeconds];
 
-    // Send command to clear attribute state
-    XCTestExpectation * clearCommandExpectation = [self expectationWithDescription:@"Clearing command invoked"];
-    [device invokeCommandWithEndpointID:@1
-                              clusterID:@6
-                              commandID:@0
-                          commandFields:@{ @"type" : @"Structure", @"value" : @[] }
-                     timedInvokeTimeout:nil
-                                  queue:queue
-                             completion:^(id _Nullable values, NSError * _Nullable error) {
-                                 NSLog(@"invoke command: On values: %@, error: %@", values, error);
-
-                                 XCTAssertNil(error);
-
-                                 {
-                                     XCTAssertTrue([values isKindOfClass:[NSArray class]]);
-                                     NSArray * resultArray = values;
-                                     for (NSDictionary * result in resultArray) {
-                                         MTRCommandPath * path = result[@"commandPath"];
-                                         XCTAssertEqual([path.endpoint unsignedIntegerValue], 1);
-                                         XCTAssertEqual([path.cluster unsignedIntegerValue], 6);
-                                         XCTAssertEqual([path.command unsignedIntegerValue], 0);
-                                         XCTAssertNil(result[@"error"]);
-                                     }
-                                     XCTAssertEqual([resultArray count], 1);
-                                 }
-                                 [clearCommandExpectation fulfill];
-                             }];
-    [self waitForExpectations:@[ clearCommandExpectation ] timeout:kTimeoutInSeconds];
-
     // Set up expectations for report
     XCTestExpectation * reportExpectation =
         [self expectationWithDescription:@"The 1st subscriber unexpectedly received OnOff attribute report"];
     reportExpectation.inverted = YES;
     firstReportHandler = ^(id _Nullable values, NSError * _Nullable error) {
-        XCTAssertNil(error);
-
-        {
-            XCTAssertTrue([values isKindOfClass:[NSArray class]]);
-            NSDictionary * result = values[0];
-            MTRAttributePath * path = result[@"attributePath"];
-            XCTAssertEqual([path.endpoint unsignedIntegerValue], 1);
-            XCTAssertEqual([path.cluster unsignedIntegerValue], 6);
-            XCTAssertEqual([path.attribute unsignedIntegerValue], 0);
-            XCTAssertTrue([result[@"data"] isKindOfClass:[NSDictionary class]]);
-            XCTAssertTrue([result[@"data"][@"type"] isEqualToString:@"Boolean"]);
-            XCTAssertEqual([result[@"data"][@"value"] boolValue], YES);
-        }
+        XCTAssertEqual([self extractOnOffValueFromReport:values error:error], YES);
         [reportExpectation fulfill];
     };
 
     XCTestExpectation * secondReportExpectation =
         [self expectationWithDescription:@"The 2nd subscriber received CurrentLevel attribute report"];
     secondReportHandler = ^(id _Nullable values, NSError * _Nullable error) {
-        XCTAssertNil(error);
-
-        {
-            XCTAssertTrue([values isKindOfClass:[NSArray class]]);
-            NSDictionary * result = values[0];
-            MTRAttributePath * path = result[@"attributePath"];
-            XCTAssertEqual([path.endpoint unsignedIntegerValue], 1);
-            XCTAssertEqual([path.cluster unsignedIntegerValue], 8);
-            XCTAssertEqual([path.attribute unsignedIntegerValue], 0);
-            XCTAssertTrue([result[@"data"] isKindOfClass:[NSDictionary class]]);
-            XCTAssertTrue([result[@"data"][@"type"] isEqualToString:@"UnsignedInteger"]);
-            XCTAssertNotNil(result[@"data"][@"value"]);
-        }
+        XCTAssertEqual([self extractCurrentLevelValueFromReport:values error:error], 200);
         [secondReportExpectation fulfill];
     };
 
     // Send command to trigger attribute change
-    NSDictionary * fields = [NSDictionary dictionaryWithObjectsAndKeys:@"Structure", @"type", [NSArray array], @"value", nil];
+    NSDictionary * fields = @{ MTRTypeKey : MTRStructureValueType, MTRValueKey : @[] };
     [device invokeCommandWithEndpointID:@1
-                              clusterID:@6
-                              commandID:@1
+                              clusterID:@(MTRClusterIDTypeOnOffID)
+                              commandID:@(MTRCommandIDTypeClusterOnOffCommandOnID)
                           commandFields:fields
                      timedInvokeTimeout:nil
                                   queue:queue
@@ -1160,10 +1259,10 @@ static void (^globalReportHandler)(id _Nullable values, NSError * _Nullable erro
                                      NSArray * resultArray = values;
                                      for (NSDictionary * result in resultArray) {
                                          MTRCommandPath * path = result[@"commandPath"];
-                                         XCTAssertEqual([path.endpoint unsignedIntegerValue], 1);
-                                         XCTAssertEqual([path.cluster unsignedIntegerValue], 6);
-                                         XCTAssertEqual([path.command unsignedIntegerValue], 1);
-                                         XCTAssertNil(result[@"error"]);
+                                         XCTAssertEqualObjects(path.endpoint, @1);
+                                         XCTAssertEqualObjects(path.cluster, @(MTRClusterIDTypeOnOffID));
+                                         XCTAssertEqualObjects(path.command, @(MTRCommandIDTypeClusterOnOffCommandOnID));
+                                         XCTAssertNil(result[MTRErrorKey]);
                                      }
                                      XCTAssertEqual([resultArray count], 1);
                                  }
@@ -1192,6 +1291,8 @@ static void (^globalReportHandler)(id _Nullable values, NSError * _Nullable erro
                                    }];
     [self waitForExpectations:@[ clearExpectation ] timeout:kTimeoutInSeconds];
 
+    [self resetOnOffAndLevelStateForDevice:device queue:queue];
+
     __block void (^firstReportHandler)(id _Nullable values, NSError * _Nullable error) = nil;
     __block void (^secondReportHandler)(id _Nullable values, NSError * _Nullable error) = nil;
 
@@ -1199,8 +1300,8 @@ static void (^globalReportHandler)(id _Nullable values, NSError * _Nullable erro
     XCTestExpectation * subscribeExpectation = [self expectationWithDescription:@"subscribe OnOff attribute"];
     __auto_type * params = [[MTRSubscribeParams alloc] initWithMinInterval:@(0) maxInterval:@(10)];
     [device subscribeToAttributesWithEndpointID:@1
-        clusterID:@6
-        attributeID:@0
+        clusterID:@(MTRClusterIDTypeOnOffID)
+        attributeID:@(MTRAttributeIDTypeClusterOnOffAttributeOnOffID)
         params:params
         queue:queue
         reportHandler:^(id _Nullable values, NSError * _Nullable error) {
@@ -1225,8 +1326,8 @@ static void (^globalReportHandler)(id _Nullable values, NSError * _Nullable erro
     myParams.replaceExistingSubscriptions = YES;
     subscribeExpectation = [self expectationWithDescription:@"subscribe CurrentLevel attribute"];
     [device subscribeToAttributesWithEndpointID:@1
-        clusterID:@8
-        attributeID:@0
+        clusterID:@(MTRClusterIDTypeLevelControlID)
+        attributeID:@(MTRAttributeIDTypeClusterLevelControlAttributeCurrentLevelID)
         params:myParams
         queue:queue
         reportHandler:^(id _Nullable values, NSError * _Nullable error) {
@@ -1247,80 +1348,27 @@ static void (^globalReportHandler)(id _Nullable values, NSError * _Nullable erro
     // Wait till establishment
     [self waitForExpectations:@[ subscribeExpectation ] timeout:kTimeoutInSeconds];
 
-    // Send command to clear attribute state
-    XCTestExpectation * clearCommandExpectation = [self expectationWithDescription:@"Clearing command invoked"];
-    [device invokeCommandWithEndpointID:@1
-                              clusterID:@6
-                              commandID:@0
-                          commandFields:@{ @"type" : @"Structure", @"value" : @[] }
-                     timedInvokeTimeout:nil
-                                  queue:queue
-                             completion:^(id _Nullable values, NSError * _Nullable error) {
-                                 NSLog(@"invoke command: On values: %@, error: %@", values, error);
-
-                                 XCTAssertNil(error);
-
-                                 {
-                                     XCTAssertTrue([values isKindOfClass:[NSArray class]]);
-                                     NSArray * resultArray = values;
-                                     for (NSDictionary * result in resultArray) {
-                                         MTRCommandPath * path = result[@"commandPath"];
-                                         XCTAssertEqual([path.endpoint unsignedIntegerValue], 1);
-                                         XCTAssertEqual([path.cluster unsignedIntegerValue], 6);
-                                         XCTAssertEqual([path.command unsignedIntegerValue], 0);
-                                         XCTAssertNil(result[@"error"]);
-                                     }
-                                     XCTAssertEqual([resultArray count], 1);
-                                 }
-                                 [clearCommandExpectation fulfill];
-                             }];
-    [self waitForExpectations:@[ clearCommandExpectation ] timeout:kTimeoutInSeconds];
-
     // Set up expectations for report
     XCTestExpectation * reportExpectation =
         [self expectationWithDescription:@"The 1st subscriber unexpectedly received OnOff attribute report"];
     reportExpectation.inverted = YES;
     firstReportHandler = ^(id _Nullable values, NSError * _Nullable error) {
-        XCTAssertNil(error);
-
-        {
-            XCTAssertTrue([values isKindOfClass:[NSArray class]]);
-            NSDictionary * result = values[0];
-            MTRAttributePath * path = result[@"attributePath"];
-            XCTAssertEqual([path.endpoint unsignedIntegerValue], 1);
-            XCTAssertEqual([path.cluster unsignedIntegerValue], 6);
-            XCTAssertEqual([path.attribute unsignedIntegerValue], 0);
-            XCTAssertTrue([result[@"data"] isKindOfClass:[NSDictionary class]]);
-            XCTAssertTrue([result[@"data"][@"type"] isEqualToString:@"Boolean"]);
-            XCTAssertEqual([result[@"data"][@"value"] boolValue], YES);
-        }
+        XCTAssertEqual([self extractOnOffValueFromReport:values error:error], YES);
         [reportExpectation fulfill];
     };
 
     XCTestExpectation * secondReportExpectation =
         [self expectationWithDescription:@"The 2nd subscriber received CurrentLevel attribute report"];
     secondReportHandler = ^(id _Nullable values, NSError * _Nullable error) {
-        XCTAssertNil(error);
-
-        {
-            XCTAssertTrue([values isKindOfClass:[NSArray class]]);
-            NSDictionary * result = values[0];
-            MTRAttributePath * path = result[@"attributePath"];
-            XCTAssertEqual([path.endpoint unsignedIntegerValue], 1);
-            XCTAssertEqual([path.cluster unsignedIntegerValue], 8);
-            XCTAssertEqual([path.attribute unsignedIntegerValue], 0);
-            XCTAssertTrue([result[@"data"] isKindOfClass:[NSDictionary class]]);
-            XCTAssertTrue([result[@"data"][@"type"] isEqualToString:@"UnsignedInteger"]);
-            XCTAssertNotNil(result[@"data"][@"value"]);
-        }
+        XCTAssertEqual([self extractCurrentLevelValueFromReport:values error:error], 200);
         [secondReportExpectation fulfill];
     };
 
     // Send command to trigger attribute change
-    NSDictionary * fields = [NSDictionary dictionaryWithObjectsAndKeys:@"Structure", @"type", [NSArray array], @"value", nil];
+    NSDictionary * fields = @{ MTRTypeKey : MTRStructureValueType, MTRValueKey : @[] };
     [device invokeCommandWithEndpointID:@1
-                              clusterID:@6
-                              commandID:@1
+                              clusterID:@(MTRClusterIDTypeOnOffID)
+                              commandID:@(MTRCommandIDTypeClusterOnOffCommandOnID)
                           commandFields:fields
                      timedInvokeTimeout:nil
                                   queue:queue
@@ -1334,10 +1382,10 @@ static void (^globalReportHandler)(id _Nullable values, NSError * _Nullable erro
                                      NSArray * resultArray = values;
                                      for (NSDictionary * result in resultArray) {
                                          MTRCommandPath * path = result[@"commandPath"];
-                                         XCTAssertEqual([path.endpoint unsignedIntegerValue], 1);
-                                         XCTAssertEqual([path.cluster unsignedIntegerValue], 6);
-                                         XCTAssertEqual([path.command unsignedIntegerValue], 1);
-                                         XCTAssertNil(result[@"error"]);
+                                         XCTAssertEqualObjects(path.endpoint, @1);
+                                         XCTAssertEqualObjects(path.cluster, @(MTRClusterIDTypeOnOffID));
+                                         XCTAssertEqualObjects(path.command, @(MTRCommandIDTypeClusterOnOffCommandOnID));
+                                         XCTAssertNil(result[MTRErrorKey]);
                                      }
                                      XCTAssertEqual([resultArray count], 1);
                                  }
@@ -1373,36 +1421,17 @@ static void (^globalReportHandler)(id _Nullable values, NSError * _Nullable erro
                                    }];
     [self waitForExpectations:@[ clearExpectation ] timeout:kTimeoutInSeconds];
 
+    [self resetOnOffAndLevelStateForDevice:device queue:queue];
+
     __block void (^firstReportHandler)(id _Nullable values, NSError * _Nullable error) = nil;
     __block void (^secondReportHandler)(id _Nullable values, NSError * _Nullable error) = nil;
-    // Depending on how this test is run (alone or after other tests), we might
-    // be either in the "On" or "Off" state when we start.  Track that, so we
-    // can ensure we're in the "Off" state correctly later.
-    __block BOOL initialOnOffState;
-
-    XCTestExpectation * initialOnOffReportExpectation = [self expectationWithDescription:@"initial OnOff report expectation"];
-    firstReportHandler = ^(id _Nullable values, NSError * _Nullable error) {
-        XCTAssertNil(error);
-
-        XCTAssertTrue([values isKindOfClass:[NSArray class]]);
-        NSDictionary * result = values[0];
-        MTRAttributePath * path = result[@"attributePath"];
-        XCTAssertEqual([path.endpoint unsignedIntegerValue], 1);
-        XCTAssertEqual([path.cluster unsignedIntegerValue], 6);
-        XCTAssertEqual([path.attribute unsignedIntegerValue], 0);
-        XCTAssertTrue([result[@"data"] isKindOfClass:[NSDictionary class]]);
-        XCTAssertTrue([result[@"data"][@"type"] isEqualToString:@"Boolean"]);
-        initialOnOffState = [result[@"data"][@"value"] boolValue];
-
-        [initialOnOffReportExpectation fulfill];
-    };
 
     // Subscribe
     XCTestExpectation * subscribeExpectation = [self expectationWithDescription:@"subscribe OnOff attribute"];
     __auto_type * params = [[MTRSubscribeParams alloc] initWithMinInterval:@(0) maxInterval:@(10)];
     [device subscribeToAttributesWithEndpointID:@1
-        clusterID:@6
-        attributeID:@0
+        clusterID:@(MTRClusterIDTypeOnOffID)
+        attributeID:@(MTRAttributeIDTypeClusterOnOffAttributeOnOffID)
         params:params
         queue:queue
         reportHandler:^(id _Nullable values, NSError * _Nullable error) {
@@ -1420,15 +1449,15 @@ static void (^globalReportHandler)(id _Nullable values, NSError * _Nullable erro
             [subscribeExpectation fulfill];
         }];
 
-    [self waitForExpectations:@[ subscribeExpectation, initialOnOffReportExpectation ] timeout:kTimeoutInSeconds];
+    [self waitForExpectations:@[ subscribeExpectation ] timeout:kTimeoutInSeconds];
 
     // Setup 2nd subscriber
     subscribeExpectation = [self expectationWithDescription:@"subscribe CurrentLevel attribute"];
     MTRSubscribeParams * myParams = [[MTRSubscribeParams alloc] initWithMinInterval:@(0) maxInterval:@(10)];
     myParams.replaceExistingSubscriptions = NO;
     [device subscribeToAttributesWithEndpointID:@1
-        clusterID:@8
-        attributeID:@0
+        clusterID:@(MTRClusterIDTypeLevelControlID)
+        attributeID:@(MTRAttributeIDTypeClusterLevelControlAttributeCurrentLevelID)
         params:myParams
         queue:queue
         reportHandler:^(id _Nullable values, NSError * _Nullable error) {
@@ -1449,105 +1478,25 @@ static void (^globalReportHandler)(id _Nullable values, NSError * _Nullable erro
     // Wait till establishment
     [self waitForExpectations:@[ subscribeExpectation ] timeout:kTimeoutInSeconds];
 
-    // If we were initially on, set up expectations for report that we have been
-    // turned off, so we make sure that comes through before we do the rest of
-    // the test.
-    XCTestExpectation * offReportExpectation;
-    if (initialOnOffState == YES) {
-        offReportExpectation = [self expectationWithDescription:@"OnOff attribute has become false."];
-        firstReportHandler = ^(id _Nullable values, NSError * _Nullable error) {
-            XCTAssertNil(error);
-
-            {
-                XCTAssertTrue([values isKindOfClass:[NSArray class]]);
-                NSDictionary * result = values[0];
-                MTRAttributePath * path = result[@"attributePath"];
-                XCTAssertEqual([path.endpoint unsignedIntegerValue], 1);
-                XCTAssertEqual([path.cluster unsignedIntegerValue], 6);
-                XCTAssertEqual([path.attribute unsignedIntegerValue], 0);
-                XCTAssertTrue([result[@"data"] isKindOfClass:[NSDictionary class]]);
-                XCTAssertTrue([result[@"data"][@"type"] isEqualToString:@"Boolean"]);
-                XCTAssertEqual([result[@"data"][@"value"] boolValue], NO);
-            }
-            [offReportExpectation fulfill];
-        };
-    }
-
-    // Ensure that we are in the "off" state.
-    XCTestExpectation * clearCommandExpectation = [self expectationWithDescription:@"Clearing command invoked"];
-    [device invokeCommandWithEndpointID:@1
-                              clusterID:@6
-                              commandID:@0
-                          commandFields:@{ @"type" : @"Structure", @"value" : @[] }
-                     timedInvokeTimeout:nil
-                                  queue:queue
-                             completion:^(id _Nullable values, NSError * _Nullable error) {
-                                 NSLog(@"invoke command: Off values: %@, error: %@", values, error);
-
-                                 XCTAssertNil(error);
-
-                                 {
-                                     XCTAssertTrue([values isKindOfClass:[NSArray class]]);
-                                     NSArray * resultArray = values;
-                                     for (NSDictionary * result in resultArray) {
-                                         MTRCommandPath * path = result[@"commandPath"];
-                                         XCTAssertEqual([path.endpoint unsignedIntegerValue], 1);
-                                         XCTAssertEqual([path.cluster unsignedIntegerValue], 6);
-                                         XCTAssertEqual([path.command unsignedIntegerValue], 0);
-                                         XCTAssertNil(result[@"error"]);
-                                     }
-                                     XCTAssertEqual([resultArray count], 1);
-                                 }
-                                 [clearCommandExpectation fulfill];
-                             }];
-    [self waitForExpectations:@[ clearCommandExpectation ] timeout:kTimeoutInSeconds];
-    if (offReportExpectation) {
-        [self waitForExpectations:@[ offReportExpectation ] timeout:kTimeoutInSeconds];
-    }
-
     // Set up expectations for report
     XCTestExpectation * reportExpectation = [self expectationWithDescription:@"The 1st subscriber received OnOff attribute report"];
     firstReportHandler = ^(id _Nullable values, NSError * _Nullable error) {
-        XCTAssertNil(error);
-
-        {
-            XCTAssertTrue([values isKindOfClass:[NSArray class]]);
-            NSDictionary * result = values[0];
-            MTRAttributePath * path = result[@"attributePath"];
-            XCTAssertEqual([path.endpoint unsignedIntegerValue], 1);
-            XCTAssertEqual([path.cluster unsignedIntegerValue], 6);
-            XCTAssertEqual([path.attribute unsignedIntegerValue], 0);
-            XCTAssertTrue([result[@"data"] isKindOfClass:[NSDictionary class]]);
-            XCTAssertTrue([result[@"data"][@"type"] isEqualToString:@"Boolean"]);
-            XCTAssertEqual([result[@"data"][@"value"] boolValue], YES);
-        }
+        XCTAssertEqual([self extractOnOffValueFromReport:values error:error], YES);
         [reportExpectation fulfill];
     };
 
     XCTestExpectation * secondReportExpectation =
         [self expectationWithDescription:@"The 2nd subscriber received CurrentLevel attribute report"];
     secondReportHandler = ^(id _Nullable values, NSError * _Nullable error) {
-        XCTAssertNil(error);
-
-        {
-            XCTAssertTrue([values isKindOfClass:[NSArray class]]);
-            NSDictionary * result = values[0];
-            MTRAttributePath * path = result[@"attributePath"];
-            XCTAssertEqual([path.endpoint unsignedIntegerValue], 1);
-            XCTAssertEqual([path.cluster unsignedIntegerValue], 8);
-            XCTAssertEqual([path.attribute unsignedIntegerValue], 0);
-            XCTAssertTrue([result[@"data"] isKindOfClass:[NSDictionary class]]);
-            XCTAssertTrue([result[@"data"][@"type"] isEqualToString:@"UnsignedInteger"]);
-            XCTAssertNotNil(result[@"data"][@"value"]);
-        }
+        XCTAssertEqual([self extractCurrentLevelValueFromReport:values error:error], 200);
         [secondReportExpectation fulfill];
     };
 
     // Send command to trigger attribute change
-    NSDictionary * fields = [NSDictionary dictionaryWithObjectsAndKeys:@"Structure", @"type", [NSArray array], @"value", nil];
+    NSDictionary * fields = @{ MTRTypeKey : MTRStructureValueType, MTRValueKey : @[] };
     [device invokeCommandWithEndpointID:@1
-                              clusterID:@6
-                              commandID:@1
+                              clusterID:@(MTRClusterIDTypeOnOffID)
+                              commandID:@(MTRCommandIDTypeClusterOnOffCommandOnID)
                           commandFields:fields
                      timedInvokeTimeout:nil
                                   queue:queue
@@ -1561,10 +1510,10 @@ static void (^globalReportHandler)(id _Nullable values, NSError * _Nullable erro
                                      NSArray * resultArray = values;
                                      for (NSDictionary * result in resultArray) {
                                          MTRCommandPath * path = result[@"commandPath"];
-                                         XCTAssertEqual([path.endpoint unsignedIntegerValue], 1);
-                                         XCTAssertEqual([path.cluster unsignedIntegerValue], 6);
-                                         XCTAssertEqual([path.command unsignedIntegerValue], 1);
-                                         XCTAssertNil(result[@"error"]);
+                                         XCTAssertEqualObjects(path.endpoint, @1);
+                                         XCTAssertEqualObjects(path.cluster, @(MTRClusterIDTypeOnOffID));
+                                         XCTAssertEqualObjects(path.command, @(MTRCommandIDTypeClusterOnOffCommandOnID));
+                                         XCTAssertNil(result[MTRErrorKey]);
                                      }
                                      XCTAssertEqual([resultArray count], 1);
                                  }

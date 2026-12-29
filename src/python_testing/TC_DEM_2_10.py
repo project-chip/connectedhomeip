@@ -39,6 +39,27 @@
 #       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
 #     factory-reset: true
 #     quiet: true
+#     # Takes about 41 seconds.
+#     tags: [slow]
+#   run2:
+#     app: ${ALL_DEVICES_APP}
+#     app-args: >
+#       --device solar-power:1
+#       --discriminator 1234
+#       --KVS kvs1
+#       --trace-to json:${TRACE_APP}.json
+#       --enable-key 000102030405060708090a0b0c0d0e0f
+#     script-args: >
+#       --storage-path admin_storage.json
+#       --commissioning-method on-network
+#       --discriminator 1234
+#       --passcode 20202021
+#       --hex-arg enableKey:000102030405060708090a0b0c0d0e0f
+#       --endpoint 3
+#       --trace-to json:${TRACE_TEST_JSON}.json
+#       --trace-to perfetto:${TRACE_TEST_PERFETTO}.perfetto
+#     factory-reset: true
+#     quiet: true
 # === END CI TEST ARGUMENTS ===
 
 """Define Matter test case TC_DEM_2_10."""
@@ -48,7 +69,7 @@ import logging
 import sys
 
 from mobly import asserts
-from TC_DEMTestBase import DEMTestBase
+from support_modules.dem_testbase import DEMTestBase
 
 import matter.clusters as Clusters
 from matter.interaction_model import Status

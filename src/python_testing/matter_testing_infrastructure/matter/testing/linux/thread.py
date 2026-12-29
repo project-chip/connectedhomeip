@@ -14,11 +14,12 @@
 #    limitations under the License.
 #
 
+import contextlib
 import logging
-import os
 import re
 import subprocess
 import threading
+import time
 from re import Pattern
 
 from matter.testing.concurrency.context import TerminablePopen
@@ -45,35 +46,59 @@ class ThreadBorderRouter(TerminablePopen[str]):
 
         radio_url = f'spinel+hdlc+forkpty:///usr/bin/env?forkpty-arg=ot-rcp&forkpty-arg={self.NODE_ID}'
         cmd = self._netns_app.wrap_cmd(['otbr-agent', '--data-path', self._datadir, '-d7',
-                                       '-v', f'-B{self._link_name_app}', radio_url])
-        super().__init__(lambda: subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='UTF-8'))
+                                       '-v', '-i', f'-B{self._link_name_app}', radio_url])
+        super().__init__(lambda: subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                                  stderr=subprocess.PIPE, text=True, encoding='UTF-8'))
 
     def resource_start(self) -> subprocess.Popen[str]:
         process = super().resource_start()
 
-        threading.Thread(name="OTBRReadStdout", target=self._otbr_read_stdout, args=(process,), daemon=True).start()
+        threading.Thread(name="OTBRReadStderr", target=self._otbr_read_stderr, args=(process,), daemon=True).start()
 
         self.expect(r'Co-processor version:', timeout=20)
         self.join_network(self._dataset)
 
         return process
 
+    def _command(self, cmd: str) -> list[str]:
+        assert self._process is not None and self._process.stdin is not None and self._process.stdout is not None
+        self._process.stdin.write(f'{cmd}\n')
+        self._process.stdin.flush()
+
+        lines: list[str] = []
+        first = True
+        while (raw := self._process.stdout.readline()):
+            # OpenThread CLI emits "> " without a trailing newline after each command.
+            line = raw.rstrip('\r\n').removeprefix('> ')
+            if first:
+                first = False
+                # Readline echoes input lines back to stdout even on a pipe.
+                if line == cmd:
+                    continue
+            if line == 'Done':
+                return lines
+            if line.startswith('Error '):
+                raise RuntimeError(f"OTBR CLI command '{cmd}' failed: {line}")
+            lines.append(line)
+        raise RuntimeError(f"otbr-agent closed stdout during '{cmd}'")
+
     def join_network(self, dataset: str) -> None:
-        status = os.system(
-            f'ot-ctl dataset init tlvs {dataset} &&'
-            'ot-ctl dataset commit active &&'
-            'ot-ctl ifconfig up &&'
-            'ot-ctl routerselectionjitter 1 &&'
-            'ot-ctl thread start &&'
-            'ot-ctl state leader &&'
-            'while ! ot-ctl state | grep -q leader; do sleep 1; done &&'
-            'ot-ctl netdata show &&'
-            'ot-ctl srp server enable &&'
-            'while ! ot-ctl br state | grep -q running; do sleep 1; done &&'
-            'echo TBR ready'
-        )
-        if status != 0:
-            raise RuntimeError("Failed to control Thread Border Router")
+        for cmd in (
+            f'dataset init tlvs {dataset}',
+            'dataset commit active',
+            'ifconfig up',
+            'routerselectionjitter 1',
+            'thread start',
+            'state leader',
+        ):
+            self._command(cmd)
+        while 'leader' not in self._command('state'):
+            time.sleep(1)
+        self._command('netdata show')
+        self._command('srp server enable')
+        while 'running' not in self._command('br state'):
+            time.sleep(1)
+        log.info('TBR ready')
 
         self.expect(r'Sent RA on infra netif', timeout=15)
 
@@ -83,22 +108,18 @@ class ThreadBorderRouter(TerminablePopen[str]):
         if not self._event.wait(timeout):
             raise TimeoutError(f'Failed to expect: {pattern}')
 
-    def _otbr_read_stdout(self, otbr: subprocess.Popen[str]) -> None:
-        assert otbr.stdout is not None, "stdout must be set to subprocess.PIPE"
-        while (line := otbr.stdout.readline()):
-            log.info(line.strip())
-            if self._event.is_set():
-                continue
-            if not self._pattern:
-                continue
-            if self._pattern.search(line):
-                self._event.set()
+    def _otbr_read_stderr(self, otbr: subprocess.Popen[str]) -> None:
+        assert otbr.stderr is not None, "stderr must be set to subprocess.PIPE"
+        with contextlib.suppress(ValueError):
+            while (line := otbr.stderr.readline()):
+                log.info("%s", line.strip())
+                if self._event.is_set() or not self._pattern:
+                    continue
+                if self._pattern.search(line):
+                    self._event.set()
 
     def get_border_agent_port(self) -> int:
-        cmd = self._netns_app.wrap_cmd('ot-ctl ba port')
-        output = subprocess.check_output(cmd, text=True)
-        # ot-ctl output includes the port number followed by "Done"
-        # Using regex to find the first number in the output
+        output = '\n'.join(self._command('ba port'))
         match = re.search(r'(\d+)', output)
         if not match:
             raise RuntimeError(f"Failed to parse border agent port from: {output}")

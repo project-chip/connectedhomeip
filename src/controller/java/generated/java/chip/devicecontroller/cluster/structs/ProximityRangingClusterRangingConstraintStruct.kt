@@ -26,6 +26,7 @@ import matter.tlv.TlvWriter
 class ProximityRangingClusterRangingConstraintStruct(
   val technology: UInt,
   val role: UInt,
+  val BLTCSMode: Optional<UInt>,
   val enabled: Optional<Boolean>,
   val minRangingInterval: Optional<ULong>,
   val maxSessionDuration: Optional<ULong>,
@@ -35,6 +36,7 @@ class ProximityRangingClusterRangingConstraintStruct(
     append("ProximityRangingClusterRangingConstraintStruct {\n")
     append("\ttechnology : $technology\n")
     append("\trole : $role\n")
+    append("\tBLTCSMode : $BLTCSMode\n")
     append("\tenabled : $enabled\n")
     append("\tminRangingInterval : $minRangingInterval\n")
     append("\tmaxSessionDuration : $maxSessionDuration\n")
@@ -47,6 +49,10 @@ class ProximityRangingClusterRangingConstraintStruct(
       startStructure(tlvTag)
       put(ContextSpecificTag(TAG_TECHNOLOGY), technology)
       put(ContextSpecificTag(TAG_ROLE), role)
+      if (BLTCSMode.isPresent) {
+        val optBLTCSMode = BLTCSMode.get()
+        put(ContextSpecificTag(TAG_BLTCS_MODE), optBLTCSMode)
+      }
       if (enabled.isPresent) {
         val optenabled = enabled.get()
         put(ContextSpecificTag(TAG_ENABLED), optenabled)
@@ -70,6 +76,7 @@ class ProximityRangingClusterRangingConstraintStruct(
   companion object {
     private const val TAG_TECHNOLOGY = 0
     private const val TAG_ROLE = 1
+    private const val TAG_BLTCS_MODE = 2
     private const val TAG_ENABLED = 3
     private const val TAG_MIN_RANGING_INTERVAL = 4
     private const val TAG_MAX_SESSION_DURATION = 5
@@ -79,6 +86,12 @@ class ProximityRangingClusterRangingConstraintStruct(
       tlvReader.enterStructure(tlvTag)
       val technology = tlvReader.getUInt(ContextSpecificTag(TAG_TECHNOLOGY))
       val role = tlvReader.getUInt(ContextSpecificTag(TAG_ROLE))
+      val BLTCSMode =
+        if (tlvReader.isNextTag(ContextSpecificTag(TAG_BLTCS_MODE))) {
+          Optional.of(tlvReader.getUInt(ContextSpecificTag(TAG_BLTCS_MODE)))
+        } else {
+          Optional.empty()
+        }
       val enabled =
         if (tlvReader.isNextTag(ContextSpecificTag(TAG_ENABLED))) {
           Optional.of(tlvReader.getBoolean(ContextSpecificTag(TAG_ENABLED)))
@@ -109,6 +122,7 @@ class ProximityRangingClusterRangingConstraintStruct(
       return ProximityRangingClusterRangingConstraintStruct(
         technology,
         role,
+        BLTCSMode,
         enabled,
         minRangingInterval,
         maxSessionDuration,

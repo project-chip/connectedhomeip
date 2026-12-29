@@ -33,12 +33,6 @@ menu "Demo"
         config DEVICE_TYPE_ESP32_DEVKITC
             bool "ESP32-DevKitC"
             depends on IDF_TARGET_ESP32
-        config DEVICE_TYPE_ESP32_WROVER_KIT
-            bool "ESP32-WROVER-KIT_V4.1"
-            depends on IDF_TARGET_ESP32
-        config DEVICE_TYPE_M5STACK
-            bool "M5Stack"
-            depends on IDF_TARGET_ESP32
         config DEVICE_TYPE_ESP32_C3_DEVKITM
             bool "ESP32C3-DevKitM"
             depends on IDF_TARGET_ESP32C3
@@ -68,22 +62,6 @@ menu "Demo"
           bool "BLE / On-Network"
     endchoice
 
-    # NOTE: This config is not displayed as a input in the Kconfig menu, as its value is
-    # entirely derived from the Device Type choice.  However the CONFIG_EXAMPLE_DISPLAY_TYPE
-    # define that is produced is needed to configure the TFT library correctly.
-    config TFT_PREDEFINED_DISPLAY_TYPE
-        int
-        range 0 5
-        default 0 if DEVICE_TYPE_ESP32_DEVKITC
-        default 0 if DEVICE_TYPE_ESP32_C3_DEVKITM
-        default 3 if DEVICE_TYPE_M5STACK
-        default 4 if DEVICE_TYPE_ESP32_WROVER_KIT
-
-    config HAVE_DISPLAY
-        bool
-        default y if DEVICE_TYPE_M5STACK || DEVICE_TYPE_ESP32_WROVER_KIT
-        default n if !(DEVICE_TYPE_M5STACK || DEVICE_TYPE_ESP32_WROVER_KIT)
-
     config RENDEZVOUS_MODE
        int
        range 0 8
@@ -93,13 +71,6 @@ menu "Demo"
        default 4 if RENDEZVOUS_MODE_ON_NETWORK
        default 5 if RENDEZVOUS_MODE_SOFTAP_ON_NETWORK
        default 6 if RENDEZVOUS_MODE_BLE_ON_NETWORK
-
-    config DISPLAY_AUTO_OFF
-        bool "Automatically turn off the M5Stack's Display after a few seconds"
-        default "y"
-        depends on DEVICE_TYPE_M5STACK
-        help
-            To reduce wear and heat the M5Stack's Display is automatically switched off after a few seconds
 
 endmenu
 

@@ -19,6 +19,7 @@
 #import "MTRDeviceController_Internal.h"
 #import "MTRLogging_Internal.h"
 #import "MTRServerAttribute_Internal.h"
+#import "MTRServerClusterInterface.h"
 #import "MTRServerEndpoint_Internal.h"
 #import "MTRUnfairLock.h"
 #import "NSDataSpanConversion.h"
@@ -26,21 +27,29 @@
 #import <Matter/MTRClusterConstants.h>
 #import <Matter/MTRServerAttribute.h>
 
-#include <app/reporting/reporting.h>
 #include <lib/core/CHIPError.h>
 #include <lib/core/DataModelTypes.h>
 #include <lib/support/SafeInt.h>
 #import <os/lock.h>
+#include <platform/LockTracker.h>
 
 using namespace chip;
 
 MTR_DIRECT_MEMBERS
 @implementation MTRServerAttribute {
-    // _lock always protects access to _deviceController, _value,
-    // _serializedValue, and _parentCluster.
+    // _lock always protects access to _deviceController, _clusterInterface, _value,
+    // _serializedValue, _matterSerializedValue, and _parentCluster.
     os_unfair_lock _lock;
     MTRDeviceController * __weak _deviceController;
+    // Non-null from association until invalidate. Only dereferenced on the
+    // Matter queue, under _lock.
+    MTRServerClusterInterface * _clusterInterface;
     NSDictionary<NSString *, id> * _value;
+    id _serializedValue;
+    // The value the Matter stack serves. Association copies _serializedValue
+    // into it; after that it only changes on the Matter queue, where
+    // matterSerializedValue reads it without _lock.
+    id _matterSerializedValue;
     app::ConcreteClusterPath _parentCluster;
 }
 
@@ -93,6 +102,7 @@ MTR_DIRECT_MEMBERS
     _attributeID = attributeID;
     _requiredReadPrivilege = requiredReadPrivilege;
     _writable = writable;
+    _clusterInterface = nullptr;
     _parentCluster = app::ConcreteClusterPath(kInvalidEndpointId, kInvalidClusterId);
 
     // Now store the value and its serialization. This will also check that the
@@ -164,25 +174,26 @@ MTR_DIRECT_MEMBERS
     std::lock_guard lock(_lock);
 
     _value = [value copy];
+    _serializedValue = serializedValue;
 
     MTR_LOG("Attribute value updated (max chunk length %lu bytes): %@", static_cast<unsigned long>(maxChunkLength), [self _descriptionWhileLocked]); // Logs new value as part of our description.
 
     MTRDeviceController * deviceController = _deviceController;
     if (deviceController == nil) {
-        // We're not bound to a controller, so safe to directly update
-        // _serializedValue.
         if (logIfNotAssociated) {
             MTR_LOG("Not publishing value for attribute " ChipLogFormatMEI "; not bound to a controller",
                 ChipLogValueMEI(static_cast<AttributeId>(_attributeID.unsignedLongLongValue)));
         }
-        _serializedValue = serializedValue;
     } else {
+        auto attributeID = static_cast<AttributeId>(_attributeID.unsignedLongLongValue);
         [deviceController asyncDispatchToMatterQueue:^{
             std::lock_guard lock(self->_lock);
-            auto changed = ![self->_serializedValue isEqual:serializedValue];
-            self->_serializedValue = serializedValue;
-            if (changed) {
-                MatterReportingAttributeChangeCallback(self->_parentCluster.mEndpointId, self->_parentCluster.mClusterId, static_cast<AttributeId>(self->_attributeID.unsignedLongLongValue));
+            // A block that runs after invalidate finds _clusterInterface cleared.
+            // One queued before a re-association can run after it, so it reads
+            // _serializedValue when it runs.
+            if (self->_clusterInterface != nullptr && ![self->_matterSerializedValue isEqual:self->_serializedValue]) {
+                self->_matterSerializedValue = self->_serializedValue;
+                self->_clusterInterface->AttributeValueChanged(attributeID);
             }
         }
                                         errorHandler:nil];
@@ -191,24 +202,32 @@ MTR_DIRECT_MEMBERS
     return YES;
 }
 
+- (id)matterSerializedValue
+{
+    assertChipStackLockedByCurrentThread();
+    return _matterSerializedValue;
+}
+
 - (NSDictionary<NSString *, id> *)value
 {
     std::lock_guard lock(_lock);
     return [_value copy];
 }
 
-- (BOOL)associateWithController:(nullable MTRDeviceController *)controller
+- (BOOL)associateWithController:(nullable MTRDeviceController *)controller clusterInterface:(MTRServerClusterInterface *)clusterInterface
 {
     std::lock_guard lock(_lock);
 
     MTRDeviceController * existingController = _deviceController;
-    if (existingController != nil) {
+    if (existingController != nil || _clusterInterface != nullptr) {
         MTR_LOG_ERROR("Cannot associate MTRServerAttribute with controller %@; already associated with controller %@",
             controller.uniqueIdentifier, existingController.uniqueIdentifier);
         return NO;
     }
 
+    _matterSerializedValue = _serializedValue;
     _deviceController = controller;
+    _clusterInterface = clusterInterface;
 
     MTR_LOG("Associated %@ with controller", [self _descriptionWhileLocked]);
 
@@ -220,6 +239,7 @@ MTR_DIRECT_MEMBERS
     std::lock_guard lock(_lock);
 
     _deviceController = nil;
+    _clusterInterface = nullptr;
 }
 
 - (BOOL)addToCluster:(const app::ConcreteClusterPath &)cluster

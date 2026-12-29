@@ -881,6 +881,8 @@ bool CommandIsFabricScoped(ClusterId aCluster, CommandId aCommand)
     case Clusters::OtaSoftwareUpdateRequestor::Id: {
         switch (aCommand)
         {
+        case Clusters::OtaSoftwareUpdateRequestor::Commands::AnnounceOTAProvider::Id:
+            return true;
         default:
             return false;
         }
@@ -1246,13 +1248,6 @@ bool CommandIsFabricScoped(ClusterId aCluster, CommandId aCommand)
         }
     }
     case Clusters::ElectricalAlarm::Id: {
-        switch (aCommand)
-        {
-        default:
-            return false;
-        }
-    }
-    case Clusters::ElectricalProtectionAlarm::Id: {
         switch (aCommand)
         {
         default:

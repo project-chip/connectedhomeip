@@ -20,19 +20,17 @@
 #include "esp_log.h"
 #include "esp_system.h"
 
+#include "sdkconfig.h"
+
 #include "AppTask.h"
 #include "Button.h"
-#include "Globals.h"
-#if CONFIG_HAVE_DISPLAY
-#include "ScreenManager.h"
-#endif
 #include <lib/support/CodeUtils.h>
 #include <platform/CHIPDeviceLayer.h>
 #include <vector>
 
 static const char TAG[] = "Button.cpp";
 
-extern Button gButtons[BUTTON_NUMBER];
+Button gButtons[BUTTON_NUMBER] = { Button((gpio_num_t) CONFIG_BUTTON_GPIO) };
 
 Button::Button() {}
 

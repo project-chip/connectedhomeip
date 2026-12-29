@@ -38,6 +38,24 @@ class PushAvStreamTransportServer;
  * @brief Defines interfaces for implementing application-specific logic for the PushAvStreamTransport Delegate.
  *
  * This class provides interfaces for command handling and loading of allocated streams.
+ *
+ * The server persists CurrentConnections after AllocatePushTransport(), ModifyPushTransport(), SetTransportStatus() or
+ * UpdateMotionZoneOptions() succeeds. If storing fails, the command fails and the server tries to undo the change in the
+ * delegate with a second call, so the delegate's transports match CurrentConnections:
+ *
+ * | Succeeded call          | Undone by                                                  |
+ * |-------------------------|------------------------------------------------------------|
+ * | AllocatePushTransport   | DeallocatePushTransport for the same connectionID          |
+ * | ModifyPushTransport     | ModifyPushTransport with the previous options              |
+ * | SetTransportStatus      | SetTransportStatus with the previous status, for the       |
+ * |                         | transports whose status changed                            |
+ * | UpdateMotionZoneOptions | UpdateMotionZoneOptions with the previous options          |
+ *
+ * The server logs an undo call that does not return Success and makes no further attempt, so the delegate's transport
+ * can then differ from CurrentConnections until the next command or reboot for that connection.
+ *
+ * DeallocatePushTransport() is not undone. If storing fails after it succeeds, CurrentConnections keeps the connection
+ * although the delegate no longer has its transport.
  */
 class PushAvStreamTransportDelegate
 {
@@ -125,6 +143,9 @@ public:
      *   - For Continuous trigger type: begins transmission immediately
      *   - For Command/Motion trigger: begins if trigger is active and within Time Control Bounds
      *   - Emits GeneratePushTransportBeginEvent
+     *
+     * If storing the new status fails after this returns Success, the server calls this again once for each connection
+     * whose status changed, with that connection alone and its previous status.
      */
     virtual Protocols::InteractionModel::Status SetTransportStatus(const std::vector<uint16_t> connectionIDList,
                                                                    PushAvStreamTransport::TransportStatusEnum transportStatus) = 0;
@@ -291,6 +312,9 @@ public:
 
     /**
      * @brief Sets TLS certificates for secure push transport connections.
+     *
+     * Called with the certificates of the transport's TLS endpoint before AllocatePushTransport() and before
+     * ModifyPushTransport(), so the transport uses the certificates of the endpoint it is (re)configured with.
      *
      * @param clientCertEntry Reference to buffered client certificate entry
      * @param rootCertEntry Reference to buffered root certificate entry

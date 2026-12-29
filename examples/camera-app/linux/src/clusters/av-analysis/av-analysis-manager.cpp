@@ -100,9 +100,9 @@ void AvAnalysisManager::OnAmbientContextTriggeredEvent(uint8_t namespaceId, uint
 
     // Generate our perceived context event.
     // Create our TrackedContext
-    Structs::TrackedContext::Type aTrackedContext;
-    std::vector<Structs::TrackedContext::Type> trackedContextList;
-    std::vector<Structs::TrackedContext::Type> expiredContextList;
+    Structs::TrackedContextStruct::Type aTrackedContext;
+    std::vector<Structs::TrackedContextStruct::Type> trackedContextList;
+    std::vector<Structs::TrackedContextStruct::Type> expiredContextList;
 
     aTrackedContext.identifiedContextID = identifiedContextId;
     aTrackedContext.identifiedContext   = context;
@@ -145,8 +145,8 @@ CHIP_ERROR AvAnalysisManager::TriggerSessionStart(const std::vector<uint16_t> & 
 }
 
 CHIP_ERROR
-AvAnalysisManager::TriggerPerceivedContext(const std::vector<AvAnalysis::Structs::TrackedContext::Type> & aNewContexts,
-                                           const std::vector<AvAnalysis::Structs::TrackedContext::Type> & aExpiredContexts,
+AvAnalysisManager::TriggerPerceivedContext(const std::vector<AvAnalysis::Structs::TrackedContextStruct::Type> & aNewContexts,
+                                           const std::vector<AvAnalysis::Structs::TrackedContextStruct::Type> & aExpiredContexts,
                                            chip::Optional<uint16_t> aSessionId, chip::Optional<chip::NodeId> aSourceNodeId)
 {
     AvAnalysisCluster * server = GetServer();

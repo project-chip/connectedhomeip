@@ -31,7 +31,6 @@ import matter.controller.ReadRequest
 import matter.controller.SubscribeRequest
 import matter.controller.SubscriptionState
 import matter.controller.UIntSubscriptionState
-import matter.controller.ULongSubscriptionState
 import matter.controller.UShortSubscriptionState
 import matter.controller.cluster.structs.*
 import matter.controller.model.AttributePath
@@ -75,7 +74,7 @@ class ElectricalAlarmCluster(
     object SubscriptionEstablished : AttributeListAttributeSubscriptionState()
   }
 
-  suspend fun reset(alarms: ULong, timedInvokeTimeout: Duration? = null) {
+  suspend fun reset(alarms: UInt, timedInvokeTimeout: Duration? = null) {
     val commandId: UInt = 0u
 
     val tlvWriter = TlvWriter()
@@ -96,7 +95,7 @@ class ElectricalAlarmCluster(
     logger.log(Level.FINE, "Invoke command succeeded: ${response}")
   }
 
-  suspend fun modifyEnabledAlarms(mask: ULong, timedInvokeTimeout: Duration? = null) {
+  suspend fun modifyEnabledAlarms(mask: UInt, timedInvokeTimeout: Duration? = null) {
     val commandId: UInt = 1u
 
     val tlvWriter = TlvWriter()
@@ -197,7 +196,7 @@ class ElectricalAlarmCluster(
     logger.log(Level.FINE, "Invoke command succeeded: ${response}")
   }
 
-  suspend fun readMaskAttribute(): ULong {
+  suspend fun readMaskAttribute(): UInt {
     val ATTRIBUTE_ID: UInt = 0u
 
     val attributePath =
@@ -223,7 +222,7 @@ class ElectricalAlarmCluster(
 
     // Decode the TLV data into the appropriate type
     val tlvReader = TlvReader(attributeData.data)
-    val decodedValue: ULong = tlvReader.getULong(AnonymousTag)
+    val decodedValue: UInt = tlvReader.getUInt(AnonymousTag)
 
     return decodedValue
   }
@@ -231,7 +230,7 @@ class ElectricalAlarmCluster(
   suspend fun subscribeMaskAttribute(
     minInterval: Int,
     maxInterval: Int,
-  ): Flow<ULongSubscriptionState> {
+  ): Flow<UIntSubscriptionState> {
     val ATTRIBUTE_ID: UInt = 0u
     val attributePaths =
       listOf(
@@ -250,7 +249,7 @@ class ElectricalAlarmCluster(
       when (subscriptionState) {
         is SubscriptionState.SubscriptionErrorNotification -> {
           emit(
-            ULongSubscriptionState.Error(
+            UIntSubscriptionState.Error(
               Exception(
                 "Subscription terminated with error code: ${subscriptionState.terminationCause}"
               )
@@ -267,18 +266,18 @@ class ElectricalAlarmCluster(
 
           // Decode the TLV data into the appropriate type
           val tlvReader = TlvReader(attributeData.data)
-          val decodedValue: ULong = tlvReader.getULong(AnonymousTag)
+          val decodedValue: UInt = tlvReader.getUInt(AnonymousTag)
 
-          emit(ULongSubscriptionState.Success(decodedValue))
+          emit(UIntSubscriptionState.Success(decodedValue))
         }
         SubscriptionState.SubscriptionEstablished -> {
-          emit(ULongSubscriptionState.SubscriptionEstablished)
+          emit(UIntSubscriptionState.SubscriptionEstablished)
         }
       }
     }
   }
 
-  suspend fun readLatchAttribute(): ULong? {
+  suspend fun readLatchAttribute(): UInt? {
     val ATTRIBUTE_ID: UInt = 1u
 
     val attributePath =
@@ -304,9 +303,9 @@ class ElectricalAlarmCluster(
 
     // Decode the TLV data into the appropriate type
     val tlvReader = TlvReader(attributeData.data)
-    val decodedValue: ULong? =
+    val decodedValue: UInt? =
       if (tlvReader.isNextTag(AnonymousTag)) {
-        tlvReader.getULong(AnonymousTag)
+        tlvReader.getUInt(AnonymousTag)
       } else {
         null
       }
@@ -317,7 +316,7 @@ class ElectricalAlarmCluster(
   suspend fun subscribeLatchAttribute(
     minInterval: Int,
     maxInterval: Int,
-  ): Flow<ULongSubscriptionState> {
+  ): Flow<UIntSubscriptionState> {
     val ATTRIBUTE_ID: UInt = 1u
     val attributePaths =
       listOf(
@@ -336,7 +335,7 @@ class ElectricalAlarmCluster(
       when (subscriptionState) {
         is SubscriptionState.SubscriptionErrorNotification -> {
           emit(
-            ULongSubscriptionState.Error(
+            UIntSubscriptionState.Error(
               Exception(
                 "Subscription terminated with error code: ${subscriptionState.terminationCause}"
               )
@@ -353,23 +352,23 @@ class ElectricalAlarmCluster(
 
           // Decode the TLV data into the appropriate type
           val tlvReader = TlvReader(attributeData.data)
-          val decodedValue: ULong? =
+          val decodedValue: UInt? =
             if (tlvReader.isNextTag(AnonymousTag)) {
-              tlvReader.getULong(AnonymousTag)
+              tlvReader.getUInt(AnonymousTag)
             } else {
               null
             }
 
-          decodedValue?.let { emit(ULongSubscriptionState.Success(it)) }
+          decodedValue?.let { emit(UIntSubscriptionState.Success(it)) }
         }
         SubscriptionState.SubscriptionEstablished -> {
-          emit(ULongSubscriptionState.SubscriptionEstablished)
+          emit(UIntSubscriptionState.SubscriptionEstablished)
         }
       }
     }
   }
 
-  suspend fun readStateAttribute(): ULong {
+  suspend fun readStateAttribute(): UInt {
     val ATTRIBUTE_ID: UInt = 2u
 
     val attributePath =
@@ -395,7 +394,7 @@ class ElectricalAlarmCluster(
 
     // Decode the TLV data into the appropriate type
     val tlvReader = TlvReader(attributeData.data)
-    val decodedValue: ULong = tlvReader.getULong(AnonymousTag)
+    val decodedValue: UInt = tlvReader.getUInt(AnonymousTag)
 
     return decodedValue
   }
@@ -403,7 +402,7 @@ class ElectricalAlarmCluster(
   suspend fun subscribeStateAttribute(
     minInterval: Int,
     maxInterval: Int,
-  ): Flow<ULongSubscriptionState> {
+  ): Flow<UIntSubscriptionState> {
     val ATTRIBUTE_ID: UInt = 2u
     val attributePaths =
       listOf(
@@ -422,7 +421,7 @@ class ElectricalAlarmCluster(
       when (subscriptionState) {
         is SubscriptionState.SubscriptionErrorNotification -> {
           emit(
-            ULongSubscriptionState.Error(
+            UIntSubscriptionState.Error(
               Exception(
                 "Subscription terminated with error code: ${subscriptionState.terminationCause}"
               )
@@ -439,18 +438,18 @@ class ElectricalAlarmCluster(
 
           // Decode the TLV data into the appropriate type
           val tlvReader = TlvReader(attributeData.data)
-          val decodedValue: ULong = tlvReader.getULong(AnonymousTag)
+          val decodedValue: UInt = tlvReader.getUInt(AnonymousTag)
 
-          emit(ULongSubscriptionState.Success(decodedValue))
+          emit(UIntSubscriptionState.Success(decodedValue))
         }
         SubscriptionState.SubscriptionEstablished -> {
-          emit(ULongSubscriptionState.SubscriptionEstablished)
+          emit(UIntSubscriptionState.SubscriptionEstablished)
         }
       }
     }
   }
 
-  suspend fun readSupportedAttribute(): ULong {
+  suspend fun readSupportedAttribute(): UInt {
     val ATTRIBUTE_ID: UInt = 3u
 
     val attributePath =
@@ -476,7 +475,7 @@ class ElectricalAlarmCluster(
 
     // Decode the TLV data into the appropriate type
     val tlvReader = TlvReader(attributeData.data)
-    val decodedValue: ULong = tlvReader.getULong(AnonymousTag)
+    val decodedValue: UInt = tlvReader.getUInt(AnonymousTag)
 
     return decodedValue
   }
@@ -484,7 +483,7 @@ class ElectricalAlarmCluster(
   suspend fun subscribeSupportedAttribute(
     minInterval: Int,
     maxInterval: Int,
-  ): Flow<ULongSubscriptionState> {
+  ): Flow<UIntSubscriptionState> {
     val ATTRIBUTE_ID: UInt = 3u
     val attributePaths =
       listOf(
@@ -503,7 +502,7 @@ class ElectricalAlarmCluster(
       when (subscriptionState) {
         is SubscriptionState.SubscriptionErrorNotification -> {
           emit(
-            ULongSubscriptionState.Error(
+            UIntSubscriptionState.Error(
               Exception(
                 "Subscription terminated with error code: ${subscriptionState.terminationCause}"
               )
@@ -520,12 +519,12 @@ class ElectricalAlarmCluster(
 
           // Decode the TLV data into the appropriate type
           val tlvReader = TlvReader(attributeData.data)
-          val decodedValue: ULong = tlvReader.getULong(AnonymousTag)
+          val decodedValue: UInt = tlvReader.getUInt(AnonymousTag)
 
-          emit(ULongSubscriptionState.Success(decodedValue))
+          emit(UIntSubscriptionState.Success(decodedValue))
         }
         SubscriptionState.SubscriptionEstablished -> {
-          emit(ULongSubscriptionState.SubscriptionEstablished)
+          emit(UIntSubscriptionState.SubscriptionEstablished)
         }
       }
     }

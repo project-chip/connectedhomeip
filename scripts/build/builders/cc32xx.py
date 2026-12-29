@@ -23,20 +23,15 @@ from .gn import GnBuilder
 
 class cc32xxApp(Enum):
     LOCK = auto()
-    AIR_PURIFIER = auto()
 
     def ExampleName(self):
         if self == cc32xxApp.LOCK:
             return 'lock-app'
-        if self == cc32xxApp.AIR_PURIFIER:
-            return 'air-purifier-app'
         raise Exception(f'Unknown app type: {self!r}')
 
     def AppNamePrefix(self):
         if self == cc32xxApp.LOCK:
             return 'chip-CC3235SF_LAUNCHXL-lock-example'
-        if self == cc32xxApp.AIR_PURIFIER:
-            return 'chip-CC3235SF_LAUNCHXL-air-purifier-example'
         raise Exception(f'Unknown app type: {self!r}')
 
     def BuildRoot(self, root):
@@ -69,8 +64,6 @@ class cc32xxBuilder(GnBuilder):
     @lock_output_dir
     def build_outputs(self):
         if (self.app == cc32xxApp.LOCK):
-            extensions = ["out", "bin"]
-        elif (self.app == cc32xxApp.AIR_PURIFIER):
             extensions = ["out", "bin"]
         else:
             raise Exception(f'Unknown app type: {self.app!r}')

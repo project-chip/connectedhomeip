@@ -178,4 +178,31 @@ config CHIP_LAST_FABRIC_REMOVED_ACTION_DELAY
 	  After removing the last fabric the device will wait for the defined time and then perform
 	  an action chosen by the CHIP_LAST_FABRIC_REMOVED_ACTION option. This schedule will allow for
 	  avoiding race conditions before the device removes non-volatile data.
+
+# Selected and implied here rather than in Kconfig, which the generic Zephyr
+# CHIP module parses for all platforms. A CHIP_WIFI default of another platform
+# or application that depends on one of these symbols (e.g. WIFI, or OPENTHREAD,
+# which depends on NETWORKING) forms a dependency loop with them, even when the
+# nRF Connect platform condition disables them.
+# See config/common/cmake/Kconfig for full definition
+config CHIP_WIFI
+	select WIFI_NRF70
+	select WIFI
+	select WIFI_NM_WPA_SUPPLICANT
+	select NETWORKING
+	imply NRF_SECURITY
+	imply MBEDTLS_ENTROPY_C
+	imply MBEDTLS_PSA_CRYPTO_C
+	imply NET_STATISTICS
+	imply NET_L2_ETHERNET
+	imply NET_PKT_TXTIME
+	imply NET_PKT_TIMESTAMP
+	imply BUILD_OUTPUT_META
+	imply USE_DT_CODE_PARTITION # might be removed when the OTA is enabled
+	imply NET_IPV6_ND # enable Neighbor Discovery to handle Router Advertisements
+	imply NET_IPV6_NBR_CACHE
+	imply NET_STATISTICS_IPV6
+	imply NET_STATISTICS_USER_API
+	imply NET_CONFIG_NEED_IPV6
+
 endif # CHIP

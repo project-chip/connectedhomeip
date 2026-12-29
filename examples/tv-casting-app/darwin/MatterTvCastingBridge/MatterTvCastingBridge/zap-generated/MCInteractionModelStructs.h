@@ -47,6 +47,7 @@
 @property (nonatomic, copy) NSString * _Nullable artist;
 @property (nonatomic, copy) NSString * _Nullable album;
 @property (nonatomic, copy) NSString * _Nullable track;
+@property (nonatomic, copy) NSString * _Nullable imageURL;
 @end
 
 @interface MCApplicationBasicClusterApplicationStruct : NSObject <NSCopying>
@@ -120,27 +121,27 @@
 @end
 
 // MTR_PROVISIONALLY_AVAILABLE
-@interface MCContentLauncherClusterContentAppInfo : NSObject <NSCopying>
+@interface MCContentLauncherClusterContentAppInfoStruct : NSObject <NSCopying>
 @property (nonatomic, copy) NSNumber * _Nonnull contentAppVendorID;
 @property (nonatomic, copy) NSNumber * _Nonnull contentAppProductID;
 @property (nonatomic, copy) NSString * _Nonnull data;
 @end
 
 // MTR_PROVISIONALLY_AVAILABLE
-@interface MCContentLauncherClusterLaunchUrlInfo : NSObject <NSCopying>
+@interface MCContentLauncherClusterLaunchURLInfoStruct : NSObject <NSCopying>
 @property (nonatomic, copy) NSString * _Nonnull url;
 @property (nonatomic, copy) NSString * _Nullable data;
 @property (nonatomic, copy) NSString * _Nullable contentType;
 @property (nonatomic, copy) NSArray * _Nullable contentHeaders;
 @property (nonatomic, copy) NSNumber * _Nullable offsetMillisecs;
 @property (nonatomic, copy) NSNumber * _Nullable queueType;
-@property (nonatomic, copy) NSString * _Nullable nextUrl;
+@property (nonatomic, copy) NSString * _Nullable nextURL;
 @end
 
 // MTR_PROVISIONALLY_AVAILABLE
-@interface MCContentLauncherClusterReplicationInfo : NSObject <NSCopying>
-@property (nonatomic, copy) MCContentLauncherClusterLaunchUrlInfo * _Nullable launchUrlInfo;
-@property (nonatomic, copy) MCContentLauncherClusterContentAppInfo * _Nullable contentAppInfo;
+@interface MCContentLauncherClusterReplicationInfoStruct : NSObject <NSCopying>
+@property (nonatomic, copy) MCContentLauncherClusterLaunchURLInfoStruct * _Nullable launchURLInfo;
+@property (nonatomic, copy) MCContentLauncherClusterContentAppInfoStruct * _Nullable contentAppInfo;
 @end
 
 // MTR_PROVISIONALLY_AVAILABLE

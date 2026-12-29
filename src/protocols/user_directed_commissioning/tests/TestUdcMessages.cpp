@@ -35,6 +35,20 @@ ByteSpan GetSpan(char * key)
     key[len] = '1';
     return ByteSpan(Uint8::from_char(key), len);
 }
+
+CHIP_ERROR EncodeIdentificationDeclaration(IdentificationDeclaration & id, System::PacketBufferHandle & payload)
+{
+    uint8_t idBuffer[IdentificationDeclaration::kUdcTLVDataMaxBytes];
+    uint32_t length = id.WritePayload(idBuffer, sizeof(idBuffer));
+    VerifyOrReturnError(length != 0, CHIP_ERROR_INTERNAL);
+
+    payload = MessagePacketBuffer::NewWithData(idBuffer, length);
+    VerifyOrReturnError(!payload.IsNull(), CHIP_ERROR_NO_MEMORY);
+
+    UserDirectedCommissioningClient client;
+    return client.EncodeUDCMessage(payload);
+}
+
 class DLL_EXPORT TestCallback : public UserConfirmationProvider, public InstanceNameResolver
 {
 public:
@@ -48,6 +62,12 @@ public:
 
     void OnCommissionerPasscodeReady(UDCClientState state) {}
 
+    void OnFixedPasscodeCommissioningReady(UDCClientState state)
+    {
+        mOnFixedPasscodeCommissioningReadyCalled = true;
+        mState                                   = state;
+    }
+
     void FindCommissionableNode(const char * instanceName)
     {
         mFindCommissionableNodeCalled = true;
@@ -59,6 +79,7 @@ public:
     const char * mInstanceName = nullptr;
 
     bool mOnUserDirectedCommissioningRequestCalled = false;
+    bool mOnFixedPasscodeCommissioningReadyCalled  = false;
     bool mFindCommissionableNodeCalled             = false;
 };
 
@@ -138,6 +159,8 @@ TEST_F(TestUdcMessages, TestUDCServerUserConfirmationProvider)
     EXPECT_STREQ(state->GetInstanceName(), instanceName2);
     EXPECT_STREQ(state->GetDeviceName(), deviceName2);
     EXPECT_EQ(state->GetLongDiscriminator(), disc2);
+    EXPECT_EQ(state->GetCdPort(), nodeData2.port);
+    EXPECT_EQ(state->GetPeerAddress().GetPort(), nodeData2.port);
 
     // test non-empty UserConfirmationProvider
     udcServer.SetUserConfirmationProvider(&testCallback);
@@ -148,6 +171,51 @@ TEST_F(TestUdcMessages, TestUDCServerUserConfirmationProvider)
     udcServer.OnCommissionableNodeFound(discNodeData2);
     EXPECT_TRUE(testCallback.mOnUserDirectedCommissioningRequestCalled);
     EXPECT_STREQ(testCallback.mState.GetInstanceName(), instanceName2);
+}
+
+TEST_F(TestUdcMessages, TestFixedPasscodeReadyRequiresMatchingSource)
+{
+    UserDirectedCommissioningServer udcServer;
+    TestCallback testCallback;
+    DeviceTransportMgr transportMgr;
+    const char * instanceName = "fixed-ready";
+
+    Inet::IPAddress expectedAddress;
+    Inet::IPAddress mismatchedAddress;
+    ASSERT_TRUE(Inet::IPAddress::FromString("fd00::1", expectedAddress));
+    ASSERT_TRUE(Inet::IPAddress::FromString("fd00::2", mismatchedAddress));
+
+    udcServer.SetUserConfirmationProvider(&testCallback);
+    udcServer.SetUDCClientProcessingState(const_cast<char *>(instanceName),
+                                          UDCClientProcessingState::kWaitingForFixedPasscodeCommissioningReady);
+    UDCClientState * state = udcServer.GetUDCClients().FindUDCClientState(instanceName);
+    ASSERT_NE(nullptr, state);
+
+    constexpr uint16_t kOriginalPasePort = 5540;
+    constexpr uint16_t kReadyPasePort    = 5550;
+    state->SetPeerAddress(Transport::PeerAddress::UDP(expectedAddress, kOriginalPasePort));
+
+    IdentificationDeclaration id;
+    id.SetInstanceName(instanceName);
+    id.SetFixedPasscodeCommissioningReady(true);
+    id.SetCdPort(kReadyPasePort);
+
+    transportMgr.SetSessionManager(&udcServer);
+
+    System::PacketBufferHandle payload;
+    ASSERT_EQ(CHIP_NO_ERROR, EncodeIdentificationDeclaration(id, payload));
+    transportMgr.HandleMessageReceived(Transport::PeerAddress::UDP(mismatchedAddress, 11100), std::move(payload));
+
+    EXPECT_FALSE(testCallback.mOnFixedPasscodeCommissioningReadyCalled);
+    EXPECT_EQ(UDCClientProcessingState::kWaitingForFixedPasscodeCommissioningReady, state->GetUDCClientProcessingState());
+    EXPECT_EQ(kOriginalPasePort, state->GetPeerAddress().GetPort());
+
+    ASSERT_EQ(CHIP_NO_ERROR, EncodeIdentificationDeclaration(id, payload));
+    transportMgr.HandleMessageReceived(Transport::PeerAddress::UDP(expectedAddress, 11100), std::move(payload));
+
+    EXPECT_TRUE(testCallback.mOnFixedPasscodeCommissioningReadyCalled);
+    EXPECT_EQ(UDCClientProcessingState::kObtainingOnboardingPayload, state->GetUDCClientProcessingState());
+    EXPECT_EQ(kReadyPasePort, state->GetPeerAddress().GetPort());
 }
 
 #if 0
@@ -426,6 +494,8 @@ TEST_F(TestUdcMessages, TestUDCIdentificationDeclaration)
     id.SetCommissionerPasscode(true);
     id.SetCommissionerPasscodeReady(true);
     id.SetPasscodeLength(passcodeLength);
+    id.SetFixedPasscodeCommissioningSupported(true);
+    id.SetFixedPasscodeCommissioningReady(true);
 
     EXPECT_TRUE(id.HasDiscoveryInfo());
     EXPECT_STREQ(id.GetInstanceName(), instanceName);
@@ -447,6 +517,8 @@ TEST_F(TestUdcMessages, TestUDCIdentificationDeclaration)
     EXPECT_EQ(id.GetCommissionerPasscode(), true);
     EXPECT_EQ(id.GetCommissionerPasscodeReady(), true);
     EXPECT_EQ(id.GetPasscodeLength(), passcodeLength);
+    EXPECT_TRUE(id.GetFixedPasscodeCommissioningSupported());
+    EXPECT_TRUE(id.GetFixedPasscodeCommissioningReady());
 
     // TODO: add an ip
 
@@ -477,6 +549,8 @@ TEST_F(TestUdcMessages, TestUDCIdentificationDeclaration)
     EXPECT_EQ(id.GetCommissionerPasscode(), idOut.GetCommissionerPasscode());
     EXPECT_EQ(id.GetCommissionerPasscodeReady(), idOut.GetCommissionerPasscodeReady());
     EXPECT_EQ(id.GetPasscodeLength(), idOut.GetPasscodeLength());
+    EXPECT_EQ(id.GetFixedPasscodeCommissioningSupported(), idOut.GetFixedPasscodeCommissioningSupported());
+    EXPECT_EQ(id.GetFixedPasscodeCommissioningReady(), idOut.GetFixedPasscodeCommissioningReady());
 
     // TODO: remove following "force-fail" debug line
     // NL_TEST_ASSERT(inSuite, rotatingIdLen != id.GetRotatingIdLength());
@@ -662,6 +736,7 @@ TEST_F(TestUdcMessages, TestUDCCommissionerDeclaration)
     id.SetCommissionerPasscode(true);
     id.SetQRCodeDisplayed(true);
     id.SetPasscodeLength(8);
+    id.SetFixedPasscodeCommissioningSelected(true);
 
     EXPECT_EQ(errorCode, id.GetErrorCode());
     EXPECT_EQ(id.GetNeedsPasscode(), true);
@@ -670,6 +745,7 @@ TEST_F(TestUdcMessages, TestUDCCommissionerDeclaration)
     EXPECT_EQ(id.GetCommissionerPasscode(), true);
     EXPECT_EQ(id.GetQRCodeDisplayed(), true);
     EXPECT_EQ(id.GetPasscodeLength(), 8);
+    EXPECT_TRUE(id.GetFixedPasscodeCommissioningSelected());
 
     uint8_t idBuffer[500];
     id.WritePayload(idBuffer, sizeof(idBuffer));
@@ -684,4 +760,5 @@ TEST_F(TestUdcMessages, TestUDCCommissionerDeclaration)
     EXPECT_EQ(id.GetCommissionerPasscode(), idOut.GetCommissionerPasscode());
     EXPECT_EQ(id.GetQRCodeDisplayed(), idOut.GetQRCodeDisplayed());
     EXPECT_EQ(id.GetPasscodeLength(), idOut.GetPasscodeLength());
+    EXPECT_EQ(id.GetFixedPasscodeCommissioningSelected(), idOut.GetFixedPasscodeCommissioningSelected());
 }

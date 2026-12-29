@@ -60,16 +60,16 @@ const WaterValveConfig kValveConfig3 = {
     .tsTracker          = nullptr,
 };
 const EndpointComposition::SemanticTag kValve1[] = {
-    { .namespaceID = CommonNamespace::kLocationId, .tag = kLocationZoneTag },
-    { .namespaceID = CommonNamespace::kNumberId, .tag = 1 },
+    { .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kLocation), .tag = kLocationZoneTag },
+    { .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kNumber), .tag = 1 },
 };
 const EndpointComposition::SemanticTag kValve2[] = {
-    { .namespaceID = CommonNamespace::kLocationId, .tag = kLocationZoneTag },
-    { .namespaceID = CommonNamespace::kNumberId, .tag = 2 },
+    { .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kLocation), .tag = kLocationZoneTag },
+    { .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kNumber), .tag = 2 },
 };
 const EndpointComposition::SemanticTag kValve3[] = {
-    { .namespaceID = CommonNamespace::kLocationId, .tag = kLocationZoneTag },
-    { .namespaceID = CommonNamespace::kNumberId, .tag = 3 },
+    { .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kLocation), .tag = kLocationZoneTag },
+    { .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kNumber), .tag = 3 },
 };
 
 } // namespace
