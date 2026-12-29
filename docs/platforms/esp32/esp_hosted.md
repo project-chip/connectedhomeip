@@ -11,24 +11,19 @@ co-processor for
 
 ## Add ESP-Hosted to the application
 
-The application declares ESP-Hosted and `esp_wifi_remote` in its
-`main/idf_component.yml`. The Matter SDK does not depend on a version itself; it
-uses the headers of ESP-Hosted when the application includes the component.
-ESP-Hosted 3.x is required (ESP-IDF v5.5 or later). As in the all-clusters-app
-and lighting-app examples:
+The Matter SDK does not depend on a version of ESP-Hosted itself; it uses the
+headers of ESP-Hosted when the application includes the component. ESP-Hosted 3.x
+is required (ESP-IDF v5.5 or later). Add ESP-Hosted and `esp_wifi_remote` to the
+application, in its project directory:
 
-```yaml
-dependencies:
-    espressif/esp_hosted:
-        version: "3.1.0"
-        rules:
-            - if: "target in [esp32p4]"
-
-    espressif/esp_wifi_remote:
-        version: "1.6.5"
-        rules:
-            - if: "target in [esp32p4]"
 ```
+idf.py add-dependency "espressif/esp_hosted^3.1.0"
+idf.py add-dependency "espressif/esp_wifi_remote^1.6.5"
+```
+
+This adds both to `main/idf_component.yml` for every target. An application that
+also builds for SoCs with built-in Wi-Fi limits them to the ESP32-P4 with a rule
+there, as the all-clusters-app, all-devices-app and lighting-app examples do.
 
 ## Setup the slave co-processor
 
