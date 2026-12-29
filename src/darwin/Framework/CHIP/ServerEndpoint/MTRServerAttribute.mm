@@ -38,16 +38,18 @@ using namespace chip;
 MTR_DIRECT_MEMBERS
 @implementation MTRServerAttribute {
     // _lock always protects access to _deviceController, _clusterInterface, _value,
-    // _serializedValue, and _parentCluster.
+    // _serializedValue, _matterSerializedValue, and _parentCluster.
     os_unfair_lock _lock;
     MTRDeviceController * __weak _deviceController;
     // Non-null from association until invalidate. Only dereferenced on the
     // Matter queue, under _lock.
     MTRServerClusterInterface * _clusterInterface;
     NSDictionary<NSString *, id> * _value;
-    // The value the Matter stack serves. While bound to a controller, it only
-    // changes on the Matter queue, where serializedValue reads it without _lock.
     id _serializedValue;
+    // The value the Matter stack serves. Association copies _serializedValue
+    // into it; after that it only changes on the Matter queue, where
+    // matterSerializedValue reads it without _lock.
+    id _matterSerializedValue;
     app::ConcreteClusterPath _parentCluster;
 }
 
@@ -172,26 +174,25 @@ MTR_DIRECT_MEMBERS
     std::lock_guard lock(_lock);
 
     _value = [value copy];
+    _serializedValue = serializedValue;
 
     MTR_LOG("Attribute value updated (max chunk length %lu bytes): %@", static_cast<unsigned long>(maxChunkLength), [self _descriptionWhileLocked]); // Logs new value as part of our description.
 
     MTRDeviceController * deviceController = _deviceController;
     if (deviceController == nil) {
-        // We're not bound to a controller, so safe to directly update
-        // _serializedValue.
         if (logIfNotAssociated) {
             MTR_LOG("Not publishing value for attribute " ChipLogFormatMEI "; not bound to a controller",
                 ChipLogValueMEI(static_cast<AttributeId>(_attributeID.unsignedLongLongValue)));
         }
-        _serializedValue = serializedValue;
     } else {
         auto attributeID = static_cast<AttributeId>(_attributeID.unsignedLongLongValue);
         [deviceController asyncDispatchToMatterQueue:^{
             std::lock_guard lock(self->_lock);
-            auto changed = ![self->_serializedValue isEqual:serializedValue];
-            self->_serializedValue = serializedValue;
             // A block that runs after invalidate finds _clusterInterface cleared.
-            if (changed && self->_clusterInterface != nullptr) {
+            // One queued before a re-association can run after it, so it reads
+            // _serializedValue when it runs.
+            if (self->_clusterInterface != nullptr && ![self->_matterSerializedValue isEqual:self->_serializedValue]) {
+                self->_matterSerializedValue = self->_serializedValue;
                 self->_clusterInterface->AttributeValueChanged(attributeID);
             }
         }
@@ -201,10 +202,10 @@ MTR_DIRECT_MEMBERS
     return YES;
 }
 
-- (id)serializedValue
+- (id)matterSerializedValue
 {
     assertChipStackLockedByCurrentThread();
-    return _serializedValue;
+    return _matterSerializedValue;
 }
 
 - (NSDictionary<NSString *, id> *)value
@@ -224,6 +225,7 @@ MTR_DIRECT_MEMBERS
         return NO;
     }
 
+    _matterSerializedValue = _serializedValue;
     _deviceController = controller;
     _clusterInterface = clusterInterface;
 

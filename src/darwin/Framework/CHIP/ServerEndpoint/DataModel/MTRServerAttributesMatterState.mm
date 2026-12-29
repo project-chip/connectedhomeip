@@ -99,7 +99,7 @@ CHIP_ERROR MTRServerAttributesMatterState::AppendAttributeEntries(ReadOnlyBuffer
             continue;
         }
         BitFlags<DataModel::AttributeQualityFlags> qualities;
-        qualities.Set(DataModel::AttributeQualityFlags::kListAttribute, [attribute.serializedValue isKindOfClass:NSArray.class]);
+        qualities.Set(DataModel::AttributeQualityFlags::kListAttribute, [attribute.matterSerializedValue isKindOfClass:NSArray.class]);
         ReturnErrorOnFailure(builder.Append(
             DataModel::AttributeEntry(attributeId, qualities, ReadPrivilegeFor(attribute.requiredReadPrivilege), std::nullopt)));
     }
@@ -113,7 +113,7 @@ std::optional<CHIP_ERROR> MTRServerAttributesMatterState::Read(AttributeId attri
     MTRServerAttribute * attribute = Find(attributeId);
     VerifyOrReturnValue(attribute != nil, std::nullopt);
 
-    id value = attribute.serializedValue;
+    id value = attribute.matterSerializedValue;
     VerifyOrReturnValue(value != nil, CHIP_ERROR_INCORRECT_STATE);
 
     if (![value isKindOfClass:NSArray.class]) {
