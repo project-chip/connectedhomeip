@@ -313,6 +313,14 @@ private:
      */
     void MessageHandled();
 
+    /**
+     * Send an unauthenticated failure StatusReport on this ephemeral exchange
+     * in response to an orphaned Session Establishment Response, piggybacking
+     * an MRP ack when requested, and close the exchange without falling back to
+     * a StandaloneAck on failure.
+     */
+    CHIP_ERROR SendOrphanedSessionEstablishmentStatusReport(const PacketHeader & packetHeader, const PayloadHeader & payloadHeader);
+
     static ExchangeMessageDispatch & GetMessageDispatch(bool isEphemeralExchange, ExchangeDelegate * delegate);
 
     // If SetAutoReleaseSession() is called, this exchange must be using a SecureSession, and should

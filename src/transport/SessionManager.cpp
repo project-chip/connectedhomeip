@@ -43,7 +43,6 @@
 #include <platform/CHIPDeviceLayer.h>
 #include <protocols/Protocols.h>
 #include <protocols/secure_channel/Constants.h>
-#include <protocols/secure_channel/StatusReport.h>
 #include <tracing/macros.h>
 #include <transport/GroupPeerMessageCounter.h>
 #include <transport/GroupSession.h>
@@ -615,81 +614,20 @@ CHIP_ERROR SessionManager::SendPreparedMessage(const SessionHandle & sessionHand
     return CHIP_ERROR_INCORRECT_STATE;
 }
 
-bool SessionManager::ShouldSendErrorStatusReportIfOrphaned(const PayloadHeader & payloadHeader)
+bool SessionManager::IsUnsecuredSessionEstablishmentResponse(const PacketHeader & packetHeader, const PayloadHeader & payloadHeader)
 {
-    // Per the "Session Establishment Response" definition in the Matter specification (added by
-    // CHIP-Specifications/connectedhomeip-spec#13716; anchor ref_SessionEstablishmentResponse), a
-    // Session Establishment Response is an unencrypted Secure Channel message received over an
-    // unsecured session, carrying a Destination Node ID (those packet/session conjuncts are
-    // enforced by callers), with the initiator flag not set, whose message type is neither
-    // StatusReport nor StandaloneAck. The specification requires answering orphaned responses with
-    // an unauthenticated failure StatusReport from SessionManager (when no initiator session
-    // exists) or ExchangeManager (when no matching exchange exists).
-    return payloadHeader.HasProtocol(Protocols::SecureChannel::Id) && !payloadHeader.IsInitiator() &&
+    return !packetHeader.IsEncrypted() && packetHeader.GetDestinationNodeId().HasValue() &&
+        payloadHeader.HasProtocol(Protocols::SecureChannel::Id) && !payloadHeader.IsInitiator() &&
         !payloadHeader.HasMessageType(Protocols::SecureChannel::MsgType::StatusReport,
                                       Protocols::SecureChannel::MsgType::StandaloneAck);
 }
 
-CHIP_ERROR SessionManager::SendUnauthenticatedErrorStatusReport(const PacketHeader & incomingPacketHeader,
-                                                                const PayloadHeader & incomingPayloadHeader,
-                                                                const Transport::PeerAddress & peerAddress)
+bool SessionManager::IsSessionEstablishmentResponse(const PacketHeader & packetHeader, const PayloadHeader & payloadHeader,
+                                                    const SessionHandle & session)
 {
-    VerifyOrReturnError(mState == State::kInitialized, CHIP_ERROR_INCORRECT_STATE);
-    VerifyOrReturnError(mTransportMgr != nullptr, CHIP_ERROR_INCORRECT_STATE);
-    VerifyOrReturnError(!incomingPacketHeader.IsEncrypted(), CHIP_ERROR_INVALID_ARGUMENT);
-    VerifyOrReturnError(!incomingPacketHeader.IsSecureSessionControlMsg(), CHIP_ERROR_INVALID_ARGUMENT);
-    VerifyOrReturnError(!incomingPacketHeader.GetSourceNodeId().HasValue(), CHIP_ERROR_INVALID_ARGUMENT);
-    VerifyOrReturnError(incomingPacketHeader.GetDestinationNodeId().HasValue(), CHIP_ERROR_INVALID_ARGUMENT);
-    VerifyOrReturnError(ShouldSendErrorStatusReportIfOrphaned(incomingPayloadHeader), CHIP_ERROR_INVALID_ARGUMENT);
-
-    Protocols::SecureChannel::StatusReport statusReport(Protocols::SecureChannel::GeneralStatusCode::kFailure,
-                                                        Protocols::SecureChannel::Id,
-                                                        Protocols::SecureChannel::kProtocolCodeInvalidParam);
-
-    auto handle = System::PacketBufferHandle::New(statusReport.Size());
-    VerifyOrReturnError(!handle.IsNull(), CHIP_ERROR_NO_MEMORY);
-
-    Encoding::LittleEndian::PacketBufferWriter bbuf(std::move(handle));
-    statusReport.WriteToBuffer(bbuf);
-
-    System::PacketBufferHandle msg = bbuf.Finalize();
-    VerifyOrReturnError(!msg.IsNull(), CHIP_ERROR_NO_MEMORY);
-
-    PayloadHeader responsePayloadHeader;
-    responsePayloadHeader.SetExchangeID(incomingPayloadHeader.GetExchangeID())
-        .SetMessageType(Protocols::SecureChannel::MsgType::StatusReport)
-        .SetInitiator(true);
-
-    if (incomingPayloadHeader.NeedsAck())
-    {
-        responsePayloadHeader.SetAckMessageCounter(incomingPacketHeader.GetMessageCounter());
-    }
-
-    ReturnErrorOnFailure(responsePayloadHeader.EncodeBeforeData(msg));
-
-    uint32_t messageCounter = 0;
-    ReturnErrorOnFailure(mGlobalUnencryptedMessageCounter.AdvanceAndConsume(messageCounter));
-
-    PacketHeader responsePacketHeader;
-    responsePacketHeader.SetSessionId(kMsgUnicastSessionIdUnsecured)
-        .SetSessionType(Header::SessionType::kUnicastSession)
-        .SetMessageCounter(messageCounter)
-        .SetSourceNodeId(incomingPacketHeader.GetDestinationNodeId().Value());
-
-    ReturnErrorOnFailure(responsePacketHeader.EncodeBeforeData(msg));
-
-    Transport::PeerAddress mutablePeerAddress = peerAddress;
-    CorrectPeerAddressInterfaceID(mutablePeerAddress);
-
-    ChipLogProgress(
-        Inet,
-        "Sending failure StatusReport for orphan session establishment message type 0x%02x on exchange " ChipLogFormatExchangeId
-        " (initiator node 0x" ChipLogFormatX64 ")",
-        static_cast<unsigned>(incomingPayloadHeader.GetMessageType()),
-        ChipLogValueExchangeIdFromReceivedHeader(incomingPayloadHeader),
-        ChipLogValueX64(incomingPacketHeader.GetDestinationNodeId().Value()));
-
-    return mTransportMgr->SendMessage(mutablePeerAddress, std::move(msg));
+    return session->IsUnauthenticatedSession() &&
+        session->AsUnauthenticatedSession()->GetSessionRole() == Transport::UnauthenticatedSession::SessionRole::kInitiator &&
+        IsUnsecuredSessionEstablishmentResponse(packetHeader, payloadHeader);
 }
 
 void SessionManager::ExpireAllSessions(const ScopedNodeId & node)
@@ -922,11 +860,10 @@ void SessionManager::UnauthenticatedMessageDispatch(const PacketHeader & partial
     }
 #endif // INET_CONFIG_ENABLE_TCP_ENDPOINT
 
-    // Drop unsecured messages with privacy or secure session control flags set.
-    if (partialPacketHeader.HasPrivacyFlag() || partialPacketHeader.IsSecureSessionControlMsg())
+    // Drop unsecured messages with privacy enabled.
+    if (partialPacketHeader.HasPrivacyFlag())
     {
-        ChipLogError(Inet, "Dropping unauthenticated message with invalid security flags (0x%02x)",
-                     static_cast<unsigned>(partialPacketHeader.GetSecurityFlags()));
+        ChipLogError(Inet, "Dropping unauthenticated message with privacy flag set");
         return;
     }
 
@@ -948,6 +885,7 @@ void SessionManager::UnauthenticatedMessageDispatch(const PacketHeader & partial
     }
 
     Optional<SessionHandle> optionalSession;
+    auto releaseSession = ScopeExit([&]() { mUnauthenticatedSessions.ReleaseHandleAndEvictIfMarked(optionalSession); });
     if (source.HasValue())
     {
         // Assume peer is the initiator, we are the responder.
@@ -967,13 +905,22 @@ void SessionManager::UnauthenticatedMessageDispatch(const PacketHeader & partial
             ChipLogProgress(Inet, "Received unknown unsecure packet for initiator 0x" ChipLogFormatX64,
                             ChipLogValueX64(destination.Value()));
 
-            PayloadHeader payloadHeader;
-            if (mCB != nullptr && payloadHeader.DecodeAndConsume(msg) == CHIP_NO_ERROR &&
-                ShouldSendErrorStatusReportIfOrphaned(payloadHeader))
+            // Per Matter spec ("Unsecured Session Context" and "Orphaned Session Establishment
+            // Responses"), allocate a temporary initiator Unsecured Session Context for a
+            // Session Establishment Response so ExchangeManager can send the failure StatusReport
+            // and immediately evict it.
+            PayloadHeader peekedPayloadHeader;
+            uint16_t headerSize = 0;
+            if (mCB != nullptr && peekedPayloadHeader.Decode(msg->Start(), msg->DataLength(), &headerSize) == CHIP_NO_ERROR &&
+                IsUnsecuredSessionEstablishmentResponse(packetHeader, peekedPayloadHeader))
             {
-                LogErrorOnFailure(SendUnauthenticatedErrorStatusReport(packetHeader, payloadHeader, peerAddress));
+                optionalSession = mUnauthenticatedSessions.AllocInitiator(destination.Value(), peerAddress, GetDefaultMRPConfig());
             }
-            return;
+
+            if (!optionalSession.HasValue())
+            {
+                return;
+            }
         }
     }
 
@@ -1040,10 +987,6 @@ void SessionManager::UnauthenticatedMessageDispatch(const PacketHeader & partial
     {
         ChipLogError(Inet, "Received UNSECURED message was not processed.");
     }
-
-    // Release the stack SessionHandle before evicting any session marked by OnMessageReceived, so
-    // the pool entry is never destroyed while optionalSession still holds a reference to it.
-    mUnauthenticatedSessions.ReleaseHandleAndEvictIfMarked(optionalSession);
 }
 
 void SessionManager::SecureUnicastMessageDispatch(const PacketHeader & partialPacketHeader,

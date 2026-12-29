@@ -37,9 +37,10 @@ public:
 protected:
     bool MessagePermitted(Protocols::Id protocol, uint8_t type) override
     {
-        // Only permit StandaloneAck
+        // Permit StandaloneAck and StatusReport (for orphaned session establishment responses).
         return (protocol == Protocols::SecureChannel::Id &&
-                type == to_underlying(Protocols::SecureChannel::MsgType::StandaloneAck));
+                (type == to_underlying(Protocols::SecureChannel::MsgType::StandaloneAck) ||
+                 type == to_underlying(Protocols::SecureChannel::MsgType::StatusReport)));
     }
 
     bool IsEncryptionRequired() const override

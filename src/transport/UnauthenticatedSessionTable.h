@@ -90,8 +90,8 @@ public:
             return;
         }
         mMarkedForEviction = true;
-#if INET_CONFIG_ENABLE_TCP_ENDPOINT
         [[maybe_unused]] SessionHandle self(*this);
+#if INET_CONFIG_ENABLE_TCP_ENDPOINT
         ReleaseTCPConnection();
 #endif // INET_CONFIG_ENABLE_TCP_ENDPOINT
         NotifySessionReleased();
