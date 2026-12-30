@@ -90,9 +90,9 @@ runs:
 
     - name: Save bootstrap cache
       uses: ./.github/actions/dynamic
-      # Don't save cache if the build is a pull request, to prevent creation of multiple pr-ref caches with the same key.
-      # PR builds still will be able to restore from cache created by master build.
-      if: ${{ fromJSON(steps.restore.outputs.outputs).cache-hit != 'true' && github.event_name != 'pull_request' }}
+      # Save only on master: every branch can restore master's caches, but a cache saved on another ref
+      # is not visible to master and uses the same 10 GB repository quota.
+      if: ${{ fromJSON(steps.restore.outputs.outputs).cache-hit != 'true' && github.ref == 'refs/heads/master' }}
       continue-on-error: true
       with:
         action: ${{ steps.prepare.outputs.backend }}/cache/save@v4
