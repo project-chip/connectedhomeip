@@ -107,7 +107,7 @@ static inline EVP_PKEY * to_EVP_PKEY(const P256KeypairContext * context)
 }
 
 // Reads the private key as big-endian bytes. The caller has to wipe out_private_key, also on failure.
-static CHIP_ERROR get_private_key(const EVP_PKEY * evp_pkey, uint8_t (&out_private_key)[kP256_PrivateKey_Length])
+static CHIP_ERROR get_private_key(EVP_PKEY * evp_pkey, uint8_t (&out_private_key)[kP256_PrivateKey_Length])
 {
 #if CHIP_CRYPTO_BORINGSSL || OPENSSL_VERSION_NUMBER < 0x30000000L
     const EC_KEY * ec_key = EVP_PKEY_get0_EC_KEY(evp_pkey);
@@ -504,10 +504,9 @@ CHIP_ERROR P256Keypair::Initialize(ECPKeyTarget key_target)
 
     Clear();
 
-    CHIP_ERROR error     = CHIP_NO_ERROR;
-    int result           = 0;
-    uint8_t * pubkey_out = nullptr;
-    EVP_PKEY * raw_pkey  = nullptr;
+    CHIP_ERROR error    = CHIP_NO_ERROR;
+    int result          = 0;
+    EVP_PKEY * raw_pkey = nullptr;
     ScopedEvpPkey evp_pkey;
     ScopedEvpPkeyCtx keygen_ctx;
 
@@ -527,9 +526,17 @@ CHIP_ERROR P256Keypair::Initialize(ECPKeyTarget key_target)
     evp_pkey.reset(raw_pkey);
     VerifyOrExit(result == 1, error = CHIP_ERROR_INTERNAL);
 
-    VerifyOrExit(i2d_PublicKey(evp_pkey.get(), nullptr) == static_cast<int>(mPublicKey.Length()), error = CHIP_ERROR_INTERNAL);
-    pubkey_out = mPublicKey.Bytes();
-    VerifyOrExit(i2d_PublicKey(evp_pkey.get(), &pubkey_out) == static_cast<int>(mPublicKey.Length()), error = CHIP_ERROR_INTERNAL);
+#if CHIP_CRYPTO_BORINGSSL || OPENSSL_VERSION_NUMBER < 0x30000000L
+    SuccessOrExit(error = P256PublicKeyFromECKey(EVP_PKEY_get0_EC_KEY(evp_pkey.get()), mPublicKey));
+#else
+    {
+        size_t pubkey_size = 0;
+        result             = EVP_PKEY_get_octet_string_param(evp_pkey.get(), OSSL_PKEY_PARAM_PUB_KEY, Uint8::to_uchar(mPublicKey),
+                                                             mPublicKey.Length(), &pubkey_size);
+        VerifyOrExit(result == 1, error = CHIP_ERROR_INTERNAL);
+        VerifyOrExit(pubkey_size == mPublicKey.Length(), error = CHIP_ERROR_INTERNAL);
+    }
+#endif
 
     SuccessOrExit(error = store_EVP_PKEY(evp_pkey, &mKeypair));
     mInitialized = true;
