@@ -6213,6 +6213,38 @@ TEST(JointFabricDatastorePersistenceTest, InitKeepsNamesWhenARecordNamesAnotherN
     EXPECT_TRUE(first->friendlyName.data_equal("first"_span));
 }
 
+// A record that holds the same endpoint twice is dropped: each endpoint has one name storage.
+TEST(JointFabricDatastorePersistenceTest, InitDropsRecordWithARepeatedEndpoint)
+{
+    chip::TestPersistentStorageDelegate storage;
+    StoreTwoNodesWithEndpoints(storage);
+
+    uint8_t buffer[256];
+    TLV::TLVWriter writer;
+    writer.Init(buffer);
+    TLV::TLVType record, array;
+    ASSERT_EQ(writer.StartContainer(TLV::AnonymousTag(), TLV::kTLVType_Structure, record), CHIP_NO_ERROR);
+    ASSERT_EQ(writer.StartContainer(TLV::ContextTag(1), TLV::kTLVType_Array, array), CHIP_NO_ERROR);
+    EndpointEntryType repeated;
+    repeated.nodeID       = 123;
+    repeated.endpointID   = 1;
+    repeated.friendlyName = "first"_span;
+    ASSERT_EQ(repeated.Encode(writer, TLV::AnonymousTag()), CHIP_NO_ERROR);
+    repeated.friendlyName = "a longer second name"_span;
+    ASSERT_EQ(repeated.Encode(writer, TLV::AnonymousTag()), CHIP_NO_ERROR);
+    ASSERT_EQ(writer.EndContainer(array), CHIP_NO_ERROR);
+    ASSERT_EQ(writer.EndContainer(record), CHIP_NO_ERROR);
+    ASSERT_EQ(writer.Finalize(), CHIP_NO_ERROR);
+    ASSERT_EQ(storage.SyncSetKeyValue(DefaultStorageKeyAllocator::JointFabricDatastoreNodeRecord("ep", 123).KeyName(), buffer,
+                                      static_cast<uint16_t>(writer.GetLengthWritten())),
+              CHIP_NO_ERROR);
+
+    JointFabricDatastore reloaded;
+    ASSERT_EQ(reloaded.Init(&storage), CHIP_NO_ERROR);
+    ASSERT_EQ(reloaded.GetNodeEndpointList().size(), 1u);
+    EXPECT_EQ(reloaded.GetNodeEndpointList()[0].nodeID, 456u);
+}
+
 // A truncated item makes the whole record unreadable, so the record is dropped instead of loading only the items before it.
 TEST(JointFabricDatastorePersistenceTest, InitDropsRecordWithTruncatedItem)
 {

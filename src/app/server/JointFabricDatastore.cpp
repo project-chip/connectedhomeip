@@ -841,8 +841,8 @@ CHIP_ERROR JointFabricDatastore::LoadList(StoredList list, NodeId nodeId, std::v
     std::vector<Tombstone> loadedTombstones;
     TLV::TLVReader reader;
     reader.Init(buffer.Get(), length);
-    TLV::TLVType record;
-    err = reader.Next(TLV::kTLVType_Structure, TLV::AnonymousTag());
+    TLV::TLVType record = TLV::kTLVType_NotSpecified;
+    err                 = reader.Next(TLV::kTLVType_Structure, TLV::AnonymousTag());
     if (err == CHIP_NO_ERROR)
     {
         err = reader.EnterContainer(record);
@@ -973,14 +973,21 @@ CHIP_ERROR JointFabricDatastore::LoadLists()
     };
     for (const NodeId nodeId : nodeIds)
     {
-        // The name storage is shared by all records, so an entry of another node is rejected before its name is stored.
-        auto decodeEndpoint = [this, nodeId](TLV::TLVReader & reader,
+        // Each endpoint has one name storage, so an entry of another node, or a second entry of the same endpoint, is
+        // rejected before its name is stored.
+        std::vector<EndpointId> loadedEndpoints;
+        auto decodeEndpoint =
+            [this, nodeId, &loadedEndpoints](TLV::TLVReader & reader,
                                              Clusters::JointFabricDatastore::Structs::DatastoreEndpointEntryStruct::Type & entry) {
-            ReturnErrorOnFailure(DecodeStoredStruct(reader, entry));
-            VerifyOrReturnError(entry.nodeID == nodeId, CHIP_ERROR_INTEGRITY_CHECK_FAILED);
-            SetEndpointFriendlyNameWithOwnedStorage(entry.nodeID, entry.endpointID, entry.friendlyName, entry);
-            return CHIP_NO_ERROR;
-        };
+                ReturnErrorOnFailure(DecodeStoredStruct(reader, entry));
+                VerifyOrReturnError(entry.nodeID == nodeId, CHIP_ERROR_INTEGRITY_CHECK_FAILED);
+                VerifyOrReturnError(std::find(loadedEndpoints.begin(), loadedEndpoints.end(), entry.endpointID) ==
+                                        loadedEndpoints.end(),
+                                    CHIP_ERROR_INTEGRITY_CHECK_FAILED);
+                loadedEndpoints.push_back(entry.endpointID);
+                SetEndpointFriendlyNameWithOwnedStorage(entry.nodeID, entry.endpointID, entry.friendlyName, entry);
+                return CHIP_NO_ERROR;
+            };
         ReturnErrorOnFailure(LoadList(StoredList::kAcl, nodeId, mACLEntries, &mAclTombstones, DecodeStoredAcl, decodeAclTombstone));
         ReturnErrorOnFailure(LoadList(StoredList::kBinding, nodeId, mEndpointBindingEntries, &mBindingTombstones,
                                       DecodeStoredBinding, decodeBindingTombstone));
