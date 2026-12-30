@@ -43,6 +43,7 @@ std::vector<StackEntry> sStack;
 Indicators sIndicators;
 
 lv_obj_t * sTopBar           = nullptr;
+lv_obj_t * sBackButton       = nullptr;
 lv_obj_t * sCrumbContainer   = nullptr;
 lv_obj_t * sStatusContainer  = nullptr;
 lv_obj_t * sContentContainer = nullptr;
@@ -51,6 +52,11 @@ void OnCrumbClicked(lv_event_t * event)
 {
     auto targetLevel = static_cast<size_t>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(event)));
     PopTo(targetLevel);
+}
+
+void OnBackClicked(lv_event_t *)
+{
+    Pop();
 }
 
 lv_obj_t * CreateIndicator(lv_obj_t * parent, const char * text, lv_color_t color)
@@ -133,6 +139,11 @@ void AddCurrentTitle(lv_obj_t * parent, const StackEntry & entry, bool isRoot)
     lv_obj_set_style_text_font(title, Ui::HeadingFont(), LV_PART_MAIN);
     lv_obj_set_style_text_color(title, Ui::Text(), LV_PART_MAIN);
     lv_obj_set_style_pad_left(title, Ui::Px(6, 2), LV_PART_MAIN);
+    // Truncate instead of letting a long title scroll the ancestor pills (the
+    // back affordances) out of the bar.
+    lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_max_width(title, lv_pct(60), LV_PART_MAIN);
+    lv_obj_set_height(title, lv_font_get_line_height(Ui::HeadingFont()));
     lv_obj_scroll_to_view(title, LV_ANIM_OFF);
 }
 
@@ -141,6 +152,18 @@ void RefreshView(bool forward)
     if (sStack.empty() || sContentContainer == nullptr || sTopBar == nullptr)
     {
         return;
+    }
+
+    if (sBackButton != nullptr)
+    {
+        if (sStack.size() > 1)
+        {
+            lv_obj_clear_flag(sBackButton, LV_OBJ_FLAG_HIDDEN);
+        }
+        else
+        {
+            lv_obj_add_flag(sBackButton, LV_OBJ_FLAG_HIDDEN);
+        }
     }
 
     lv_obj_clean(sCrumbContainer);
@@ -188,6 +211,24 @@ void Init(lv_obj_t * rootScreen)
     lv_obj_set_style_border_color(sTopBar, Ui::Outline(), LV_PART_MAIN);
     lv_obj_set_style_border_opa(sTopBar, LV_OPA_50, LV_PART_MAIN);
     lv_obj_clear_flag(sTopBar, LV_OBJ_FLAG_SCROLLABLE);
+
+    // The crumb container scrolls to keep the current title visible, which can
+    // push the ancestor pills off-screen; this pill stays pinned.
+    sBackButton = lv_button_create(sTopBar);
+    lv_obj_set_height(sBackButton, Ui::Px(36, 28));
+    lv_obj_set_style_radius(sBackButton, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(sBackButton, Ui::SurfaceRaised(), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(sBackButton, Ui::Outline(), LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_pad_hor(sBackButton, Ui::Px(14, 8), LV_PART_MAIN);
+    lv_obj_set_style_pad_ver(sBackButton, 0, LV_PART_MAIN);
+    lv_obj_set_ext_click_area(sBackButton, 8);
+    lv_obj_add_event_cb(sBackButton, OnBackClicked, LV_EVENT_CLICKED, nullptr);
+    lv_obj_add_flag(sBackButton, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_t * backLabel = lv_label_create(sBackButton);
+    lv_label_set_text_static(backLabel, LV_SYMBOL_LEFT);
+    lv_obj_set_style_text_font(backLabel, Ui::CaptionFont(), LV_PART_MAIN);
+    lv_obj_set_style_text_color(backLabel, Ui::Text(), LV_PART_MAIN);
+    lv_obj_center(backLabel);
 
     sCrumbContainer = lv_obj_create(sTopBar);
     lv_obj_remove_style_all(sCrumbContainer);
