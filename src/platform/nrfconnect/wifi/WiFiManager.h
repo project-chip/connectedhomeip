@@ -179,12 +179,14 @@ public:
                     bool internalScan = false);
     CHIP_ERROR Connect(const ByteSpan & ssid, const ByteSpan & credentials, const ConnectionHandling & handling);
     StationStatus GetStationStatus() const;
+    bool IsScanInProgress() const { return mScanInProgress; }
     CHIP_ERROR ClearStationProvisioningData();
     CHIP_ERROR Disconnect();
     CHIP_ERROR GetWiFiInfo(WiFiInfo & info) const;
     const WiFiNetwork & GetWantedNetwork() const { return mWantedNetwork; }
     CHIP_ERROR GetNetworkStatistics(NetworkStatistics & stats) const;
     void AbortConnectionRecovery();
+    void ScheduleConnectionRecovery();
     CHIP_ERROR SetLowPowerMode(bool onoff);
     void SetLastDisconnectReason(uint16_t reason);
     uint16_t GetLastDisconnectReason();
@@ -249,6 +251,7 @@ private:
     ScanDoneCallback mScanDoneCallback{ nullptr };
     WiFiNetwork mWantedNetwork{};
     bool mInternalScan{ false };
+    bool mScanInProgress{ false };
     uint8_t mRouterSolicitationCounter = 0;
     bool mSsidFound{ false };
     uint32_t mConnectionRecoveryCounter{ 0 };
