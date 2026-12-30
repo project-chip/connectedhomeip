@@ -11155,4 +11155,46 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     XCTAssertFalse(cancelledActionRan);
 }
 
+- (void)test022_UserInvokeTokenHoldSendsHeldInvokeAsCalled
+{
+    __auto_type * server = [[MTRXPCValidationTestServer alloc] init];
+    __auto_type * controller = [self createControllerWithServer:server];
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(kDeviceId1) controller:controller];
+    [self _waitForConnectionToServer:server];
+    __auto_type * togglePath = [MTRCommandPath commandPathWithEndpointID:@1 clusterID:@(MTRClusterIDTypeOnOffID) commandID:@(MTRCommandIDTypeClusterOnOffCommandToggleID)];
+    server.tokenInvokeReply = @[ @{ MTRCommandPathKey : togglePath } ];
+    server.invokeReply = @[ @{ MTRCommandPathKey : togglePath } ];
+
+    // A plain invoke behind a held token invoke waits too; the caller changes its fields while it waits.
+    XCTestExpectation * heldDone = [self expectationWithDescription:@"Held token invoke completed"];
+    [self _invokeToggleOnDevice:device token:[[MTRUserInvokeToken alloc] initWithTimeout:nil] expectingErrorCode:nil fulfilling:heldDone];
+    NSDictionary * calledFields = @{ MTRTypeKey : MTRStructureValueType, MTRValueKey : @[] };
+    NSMutableDictionary * fields = [calledFields mutableCopy];
+    XCTestExpectation * invokeDone = [self expectationWithDescription:@"Plain invoke completed"];
+    [device invokeCommandWithEndpointID:@1
+                              clusterID:@(MTRClusterIDTypeOnOffID)
+                              commandID:@(MTRCommandIDTypeClusterOnOffCommandToggleID)
+                          commandFields:fields
+                         expectedValues:nil
+                  expectedValueInterval:nil
+                     timedInvokeTimeout:nil
+                                  queue:dispatch_get_main_queue()
+                             completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+                                 XCTAssertNil(error);
+                                 [invokeDone fulfill];
+                             }];
+    fields[MTRTypeKey] = MTRUnsignedIntegerValueType;
+    fields[MTRValueKey] = @(1);
+
+    [self _settle];
+    XCTAssertEqualObjects(server.messageLog ?: @[], @[]);
+
+    [self _waitForConnectionToServer:server advertisingUserInvokeTokens:@YES controller:controller];
+    [self waitForExpectations:@[ heldDone, invokeDone ] timeout:kTimeoutInSeconds];
+    XCTAssertEqualObjects(server.messageLog, (@[ @"tokenInvoke", @"invoke" ]));
+    XCTAssertEqualObjects(server.lastInvokeArguments[4], calledFields);
+
+    [controller shutdown];
+}
+
 @end

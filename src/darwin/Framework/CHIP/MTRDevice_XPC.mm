@@ -666,6 +666,9 @@ MTR_DEVICE_COMPLEX_REMOTE_XPC_GETTER(_unvalidatedReadAttributePaths
                                queue:(dispatch_queue_t)queue
                           completion:(MTRDeviceResponseHandler)completion
 {
+    // Copied now, so an invoke held behind a user invoke sends what the caller passed.
+    commandFields = [commandFields copy];
+    expectedValues = [expectedValues copy];
     mtr_weakify(self);
     [self _sendOrHold:^{
         mtr_strongify(self);
@@ -690,6 +693,8 @@ MTR_DEVICE_COMPLEX_REMOTE_XPC_GETTER(_unvalidatedReadAttributePaths
                expectedValueInterval:(NSNumber *)expectedValueInterval
                    timedWriteTimeout:(NSNumber * _Nullable)timeout
 {
+    // Copied now, so a write held behind a user invoke sends what the caller passed.
+    value = [value copy];
     mtr_weakify(self);
     [self _sendOrHold:^{
         mtr_strongify(self);
@@ -724,8 +729,11 @@ MTR_DEVICE_COMPLEX_REMOTE_XPC_GETTER(_unvalidatedReadAttributePaths
         return;
     }
 
+    // Copied now, so a held invoke sends what the caller passed.
+    commandFields = [commandFields copy];
+    expectedValues = [expectedValues copy];
     MTRDeviceController_XPC * controller = (MTRDeviceController_XPC *) [self deviceController];
-    NSDate * invokeTime = [NSDate now];
+    uint64_t invokeTimeNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     auto fail = ^(MTRErrorCode code) {
         [userInvokeToken invokeCompleted];
         dispatch_async(queue, ^{
@@ -735,6 +743,10 @@ MTR_DEVICE_COMPLEX_REMOTE_XPC_GETTER(_unvalidatedReadAttributePaths
     // The held work, its time limit and the support callback keep this device alive until the invoke is sent or
     // completed, at most the hold limit; removing the work from _heldWork ends the cycle.
     MTRDeviceXPCHeldWork * work = [[MTRDeviceXPCHeldWork alloc] initWaitingForTokenSupport:YES run:^(MTRUserInvokeTokenSupport support) {
+        if (userInvokeToken.cancelled) {
+            fail(MTRErrorCodeCancelled);
+            return;
+        }
         if (support != MTRUserInvokeTokenSupportYes) {
             MTR_LOG_ERROR("%@ user invoke for (%@, %@, %@) failed: the server does not accept user invoke tokens", self, endpointID, clusterID, commandID);
             fail(MTRErrorCodeInvalidState);
@@ -749,7 +761,7 @@ MTR_DEVICE_COMPLEX_REMOTE_XPC_GETTER(_unvalidatedReadAttributePaths
                          timedInvokeTimeout:timeout
                 serverSideProcessingTimeout:serverSideProcessingTimeout
                             userInvokeToken:userInvokeToken
-                                 invokeTime:invokeTime
+                               invokeTimeNs:invokeTimeNs
                                       queue:queue
                                  completion:completion];
     }];
@@ -805,6 +817,11 @@ MTR_DEVICE_COMPLEX_REMOTE_XPC_GETTER(_unvalidatedReadAttributePaths
             [self _drainHeldWork];
         }];
     }
+
+    // A cancel between setting the action and publishing the work found nothing to remove; take the work out now.
+    if (userInvokeToken.cancelled) {
+        failIfHeld(MTRErrorCodeCancelled);
+    }
 }
 
 - (void)_sendUserInvokeWithEndpointID:(NSNumber *)endpointID
@@ -816,7 +833,7 @@ MTR_DEVICE_COMPLEX_REMOTE_XPC_GETTER(_unvalidatedReadAttributePaths
                    timedInvokeTimeout:(NSNumber * _Nullable)timeout
           serverSideProcessingTimeout:(NSNumber * _Nullable)serverSideProcessingTimeout
                       userInvokeToken:(MTRUserInvokeToken *)userInvokeToken
-                           invokeTime:(NSDate *)invokeTime
+                         invokeTimeNs:(uint64_t)invokeTimeNs
                                 queue:(dispatch_queue_t)queue
                            completion:(MTRDeviceResponseHandler)completion
 {
@@ -848,7 +865,8 @@ MTR_DEVICE_COMPLEX_REMOTE_XPC_GETTER(_unvalidatedReadAttributePaths
     // The time spent held on this side counts against the token's timeout; if none is left, the invoke is not sent.
     NSNumber * queueTimeout = nil;
     if (userInvokeToken.timeoutMs != nil) {
-        double remainingMs = userInvokeToken.timeoutMs.doubleValue + [invokeTime timeIntervalSinceNow] * 1000;
+        double heldMs = (double) (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - invokeTimeNs) / NSEC_PER_MSEC;
+        double remainingMs = userInvokeToken.timeoutMs.doubleValue - heldMs;
         if (remainingMs < 1) {
             MTR_LOG_ERROR("%@ user invoke for (%@, %@, %@) timed out: its token's timeout passed while it was held", self, endpointID, clusterID, commandID);
             failLocally(MTRErrorCodeTimeout);
@@ -912,11 +930,22 @@ MTR_DEVICE_COMPLEX_REMOTE_XPC_GETTER(_unvalidatedReadAttributePaths
                  queue:(dispatch_queue_t)queue
             completion:(MTRDeviceResponseHandler)completion
 {
+    // Snapshotted now, as MTRDevice_Concrete does, so a batch held behind a user invoke sends what the caller passed.
+    NSMutableArray<NSArray<MTRCommandWithRequiredResponse *> *> * commandsSnapshot = [[NSMutableArray alloc] initWithCapacity:commands.count];
+    for (NSArray<MTRCommandWithRequiredResponse *> * commandGroup in commands) {
+        NSMutableArray<MTRCommandWithRequiredResponse *> * commandGroupSnapshot = [[NSMutableArray alloc] initWithCapacity:commandGroup.count];
+        for (MTRCommandWithRequiredResponse * command in commandGroup) {
+            [commandGroupSnapshot addObject:[[MTRCommandWithRequiredResponse alloc] initWithPath:command.path
+                                                                                   commandFields:[command.commandFields copy]
+                                                                                requiredResponse:command.requiredResponse]];
+        }
+        [commandsSnapshot addObject:commandGroupSnapshot];
+    }
     mtr_weakify(self);
     [self _sendOrHold:^{
         mtr_strongify(self);
         VerifyOrReturn(self);
-        [self _sendInvokeCommands:commands queue:queue completion:completion];
+        [self _sendInvokeCommands:commandsSnapshot queue:queue completion:completion];
     }];
 }
 

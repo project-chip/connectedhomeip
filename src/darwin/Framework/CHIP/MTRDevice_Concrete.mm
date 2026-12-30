@@ -4092,10 +4092,14 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
     }];
     // Stops the token's queue timeout; nil when the invoke has no token timeout.
     dispatch_source_t queueTimer = nil;
-    NSDate * queueDeadline = nil;
+    // One deadline on the uptime clock the timer also uses, so a wall-clock change moves neither.
+    dispatch_time_t queueDeadline = DISPATCH_TIME_FOREVER;
+    uint64_t queueDeadlineNs = 0;
     if (userInvokeToken.timeoutMs != nil) {
         queueTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, self.queue);
-        queueDeadline = [NSDate dateWithTimeIntervalSinceNow:MTRClampedNumber(userInvokeToken.timeoutMs, @(1), @(UINT32_MAX)).doubleValue / 1000];
+        uint64_t queueTimeoutNs = MTRClampedNumber(userInvokeToken.timeoutMs, @(1), @(UINT32_MAX)).unsignedLongLongValue * NSEC_PER_MSEC;
+        queueDeadlineNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + queueTimeoutNs;
+        queueDeadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t) queueTimeoutNs);
     }
     [workItem setReadyHandler:^(MTRDevice_Concrete * self, NSInteger retryCount, MTRAsyncWorkCompletionBlock workCompletion) {
         auto workDone = ^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
@@ -4114,7 +4118,7 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
         };
 
         // The queue can start the invoke after its token's deadline but before the timer runs; it is not sent then either.
-        if (queueDeadline && retryCount == 0 && [[NSDate now] compare:queueDeadline] != NSOrderedAscending) {
+        if (queueDeadlineNs && retryCount == 0 && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) >= queueDeadlineNs) {
             MTR_LOG("Invoke work item [%llu] reached its turn after its user invoke token timed out", workItemID);
             workDone(nil, [NSError errorWithDomain:MTRErrorDomain code:MTRErrorCodeTimeout userInfo:nil]);
             return;
@@ -4186,8 +4190,7 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
         };
 
         if (queueTimer) {
-            uint64_t queueTimeoutMs = MTRClampedNumber(userInvokeToken.timeoutMs, @(1), @(UINT32_MAX)).unsignedLongLongValue;
-            dispatch_source_set_timer(queueTimer, dispatch_time(DISPATCH_TIME_NOW, (int64_t) (queueTimeoutMs * NSEC_PER_MSEC)), DISPATCH_TIME_FOREVER, 10 * NSEC_PER_MSEC);
+            dispatch_source_set_timer(queueTimer, queueDeadline, DISPATCH_TIME_FOREVER, 10 * NSEC_PER_MSEC);
             dispatch_source_set_event_handler(queueTimer, ^{
                 completeIfUnsent(MTRErrorCodeTimeout);
                 dispatch_source_cancel(queueTimer);
