@@ -11197,4 +11197,30 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     [controller shutdown];
 }
 
+- (void)test023_UserInvokeTokenHeldTimeCountsAgainstClampedTimeout
+{
+    __auto_type * server = [[MTRXPCValidationTestServer alloc] init];
+    __auto_type * controller = [self createControllerWithServer:server];
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(kDeviceId1) controller:controller];
+    [self _waitForConnectionToServer:server];
+    server.tokenInvokeReply = @[ @{ MTRCommandPathKey : [MTRCommandPath commandPathWithEndpointID:@1 clusterID:@(MTRClusterIDTypeOnOffID) commandID:@(MTRCommandIDTypeClusterOnOffCommandToggleID)] } ];
+
+    // A timeout above UINT32_MAX is clamped first, so the time held still comes off what the server gets. The excess
+    // is more than the hold takes here and less than the 10 second hold limit.
+    XCTestExpectation * heldDone = [self expectationWithDescription:@"Held token invoke completed"];
+    [self _invokeToggleOnDevice:device token:[[MTRUserInvokeToken alloc] initWithTimeout:@((double) UINT32_MAX + 9000)] expectingErrorCode:nil fulfilling:heldDone];
+    [self _settle];
+    [self _waitForConnectionToServer:server advertisingUserInvokeTokens:@YES controller:controller];
+    [self waitForExpectations:@[ heldDone ] timeout:kTimeoutInSeconds];
+
+    NSNumber * queueTimeout = server.tokenInvokeQueueTimeouts.firstObject;
+    XCTAssertTrue([queueTimeout isKindOfClass:NSNumber.class]);
+    if ([queueTimeout isKindOfClass:NSNumber.class]) {
+        XCTAssertLessThan(queueTimeout.doubleValue, (double) UINT32_MAX);
+        XCTAssertLessThanOrEqual(queueTimeout.doubleValue, (double) UINT32_MAX - 500);
+    }
+
+    [controller shutdown];
+}
+
 @end

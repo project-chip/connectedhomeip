@@ -4054,6 +4054,9 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
                                queue:(dispatch_queue_t)queue
                           completion:(MTRDeviceResponseHandler)completion
 {
+    // A token's timeout counts from the invoke call, so it starts before the expected-value setup below.
+    uint64_t invokeTimeNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+
     if (!expectedValueInterval || ([expectedValueInterval compare:@(0)] == NSOrderedAscending)) {
         expectedValues = nil;
     } else {
@@ -4098,8 +4101,9 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
     if (userInvokeToken.timeoutMs != nil) {
         queueTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, self.queue);
         uint64_t queueTimeoutNs = MTRClampedNumber(userInvokeToken.timeoutMs, @(1), @(UINT32_MAX)).unsignedLongLongValue * NSEC_PER_MSEC;
-        queueDeadlineNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + queueTimeoutNs;
-        queueDeadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t) queueTimeoutNs);
+        queueDeadlineNs = invokeTimeNs + queueTimeoutNs;
+        uint64_t nowNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+        queueDeadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t) (queueDeadlineNs > nowNs ? queueDeadlineNs - nowNs : 0));
     }
     [workItem setReadyHandler:^(MTRDevice_Concrete * self, NSInteger retryCount, MTRAsyncWorkCompletionBlock workCompletion) {
         auto workDone = ^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {

@@ -639,20 +639,48 @@ MTR_DEVICE_COMPLEX_REMOTE_XPC_GETTER(_unvalidatedReadAttributePaths
 // Runs held work in order until it reaches a user invoke that still waits for token support to be known.
 - (void)_drainHeldWork
 {
-    std::lock_guard sendOrder(_sendOrderLock);
-    MTRUserInvokeTokenSupport support = [(MTRDeviceController_XPC *) [self deviceController] userInvokeTokenSupport];
-    while (true) {
-        MTRDeviceXPCHeldWork * work;
-        {
-            std::lock_guard lock(_heldWorkLock);
-            work = _heldWork.firstObject;
-            if (work == nil || (work.waitsForTokenSupport && support == MTRUserInvokeTokenSupportUnknown)) {
-                return;
+    BOOL registerWaiter = NO;
+    {
+        std::lock_guard sendOrder(_sendOrderLock);
+        MTRUserInvokeTokenSupport support = [(MTRDeviceController_XPC *) [self deviceController] userInvokeTokenSupport];
+        while (true) {
+            MTRDeviceXPCHeldWork * work;
+            {
+                std::lock_guard lock(_heldWorkLock);
+                work = _heldWork.firstObject;
+                if (work == nil) {
+                    break;
+                }
+                if (work.waitsForTokenSupport && support == MTRUserInvokeTokenSupportUnknown) {
+                    // Support can be reset after the waiter that called this ran; wait for it again.
+                    registerWaiter = !_waitingForTokenSupport;
+                    _waitingForTokenSupport = YES;
+                    break;
+                }
+                [_heldWork removeObjectAtIndex:0];
             }
-            [_heldWork removeObjectAtIndex:0];
+            work.run(support);
         }
-        work.run(support);
     }
+    if (registerWaiter) {
+        [self _waitForTokenSupport];
+    }
+}
+
+// Drains the held work once the server says whether it accepts user invoke tokens. The caller sets
+// _waitingForTokenSupport first, so one waiter is registered at a time.
+- (void)_waitForTokenSupport
+{
+    mtr_weakify(self);
+    [(MTRDeviceController_XPC *) [self deviceController] whenUserInvokeTokenSupportKnown:^{
+        mtr_strongify(self);
+        VerifyOrReturn(self);
+        {
+            std::lock_guard lock(self->_heldWorkLock);
+            self->_waitingForTokenSupport = NO;
+        }
+        [self _drainHeldWork];
+    }];
 }
 
 - (void)_invokeCommandWithEndpointID:(NSNumber *)endpointID
@@ -806,16 +834,7 @@ MTR_DEVICE_COMPLEX_REMOTE_XPC_GETTER(_unvalidatedReadAttributePaths
         failIfHeld(MTRErrorCodeInvalidState);
     });
     if (registerWaiter) {
-        mtr_weakify(self);
-        [controller whenUserInvokeTokenSupportKnown:^{
-            mtr_strongify(self);
-            VerifyOrReturn(self);
-            {
-                std::lock_guard lock(self->_heldWorkLock);
-                self->_waitingForTokenSupport = NO;
-            }
-            [self _drainHeldWork];
-        }];
+        [self _waitForTokenSupport];
     }
 
     // A cancel between setting the action and publishing the work found nothing to remove; take the work out now.
@@ -866,7 +885,7 @@ MTR_DEVICE_COMPLEX_REMOTE_XPC_GETTER(_unvalidatedReadAttributePaths
     NSNumber * queueTimeout = nil;
     if (userInvokeToken.timeoutMs != nil) {
         double heldMs = (double) (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - invokeTimeNs) / NSEC_PER_MSEC;
-        double remainingMs = userInvokeToken.timeoutMs.doubleValue - heldMs;
+        double remainingMs = MTRClampedNumber(userInvokeToken.timeoutMs, @(1), @(UINT32_MAX)).doubleValue - heldMs;
         if (remainingMs < 1) {
             MTR_LOG_ERROR("%@ user invoke for (%@, %@, %@) timed out: its token's timeout passed while it was held", self, endpointID, clusterID, commandID);
             failLocally(MTRErrorCodeTimeout);
