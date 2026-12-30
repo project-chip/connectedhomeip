@@ -800,4 +800,7 @@ TEST_F(TestUdcMessages, TestUDCCommissionerDeclarationTruncatedPayload)
     // Drop the end-of-container marker.
     CommissionerDeclaration cdOut;
     EXPECT_NE(cdOut.ReadPayload(payload, writer.GetLengthWritten() - 1), CHIP_NO_ERROR);
+
+    // Also drop the boolean's tag byte, so the cut lands inside an element and the loop itself ends on an error.
+    EXPECT_EQ(cdOut.ReadPayload(payload, writer.GetLengthWritten() - 2), CHIP_ERROR_TLV_UNDERRUN);
 }
