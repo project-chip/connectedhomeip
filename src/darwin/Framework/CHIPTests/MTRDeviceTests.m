@@ -10072,9 +10072,18 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
 @property (atomic, strong, nullable) id invokeReply;
 @property (atomic) NSUInteger invokeCount;
 @property (atomic, copy, nullable) NSArray * lastInvokeArguments;
+@property (atomic) BOOL holdTokenInvokes;
+@property (atomic, strong, nullable) id tokenInvokeReply;
+@property (atomic, strong, nullable) NSError * tokenInvokeReplyError;
+@property (atomic, readonly) NSArray<NSString *> * messageLog;
+@property (atomic, readonly) NSArray<NSUUID *> * tokenInvokeIdentifiers;
+@property (atomic, readonly) NSArray * tokenInvokeQueueTimeouts;
+@property (atomic, readonly) NSArray<NSUUID *> * cancelIdentifiers;
 @end
 
-@implementation MTRXPCValidationTestServer
+@implementation MTRXPCValidationTestServer {
+    NSMutableDictionary<NSUUID *, MTRDeviceResponseHandler> * _heldTokenInvokes;
+}
 
 - (instancetype)init
 {
@@ -10122,9 +10131,54 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
 
 - (oneway void)deviceController:(NSUUID *)controller nodeID:(NSNumber *)nodeID invokeCommandWithEndpointID:(NSNumber *)endpointID clusterID:(NSNumber *)clusterID commandID:(NSNumber *)commandID commandFields:(id)commandFields expectedValues:(NSArray<NSDictionary<NSString *, id> *> * _Nullable)expectedValues expectedValueInterval:(NSNumber * _Nullable)expectedValueInterval timedInvokeTimeout:(NSNumber * _Nullable)timeout serverSideProcessingTimeout:(NSNumber * _Nullable)serverSideProcessingTimeout completion:(MTRDeviceResponseHandler)completion
 {
+    [self _logMessage:@"invoke"];
     self.invokeCount += 1;
     self.lastInvokeArguments = @[ nodeID, endpointID, clusterID, commandID, commandFields, timeout ?: [NSNull null] ];
     completion(self.invokeReply, nil);
+}
+
+- (void)_logMessage:(NSString *)message
+{
+    @synchronized(self) {
+        _messageLog = [(_messageLog ?: @[]) arrayByAddingObject:message];
+    }
+}
+
+- (oneway void)deviceController:(NSUUID *)controller nodeID:(NSNumber *)nodeID writeAttributeWithEndpointID:(NSNumber *)endpointID clusterID:(NSNumber *)clusterID attributeID:(NSNumber *)attributeID value:(id)value expectedValueInterval:(NSNumber * _Nullable)expectedValueInterval timedWriteTimeout:(NSNumber * _Nullable)timeout
+{
+    [self _logMessage:@"write"];
+}
+
+// Follows the server contract in MTRXPCServerProtocol.h for one connection.
+- (oneway void)deviceController:(NSUUID *)controller nodeID:(NSNumber *)nodeID invokeCommandWithEndpointID:(NSNumber *)endpointID clusterID:(NSNumber *)clusterID commandID:(NSNumber *)commandID commandFields:(id)commandFields expectedValues:(NSArray<NSDictionary<NSString *, id> *> * _Nullable)expectedValues expectedValueInterval:(NSNumber * _Nullable)expectedValueInterval timedInvokeTimeout:(NSNumber * _Nullable)timeout serverSideProcessingTimeout:(NSNumber * _Nullable)serverSideProcessingTimeout userInvokeIdentifier:(NSUUID *)userInvokeIdentifier queueTimeout:(NSNumber * _Nullable)queueTimeout completion:(MTRDeviceResponseHandler)completion
+{
+    [self _logMessage:@"tokenInvoke"];
+    @synchronized(self) {
+        _tokenInvokeIdentifiers = [(_tokenInvokeIdentifiers ?: @[]) arrayByAddingObject:userInvokeIdentifier];
+        _tokenInvokeQueueTimeouts = [(_tokenInvokeQueueTimeouts ?: @[]) arrayByAddingObject:(queueTimeout ?: [NSNull null])];
+        if (self.holdTokenInvokes) {
+            if (!_heldTokenInvokes) {
+                _heldTokenInvokes = [NSMutableDictionary dictionary];
+            }
+            _heldTokenInvokes[userInvokeIdentifier] = completion;
+            return;
+        }
+    }
+    completion(self.tokenInvokeReply, self.tokenInvokeReplyError);
+}
+
+- (oneway void)deviceController:(NSUUID *)controller nodeID:(NSNumber *)nodeID cancelUserInvokeWithIdentifier:(NSUUID *)userInvokeIdentifier
+{
+    [self _logMessage:@"cancel"];
+    MTRDeviceResponseHandler completion;
+    @synchronized(self) {
+        _cancelIdentifiers = [(_cancelIdentifiers ?: @[]) arrayByAddingObject:userInvokeIdentifier];
+        completion = _heldTokenInvokes[userInvokeIdentifier];
+        [_heldTokenInvokes removeObjectForKey:userInvokeIdentifier];
+    }
+    if (completion) {
+        completion(nil, [NSError errorWithDomain:MTRErrorDomain code:MTRErrorCodeCancelled userInfo:nil]);
+    }
 }
 
 - (oneway void)deviceController:(NSUUID *)controller getNodesWithStoredDataWithReply:(void (^)(NSArray<NSNumber *> *))reply
@@ -10776,6 +10830,227 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
 
     XCTAssertEqual(server.invokeCount, 1);
     XCTAssertEqualObjects(server.lastInvokeArguments, (@[ @(kDeviceId1), @1, @(MTRClusterIDTypeOnOffID), @(MTRCommandIDTypeClusterOnOffCommandToggleID), fields, @(5000) ]));
+
+    [controller shutdown];
+}
+
+- (void)_waitForConnectionToServer:(MTRXPCValidationTestServer *)server advertisingUserInvokeTokens:(NSNumber * _Nullable)accepts controller:(MTRDeviceController *)controller
+{
+    [self _waitForConnectionToServer:server];
+    NSMutableDictionary * context = [@{ MTRDeviceControllerRegistrationControllerNodeIDKey : @(kDeviceId2) } mutableCopy];
+    if (accepts) {
+        context[MTRDeviceControllerRegistrationControllerAcceptsUserInvokeTokensKey] = accepts;
+    }
+    [[server client] controller:controller.uniqueIdentifier controllerConfigurationUpdated:@{ MTRDeviceControllerRegistrationControllerContextKey : context }];
+    XCTestExpectation * configured = [self expectationForPredicate:[NSPredicate predicateWithBlock:^BOOL(id evaluatedObject, NSDictionary * bindings) {
+        return [controller.controllerNodeID isEqual:@(kDeviceId2)];
+    }]
+                                               evaluatedWithObject:controller
+                                                           handler:nil];
+    [self waitForExpectations:@[ configured ] timeout:kTimeoutInSeconds];
+}
+
+- (void)_invokeToggleOnDevice:(MTRDevice *)device token:(MTRUserInvokeToken * _Nullable)token expectingErrorCode:(NSNumber * _Nullable)code fulfilling:(XCTestExpectation *)done
+{
+    [device invokeCommandWithEndpointID:@1
+                              clusterID:@(MTRClusterIDTypeOnOffID)
+                              commandID:@(MTRCommandIDTypeClusterOnOffCommandToggleID)
+                          commandFields:@{ MTRTypeKey : MTRStructureValueType, MTRValueKey : @[] }
+                         expectedValues:nil
+                  expectedValueInterval:nil
+                     timedInvokeTimeout:nil
+                        userInvokeToken:token
+                                  queue:dispatch_get_main_queue()
+                             completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+                                 if (code) {
+                                     XCTAssertEqualObjects(error.domain, MTRErrorDomain);
+                                     XCTAssertEqual(error.code, code.integerValue);
+                                 } else {
+                                     XCTAssertNil(error);
+                                 }
+                                 [done fulfill];
+                             }];
+}
+
+- (void)_waitFor:(BOOL (^)(void))condition
+{
+    XCTestExpectation * met = [self expectationForPredicate:[NSPredicate predicateWithBlock:^BOOL(id evaluatedObject, NSDictionary * bindings) {
+        return condition();
+    }]
+                                        evaluatedWithObject:self
+                                                    handler:nil];
+    [self waitForExpectations:@[ met ] timeout:kTimeoutInSeconds];
+}
+
+- (void)_settle
+{
+    XCTestExpectation * settled = [self expectationWithDescription:@"Messages delivered"];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t) (0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [settled fulfill];
+    });
+    [self waitForExpectations:@[ settled ] timeout:kTimeoutInSeconds];
+}
+
+- (void)test016_UserInvokeTokenSentWithIdentifierAndCancel
+{
+    __auto_type * server = [[MTRXPCValidationTestServer alloc] init];
+    __auto_type * controller = [self createControllerWithServer:server];
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(kDeviceId1) controller:controller];
+    [self _waitForConnectionToServer:server advertisingUserInvokeTokens:@YES controller:controller];
+
+    // The invoke goes out through the token method, with the token's timeout.
+    server.tokenInvokeReply = @[ @{ MTRCommandPathKey : [MTRCommandPath commandPathWithEndpointID:@1 clusterID:@(MTRClusterIDTypeOnOffID) commandID:@(MTRCommandIDTypeClusterOnOffCommandToggleID)] } ];
+    XCTestExpectation * sentDone = [self expectationWithDescription:@"Token invoke completed"];
+    [self _invokeToggleOnDevice:device token:[[MTRUserInvokeToken alloc] initWithTimeout:@(2000)] expectingErrorCode:nil fulfilling:sentDone];
+    [self waitForExpectations:@[ sentDone ] timeout:kTimeoutInSeconds];
+    XCTAssertEqual(server.tokenInvokeIdentifiers.count, 1);
+    // The server gets what is left of the token's timeout.
+    NSNumber * queueTimeout = server.tokenInvokeQueueTimeouts.firstObject;
+    XCTAssertTrue([queueTimeout isKindOfClass:NSNumber.class]);
+    if ([queueTimeout isKindOfClass:NSNumber.class]) {
+        XCTAssertLessThanOrEqual(queueTimeout.doubleValue, 2000);
+        XCTAssertGreaterThan(queueTimeout.doubleValue, 1000);
+    }
+    XCTAssertEqual(server.invokeCount, 0);
+
+    // Cancel goes out once, with the same identifier, and the server's Cancelled reaches the completion.
+    server.holdTokenInvokes = YES;
+    __auto_type * token = [[MTRUserInvokeToken alloc] initWithTimeout:nil];
+    XCTestExpectation * cancelledDone = [self expectationWithDescription:@"Cancelled token invoke completed"];
+    [self _invokeToggleOnDevice:device token:token expectingErrorCode:@(MTRErrorCodeCancelled) fulfilling:cancelledDone];
+    [self _waitFor:^BOOL {
+        return server.tokenInvokeIdentifiers.count == 2;
+    }];
+    [token cancel];
+    [self waitForExpectations:@[ cancelledDone ] timeout:kTimeoutInSeconds];
+    NSArray<NSUUID *> * identifiers = server.tokenInvokeIdentifiers;
+    XCTAssertEqual(identifiers.count, 2);
+    if (identifiers.count == 2) {
+        XCTAssertEqualObjects(server.cancelIdentifiers, @[ identifiers[1] ]);
+    }
+
+    // Invoke and cancel back to back.
+    __auto_type * quickToken = [[MTRUserInvokeToken alloc] initWithTimeout:nil];
+    XCTestExpectation * quickDone = [self expectationWithDescription:@"Invoke cancelled right away completed"];
+    [self _invokeToggleOnDevice:device token:quickToken expectingErrorCode:@(MTRErrorCodeCancelled) fulfilling:quickDone];
+    [quickToken cancel];
+    [self waitForExpectations:@[ quickDone ] timeout:kTimeoutInSeconds];
+
+    // A Timeout from the server reaches the completion unchanged.
+    server.holdTokenInvokes = NO;
+    server.tokenInvokeReply = nil;
+    server.tokenInvokeReplyError = [NSError errorWithDomain:MTRErrorDomain code:MTRErrorCodeTimeout userInfo:nil];
+    XCTestExpectation * timeoutDone = [self expectationWithDescription:@"Timed out token invoke completed"];
+    [self _invokeToggleOnDevice:device token:[[MTRUserInvokeToken alloc] initWithTimeout:@(100)] expectingErrorCode:@(MTRErrorCodeTimeout) fulfilling:timeoutDone];
+    [self waitForExpectations:@[ timeoutDone ] timeout:kTimeoutInSeconds];
+
+    // Cancel after the reply sends nothing.
+    NSUInteger cancelCount = server.cancelIdentifiers.count;
+    [token cancel];
+    [quickToken cancel];
+    [self _settle];
+    XCTAssertEqual(server.cancelIdentifiers.count, cancelCount);
+
+    [controller shutdown];
+}
+
+- (void)test017_UserInvokeTokenHeldUntilSupportIsKnown
+{
+    __auto_type * server = [[MTRXPCValidationTestServer alloc] init];
+    __auto_type * controller = [self createControllerWithServer:server];
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(kDeviceId1) controller:controller];
+    [self _waitForConnectionToServer:server];
+    server.invokeReply = @[ @{ MTRCommandPathKey : [MTRCommandPath commandPathWithEndpointID:@1 clusterID:@(MTRClusterIDTypeOnOffID) commandID:@(MTRCommandIDTypeClusterOnOffCommandToggleID)] } ];
+    server.tokenInvokeReply = server.invokeReply;
+
+    // Held: a token invoke, then a plain invoke and a write to the same device.
+    XCTestExpectation * heldDone = [self expectationWithDescription:@"Held token invoke completed"];
+    [self _invokeToggleOnDevice:device token:[[MTRUserInvokeToken alloc] initWithTimeout:nil] expectingErrorCode:nil fulfilling:heldDone];
+    XCTestExpectation * plainDone = [self expectationWithDescription:@"Plain invoke completed"];
+    [self _invokeToggleOnDevice:device token:nil expectingErrorCode:nil fulfilling:plainDone];
+    [device writeAttributeWithEndpointID:@1 clusterID:@(MTRClusterIDTypeOnOffID) attributeID:@(MTRAttributeIDTypeClusterOnOffAttributeOnTimeID) value:@{ MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : @(1) } expectedValueInterval:@(100) timedWriteTimeout:nil];
+
+    // A cancelled held invoke sends nothing.
+    __auto_type * cancelledToken = [[MTRUserInvokeToken alloc] initWithTimeout:nil];
+    XCTestExpectation * cancelledDone = [self expectationWithDescription:@"Held invoke cancelled"];
+    [self _invokeToggleOnDevice:device token:cancelledToken expectingErrorCode:@(MTRErrorCodeCancelled) fulfilling:cancelledDone];
+    [cancelledToken cancel];
+    [self waitForExpectations:@[ cancelledDone ] timeout:kTimeoutInSeconds];
+
+    [self _settle];
+    XCTAssertEqualObjects(server.messageLog ?: @[], @[]);
+
+    [self _waitForConnectionToServer:server advertisingUserInvokeTokens:@YES controller:controller];
+    [self waitForExpectations:@[ heldDone, plainDone ] timeout:kTimeoutInSeconds];
+    [self _waitFor:^BOOL {
+        return server.messageLog.count == 3;
+    }];
+    XCTAssertEqualObjects(server.messageLog, (@[ @"tokenInvoke", @"invoke", @"write" ]));
+
+    [controller shutdown];
+}
+
+- (void)test018_UserInvokeTokenFailsWithoutSupport
+{
+    __auto_type * server = [[MTRXPCValidationTestServer alloc] init];
+    __auto_type * controller = [self createControllerWithServer:server];
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(kDeviceId1) controller:controller];
+    [self _waitForConnectionToServer:server];
+
+    // With no controller context yet, a held invoke fails at its token's timeout.
+    XCTestExpectation * timedOutDone = [self expectationWithDescription:@"Held invoke failed at its timeout"];
+    [self _invokeToggleOnDevice:device token:[[MTRUserInvokeToken alloc] initWithTimeout:@(300)] expectingErrorCode:@(MTRErrorCodeInvalidState) fulfilling:timedOutDone];
+    [self waitForExpectations:@[ timedOutDone ] timeout:kTimeoutInSeconds];
+
+    // A context without the key fails a held invoke, and the next one right away.
+    XCTestExpectation * heldDone = [self expectationWithDescription:@"Held invoke failed"];
+    [self _invokeToggleOnDevice:device token:[[MTRUserInvokeToken alloc] initWithTimeout:nil] expectingErrorCode:@(MTRErrorCodeInvalidState) fulfilling:heldDone];
+    [self _waitForConnectionToServer:server advertisingUserInvokeTokens:nil controller:controller];
+    [self waitForExpectations:@[ heldDone ] timeout:kTimeoutInSeconds];
+    XCTestExpectation * laterDone = [self expectationWithDescription:@"Later invoke failed"];
+    [self _invokeToggleOnDevice:device token:[[MTRUserInvokeToken alloc] initWithTimeout:nil] expectingErrorCode:@(MTRErrorCodeInvalidState) fulfilling:laterDone];
+    [self waitForExpectations:@[ laterDone ] timeout:kTimeoutInSeconds];
+
+    // Refused tokens send nothing either.
+    __auto_type * usedToken = [[MTRUserInvokeToken alloc] initWithTimeout:nil];
+    __auto_type * cancelledToken = [[MTRUserInvokeToken alloc] initWithTimeout:nil];
+    [cancelledToken cancel];
+    NSArray<NSArray *> * refused = @[
+        @[ usedToken, @(MTRErrorCodeInvalidState) ],
+        @[ usedToken, @(MTRErrorCodeInvalidArgument) ],
+        @[ cancelledToken, @(MTRErrorCodeCancelled) ],
+        @[ [[MTRUserInvokeToken alloc] initWithTimeout:@(0)], @(MTRErrorCodeInvalidArgument) ],
+    ];
+    for (NSArray * entry in refused) {
+        XCTestExpectation * done = [self expectationWithDescription:@"Refused token invoke completed"];
+        [self _invokeToggleOnDevice:device token:entry[0] expectingErrorCode:entry[1] fulfilling:done];
+        [self waitForExpectations:@[ done ] timeout:kTimeoutInSeconds];
+    }
+
+    [self _settle];
+    XCTAssertEqualObjects(server.messageLog ?: @[], @[]);
+
+    [controller shutdown];
+}
+
+- (void)test019_UserInvokeTokenSupportClearedOnReconnect
+{
+    __auto_type * server = [[MTRXPCValidationTestServer alloc] init];
+    __auto_type * controller = [self createControllerWithServer:server];
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(kDeviceId1) controller:controller];
+    [self _waitForConnectionToServer:server advertisingUserInvokeTokens:@YES controller:controller];
+
+    NSXPCConnection * oldConnection = server.clientConnection;
+    [oldConnection invalidate];
+    [self _waitFor:^BOOL {
+        return server.clientConnection != nil && server.clientConnection != oldConnection;
+    }];
+
+    // Support is unknown again on the new connection, so a token invoke is held.
+    XCTestExpectation * heldDone = [self expectationWithDescription:@"Held invoke failed at its timeout"];
+    [self _invokeToggleOnDevice:device token:[[MTRUserInvokeToken alloc] initWithTimeout:@(300)] expectingErrorCode:@(MTRErrorCodeInvalidState) fulfilling:heldDone];
+    [self waitForExpectations:@[ heldDone ] timeout:kTimeoutInSeconds];
+    XCTAssertEqualObjects(server.messageLog ?: @[], @[]);
 
     [controller shutdown];
 }
