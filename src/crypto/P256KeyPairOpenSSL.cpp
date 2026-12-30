@@ -546,6 +546,7 @@ CHIP_ERROR P256Keypair::Deserialize(P256SerializedKeypair & input)
 
     pvt_key = BN_bin2bn(privkey, kP256_PrivateKey_Length, nullptr);
     VerifyOrExit(pvt_key != nullptr, error = CHIP_ERROR_INTERNAL);
+    VerifyOrExit(!BN_is_zero(pvt_key) && BN_cmp(pvt_key, EC_GROUP_get0_order(group)) < 0, error = CHIP_ERROR_INTERNAL);
 
     result = EC_KEY_set_private_key(ec_key, pvt_key);
     VerifyOrExit(result == 1, error = CHIP_ERROR_INTERNAL);
