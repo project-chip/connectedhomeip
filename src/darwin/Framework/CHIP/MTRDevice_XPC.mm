@@ -49,7 +49,6 @@
 #import "MTRError_Internal.h"
 #import "MTRKeypair.h"
 #import "MTRLogging_Internal.h"
-#import "MTRUserInvokeToken_Internal.h"
 #import "MTRMetricKeys.h"
 #import "MTRMetricsCollector.h"
 #import "MTRP256KeypairBridge.h"
@@ -58,6 +57,7 @@
 #import "MTRSetupPayload.h"
 #import "MTRTimeUtils.h"
 #import "MTRUnfairLock.h"
+#import "MTRUserInvokeToken_Internal.h"
 #import "MTRUtilities.h"
 #import "NSDataSpanConversion.h"
 #import "NSStringSpanConversion.h"
@@ -566,15 +566,15 @@ MTR_DEVICE_COMPLEX_REMOTE_XPC_GETTER(_unvalidatedReadAttributePaths
 }
 
 - (void)_sendInvokeCommandWithEndpointID:(NSNumber *)endpointID
-                           clusterID:(NSNumber *)clusterID
-                           commandID:(NSNumber *)commandID
-                       commandFields:(MTRDeviceDataValueDictionary)commandFields
-                      expectedValues:(NSArray<NSDictionary<NSString *, id> *> * _Nullable)expectedValues
-               expectedValueInterval:(NSNumber * _Nullable)expectedValueInterval
-                  timedInvokeTimeout:(NSNumber * _Nullable)timeout
-         serverSideProcessingTimeout:(NSNumber * _Nullable)serverSideProcessingTimeout
-                               queue:(dispatch_queue_t)queue
-                          completion:(MTRDeviceResponseHandler)completion
+                               clusterID:(NSNumber *)clusterID
+                               commandID:(NSNumber *)commandID
+                           commandFields:(MTRDeviceDataValueDictionary)commandFields
+                          expectedValues:(NSArray<NSDictionary<NSString *, id> *> * _Nullable)expectedValues
+                   expectedValueInterval:(NSNumber * _Nullable)expectedValueInterval
+                      timedInvokeTimeout:(NSNumber * _Nullable)timeout
+             serverSideProcessingTimeout:(NSNumber * _Nullable)serverSideProcessingTimeout
+                                   queue:(dispatch_queue_t)queue
+                              completion:(MTRDeviceResponseHandler)completion
 {
     NSXPCConnection * xpcConnection = [(MTRDeviceController_XPC *) [self deviceController] xpcConnection];
 
@@ -830,18 +830,18 @@ MTR_DEVICE_COMPLEX_REMOTE_XPC_GETTER(_unvalidatedReadAttributePaths
             MTR_LOG_ERROR("User invoke error: %@", error);
             failSend();
         }] deviceController:controllerID
-                           nodeID:nodeID
-        invokeCommandWithEndpointID:endpointID
-                          clusterID:clusterID
-                          commandID:commandID
-                      commandFields:commandFields
-                     expectedValues:expectedValues
-              expectedValueInterval:expectedValueInterval
-                 timedInvokeTimeout:timeout
-        serverSideProcessingTimeout:serverSideProcessingTimeout
-               userInvokeIdentifier:identifier
-                       queueTimeout:queueTimeout
-                         completion:replyHandler];
+                                 nodeID:nodeID
+            invokeCommandWithEndpointID:endpointID
+                              clusterID:clusterID
+                              commandID:commandID
+                          commandFields:commandFields
+                         expectedValues:expectedValues
+                  expectedValueInterval:expectedValueInterval
+                     timedInvokeTimeout:timeout
+            serverSideProcessingTimeout:serverSideProcessingTimeout
+                   userInvokeIdentifier:identifier
+                           queueTimeout:queueTimeout
+                             completion:replyHandler];
     } @catch (NSException * exception) {
         MTR_LOG_ERROR("Exception sending XPC message: %@", exception);
         failSend();
