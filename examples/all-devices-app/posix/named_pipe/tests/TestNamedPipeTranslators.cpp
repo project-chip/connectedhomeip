@@ -1141,6 +1141,8 @@ TEST_F(TestNamedPipeTranslators, PumpControllerTranslator)
         ScenesManagement::Commands::AddScene::DecodableType command;
         ASSERT_EQ(command.Decode(reader, kUndefinedFabricIndex), CHIP_NO_ERROR);
         EXPECT_EQ(command.groupID, 257);
+        EXPECT_EQ(command.sceneID, 1);
+        EXPECT_EQ(command.transitionTime, 0U);
         EXPECT_TRUE(command.sceneName.data_equal("Night"_span));
         auto fieldSets = command.extensionFieldSetStructs.begin();
         ASSERT_TRUE(fieldSets.Next());
