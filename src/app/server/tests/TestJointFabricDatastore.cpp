@@ -5843,7 +5843,8 @@ TEST(JointFabricDatastorePersistenceTest, GroupKeySetListSurvivesReload)
     EXPECT_TRUE(keySets[0].epochKey1.IsNull());
 }
 
-// A ListID is never given twice, so a stale remove from another Administrator can't remove a newer entry.
+// A removed entry's ListID is not given again until the IDs wrap, so a stale remove from another Administrator can't
+// remove a newer entry.
 TEST(JointFabricDatastorePersistenceTest, ListIdsAreNotReusedAfterRemoveOrReload)
 {
     chip::TestPersistentStorageDelegate storage;
