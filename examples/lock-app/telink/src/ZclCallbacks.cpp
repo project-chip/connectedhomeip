@@ -1,6 +1,6 @@
 /*
  *
- *    Copyright (c) 2023-2024 Project CHIP Authors
+ *    Copyright (c) 2023-2026 Project CHIP Authors
  *    All rights reserved.
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
@@ -43,15 +43,15 @@ using ::chip::app::DataModel::Nullable;
 void MatterPostAttributeChangeCallback(const chip::app::ConcreteAttributePath & attributePath, uint8_t type, uint16_t size,
                                        uint8_t * value)
 {
-    ClusterId clusterId     = attributePath.mClusterId;
-    AttributeId attributeId = attributePath.mAttributeId;
+    chip::ClusterId clusterId     = attributePath.mClusterId;
+    chip::AttributeId attributeId = attributePath.mAttributeId;
     ChipLogProgress(Zcl, "Cluster callback: " ChipLogFormatMEI, ChipLogValueMEI(clusterId));
 
     if (clusterId == DoorLock::Id && attributeId == DoorLock::Attributes::LockState::Id)
     {
         DoorLock::DlLockState lockState = *(reinterpret_cast<DoorLock::DlLockState *>(value));
         ChipLogProgress(Zcl, "Door lock cluster: " ChipLogFormatMEI " state %d", ChipLogValueMEI(clusterId),
-                        to_underlying(lockState));
+                        chip::to_underlying(lockState));
 #ifdef DIC_ENABLE
         dic_sendmsg("lock/state", (const char *) (lockState == DoorLock::DlLockState::kLocked ? "lock" : "unlock"));
 #endif // DIC_ENABLE
@@ -67,7 +67,7 @@ void MatterPostAttributeChangeCallback(const chip::app::ConcreteAttributePath & 
  * @param endpoint   Ver.: always
  *
  */
-void emberAfDoorLockClusterInitCallback(EndpointId endpoint) {}
+void emberAfDoorLockClusterInitCallback(chip::EndpointId endpoint) {}
 
 bool emberAfPluginDoorLockOnDoorLockCommand(chip::EndpointId endpointId, const Nullable<chip::FabricIndex> & fabricIdx,
                                             const Nullable<chip::NodeId> & nodeId, const Optional<chip::ByteSpan> & pinCode,
@@ -89,6 +89,7 @@ bool emberAfPluginDoorLockOnDoorUnlockCommand(chip::EndpointId endpointId, const
                                 LockManager::OperationSource::kRemote, endpointId, err, fabricIdx, nodeId, pinCode);
 }
 
+#ifndef CONFIG_TELINK_ENABLE_ALIRO
 // TODO : Add helper function to call from the Unlock command if we establish Unbolt doesn't need a different behaviour than Unlock
 bool emberAfPluginDoorLockOnDoorUnboltCommand(chip::EndpointId endpointId, const Nullable<chip::FabricIndex> & fabricIdx,
                                               const Nullable<chip::NodeId> & nodeId, const Optional<ByteSpan> & pinCode,
@@ -99,6 +100,7 @@ bool emberAfPluginDoorLockOnDoorUnboltCommand(chip::EndpointId endpointId, const
     return LockMgr().LockAction(AppEvent::kEventType_DeviceAction, LockManager::UNBOLT_ACTION,
                                 LockManager::OperationSource::kRemote, endpointId, err, fabricIdx, nodeId, pinCode);
 }
+#endif // CONFIG_TELINK_ENABLE_ALIRO
 
 bool emberAfPluginDoorLockGetCredential(chip::EndpointId endpointId, uint16_t credentialIndex, CredentialTypeEnum credentialType,
                                         EmberAfPluginDoorLockCredentialInfo & credential)
@@ -129,6 +131,7 @@ bool emberAfPluginDoorLockSetUser(chip::EndpointId endpointId, uint16_t userInde
                              credentials, totalCredentials);
 }
 
+#ifndef CONFIG_TELINK_ENABLE_ALIRO
 DlStatus emberAfPluginDoorLockGetSchedule(chip::EndpointId endpointId, uint8_t weekdayIndex, uint16_t userIndex,
                                           EmberAfPluginDoorLockWeekDaySchedule & schedule)
 {
@@ -166,10 +169,19 @@ DlStatus emberAfPluginDoorLockSetSchedule(chip::EndpointId endpointId, uint8_t h
 {
     return LockMgr().SetHolidaySchedule(endpointId, holidayIndex, status, localStartTime, localEndTime, operatingMode);
 }
+#endif // CONFIG_TELINK_ENABLE_ALIRO
 
 void emberAfPluginDoorLockOnAutoRelock(chip::EndpointId endpointId)
 {
+#ifdef CONFIG_TELINK_ENABLE_ALIRO
+    if (!LockMgr().LockAction(AppEvent::kEventType_DeviceAction, LockManager::LOCK_ACTION, LockManager::OperationSource::kAuto,
+                              endpointId))
+    {
+        ChipLogError(Zcl, "Auto relock action failed for endpoint %u", endpointId);
+    }
+#else
     // Apply the relock state in the application control
     LockMgr().LockAction(AppEvent::kEventType_DeviceAction, LockManager::LOCK_ACTION, LockManager::OperationSource::kRemote,
                          endpointId);
+#endif // CONFIG_TELINK_ENABLE_ALIRO
 }

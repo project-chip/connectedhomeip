@@ -1,6 +1,6 @@
 /*
  *
- *    Copyright (c) 2023 Project CHIP Authors
+ *    Copyright (c) 2023-2026 Project CHIP Authors
  *    All rights reserved.
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
@@ -33,3 +33,16 @@
 
 // Enable `Extension` attribute of ACL Cluster as required by door locks
 #define CHIP_CONFIG_ENABLE_ACL_EXTENSIONS 1
+
+#ifdef CONFIG_TELINK_ENABLE_ALIRO
+// Functional two-fabric prototype profile. Certification will require at least
+// five fabrics and another resource pass.
+#define CHIP_CONFIG_MAX_EXCHANGE_CONTEXTS 8
+#define CHIP_CONFIG_MAX_UNSOLICITED_MESSAGE_HANDLERS 8
+#define CHIP_CONFIG_MAX_GROUP_DATA_PEERS 5
+#define CHIP_CONFIG_EXAMPLE_ACCESS_CONTROL_MAX_ENTRIES_PER_FABRIC 4
+#define CHIP_IM_MAX_NUM_COMMAND_HANDLER 2
+#define CHIP_IM_MAX_NUM_WRITE_HANDLER 2
+#define CHIP_IM_MAX_NUM_WRITE_CLIENT 1
+#define CHIP_CONFIG_DEVICE_MAX_ACTIVE_DEVICES 2
+#endif

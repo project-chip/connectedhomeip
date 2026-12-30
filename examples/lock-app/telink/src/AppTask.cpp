@@ -1,6 +1,6 @@
 /*
  *
- *    Copyright (c) 2023-2024 Project CHIP Authors
+ *    Copyright (c) 2023-2026 Project CHIP Authors
  *    All rights reserved.
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
@@ -122,7 +122,7 @@ CHIP_ERROR AppTask::Init(void)
     DoorLockServer::Instance().SetAutoRelockTime(kExampleEndpointId, 0);
 
     // Register a Door Lock delegate to handle Aliro provisioning attributes/commands.
-    DoorLockServer::Instance().SetDelegate(kExampleEndpointId, &AliroDelegate::GetInstance());
+    ReturnErrorOnFailure(DoorLockServer::Instance().SetDelegate(kExampleEndpointId, &AliroDelegate::GetInstance()));
 
     return CHIP_NO_ERROR;
 }

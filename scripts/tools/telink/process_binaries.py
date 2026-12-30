@@ -242,6 +242,22 @@ if build_conf.getboolean('CONFIG_BOOTLOADER_MCUBOOT'):
         merge_binaries('merged.bin', build_conf['CONFIG_SIGNED_OTA_IMAGE_FILE_NAME'],
                        'merged.bin', build_conf['CONFIG_TELINK_OTA_PARTITION_ADDR'])
 
+# Merge UWB firmware into the initial flash image, not the OTA image.
+if (build_conf.getboolean('CONFIG_TELINK_ENABLE_ALIRO') and
+        build_conf.getboolean('CONFIG_ALIRO_BLE_UWB_FLOW_SUPP') and
+        build_conf.getboolean('CONFIG_UWB_SR150')):
+    sys.path.append(os.path.join(ZEPHYR_BASE, 'scripts/dts/python-devicetree/src'))
+    from devicetree import dtlib
+
+    partition = dtlib.DT('zephyr.dts').label2node.get('uwb_fw_partition')
+    if partition is not None:
+        offset, capacity = partition.props['reg'].to_nums()
+        size = os.path.getsize('uwb_fw.bin')
+        if not 0 < size <= capacity:
+            raise ValueError(f'UWB firmware ({size} bytes) exceeds partition ({capacity} bytes)')
+        base_image = 'merged.bin' if os.path.exists('merged.bin') else 'zephyr.bin'
+        merge_binaries(base_image, 'uwb_fw.bin', 'merged.bin', offset)
+
 # Merge Factory Data binary if configured
 if build_conf.getboolean('CONFIG_CHIP_FACTORY_DATA_MERGE_WITH_FIRMWARE'):
     if os.path.exists('merged.bin'):
