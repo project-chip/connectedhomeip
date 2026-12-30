@@ -1050,6 +1050,7 @@ private:
         mRefreshingEndpointIndex    = 0;
         mRefreshingGroupKeySetIndex = 0;
         mRefreshHadFailure          = false;
+        mRefreshBindingsUnknown     = false;
         mRefreshingEndpointsList.clear();
         mRefreshingBindingEntries.clear();
         mRefreshingACLEntries.clear();
@@ -1116,6 +1117,9 @@ private:
     size_t mRefreshingGroupKeySetIndex = 0;
     // Set when a stage of the active refresh fails without ending it; the node is then not marked Committed.
     bool mRefreshHadFailure = false;
+    // Set when a binding fetch of the active refresh fails. The node's Binding list is then not written, because the
+    // write replaces the whole list and would remove bindings the Datastore doesn't know about.
+    bool mRefreshBindingsUnknown = false;
 
     std::vector<Clusters::JointFabricDatastore::Structs::DatastoreEndpointEntryStruct::Type> mRefreshingEndpointsList;
     std::vector<Clusters::JointFabricDatastore::Structs::DatastoreEndpointBindingEntryStruct::Type> mRefreshingBindingEntries;
