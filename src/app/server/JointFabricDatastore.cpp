@@ -3106,7 +3106,8 @@ CHIP_ERROR JointFabricDatastore::RemoveGroupIDFromEndpointForNode(NodeId nodeId,
     return firstErr;
 }
 
-// ListIDs are never given twice, so a stale remove from another Administrator can't remove a different entry.
+// A removed entry's ListID is not given again until the IDs wrap, so a stale remove from another Administrator can't
+// remove a different entry.
 CHIP_ERROR JointFabricDatastore::GenerateAndAssignAUniqueListID(uint16_t & listId)
 {
     auto inUse = [this](uint16_t id) {
