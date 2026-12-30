@@ -1995,6 +1995,25 @@ TEST_F(TestChipCryptoPAL, TestP256_DeserializeRejectsPublicKeyNotOnCurve)
     P256Keypair loaded;
     EXPECT_EQ(loaded.Deserialize(serialized), CHIP_ERROR_INTERNAL);
 }
+
+// Deserialize accepts a mismatched pair, so the check before creating a CSR has to reject it.
+TEST_F(TestChipCryptoPAL, TestCSR_RejectsMismatchedKeypair)
+{
+    HeapChecker heapChecker;
+    P256Keypair keypair;
+    ASSERT_SUCCESS(keypair.Initialize(ECPKeyTarget::ECDSA));
+
+    P256SerializedKeypair serialized;
+    ASSERT_SUCCESS(keypair.Serialize(serialized));
+    serialized.Bytes()[serialized.Length() - 1] ^= 0x01;
+
+    P256Keypair mismatched;
+    ASSERT_SUCCESS(mismatched.Deserialize(serialized));
+
+    uint8_t csr[kMIN_CSR_Buffer_Size];
+    size_t csr_length = sizeof(csr);
+    EXPECT_EQ(mismatched.NewCertificateSigningRequest(csr, csr_length), CHIP_ERROR_INTERNAL);
+}
 #endif // CHIP_CRYPTO_OPENSSL || CHIP_CRYPTO_BORINGSSL
 
 TEST_F(TestChipCryptoPAL, TestCSR_Verify)
