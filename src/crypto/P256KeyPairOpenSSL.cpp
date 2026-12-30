@@ -531,8 +531,8 @@ CHIP_ERROR P256Keypair::Initialize(ECPKeyTarget key_target)
 #else
     {
         size_t pubkey_size = 0;
-        result             = EVP_PKEY_get_octet_string_param(evp_pkey.get(), OSSL_PKEY_PARAM_PUB_KEY, Uint8::to_uchar(mPublicKey),
-                                                             mPublicKey.Length(), &pubkey_size);
+        result = EVP_PKEY_get_octet_string_param(evp_pkey.get(), OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY, Uint8::to_uchar(mPublicKey),
+                                                 mPublicKey.Length(), &pubkey_size);
         VerifyOrExit(result == 1, error = CHIP_ERROR_INTERNAL);
         VerifyOrExit(pubkey_size == mPublicKey.Length(), error = CHIP_ERROR_INTERNAL);
     }
