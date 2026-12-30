@@ -228,6 +228,12 @@ protected:
     Instance mInstance{ kEndpoint, mDelegate, Feature::kFriendlyCredit };
 };
 
+TEST_F(TestCommodityTariffTimeZone, DefaultUtcOffsetIsZero)
+{
+    Delegate delegate;
+    EXPECT_EQ(delegate.GetUtcOffset(kDec26), 0);
+}
+
 TEST_F(TestCommodityTariffTimeZone, StartTimeCountsFromLocalMidnight)
 {
     for (int32_t offsetHours : { -5, 0, 1, 14 })
