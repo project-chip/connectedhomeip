@@ -25,6 +25,7 @@
 #include <device/types/closure-controller/OOBAccessors.h>
 #include <device/types/dimmable-light/OOBAccessors.h>
 #include <device/types/dimmable-plug-in-unit/OOBAccessors.h>
+#include <device/types/door-lock-controller/OOBAccessors.h>
 #include <device/types/doorbell/OOBAccessors.h>
 #include <device/types/electrical-sensor/OOBAccessors.h>
 #include <device/types/heat-pump/impl/OOBAccessors.h>
@@ -39,6 +40,7 @@
 #include <device/types/on-off-sensor/OOBAccessors.h>
 #include <device/types/power-source/OOBAccessors.h>
 #include <device/types/proximity-ranger/OOBAccessors.h>
+#include <device/types/pump-controller/OOBAccessors.h>
 #include <device/types/robotic-vacuum-cleaner/impl/OOBAccessors.h>
 #include <device/types/root-node/OOBAccessors.h>
 #include <device/types/soil-sensor/OOBAccessors.h>
