@@ -259,7 +259,7 @@ chip-tool-x86-64 thermostat read setpoint-change-source-timestamp <nodeID> 1 | g
 [1758995410.511] [4674:4676] [TOO] Sending ReadAttribute to:
 [1758995410.511] [4674:4676] [TOO]      cluster 0x0000_0201, attribute: 0x0000_0032, endpoint 1
 [1758995410.519] [4674:4676] [TOO] Endpoint: 1 Cluster: 0x0000_0201 Attribute 0x0000_0032 DataVersion: 1113257474
-[1758995410.519] [4674:4676] [TOO]   SetpointChangeSourceTimestamp: 1758995380
+[1758995410.519] [4674:4676] [TOO]   SetpointChangeSourceTimestamp: 812310580
 ```
 
 ### ThermostatSuggestions
