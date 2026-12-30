@@ -1076,10 +1076,11 @@ private:
     std::unordered_set<NodeId> NodesInGroup(GroupId groupId) const;
     // True if NodeKeySetList has room for an entry of `groupKeySetId` for each node in the group that lacks one.
     bool HasNodeKeySetRoom(GroupId groupId, uint16_t groupKeySetId) const;
-    // The number of the refreshing node's entries whose sync failed for good. The refresh triage drops them, so a room
-    // check counts them as free.
+    // Erases one of the refreshing node's entries whose sync failed for good, recording a tombstone if it was being
+    // removed. Returns false if there is none. The refresh triage drops these entries anyway, so a refresh that needs
+    // room in a full list drops one early.
     template <typename Entries>
-    size_t CountUnrecoverableEntries(const Entries & entries) const;
+    bool DropUnrecoverableEntry(Entries & entries);
     CHIP_ERROR AddNodeKeySetEntry(GroupId groupId, uint16_t groupKeySetId);
     CHIP_ERROR RemoveNodeKeySetEntry(GroupId groupId, uint16_t groupKeySetId);
 

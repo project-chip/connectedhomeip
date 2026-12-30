@@ -230,11 +230,18 @@ CHIP_ERROR JointFabricDatastore::LoadNodeList(NodeListRecord & list)
 }
 
 template <typename Entries>
-size_t JointFabricDatastore::CountUnrecoverableEntries(const Entries & entries) const
+bool JointFabricDatastore::DropUnrecoverableEntry(Entries & entries)
 {
-    return static_cast<size_t>(std::count_if(entries.begin(), entries.end(), [this](const auto & entry) {
+    auto it = std::find_if(entries.begin(), entries.end(), [this](const auto & entry) {
         return entry.nodeID == mRefreshingNodeId && IsUnrecoverableCommitFailure(entry.statusEntry);
-    }));
+    });
+    if (it == entries.end())
+    {
+        return false;
+    }
+    RecordTombstoneIfRemoving(*it);
+    entries.erase(it);
+    return true;
 }
 
 template <typename F>
@@ -758,8 +765,8 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
 
                             if (it == mEndpointGroupIDEntries.end())
                             {
-                                if (mEndpointGroupIDEntries.size() - CountUnrecoverableEntries(mEndpointGroupIDEntries) >=
-                                    kMaxEndpointGroupIDEntries)
+                                if (mEndpointGroupIDEntries.size() >= kMaxEndpointGroupIDEntries &&
+                                    !DropUnrecoverableEntry(mEndpointGroupIDEntries))
                                 {
                                     FinishRefresh(CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
                                     return;
@@ -960,8 +967,8 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
 
                             if (it == mEndpointBindingEntries.end())
                             {
-                                if (mEndpointBindingEntries.size() - CountUnrecoverableEntries(mEndpointBindingEntries) >=
-                                    kMaxEndpointBindingEntries)
+                                if (mEndpointBindingEntries.size() >= kMaxEndpointBindingEntries &&
+                                    !DropUnrecoverableEntry(mEndpointBindingEntries))
                                 {
                                     FinishRefresh(CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
                                     return;
@@ -1396,43 +1403,56 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                 VerifyOrReturn(generation == mSyncGeneration);
                 if (err == CHIP_NO_ERROR)
                 {
-                    // The merge counts as free the room of the entries this refresh drops: otherwise a full ACL list would
-                    // end every refresh of the node before they are dropped. These are the entries the node does not hold
-                    // (erased below), and the entries whose sync failed for good (dropped by the kRefreshingACLs triage),
-                    // other than updates whose old value the node still holds, which the merge restores.
+                    // The merge counts as free the room of the entries the node does not hold, which are erased after
+                    // the merge: otherwise a full ACL list would end every refresh of the node before they are erased.
                     size_t droppedEntries = 0;
                     for (const auto & entry : mACLEntries)
                     {
-                        if (entry.nodeID != mRefreshingNodeId)
+                        if (entry.nodeID != mRefreshingNodeId || IsUnrecoverableCommitFailure(entry.statusEntry))
                         {
                             continue;
                         }
-                        if (!IsUnrecoverableCommitFailure(entry.statusEntry))
-                        {
-                            const bool held = std::any_of(acls.begin(), acls.end(), [this, &entry](const auto & acl) {
-                                return detail::AclEntryValueEquals(acl.ACLEntry, EncodeAclEntryForSync(entry).ACLEntry) ||
-                                    (entry.supersededValue.has_value() &&
-                                     detail::AclEntryValueEquals(acl.ACLEntry, EncodeAccessControlEntry(*entry.supersededValue)));
-                            });
-                            const bool erasedIfNotHeld =
-                                entry.statusEntry.state == Clusters::JointFabricDatastore::DatastoreStateEnum::kCommitted ||
-                                HasRemovalIntent(entry);
-                            if (!held && erasedIfNotHeld)
-                            {
-                                ++droppedEntries;
-                            }
-                            continue;
-                        }
-                        const bool restored = !HasRemovalIntent(entry) && entry.supersededValue.has_value() &&
-                            std::any_of(acls.begin(), acls.end(), [&entry](const auto & acl) {
-                                return detail::AclEntryValueEquals(acl.ACLEntry, EncodeAccessControlEntry(*entry.supersededValue));
-                            });
-                        if (!restored)
+                        const bool held = std::any_of(acls.begin(), acls.end(), [this, &entry](const auto & acl) {
+                            return detail::AclEntryValueEquals(acl.ACLEntry, EncodeAclEntryForSync(entry).ACLEntry) ||
+                                (entry.supersededValue.has_value() &&
+                                 detail::AclEntryValueEquals(acl.ACLEntry, EncodeAccessControlEntry(*entry.supersededValue)));
+                        });
+                        const bool erasedIfNotHeld =
+                            entry.statusEntry.state == Clusters::JointFabricDatastore::DatastoreStateEnum::kCommitted ||
+                            HasRemovalIntent(entry);
+                        if (!held && erasedIfNotHeld)
                         {
                             ++droppedEntries;
                         }
                     }
-                    auto hasRoom = [this, droppedEntries]() { return mACLEntries.size() - droppedEntries < kMaxACLEntries; };
+                    // When the list is full, an entry of the node whose sync failed for good is dropped to make room. The
+                    // kRefreshingACLs triage drops these anyway, other than updates whose old value the node still holds,
+                    // which the merge restores.
+                    auto hasRoom = [this, droppedEntries, &acls]() {
+                        if (mACLEntries.size() - droppedEntries < kMaxACLEntries)
+                        {
+                            return true;
+                        }
+                        auto it = std::find_if(mACLEntries.begin(), mACLEntries.end(), [this, &acls](const auto & entry) {
+                            if (entry.nodeID != mRefreshingNodeId || !IsUnrecoverableCommitFailure(entry.statusEntry))
+                            {
+                                return false;
+                            }
+                            const bool restored = !HasRemovalIntent(entry) && entry.supersededValue.has_value() &&
+                                std::any_of(acls.begin(), acls.end(), [&entry](const auto & acl) {
+                                    return detail::AclEntryValueEquals(acl.ACLEntry,
+                                                                       EncodeAccessControlEntry(*entry.supersededValue));
+                                });
+                            return !restored;
+                        });
+                        if (it == mACLEntries.end())
+                        {
+                            return false;
+                        }
+                        RecordTombstoneIfRemoving(*it);
+                        mACLEntries.erase(it);
+                        return true;
+                    };
 
                     // A node's ACL entries carry no listID, so fetched entries are matched to datastore
                     // entries by value.
