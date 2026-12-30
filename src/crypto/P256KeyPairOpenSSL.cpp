@@ -27,7 +27,7 @@
 #include <type_traits>
 #include <utility>
 
-#if !CHIP_CRYPTO_BORINGSSL && defined(OPENSSL_VERSION_NUMBER) && OPENSSL_VERSION_NUMBER >= 0x30200000L
+#if !CHIP_CRYPTO_BORINGSSL && defined(OPENSSL_VERSION_NUMBER) && OPENSSL_VERSION_NUMBER >= 0x30000000L
 #include <openssl/core_names.h>
 #include <openssl/params.h>
 #elif CHIP_CRYPTO_BORINGSSL
@@ -49,24 +49,100 @@
 namespace chip {
 namespace Crypto {
 
-// Stores ec_key in context as an EVP_PKEY, which takes its own reference. The caller still has to free ec_key.
-static CHIP_ERROR store_EC_KEY(EC_KEY * ec_key, P256KeypairContext * context)
+// Stores evp_pkey in context, which takes its own reference.
+static CHIP_ERROR store_EVP_PKEY(const ScopedEvpPkey & evp_pkey, P256KeypairContext * context)
 {
-    EVP_PKEY * evp_pkey = EVP_PKEY_new();
-    VerifyOrReturnError(evp_pkey != nullptr, CHIP_ERROR_INTERNAL);
-    if (EVP_PKEY_set1_EC_KEY(evp_pkey, ec_key) != 1)
-    {
-        EVP_PKEY_free(evp_pkey);
-        return CHIP_ERROR_INTERNAL;
-    }
-    *SafePointerCast<EVP_PKEY **>(context) = evp_pkey;
+    VerifyOrReturnError(EVP_PKEY_up_ref(evp_pkey.get()) == 1, CHIP_ERROR_INTERNAL);
+    *SafePointerCast<EVP_PKEY **>(context) = evp_pkey.get();
     return CHIP_NO_ERROR;
+}
+
+// Builds an EVP_PKEY from the private scalar and public point, and stores it in context.
+static CHIP_ERROR create_EVP_PKEY(int nid, const BIGNUM * private_key, const P256PublicKey & public_key,
+                                  P256KeypairContext * context)
+{
+    // BoringSSL has no EVP_PKEY_fromdata, and OpenSSL 3.0 deprecates the EC_KEY functions.
+#if CHIP_CRYPTO_BORINGSSL || OPENSSL_VERSION_NUMBER < 0x30000000L
+    ScopedEcKey ec_key(EC_KEY_new_by_curve_name(nid));
+    VerifyOrReturnError(ec_key, CHIP_ERROR_INTERNAL);
+
+    const EC_GROUP * group = EC_KEY_get0_group(ec_key.get());
+    ScopedEcPoint point(EC_POINT_new(group));
+    VerifyOrReturnError(point, CHIP_ERROR_INTERNAL);
+    VerifyOrReturnError(EC_POINT_oct2point(group, point.get(), Uint8::to_const_uchar(public_key), public_key.Length(), nullptr) ==
+                            1,
+                        CHIP_ERROR_INTERNAL);
+    VerifyOrReturnError(EC_KEY_set_public_key(ec_key.get(), point.get()) == 1, CHIP_ERROR_INTERNAL);
+    VerifyOrReturnError(EC_KEY_set_private_key(ec_key.get(), private_key) == 1, CHIP_ERROR_INTERNAL);
+
+    ScopedEvpPkey evp_pkey(EVP_PKEY_new());
+    VerifyOrReturnError(evp_pkey, CHIP_ERROR_INTERNAL);
+    VerifyOrReturnError(EVP_PKEY_set1_EC_KEY(evp_pkey.get(), ec_key.get()) == 1, CHIP_ERROR_INTERNAL);
+#else
+    ScopedEvpPkeyCtx import_ctx(EVP_PKEY_CTX_new_from_name(nullptr, "EC", nullptr));
+    VerifyOrReturnError(import_ctx, CHIP_ERROR_INTERNAL);
+    VerifyOrReturnError(EVP_PKEY_fromdata_init(import_ctx.get()) == 1, CHIP_ERROR_INTERNAL);
+
+    // OSSL_PARAM integers are in native byte order.
+    uint8_t native_private_key[kP256_PrivateKey_Length];
+    auto wipePrivateKey = ScopeExit([&] { ClearSecretData(native_private_key); });
+    VerifyOrReturnError(BN_bn2nativepad(private_key, native_private_key, sizeof(native_private_key)) ==
+                            static_cast<int>(sizeof(native_private_key)),
+                        CHIP_ERROR_INTERNAL);
+
+    // OSSL_PARAM_construct_* take non-const pointers, but EVP_PKEY_fromdata only reads through them.
+    OSSL_PARAM params[] = {
+        OSSL_PARAM_construct_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME, const_cast<char *>(OBJ_nid2sn(nid)), 0),
+        OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY, const_cast<uint8_t *>(public_key.ConstBytes()),
+                                          public_key.Length()),
+        OSSL_PARAM_construct_BN(OSSL_PKEY_PARAM_PRIV_KEY, native_private_key, sizeof(native_private_key)),
+        OSSL_PARAM_construct_end(),
+    };
+
+    // OpenSSL before 3.0.2 leaves an allocated key in raw_pkey when the import fails.
+    EVP_PKEY * raw_pkey = nullptr;
+    const int result    = EVP_PKEY_fromdata(import_ctx.get(), &raw_pkey, EVP_PKEY_KEYPAIR, params);
+    ScopedEvpPkey evp_pkey(raw_pkey);
+    VerifyOrReturnError(result == 1, CHIP_ERROR_INTERNAL);
+#endif
+
+    return store_EVP_PKEY(evp_pkey, context);
 }
 
 // The context keeps ownership of the returned key.
 static inline EVP_PKEY * to_EVP_PKEY(const P256KeypairContext * context)
 {
     return *SafePointerCast<EVP_PKEY * const *>(context);
+}
+
+// Reads the private key as big-endian bytes. The caller has to wipe out_private_key, also on failure.
+static CHIP_ERROR get_private_key(const EVP_PKEY * evp_pkey, uint8_t (&out_private_key)[kP256_PrivateKey_Length])
+{
+#if CHIP_CRYPTO_BORINGSSL || OPENSSL_VERSION_NUMBER < 0x30000000L
+    const EC_KEY * ec_key = EVP_PKEY_get0_EC_KEY(evp_pkey);
+    VerifyOrReturnError(ec_key != nullptr, CHIP_ERROR_INTERNAL);
+
+    const BIGNUM * private_key = EC_KEY_get0_private_key(ec_key);
+    VerifyOrReturnError(private_key != nullptr, CHIP_ERROR_INTERNAL);
+
+    const int size = BN_bn2binpad(private_key, out_private_key, sizeof(out_private_key));
+#else
+    // EVP_PKEY_get_bn_param does not wipe its temporary buffer before OpenSSL 3.0.9 and 3.1.1.
+    OSSL_PARAM params[] = {
+        OSSL_PARAM_construct_BN(OSSL_PKEY_PARAM_PRIV_KEY, out_private_key, sizeof(out_private_key)),
+        OSSL_PARAM_construct_end(),
+    };
+    VerifyOrReturnError(EVP_PKEY_get_params(evp_pkey, params) == 1, CHIP_ERROR_INTERNAL);
+    VerifyOrReturnError(OSSL_PARAM_modified(&params[0]) == 1, CHIP_ERROR_INTERNAL);
+
+    // OSSL_PARAM integers are in native byte order; convert to big-endian.
+    BIGNUM * private_key = nullptr;
+    VerifyOrReturnError(OSSL_PARAM_get_BN(&params[0], &private_key) == 1, CHIP_ERROR_INTERNAL);
+    const int size = BN_bn2binpad(private_key, out_private_key, sizeof(out_private_key));
+    BN_clear_free(private_key);
+#endif
+    VerifyOrReturnError(size == static_cast<int>(sizeof(out_private_key)), CHIP_ERROR_INTERNAL);
+    return CHIP_NO_ERROR;
 }
 
 // Encode an ECDSA_SIG (r, s) pair as a raw P256ECDSASignature (r || s, each zero-padded to kP256_FE_Length).
@@ -437,33 +513,44 @@ CHIP_ERROR P256Keypair::Initialize(ECPKeyTarget key_target)
 
     Clear();
 
-    CHIP_ERROR error = CHIP_NO_ERROR;
-    int result       = 0;
-    EC_KEY * ec_key  = nullptr;
-    ECName curve     = MapECName(mPublicKey.Type());
+    CHIP_ERROR error    = CHIP_NO_ERROR;
+    int result          = 0;
+    EVP_PKEY * raw_pkey = nullptr;
+    ScopedEvpPkey evp_pkey;
+    ScopedEvpPkeyCtx keygen_ctx;
 
-    int nid = GetNidForCurve(curve);
+    int nid = GetNidForCurve(MapECName(mPublicKey.Type()));
     VerifyOrExit(nid != NID_undef, error = CHIP_ERROR_INVALID_ARGUMENT);
 
-    ec_key = EC_KEY_new_by_curve_name(nid);
-    VerifyOrExit(ec_key != nullptr, error = CHIP_ERROR_INTERNAL);
+    keygen_ctx.reset(EVP_PKEY_CTX_new_id(EVP_PKEY_EC, nullptr));
+    VerifyOrExit(keygen_ctx, error = CHIP_ERROR_INTERNAL);
 
-    result = EC_KEY_generate_key(ec_key);
+    result = EVP_PKEY_keygen_init(keygen_ctx.get());
     VerifyOrExit(result == 1, error = CHIP_ERROR_INTERNAL);
 
-    error = P256PublicKeyFromECKey(ec_key, mPublicKey);
-    SuccessOrExit(error);
+    result = EVP_PKEY_CTX_set_ec_paramgen_curve_nid(keygen_ctx.get(), nid);
+    VerifyOrExit(result == 1, error = CHIP_ERROR_INTERNAL);
 
-    SuccessOrExit(error = store_EC_KEY(ec_key, &mKeypair));
+    result = EVP_PKEY_keygen(keygen_ctx.get(), &raw_pkey);
+    evp_pkey.reset(raw_pkey);
+    VerifyOrExit(result == 1, error = CHIP_ERROR_INTERNAL);
+
+#if CHIP_CRYPTO_BORINGSSL || OPENSSL_VERSION_NUMBER < 0x30000000L
+    SuccessOrExit(error = P256PublicKeyFromECKey(EVP_PKEY_get0_EC_KEY(evp_pkey.get()), mPublicKey));
+#else
+    {
+        size_t pubkey_size = 0;
+        result             = EVP_PKEY_get_octet_string_param(evp_pkey.get(), OSSL_PKEY_PARAM_PUB_KEY, Uint8::to_uchar(mPublicKey),
+                                                             mPublicKey.Length(), &pubkey_size);
+        VerifyOrExit(result == 1, error = CHIP_ERROR_INTERNAL);
+        VerifyOrExit(pubkey_size == mPublicKey.Length(), error = CHIP_ERROR_INTERNAL);
+    }
+#endif
+
+    SuccessOrExit(error = store_EVP_PKEY(evp_pkey, &mKeypair));
     mInitialized = true;
 
 exit:
-    if (ec_key != nullptr)
-    {
-        EC_KEY_free(ec_key);
-        ec_key = nullptr;
-    }
-
     SSLErrorLog();
     return error;
 }
@@ -473,19 +560,9 @@ CHIP_ERROR P256Keypair::Serialize(P256SerializedKeypair & output) const
     CHIP_ERROR error = CHIP_NO_ERROR;
 
     VerifyOrReturnError(mInitialized, CHIP_ERROR_UNINITIALIZED);
-    const EC_KEY * ec_key = EVP_PKEY_get0_EC_KEY(to_EVP_PKEY(&mKeypair));
-    VerifyOrReturnError(ec_key != nullptr, CHIP_ERROR_INTERNAL);
     uint8_t privkey[kP256_PrivateKey_Length];
 
-    int privkey_size          = 0;
-    const BIGNUM * privkey_bn = EC_KEY_get0_private_key(ec_key);
-    VerifyOrExit(privkey_bn != nullptr, error = CHIP_ERROR_INTERNAL);
-
-    privkey_size = BN_bn2binpad(privkey_bn, privkey, sizeof(privkey));
-    privkey_bn   = nullptr;
-
-    VerifyOrExit(privkey_size > 0, error = CHIP_ERROR_INTERNAL);
-    VerifyOrExit((size_t) privkey_size == sizeof(privkey), error = CHIP_ERROR_INTERNAL);
+    SuccessOrExit(error = get_private_key(to_EVP_PKEY(&mKeypair), privkey));
 
     {
         size_t len = output.Length() == 0 ? output.Capacity() : output.Length();
@@ -508,16 +585,10 @@ CHIP_ERROR P256Keypair::Deserialize(P256SerializedKeypair & input)
 
     Clear();
 
-    BIGNUM * pvt_key     = nullptr;
-    EC_GROUP * group     = nullptr;
-    EC_POINT * key_point = nullptr;
-
-    EC_KEY * ec_key = nullptr;
-    ECName curve    = MapECName(mPublicKey.Type());
+    BIGNUM * pvt_key = nullptr;
 
     ERR_clear_error();
     CHIP_ERROR error = CHIP_NO_ERROR;
-    int result       = 0;
     int nid          = NID_undef;
 
     const uint8_t * privkey = input.ConstBytes() + mPublicKey.Length();
@@ -526,57 +597,17 @@ CHIP_ERROR P256Keypair::Deserialize(P256SerializedKeypair & input)
     bbuf.Put(input.ConstBytes(), mPublicKey.Length());
     VerifyOrExit(bbuf.Fit(), error = CHIP_ERROR_NO_MEMORY);
 
-    nid = GetNidForCurve(curve);
+    nid = GetNidForCurve(MapECName(mPublicKey.Type()));
     VerifyOrExit(nid != NID_undef, error = CHIP_ERROR_INVALID_ARGUMENT);
-
-    group = EC_GROUP_new_by_curve_name(nid);
-    VerifyOrExit(group != nullptr, error = CHIP_ERROR_INTERNAL);
-
-    key_point = EC_POINT_new(group);
-    VerifyOrExit(key_point != nullptr, error = CHIP_ERROR_INTERNAL);
-
-    result = EC_POINT_oct2point(group, key_point, Uint8::to_const_uchar(mPublicKey), mPublicKey.Length(), nullptr);
-    VerifyOrExit(result == 1, error = CHIP_ERROR_INTERNAL);
-
-    ec_key = EC_KEY_new_by_curve_name(nid);
-    VerifyOrExit(ec_key != nullptr, error = CHIP_ERROR_INTERNAL);
-
-    result = EC_KEY_set_public_key(ec_key, key_point);
-    VerifyOrExit(result == 1, error = CHIP_ERROR_INTERNAL);
 
     pvt_key = BN_bin2bn(privkey, kP256_PrivateKey_Length, nullptr);
     VerifyOrExit(pvt_key != nullptr, error = CHIP_ERROR_INTERNAL);
 
-    result = EC_KEY_set_private_key(ec_key, pvt_key);
-    VerifyOrExit(result == 1, error = CHIP_ERROR_INTERNAL);
-
-    SuccessOrExit(error = store_EC_KEY(ec_key, &mKeypair));
+    SuccessOrExit(error = create_EVP_PKEY(nid, pvt_key, mPublicKey, &mKeypair));
     mInitialized = true;
 
 exit:
-    if (ec_key != nullptr)
-    {
-        EC_KEY_free(ec_key);
-        ec_key = nullptr;
-    }
-
-    if (group != nullptr)
-    {
-        EC_GROUP_free(group);
-        group = nullptr;
-    }
-
-    if (pvt_key != nullptr)
-    {
-        BN_clear_free(pvt_key); // wipe!
-        pvt_key = nullptr;
-    }
-
-    if (key_point != nullptr)
-    {
-        EC_POINT_free(key_point);
-        key_point = nullptr;
-    }
+    BN_clear_free(pvt_key); // wipe!
     SSLErrorLog();
     return error;
 }
@@ -586,23 +617,19 @@ CHIP_ERROR P256Keypair::InitializeFromBitsOrReject(FixedByteSpan<kP256_PrivateKe
     ERR_clear_error();
     Clear();
 
-    const EC_GROUP * group;
-    const BIGNUM * order;
-    BIGNUM * pvt_key     = nullptr;
-    EC_POINT * pub_point = nullptr;
-    EC_KEY * ec_key      = nullptr;
+    BIGNUM * pvt_key = nullptr;
+    ScopedEcGroup group;
+    ScopedEcPoint pub_point;
 
     CHIP_ERROR error = CHIP_NO_ERROR;
     int result       = 0;
+    size_t pub_size  = 0;
 
     int nid = GetNidForCurve(MapECName(mPublicKey.Type()));
     VerifyOrExit(nid != NID_undef, error = CHIP_ERROR_INTERNAL);
 
-    ec_key = EC_KEY_new_by_curve_name(nid);
-    VerifyOrExit(ec_key != nullptr, error = CHIP_ERROR_INTERNAL);
-
-    group = EC_KEY_get0_group(ec_key);
-    order = EC_GROUP_get0_order(group);
+    group.reset(EC_GROUP_new_by_curve_name(nid));
+    VerifyOrExit(group, error = CHIP_ERROR_INTERNAL);
 
     // Convert private key bits to BIGNUM x, then compute d = x + 1.
     // Checking that d < order ensures that x was in [0, order - 2].
@@ -610,45 +637,24 @@ CHIP_ERROR P256Keypair::InitializeFromBitsOrReject(FixedByteSpan<kP256_PrivateKe
     VerifyOrExit(pvt_key != nullptr, error = CHIP_ERROR_INTERNAL);
     result = BN_add(pvt_key, pvt_key, BN_value_one());
     VerifyOrExit(result == 1, error = CHIP_ERROR_INTERNAL);
-    VerifyOrExit(BN_cmp(pvt_key, order) < 0, error = CHIP_ERROR_INVALID_ARGUMENT);
+    VerifyOrExit(BN_cmp(pvt_key, EC_GROUP_get0_order(group.get())) < 0, error = CHIP_ERROR_INVALID_ARGUMENT);
 
     // Compute public key: Q = d * G
-    pub_point = EC_POINT_new(group);
-    VerifyOrExit(pub_point != nullptr, error = CHIP_ERROR_INTERNAL);
+    pub_point.reset(EC_POINT_new(group.get()));
+    VerifyOrExit(pub_point, error = CHIP_ERROR_INTERNAL);
 
-    result = EC_POINT_mul(group, pub_point, pvt_key, nullptr, nullptr, nullptr);
+    result = EC_POINT_mul(group.get(), pub_point.get(), pvt_key, nullptr, nullptr, nullptr);
     VerifyOrExit(result == 1, error = CHIP_ERROR_INTERNAL);
 
-    result = EC_KEY_set_private_key(ec_key, pvt_key);
-    VerifyOrExit(result == 1, error = CHIP_ERROR_INTERNAL);
+    pub_size = EC_POINT_point2oct(group.get(), pub_point.get(), POINT_CONVERSION_UNCOMPRESSED, Uint8::to_uchar(mPublicKey),
+                                  mPublicKey.Length(), nullptr);
+    VerifyOrExit(pub_size == mPublicKey.Length(), error = CHIP_ERROR_INTERNAL);
 
-    result = EC_KEY_set_public_key(ec_key, pub_point);
-    VerifyOrExit(result == 1, error = CHIP_ERROR_INTERNAL);
-
-    SuccessOrExit(error = P256PublicKeyFromECKey(ec_key, mPublicKey));
-
-    SuccessOrExit(error = store_EC_KEY(ec_key, &mKeypair));
+    SuccessOrExit(error = create_EVP_PKEY(nid, pvt_key, mPublicKey, &mKeypair));
     mInitialized = true;
 
 exit:
-    if (ec_key != nullptr)
-    {
-        EC_KEY_free(ec_key);
-        ec_key = nullptr;
-    }
-
-    if (pub_point != nullptr)
-    {
-        EC_POINT_free(pub_point);
-        pub_point = nullptr;
-    }
-
-    if (pvt_key != nullptr)
-    {
-        BN_clear_free(pvt_key); // wipe!
-        pvt_key = nullptr;
-    }
-
+    BN_clear_free(pvt_key); // wipe!
     SSLErrorLog();
     return error;
 }
@@ -687,7 +693,15 @@ CHIP_ERROR P256Keypair::NewCertificateSigningRequest(uint8_t * out_csr, size_t &
 
     evp_pkey = to_EVP_PKEY(&mKeypair);
 
+#if CHIP_CRYPTO_BORINGSSL || OPENSSL_VERSION_NUMBER < 0x30000000L
     result = EC_KEY_check_key(EVP_PKEY_get0_EC_KEY(evp_pkey));
+#else
+    {
+        ScopedEvpPkeyCtx check_ctx(EVP_PKEY_CTX_new_from_pkey(nullptr, evp_pkey, nullptr));
+        VerifyOrExit(check_ctx, error = CHIP_ERROR_INTERNAL);
+        result = EVP_PKEY_check(check_ctx.get());
+    }
+#endif
     VerifyOrExit(result == 1, error = CHIP_ERROR_INTERNAL);
 
     result = X509_REQ_set_pubkey(x509_req, evp_pkey);
