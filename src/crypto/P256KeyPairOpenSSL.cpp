@@ -142,16 +142,16 @@ CHIP_ERROR P256Keypair::ECDSA_sign_msg_det(const uint8_t * msg, size_t msg_lengt
 
     ERR_clear_error();
 
-    CHIP_ERROR error    = CHIP_NO_ERROR;
-    EVP_MD_CTX * md_ctx = nullptr;
+    CHIP_ERROR error = CHIP_NO_ERROR;
+    ScopedEvpMdCtx md_ctx;
 
-    md_ctx = EVP_MD_CTX_new();
-    VerifyOrExit(md_ctx != nullptr, error = CHIP_ERROR_INTERNAL);
+    md_ctx.reset(EVP_MD_CTX_new());
+    VerifyOrExit(md_ctx, error = CHIP_ERROR_INTERNAL);
 
     {
         // EVP_DigestSignInit sets pkey_ctx; it is owned by md_ctx and must not be freed separately.
         EVP_PKEY_CTX * pkey_ctx = nullptr;
-        VerifyOrExit(EVP_DigestSignInit(md_ctx, &pkey_ctx, EVP_sha256(), nullptr, to_EVP_PKEY(&mKeypair)) == 1,
+        VerifyOrExit(EVP_DigestSignInit(md_ctx.get(), &pkey_ctx, EVP_sha256(), nullptr, to_EVP_PKEY(&mKeypair)) == 1,
                      error = CHIP_ERROR_INTERNAL);
 
         // Request deterministic nonce generation (RFC 6979).
@@ -174,7 +174,9 @@ CHIP_ERROR P256Keypair::ECDSA_sign_msg_det(const uint8_t * msg, size_t msg_lengt
     {
         uint8_t der_sig[kP256_ECDSA_Signature_Length_Raw + 16]; // DER overhead is at most ~8 bytes for P-256
         size_t der_sig_len = sizeof(der_sig);
-        VerifyOrExit(EVP_DigestSign(md_ctx, der_sig, &der_sig_len, msg, msg_length) == 1, error = CHIP_ERROR_INTERNAL);
+        VerifyOrExit(EVP_DigestSign(md_ctx.get(), der_sig, &der_sig_len, msg, msg_length) == 1, error = CHIP_ERROR_INTERNAL);
+        // OpenSSL can report success with an out-of-range length if encoding the signature fails.
+        VerifyOrExit(der_sig_len <= sizeof(der_sig), error = CHIP_ERROR_INTERNAL);
 
         const uint8_t * p = der_sig;
         ECDSA_SIG * sig   = d2i_ECDSA_SIG(nullptr, &p, static_cast<long>(der_sig_len));
@@ -184,10 +186,6 @@ CHIP_ERROR P256Keypair::ECDSA_sign_msg_det(const uint8_t * msg, size_t msg_lengt
     }
 
 exit:
-    if (md_ctx != nullptr)
-    {
-        EVP_MD_CTX_free(md_ctx);
-    }
     if (error != CHIP_NO_ERROR)
     {
         SSLErrorLog();
