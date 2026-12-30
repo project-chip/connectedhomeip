@@ -106,6 +106,22 @@ static inline EVP_PKEY * to_EVP_PKEY(const P256KeypairContext * context)
     return *SafePointerCast<EVP_PKEY * const *>(context);
 }
 
+// Reads the public key as an uncompressed point.
+static CHIP_ERROR get_public_key(EVP_PKEY * evp_pkey, P256PublicKey & out_public_key)
+{
+#if CHIP_CRYPTO_BORINGSSL || OPENSSL_VERSION_NUMBER < 0x30000000L
+    return P256PublicKeyFromECKey(EVP_PKEY_get0_EC_KEY(evp_pkey), out_public_key);
+#else
+    // OSSL_PKEY_PARAM_PUB_KEY returns a compressed point on OpenSSL 3.0.0 and 3.0.1.
+    size_t size = 0;
+    int result  = EVP_PKEY_get_octet_string_param(evp_pkey, OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY, Uint8::to_uchar(out_public_key),
+                                                  out_public_key.Length(), &size);
+    VerifyOrReturnError(result == 1, CHIP_ERROR_INTERNAL);
+    VerifyOrReturnError(size == out_public_key.Length(), CHIP_ERROR_INTERNAL);
+    return CHIP_NO_ERROR;
+#endif
+}
+
 // Reads the private key as big-endian bytes. The caller has to wipe out_private_key, also on failure.
 static CHIP_ERROR get_private_key(EVP_PKEY * evp_pkey, uint8_t (&out_private_key)[kP256_PrivateKey_Length])
 {
@@ -526,18 +542,7 @@ CHIP_ERROR P256Keypair::Initialize(ECPKeyTarget key_target)
     evp_pkey.reset(raw_pkey);
     VerifyOrExit(result == 1, error = CHIP_ERROR_INTERNAL);
 
-#if CHIP_CRYPTO_BORINGSSL || OPENSSL_VERSION_NUMBER < 0x30000000L
-    SuccessOrExit(error = P256PublicKeyFromECKey(EVP_PKEY_get0_EC_KEY(evp_pkey.get()), mPublicKey));
-#else
-    {
-        size_t pubkey_size = 0;
-        result = EVP_PKEY_get_octet_string_param(evp_pkey.get(), OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY, Uint8::to_uchar(mPublicKey),
-                                                 mPublicKey.Length(), &pubkey_size);
-        VerifyOrExit(result == 1, error = CHIP_ERROR_INTERNAL);
-        VerifyOrExit(pubkey_size == mPublicKey.Length(), error = CHIP_ERROR_INTERNAL);
-    }
-#endif
-
+    SuccessOrExit(error = get_public_key(evp_pkey.get(), mPublicKey));
     SuccessOrExit(error = store_EVP_PKEY(evp_pkey, &mKeypair));
     mInitialized = true;
 
