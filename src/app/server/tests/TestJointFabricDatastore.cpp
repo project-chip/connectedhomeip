@@ -1,6 +1,7 @@
 #include "app/server/JointFabricDatastore.h"
 
 #include <lib/core/CASEAuthTag.h>
+#include <lib/support/CHIPMem.h>
 #include <lib/support/DefaultStorageKeyAllocator.h>
 #include <lib/support/TestPersistentStorageDelegate.h>
 #include <protocols/interaction_model/StatusCode.h>
@@ -15,6 +16,20 @@ using namespace chip;
 using namespace chip::app;
 
 namespace {
+
+// The datastore stores node records through Platform::MemoryAlloc, so these suites initialize Platform memory.
+class PlatformMemoryTest : public ::testing::Test
+{
+public:
+    static void SetUpTestSuite() { ASSERT_EQ(chip::Platform::MemoryInit(), CHIP_NO_ERROR); }
+    static void TearDownTestSuite() { chip::Platform::MemoryShutdown(); }
+};
+class JointFabricDatastoreTest : public PlatformMemoryTest
+{
+};
+class JointFabricDatastorePersistenceTest : public PlatformMemoryTest
+{
+};
 
 namespace JointFabricCluster   = chip::app::Clusters::JointFabricDatastore;
 using GroupKeySetType          = JointFabricCluster::Structs::DatastoreGroupKeySetStruct::Type;
@@ -471,7 +486,7 @@ public:
     bool hasLastAclSync           = false;
 };
 
-TEST(JointFabricDatastoreTest, AddPendingNodeNotifiesListener)
+TEST_F(JointFabricDatastoreTest, AddPendingNodeNotifiesListener)
 {
     StoredDatastore store;
     DummyListener listener;
@@ -483,7 +498,7 @@ TEST(JointFabricDatastoreTest, AddPendingNodeNotifiesListener)
     EXPECT_TRUE(listener.mNotified);
 }
 
-TEST(JointFabricDatastoreTest, RemoveListenerPreventsNotification)
+TEST_F(JointFabricDatastoreTest, RemoveListenerPreventsNotification)
 {
     StoredDatastore store;
     DummyListener listener;
@@ -497,7 +512,7 @@ TEST(JointFabricDatastoreTest, RemoveListenerPreventsNotification)
     EXPECT_FALSE(listener.mNotified);
 }
 
-TEST(JointFabricDatastoreTest, RefreshNonExistentNodeFails)
+TEST_F(JointFabricDatastoreTest, RefreshNonExistentNodeFails)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -508,7 +523,7 @@ TEST(JointFabricDatastoreTest, RefreshNonExistentNodeFails)
     EXPECT_NE(err, CHIP_NO_ERROR);
 }
 
-TEST(JointFabricDatastoreTest, UpdateNodeChangesFriendlyNameAndNotifiesListener)
+TEST_F(JointFabricDatastoreTest, UpdateNodeChangesFriendlyNameAndNotifiesListener)
 {
     StoredDatastore store;
     DummyListener listener;
@@ -528,7 +543,7 @@ TEST(JointFabricDatastoreTest, UpdateNodeChangesFriendlyNameAndNotifiesListener)
     ExpectCharSpanEquals(nodes[0].friendlyName, "updated-name");
 }
 
-TEST(JointFabricDatastoreTest, AddGroupKeySetEntryOwnsSpanData)
+TEST_F(JointFabricDatastoreTest, AddGroupKeySetEntryOwnsSpanData)
 {
     StoredDatastore store;
 
@@ -555,7 +570,7 @@ TEST(JointFabricDatastoreTest, AddGroupKeySetEntryOwnsSpanData)
 
 // UpdateKeySet: the stored key set is updated, then each node entry for it is marked Pending and synced, and
 // Committed once the node has it.
-TEST(JointFabricDatastoreTest, UpdateKeySetStoresKeySetThenSyncsNodeEntries)
+TEST_F(JointFabricDatastoreTest, UpdateKeySetStoresKeySetThenSyncsNodeEntries)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -586,7 +601,7 @@ TEST(JointFabricDatastoreTest, UpdateKeySetStoresKeySetThenSyncsNodeEntries)
 
 // Nodes reject an epoch key that is not exactly 16 bytes with CONSTRAINT_ERROR, a failure RefreshNode handles by
 // dropping the node's entry for the key set. AddKeySet and UpdateKeySet reject such a key set before anything is stored.
-TEST(JointFabricDatastoreTest, AddKeySetRejectsEpochKeyOfWrongLength)
+TEST_F(JointFabricDatastoreTest, AddKeySetRejectsEpochKeyOfWrongLength)
 {
     StoredDatastore store;
 
@@ -613,7 +628,7 @@ TEST(JointFabricDatastoreTest, AddKeySetRejectsEpochKeyOfWrongLength)
 
 // Nodes answer a KeySetWrite with a security policy they do not know with CONSTRAINT_ERROR, which RefreshNode handles by
 // dropping the node's entry for the key set. AddKeySet rejects such a key set before it is stored, as UpdateKeySet does.
-TEST(JointFabricDatastoreTest, AddKeySetRejectsUnknownSecurityPolicy)
+TEST_F(JointFabricDatastoreTest, AddKeySetRejectsUnknownSecurityPolicy)
 {
     StoredDatastore store;
 
@@ -637,7 +652,7 @@ TEST(JointFabricDatastoreTest, AddKeySetRejectsUnknownSecurityPolicy)
     EXPECT_EQ(store.GetGroupKeySetList().size(), 2u);
 }
 
-TEST(JointFabricDatastoreTest, UpdateKeySetRejectsEpochKeyOfWrongLength)
+TEST_F(JointFabricDatastoreTest, UpdateKeySetRejectsEpochKeyOfWrongLength)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -671,7 +686,7 @@ TEST(JointFabricDatastoreTest, UpdateKeySetRejectsEpochKeyOfWrongLength)
 }
 
 // AdminList entry 0 is the anchor, which other administrators rely on for ICA cross-signing, so it can't be removed.
-TEST(JointFabricDatastoreTest, RemoveAdminRejectsAnchor)
+TEST_F(JointFabricDatastoreTest, RemoveAdminRejectsAnchor)
 {
     StoredDatastore store;
     ASSERT_EQ(store.SetAnchorNodeId(0xABCD), CHIP_NO_ERROR);
@@ -690,7 +705,7 @@ TEST(JointFabricDatastoreTest, RemoveAdminRejectsAnchor)
     EXPECT_EQ(store.GetAdminEntries()[0].nodeID, 0xABCDu);
 }
 
-TEST(JointFabricDatastoreTest, AddAndUpdateAdminOwnsFriendlyNameAndIcac)
+TEST_F(JointFabricDatastoreTest, AddAndUpdateAdminOwnsFriendlyNameAndIcac)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -732,7 +747,7 @@ TEST(JointFabricDatastoreTest, AddAndUpdateAdminOwnsFriendlyNameAndIcac)
     ExpectByteSpanEquals(store.GetAdminEntries()[0].icac, ByteSpan(expectedUpdatedIcac));
 }
 
-TEST(JointFabricDatastoreTest, AddGroupAndUpdateEndpointOwnBufferBackedFriendlyNames)
+TEST_F(JointFabricDatastoreTest, AddGroupAndUpdateEndpointOwnBufferBackedFriendlyNames)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -777,7 +792,7 @@ TEST(JointFabricDatastoreTest, AddGroupAndUpdateEndpointOwnBufferBackedFriendlyN
 //
 // friendlyName is left null in these tests so UpdateGroup does not enter the delegate SyncNode path;
 // a minimal delegate (the group is referenced by no endpoints) is sufficient.
-TEST(JointFabricDatastoreTest, UpdateGroupWithNullStoredGroupKeySetIDSucceeds)
+TEST_F(JointFabricDatastoreTest, UpdateGroupWithNullStoredGroupKeySetIDSucceeds)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -802,7 +817,7 @@ TEST(JointFabricDatastoreTest, UpdateGroupWithNullStoredGroupKeySetIDSucceeds)
     EXPECT_EQ(store.GetGroupEntries()[0].groupKeySetID.Value(), 5u);
 }
 
-TEST(JointFabricDatastoreTest, UpdateGroupWithNullStoredGroupCATSucceeds)
+TEST_F(JointFabricDatastoreTest, UpdateGroupWithNullStoredGroupCATSucceeds)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -827,7 +842,7 @@ TEST(JointFabricDatastoreTest, UpdateGroupWithNullStoredGroupCATSucceeds)
     EXPECT_EQ(store.GetGroupEntries()[0].groupCAT.Value(), 0x1234u);
 }
 
-TEST(JointFabricDatastoreTest, UpdateGroupWithNullStoredGroupCATVersionSucceeds)
+TEST_F(JointFabricDatastoreTest, UpdateGroupWithNullStoredGroupCATVersionSucceeds)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -854,7 +869,7 @@ TEST(JointFabricDatastoreTest, UpdateGroupWithNullStoredGroupCATVersionSucceeds)
 
 // Group Key Management never returns epoch keys, so a refresh compares key set IDs only. It must not change the
 // stored key sets, including the IPK (key set 0), or add key sets that only the node knows.
-TEST(JointFabricDatastoreTest, RefreshNodeKeepsStoredKeySets)
+TEST_F(JointFabricDatastoreTest, RefreshNodeKeepsStoredKeySets)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -885,7 +900,7 @@ TEST(JointFabricDatastoreTest, RefreshNodeKeepsStoredKeySets)
     EXPECT_EQ(NodeState(store, 123), JointFabricCluster::DatastoreStateEnum::kCommitted);
 }
 
-TEST(JointFabricDatastoreTest, AddGroupIDToEndpointForNodeAddsMissingNodeKeySet)
+TEST_F(JointFabricDatastoreTest, AddGroupIDToEndpointForNodeAddsMissingNodeKeySet)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -924,7 +939,7 @@ TEST(JointFabricDatastoreTest, AddGroupIDToEndpointForNodeAddsMissingNodeKeySet)
     EXPECT_EQ(delegate.lastEndpointGroupSync.statusEntry.state, JointFabricCluster::DatastoreStateEnum::kPending);
 }
 
-TEST(JointFabricDatastoreTest, AddGroupIDToEndpointForNodeIsIdempotentForDuplicateAssignments)
+TEST_F(JointFabricDatastoreTest, AddGroupIDToEndpointForNodeIsIdempotentForDuplicateAssignments)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -954,7 +969,7 @@ TEST(JointFabricDatastoreTest, AddGroupIDToEndpointForNodeIsIdempotentForDuplica
     EXPECT_FALSE(delegate.hasLastNodeKeySetSync);
 }
 
-TEST(JointFabricDatastoreTest, RemoveGroupIdFromEndpointSyncsDeletePendingEntries)
+TEST_F(JointFabricDatastoreTest, RemoveGroupIdFromEndpointSyncsDeletePendingEntries)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -993,7 +1008,7 @@ TEST(JointFabricDatastoreTest, RemoveGroupIdFromEndpointSyncsDeletePendingEntrie
     EXPECT_TRUE(store.GetNodeKeySetList().empty());
 }
 
-TEST(JointFabricDatastoreTest, AddBindingAssignsListIdAndStoresCommittedEntry)
+TEST_F(JointFabricDatastoreTest, AddBindingAssignsListIdAndStoresCommittedEntry)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -1018,7 +1033,7 @@ TEST(JointFabricDatastoreTest, AddBindingAssignsListIdAndStoresCommittedEntry)
     EXPECT_EQ(storedBinding.statusEntry.state, JointFabricCluster::DatastoreStateEnum::kCommitted);
 }
 
-TEST(JointFabricDatastoreTest, RemoveBindingSyncsDeletePendingPayload)
+TEST_F(JointFabricDatastoreTest, RemoveBindingSyncsDeletePendingPayload)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -1045,7 +1060,7 @@ TEST(JointFabricDatastoreTest, RemoveBindingSyncsDeletePendingPayload)
     EXPECT_TRUE(store.GetEndpointBindingList().empty());
 }
 
-TEST(JointFabricDatastoreTest, AddAclDeduplicatesAndRemoveAclSyncsDeletePayload)
+TEST_F(JointFabricDatastoreTest, AddAclDeduplicatesAndRemoveAclSyncsDeletePayload)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -1092,7 +1107,7 @@ CHIP_ERROR DecodeAcl(const AclType & value, uint8_t * buffer, size_t bufferSize,
 
 // The node matches ACL entries with subjects in any order, so the datastore does too: two such entries
 // would be one on the node, and removing either would remove both.
-TEST(JointFabricDatastoreTest, AddAclDeduplicatesRegardlessOfSubjectOrder)
+TEST_F(JointFabricDatastoreTest, AddAclDeduplicatesRegardlessOfSubjectOrder)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -1165,7 +1180,7 @@ public:
     }
 };
 
-TEST(JointFabricDatastoreTest, RemoveBindingIteratorUseAfterFree)
+TEST_F(JointFabricDatastoreTest, RemoveBindingIteratorUseAfterFree)
 {
     StoredDatastore store;
     DeferringBindingDelegate delegate;
@@ -1245,7 +1260,7 @@ public:
     }
 };
 
-TEST(JointFabricDatastoreTest, RemoveAclIteratorUseAfterFree)
+TEST_F(JointFabricDatastoreTest, RemoveAclIteratorUseAfterFree)
 {
     StoredDatastore store;
     DeferringAclDelegate delegate;
@@ -1293,7 +1308,7 @@ TEST(JointFabricDatastoreTest, RemoveAclIteratorUseAfterFree)
 // and the binding that was actually synced is left stuck Pending. The fix re-resolves by stable key
 // (nodeID + endpointID + listID). This site is in-bounds (logic corruption), so the assertion checks
 // the correct entry is committed rather than relying on ASan.
-TEST(JointFabricDatastoreTest, AddBindingBackReferenceMarksWrongEntry)
+TEST_F(JointFabricDatastoreTest, AddBindingBackReferenceMarksWrongEntry)
 {
     StoredDatastore store;
     DeferringBindingDelegate delegate;
@@ -1338,7 +1353,7 @@ TEST(JointFabricDatastoreTest, AddBindingBackReferenceMarksWrongEntry)
 
 // statusEntry.failureCode holds an IM status code, so the triage compares it as one. ConstraintError
 // is unrecoverable: the entry is dropped.
-TEST(JointFabricDatastoreTest, RefreshDropsUnrecoverableCommitFailedAcl)
+TEST_F(JointFabricDatastoreTest, RefreshDropsUnrecoverableCommitFailedAcl)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -1353,7 +1368,7 @@ TEST(JointFabricDatastoreTest, RefreshDropsUnrecoverableCommitFailedAcl)
 }
 
 // TIMEOUT is recoverable: the entry survives the refresh and is retried.
-TEST(JointFabricDatastoreTest, RefreshRetriesRecoverableCommitFailedAcl)
+TEST_F(JointFabricDatastoreTest, RefreshRetriesRecoverableCommitFailedAcl)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -1369,7 +1384,7 @@ TEST(JointFabricDatastoreTest, RefreshRetriesRecoverableCommitFailedAcl)
 }
 
 // ResourceExhausted is unrecoverable: the binding entry is dropped.
-TEST(JointFabricDatastoreTest, RefreshDropsUnrecoverableCommitFailedBinding)
+TEST_F(JointFabricDatastoreTest, RefreshDropsUnrecoverableCommitFailedBinding)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -1397,7 +1412,7 @@ TEST(JointFabricDatastoreTest, RefreshDropsUnrecoverableCommitFailedBinding)
 
 // A failed ACL removal records CommitFailed and the failure code, and the entry stays marked for
 // removal.
-TEST(JointFabricDatastoreTest, FailedAclRemovalRecordsCommitFailedAndKeepsRemovalIntent)
+TEST_F(JointFabricDatastoreTest, FailedAclRemovalRecordsCommitFailedAndKeepsRemovalIntent)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -1417,7 +1432,7 @@ TEST(JointFabricDatastoreTest, FailedAclRemovalRecordsCommitFailedAndKeepsRemova
 
 // RefreshNode retries a failed removal as a removal: the entry is left out of the ACL write and
 // erased once the write succeeds.
-TEST(JointFabricDatastoreTest, FailedAclRemovalIsRemovedByNextRefresh)
+TEST_F(JointFabricDatastoreTest, FailedAclRemovalIsRemovedByNextRefresh)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -1440,7 +1455,7 @@ TEST(JointFabricDatastoreTest, FailedAclRemovalIsRemovedByNextRefresh)
 }
 
 // A failed add records CommitFailed with the code, as the specification requires.
-TEST(JointFabricDatastoreTest, FailedAclAddRecordsCommitFailed)
+TEST_F(JointFabricDatastoreTest, FailedAclAddRecordsCommitFailed)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -1461,7 +1476,7 @@ TEST(JointFabricDatastoreTest, FailedAclAddRecordsCommitFailed)
 
 // A transport timeout and a busy CASE session record TIMEOUT and BUSY, for a single-entry sync and for a refresh's list
 // write, and RefreshNode retries the entry.
-TEST(JointFabricDatastoreTest, SyncTimeoutAndBusyRecordMatchingFailureCode)
+TEST_F(JointFabricDatastoreTest, SyncTimeoutAndBusyRecordMatchingFailureCode)
 {
     const std::pair<CHIP_ERROR, Protocols::InteractionModel::Status> cases[] = {
         { CHIP_ERROR_TIMEOUT, Protocols::InteractionModel::Status::Timeout },
@@ -1497,7 +1512,7 @@ TEST(JointFabricDatastoreTest, SyncTimeoutAndBusyRecordMatchingFailureCode)
     }
 }
 
-TEST(JointFabricDatastoreTest, SuccessfulAclRemovalStillErasesEntry)
+TEST_F(JointFabricDatastoreTest, SuccessfulAclRemovalStillErasesEntry)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -1511,7 +1526,7 @@ TEST(JointFabricDatastoreTest, SuccessfulAclRemovalStillErasesEntry)
 }
 
 // When SyncNode fails to start, the entry records CommitFailed and the call returns the start error.
-TEST(JointFabricDatastoreTest, AclSyncStartFailureIsRecorded)
+TEST_F(JointFabricDatastoreTest, AclSyncStartFailureIsRecorded)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -1530,7 +1545,7 @@ TEST(JointFabricDatastoreTest, AclSyncStartFailureIsRecorded)
     EXPECT_EQ(store.GetNodeACLList()[0].statusEntry.failureCode, to_underlying(Protocols::InteractionModel::Status::Failure));
 }
 
-TEST(JointFabricDatastoreTest, FailedBindingRemovalRecordsCommitFailed)
+TEST_F(JointFabricDatastoreTest, FailedBindingRemovalRecordsCommitFailed)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -1555,7 +1570,7 @@ TEST(JointFabricDatastoreTest, FailedBindingRemovalRecordsCommitFailed)
 
 // The node still holds the binding after the failed removal. RefreshNode leaves it out of the binding
 // write and erases it once the write succeeds.
-TEST(JointFabricDatastoreTest, FailedBindingRemovalIsRemovedByNextRefresh)
+TEST_F(JointFabricDatastoreTest, FailedBindingRemovalIsRemovedByNextRefresh)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -1589,7 +1604,7 @@ TEST(JointFabricDatastoreTest, FailedBindingRemovalIsRemovedByNextRefresh)
     EXPECT_TRUE(store.GetEndpointBindingList().empty());
 }
 
-TEST(JointFabricDatastoreTest, FailedGroupIdRemovalRecordsCommitFailed)
+TEST_F(JointFabricDatastoreTest, FailedGroupIdRemovalRecordsCommitFailed)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -1615,7 +1630,7 @@ TEST(JointFabricDatastoreTest, FailedGroupIdRemovalRecordsCommitFailed)
 }
 
 // Refreshing node A and then node B sends B only B's ACL entries.
-TEST(JointFabricDatastoreTest, RefreshDoesNotLeakAclEntriesAcrossNodes)
+TEST_F(JointFabricDatastoreTest, RefreshDoesNotLeakAclEntriesAcrossNodes)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -1637,7 +1652,7 @@ TEST(JointFabricDatastoreTest, RefreshDoesNotLeakAclEntriesAcrossNodes)
 
 // The node stays Pending until the final ACL write completes, and that completion commits the
 // entries.
-TEST(JointFabricDatastoreTest, RefreshCommitsNodeOnlyAfterFinalAclSync)
+TEST_F(JointFabricDatastoreTest, RefreshCommitsNodeOnlyAfterFinalAclSync)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -1657,7 +1672,7 @@ TEST(JointFabricDatastoreTest, RefreshCommitsNodeOnlyAfterFinalAclSync)
     EXPECT_EQ(FindAcl(store, 123, 7)->statusEntry.state, State::kCommitted);
 }
 
-TEST(JointFabricDatastoreTest, FailedFinalAclSyncLeavesNodePendingAndReleasesGuard)
+TEST_F(JointFabricDatastoreTest, FailedFinalAclSyncLeavesNodePendingAndReleasesGuard)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -1681,7 +1696,7 @@ TEST(JointFabricDatastoreTest, FailedFinalAclSyncLeavesNodePendingAndReleasesGua
 
 // A removal that fails, then fails again in a refresh, keeps its removal intent and is removed by a
 // later successful refresh.
-TEST(JointFabricDatastoreTest, FailedRemovalWhoseRefreshWriteFailsIsRetriedLater)
+TEST_F(JointFabricDatastoreTest, FailedRemovalWhoseRefreshWriteFailsIsRetriedLater)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -1714,7 +1729,7 @@ TEST(JointFabricDatastoreTest, FailedRemovalWhoseRefreshWriteFailsIsRetriedLater
 // A failed refresh write has one status for the whole list, which does not say which of several new entries caused
 // it. An unrecoverable status, on which RefreshNode drops an entry, is not recorded on each of them: each entry is
 // synced on its own once the refresh ends, and gets its own status.
-TEST(JointFabricDatastoreTest, FailedRefreshAclWriteSyncsEachNewEntryOnItsOwn)
+TEST_F(JointFabricDatastoreTest, FailedRefreshAclWriteSyncsEachNewEntryOnItsOwn)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -1760,7 +1775,7 @@ TEST(JointFabricDatastoreTest, FailedRefreshAclWriteSyncsEachNewEntryOnItsOwn)
 
 // With a single new entry in the failed write, the write's status is that entry's. An entry being removed was left
 // out of the write and did not cause it: it records a recoverable failure and keeps its removal intent.
-TEST(JointFabricDatastoreTest, FailedRefreshAclWriteRecordsStatusOnOnlyNewEntry)
+TEST_F(JointFabricDatastoreTest, FailedRefreshAclWriteRecordsStatusOnOnlyNewEntry)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -1796,7 +1811,7 @@ TEST(JointFabricDatastoreTest, FailedRefreshAclWriteRecordsStatusOnOnlyNewEntry)
 }
 
 // As for ACLs: several new bindings in a failed binding write are each synced on their own.
-TEST(JointFabricDatastoreTest, FailedRefreshBindingWriteSyncsEachNewEntryOnItsOwn)
+TEST_F(JointFabricDatastoreTest, FailedRefreshBindingWriteSyncsEachNewEntryOnItsOwn)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -1837,7 +1852,7 @@ TEST(JointFabricDatastoreTest, FailedRefreshBindingWriteSyncsEachNewEntryOnItsOw
     EXPECT_EQ(store.GetEndpointBindingList()[1].statusEntry.state, State::kCommitted);
 }
 
-TEST(JointFabricDatastoreTest, RefreshReleasesGuardOnFetchFailure)
+TEST_F(JointFabricDatastoreTest, RefreshReleasesGuardOnFetchFailure)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -1855,7 +1870,7 @@ TEST(JointFabricDatastoreTest, RefreshReleasesGuardOnFetchFailure)
 
 // A failed fetch leaves the node Pending and doesn't apply the partial list, so entries the node may still hold
 // are kept.
-TEST(JointFabricDatastoreTest, RefreshKeepsEndpointsOnEndpointFetchFailure)
+TEST_F(JointFabricDatastoreTest, RefreshKeepsEndpointsOnEndpointFetchFailure)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -1875,7 +1890,7 @@ TEST(JointFabricDatastoreTest, RefreshKeepsEndpointsOnEndpointFetchFailure)
     EXPECT_EQ(store.GetNodeEndpointList().size(), 2u);
 }
 
-TEST(JointFabricDatastoreTest, RefreshKeepsBindingsOnBindingFetchFailure)
+TEST_F(JointFabricDatastoreTest, RefreshKeepsBindingsOnBindingFetchFailure)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -1907,7 +1922,7 @@ TEST(JointFabricDatastoreTest, RefreshKeepsBindingsOnBindingFetchFailure)
 }
 
 // A refresh that leaves a Committed node Pending reports the NodeList change.
-TEST(JointFabricDatastoreTest, RefreshThatFailsReportsTheNodeAsPending)
+TEST_F(JointFabricDatastoreTest, RefreshThatFailsReportsTheNodeAsPending)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -1931,7 +1946,7 @@ TEST(JointFabricDatastoreTest, RefreshThatFailsReportsTheNodeAsPending)
 }
 
 // An endpoint without a Binding cluster has no bindings to merge, so the node is still committed.
-TEST(JointFabricDatastoreTest, RefreshCommitsNodeWhenEndpointHasNoBindingCluster)
+TEST_F(JointFabricDatastoreTest, RefreshCommitsNodeWhenEndpointHasNoBindingCluster)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -1949,7 +1964,7 @@ TEST(JointFabricDatastoreTest, RefreshCommitsNodeWhenEndpointHasNoBindingCluster
     EXPECT_EQ(NodeState(store, 123), State::kCommitted);
 }
 
-TEST(JointFabricDatastoreTest, RefreshKeepsNodeKeySetsOnKeySetListFetchFailure)
+TEST_F(JointFabricDatastoreTest, RefreshKeepsNodeKeySetsOnKeySetListFetchFailure)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -1972,7 +1987,7 @@ TEST(JointFabricDatastoreTest, RefreshKeepsNodeKeySetsOnKeySetListFetchFailure)
     EXPECT_EQ(store.GetNodeKeySetList()[0].groupKeySetID, 11u);
 }
 
-TEST(JointFabricDatastoreTest, RefreshReleasesGuardOnSyncStartFailure)
+TEST_F(JointFabricDatastoreTest, RefreshReleasesGuardOnSyncStartFailure)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -1990,7 +2005,7 @@ TEST(JointFabricDatastoreTest, RefreshReleasesGuardOnSyncStartFailure)
     EXPECT_EQ(NodeState(store, 123), State::kCommitted);
 }
 
-TEST(JointFabricDatastoreTest, RefreshOfUnknownNodeReleasesGuard)
+TEST_F(JointFabricDatastoreTest, RefreshOfUnknownNodeReleasesGuard)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2002,7 +2017,7 @@ TEST(JointFabricDatastoreTest, RefreshOfUnknownNodeReleasesGuard)
 }
 
 // A failed binding write is recorded, and the refresh still writes the ACLs. The node stays Pending.
-TEST(JointFabricDatastoreTest, BindingStageFailureStillRunsAclStage)
+TEST_F(JointFabricDatastoreTest, BindingStageFailureStillRunsAclStage)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2037,7 +2052,7 @@ TEST(JointFabricDatastoreTest, BindingStageFailureStillRunsAclStage)
 }
 
 // A binding whose earlier write failed is retried by RefreshNode and committed when the write succeeds.
-TEST(JointFabricDatastoreTest, RefreshCommitsSuccessfullyRetriedBinding)
+TEST_F(JointFabricDatastoreTest, RefreshCommitsSuccessfullyRetriedBinding)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2068,7 +2083,7 @@ TEST(JointFabricDatastoreTest, RefreshCommitsSuccessfullyRetriedBinding)
 }
 
 // TIMEOUT is recoverable: the binding survives the refresh and is retried.
-TEST(JointFabricDatastoreTest, RefreshRetriesRecoverableCommitFailedBinding)
+TEST_F(JointFabricDatastoreTest, RefreshRetriesRecoverableCommitFailedBinding)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2101,7 +2116,7 @@ TEST(JointFabricDatastoreTest, RefreshRetriesRecoverableCommitFailedBinding)
 
 // ACL entries read from a node carry no listID, so the refresh matches them to datastore entries by
 // value.
-TEST(JointFabricDatastoreTest, RefreshMatchesFetchedAclsByValue)
+TEST_F(JointFabricDatastoreTest, RefreshMatchesFetchedAclsByValue)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2120,7 +2135,7 @@ TEST(JointFabricDatastoreTest, RefreshMatchesFetchedAclsByValue)
 }
 
 // An entry on the node that the datastore does not hold is adopted as Committed, with a new listID.
-TEST(JointFabricDatastoreTest, RefreshAdoptsOutOfBandAclWithFreshListId)
+TEST_F(JointFabricDatastoreTest, RefreshAdoptsOutOfBandAclWithFreshListId)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2148,7 +2163,7 @@ TEST(JointFabricDatastoreTest, RefreshAdoptsOutOfBandAclWithFreshListId)
 
 // The node still holds the value an entry had before its Pending update. It is not adopted, so the
 // write replaces it.
-TEST(JointFabricDatastoreTest, RefreshDoesNotReadoptSupersededValue)
+TEST_F(JointFabricDatastoreTest, RefreshDoesNotReadoptSupersededValue)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2175,7 +2190,7 @@ TEST(JointFabricDatastoreTest, RefreshDoesNotReadoptSupersededValue)
     EXPECT_FALSE(FindAcl(store, 123, 5)->supersededValue.has_value());
 }
 
-TEST(JointFabricDatastoreTest, RefreshTreatsNullTargetsAsEmptyWhenMatching)
+TEST_F(JointFabricDatastoreTest, RefreshTreatsNullTargetsAsEmptyWhenMatching)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2191,7 +2206,7 @@ TEST(JointFabricDatastoreTest, RefreshTreatsNullTargetsAsEmptyWhenMatching)
 }
 
 // The node no longer holds an entry whose removal failed earlier: the removal has taken effect.
-TEST(JointFabricDatastoreTest, RefreshErasesRemovalTheNodeAlreadyCompleted)
+TEST_F(JointFabricDatastoreTest, RefreshErasesRemovalTheNodeAlreadyCompleted)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2212,7 +2227,7 @@ TEST(JointFabricDatastoreTest, RefreshErasesRemovalTheNodeAlreadyCompleted)
 
 // The node still holds an entry whose removal failed earlier. It is matched, left out of the write,
 // and erased once the write succeeds.
-TEST(JointFabricDatastoreTest, RefreshKeepsRemovalTheNodeStillHolds)
+TEST_F(JointFabricDatastoreTest, RefreshKeepsRemovalTheNodeStillHolds)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2268,7 +2283,7 @@ datastore::EndpointGroupIDEntryStruct MakeEndpointGroupEntry(State state, uint8_
 }
 
 // A failed group removal is retried by RefreshNode as a removal of the real entry.
-TEST(JointFabricDatastoreTest, RefreshRetriesFailedEndpointGroupRemovalAsRemoval)
+TEST_F(JointFabricDatastoreTest, RefreshRetriesFailedEndpointGroupRemovalAsRemoval)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2293,7 +2308,7 @@ TEST(JointFabricDatastoreTest, RefreshRetriesFailedEndpointGroupRemovalAsRemoval
     EXPECT_TRUE(store.GetEndpointGroupIDList().empty());
 }
 
-TEST(JointFabricDatastoreTest, RefreshRetriesRecoverableEndpointGroupAdd)
+TEST_F(JointFabricDatastoreTest, RefreshRetriesRecoverableEndpointGroupAdd)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2312,7 +2327,7 @@ TEST(JointFabricDatastoreTest, RefreshRetriesRecoverableEndpointGroupAdd)
     EXPECT_EQ(store.GetEndpointGroupIDList()[0].statusEntry.state, State::kCommitted);
 }
 
-TEST(JointFabricDatastoreTest, RefreshDropsUnrecoverableEndpointGroupFailure)
+TEST_F(JointFabricDatastoreTest, RefreshDropsUnrecoverableEndpointGroupFailure)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2329,7 +2344,7 @@ TEST(JointFabricDatastoreTest, RefreshDropsUnrecoverableEndpointGroupFailure)
 }
 
 // A DeletePending group entry the node still holds is sent as a removal of that entry.
-TEST(JointFabricDatastoreTest, RefreshRetriesEndpointGroupRemovalAsRemoval)
+TEST_F(JointFabricDatastoreTest, RefreshRetriesEndpointGroupRemovalAsRemoval)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2348,7 +2363,7 @@ TEST(JointFabricDatastoreTest, RefreshRetriesEndpointGroupRemovalAsRemoval)
 }
 
 // A failed key set removal is retried by RefreshNode as a removal of the real entry.
-TEST(JointFabricDatastoreTest, RefreshRetriesFailedKeySetRemovalAsRemoval)
+TEST_F(JointFabricDatastoreTest, RefreshRetriesFailedKeySetRemovalAsRemoval)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2374,7 +2389,7 @@ TEST(JointFabricDatastoreTest, RefreshRetriesFailedKeySetRemovalAsRemoval)
     EXPECT_TRUE(store.GetNodeKeySetList().empty());
 }
 
-TEST(JointFabricDatastoreTest, RefreshRetriesKeySetRemovalAsRemoval)
+TEST_F(JointFabricDatastoreTest, RefreshRetriesKeySetRemovalAsRemoval)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2398,7 +2413,7 @@ TEST(JointFabricDatastoreTest, RefreshRetriesKeySetRemovalAsRemoval)
 }
 
 // Changing a group's key set removes the old key set from the group's nodes.
-TEST(JointFabricDatastoreTest, UpdateGroupKeySetChangeSendsRemovalOfOldKeySet)
+TEST_F(JointFabricDatastoreTest, UpdateGroupKeySetChangeSendsRemovalOfOldKeySet)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2422,7 +2437,7 @@ TEST(JointFabricDatastoreTest, UpdateGroupKeySetChangeSendsRemovalOfOldKeySet)
 
 // An unrecoverable CommitFailure is dropped, as the specification requires. If the entry was being
 // removed and the node still holds it, a later refresh removes it instead of adopting it.
-TEST(JointFabricDatastoreTest, UnrecoverableAclRemovalFailureIsRemovedAtNextRefresh)
+TEST_F(JointFabricDatastoreTest, UnrecoverableAclRemovalFailureIsRemovedAtNextRefresh)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2452,7 +2467,7 @@ TEST(JointFabricDatastoreTest, UnrecoverableAclRemovalFailureIsRemovedAtNextRefr
 
 // Once the node no longer holds a tombstoned value, the tombstone is dropped: the value is adopted if
 // it is later added to the node outside the datastore.
-TEST(JointFabricDatastoreTest, UnrecoverableAclRemovalTombstoneDroppedWhenNodeIsClean)
+TEST_F(JointFabricDatastoreTest, UnrecoverableAclRemovalTombstoneDroppedWhenNodeIsClean)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2495,7 +2510,7 @@ void FillAclList(JointFabricDatastore & store)
 
 // An entry the node holds that the full ACL list cannot adopt: the ACL write replaces the node's whole list and would
 // delete it, so the refresh fails without writing.
-TEST(JointFabricDatastoreTest, RefreshWithFullAclListDoesNotWriteNodeAcls)
+TEST_F(JointFabricDatastoreTest, RefreshWithFullAclListDoesNotWriteNodeAcls)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2526,7 +2541,7 @@ TEST(JointFabricDatastoreTest, RefreshWithFullAclListDoesNotWriteNodeAcls)
 
 // The node's entries whose add failed for good are dropped before the ACL write, which frees their room. With the ACL
 // list full, an entry the node holds that the datastore does not is adopted into that room, and the refresh writes.
-TEST(JointFabricDatastoreTest, RefreshWithFullAclListAdoptsIntoRoomOfDroppedEntry)
+TEST_F(JointFabricDatastoreTest, RefreshWithFullAclListAdoptsIntoRoomOfDroppedEntry)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2561,7 +2576,7 @@ TEST(JointFabricDatastoreTest, RefreshWithFullAclListAdoptsIntoRoomOfDroppedEntr
 }
 
 // A Committed entry the node no longer holds is erased by the same refresh, so its room is free for the node's new entry.
-TEST(JointFabricDatastoreTest, RefreshWithFullAclListReplacesAnEntryTheNodeDropped)
+TEST_F(JointFabricDatastoreTest, RefreshWithFullAclListReplacesAnEntryTheNodeDropped)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2588,7 +2603,7 @@ TEST(JointFabricDatastoreTest, RefreshWithFullAclListReplacesAnEntryTheNodeDropp
 }
 
 // A refresh that runs out of ACL room after dropping a failed add leaves the list within its limit, and doesn't write.
-TEST(JointFabricDatastoreTest, RefreshThatRunsOutOfAclRoomKeepsTheLimit)
+TEST_F(JointFabricDatastoreTest, RefreshThatRunsOutOfAclRoomKeepsTheLimit)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2616,7 +2631,7 @@ TEST(JointFabricDatastoreTest, RefreshThatRunsOutOfAclRoomKeepsTheLimit)
 // A tombstoned value the node still holds is added back to be removed if the ACL list has room. Otherwise the ACL
 // write leaves the value out, which removes it as well, and the tombstone stays until the node no longer holds the
 // value: if the node still holds it at a later refresh, the value is removed again instead of being adopted.
-TEST(JointFabricDatastoreTest, RefreshWithFullAclListRemovesTombstonedValue)
+TEST_F(JointFabricDatastoreTest, RefreshWithFullAclListRemovesTombstonedValue)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2651,7 +2666,7 @@ TEST(JointFabricDatastoreTest, RefreshWithFullAclListRemovesTombstonedValue)
     EXPECT_EQ(store.GetNodeACLList().size(), kMaxAclEntries - 1);
 }
 
-TEST(JointFabricDatastoreTest, UnrecoverableBindingRemovalFailureIsReaddedAsDeletePending)
+TEST_F(JointFabricDatastoreTest, UnrecoverableBindingRemovalFailureIsReaddedAsDeletePending)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2686,7 +2701,7 @@ TEST(JointFabricDatastoreTest, UnrecoverableBindingRemovalFailureIsReaddedAsDele
     EXPECT_TRUE(store.GetEndpointBindingList().empty());
 }
 
-TEST(JointFabricDatastoreTest, UnrecoverableEndpointGroupRemovalFailureIsReaddedAsDeletePending)
+TEST_F(JointFabricDatastoreTest, UnrecoverableEndpointGroupRemovalFailureIsReaddedAsDeletePending)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2711,7 +2726,7 @@ TEST(JointFabricDatastoreTest, UnrecoverableEndpointGroupRemovalFailureIsReadded
     EXPECT_TRUE(store.GetEndpointGroupIDList().empty());
 }
 
-TEST(JointFabricDatastoreTest, UnrecoverableKeySetRemovalFailureIsRemovedAtNextRefresh)
+TEST_F(JointFabricDatastoreTest, UnrecoverableKeySetRemovalFailureIsRemovedAtNextRefresh)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2738,7 +2753,7 @@ TEST(JointFabricDatastoreTest, UnrecoverableKeySetRemovalFailureIsRemovedAtNextR
 }
 
 // Adding an entry whose removal failed cancels the removal and syncs the entry as an add.
-TEST(JointFabricDatastoreTest, AddCancelsPendingAclRemoval)
+TEST_F(JointFabricDatastoreTest, AddCancelsPendingAclRemoval)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2766,7 +2781,7 @@ TEST(JointFabricDatastoreTest, AddCancelsPendingAclRemoval)
     EXPECT_EQ(FindAcl(store, 123, 7)->statusEntry.state, State::kCommitted);
 }
 
-TEST(JointFabricDatastoreTest, AddOfTombstonedAclValueDropsTombstone)
+TEST_F(JointFabricDatastoreTest, AddOfTombstonedAclValueDropsTombstone)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2799,7 +2814,7 @@ TEST(JointFabricDatastoreTest, AddOfTombstonedAclValueDropsTombstone)
     EXPECT_EQ(delegate.aclListSyncs.back().second.size(), 1u);
 }
 
-TEST(JointFabricDatastoreTest, AddCancelsPendingBindingRemoval)
+TEST_F(JointFabricDatastoreTest, AddCancelsPendingBindingRemoval)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2828,7 +2843,7 @@ TEST(JointFabricDatastoreTest, AddCancelsPendingBindingRemoval)
     EXPECT_EQ(store.GetEndpointBindingList().size(), 1u);
 }
 
-TEST(JointFabricDatastoreTest, AddCancelsPendingEndpointGroupRemoval)
+TEST_F(JointFabricDatastoreTest, AddCancelsPendingEndpointGroupRemoval)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2856,7 +2871,7 @@ TEST(JointFabricDatastoreTest, AddCancelsPendingEndpointGroupRemoval)
 }
 
 // An add that cancels an in-flight removal waits for it, and the removal's result no longer applies to the entry.
-TEST(JointFabricDatastoreTest, ReAddDuringEndpointGroupRemovalRunsAfterIt)
+TEST_F(JointFabricDatastoreTest, ReAddDuringEndpointGroupRemovalRunsAfterIt)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2882,7 +2897,7 @@ TEST(JointFabricDatastoreTest, ReAddDuringEndpointGroupRemovalRunsAfterIt)
     EXPECT_EQ(store.GetEndpointGroupIDList()[0].statusEntry.state, State::kCommitted);
 }
 
-TEST(JointFabricDatastoreTest, FailedRemovalCancelledByReAddDoesNotMarkEndpointGroup)
+TEST_F(JointFabricDatastoreTest, FailedRemovalCancelledByReAddDoesNotMarkEndpointGroup)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2904,7 +2919,7 @@ TEST(JointFabricDatastoreTest, FailedRemovalCancelledByReAddDoesNotMarkEndpointG
     EXPECT_EQ(store.GetEndpointGroupIDList()[0].statusEntry.state, State::kCommitted);
 }
 
-TEST(JointFabricDatastoreTest, ReAddDuringNodeKeySetRemovalRunsAfterIt)
+TEST_F(JointFabricDatastoreTest, ReAddDuringNodeKeySetRemovalRunsAfterIt)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2933,7 +2948,7 @@ TEST(JointFabricDatastoreTest, ReAddDuringNodeKeySetRemovalRunsAfterIt)
 }
 
 // Group and key set syncs share the node's queue with ACL and binding syncs.
-TEST(JointFabricDatastoreTest, GroupSyncWaitsForAclSyncOnSameNode)
+TEST_F(JointFabricDatastoreTest, GroupSyncWaitsForAclSyncOnSameNode)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2955,7 +2970,7 @@ TEST(JointFabricDatastoreTest, GroupSyncWaitsForAclSyncOnSameNode)
 }
 
 // A group whose key set failed to reach the node is not added: the node would reject the group's key map.
-TEST(JointFabricDatastoreTest, GroupAddWaitsForFailedKeySet)
+TEST_F(JointFabricDatastoreTest, GroupAddWaitsForFailedKeySet)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -2995,7 +3010,7 @@ void AddPendingKeySetElevenEntry(JointFabricDatastore & store)
 
 // A key set updated while the node's write of its previous value is in flight is written again once that write
 // completes. The earlier write's success does not commit the entry.
-TEST(JointFabricDatastoreTest, KeySetUpdatedDuringItsWriteIsWrittenAgain)
+TEST_F(JointFabricDatastoreTest, KeySetUpdatedDuringItsWriteIsWrittenAgain)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -3024,7 +3039,7 @@ TEST(JointFabricDatastoreTest, KeySetUpdatedDuringItsWriteIsWrittenAgain)
 // UpdateKeySet does not write a key set to a node it is being removed from. If the removal is then cancelled by a
 // re-add while a write from before the removal is in flight, that write's success does not commit the entry: the
 // node holds the old key, and the queued sync writes the updated one.
-TEST(JointFabricDatastoreTest, KeySetUpdatedWhileBeingRemovedIsWrittenOnReAdd)
+TEST_F(JointFabricDatastoreTest, KeySetUpdatedWhileBeingRemovedIsWrittenOnReAdd)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -3074,7 +3089,7 @@ TEST(JointFabricDatastoreTest, KeySetUpdatedWhileBeingRemovedIsWrittenOnReAdd)
 
 // A failed key set write still holds back the group add queued after it, although an update of the key set waits
 // behind the group add: the node holds neither value.
-TEST(JointFabricDatastoreTest, FailedKeySetWriteHoldsBackGroupAddDespiteQueuedUpdate)
+TEST_F(JointFabricDatastoreTest, FailedKeySetWriteHoldsBackGroupAddDespiteQueuedUpdate)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -3116,7 +3131,7 @@ public:
 
 // A refresh's key set write that succeeds after the key set was updated does not commit the entry: the update's write,
 // queued behind the refresh, still runs.
-TEST(JointFabricDatastoreTest, RefreshKeySetWriteDoesNotCommitUpdateMadeDuringIt)
+TEST_F(JointFabricDatastoreTest, RefreshKeySetWriteDoesNotCommitUpdateMadeDuringIt)
 {
     StoredDatastore store;
     KeySetWriteHoldingDelegate delegate;
@@ -3146,7 +3161,7 @@ TEST(JointFabricDatastoreTest, RefreshKeySetWriteDoesNotCommitUpdateMadeDuringIt
 }
 
 // A refresh's key set write that fails after a later write of the entry succeeded does not mark the entry.
-TEST(JointFabricDatastoreTest, LateFailedRefreshKeySetWriteDoesNotMarkUpdatedEntry)
+TEST_F(JointFabricDatastoreTest, LateFailedRefreshKeySetWriteDoesNotMarkUpdatedEntry)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -3169,7 +3184,7 @@ TEST(JointFabricDatastoreTest, LateFailedRefreshKeySetWriteDoesNotMarkUpdatedEnt
 }
 
 // A group renamed while its add is in flight is synced again once the add completes.
-TEST(JointFabricDatastoreTest, GroupRenamedDuringItsAddIsSyncedAgain)
+TEST_F(JointFabricDatastoreTest, GroupRenamedDuringItsAddIsSyncedAgain)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -3251,7 +3266,7 @@ void StartRefreshWithGroupSyncInFlight(JointFabricDatastore & store, EndpointGro
 
 // A refresh's group sync that succeeds after the group was renamed does not commit the entry: the sync of the new name,
 // queued behind the refresh, still runs.
-TEST(JointFabricDatastoreTest, RefreshGroupSyncDoesNotCommitRenameMadeDuringIt)
+TEST_F(JointFabricDatastoreTest, RefreshGroupSyncDoesNotCommitRenameMadeDuringIt)
 {
     StoredDatastore store;
     EndpointGroupSyncHoldingDelegate delegate;
@@ -3279,7 +3294,7 @@ TEST(JointFabricDatastoreTest, RefreshGroupSyncDoesNotCommitRenameMadeDuringIt)
 }
 
 // A refresh's group sync that fails after a later sync of the entry succeeded does not mark the entry.
-TEST(JointFabricDatastoreTest, LateFailedRefreshGroupSyncDoesNotMarkUpdatedEntry)
+TEST_F(JointFabricDatastoreTest, LateFailedRefreshGroupSyncDoesNotMarkUpdatedEntry)
 {
     StoredDatastore store;
     EndpointGroupSyncHoldingDelegate delegate;
@@ -3318,7 +3333,7 @@ void AddKeySets(JointFabricDatastore & store, std::initializer_list<uint16_t> gr
 
 // RefreshNode syncs only the refreshing node's key set entries. Another node's entries are left to that node's own
 // refreshes and queued syncs, which keep its writes and removals in order.
-TEST(JointFabricDatastoreTest, RefreshSyncsOnlyTheRefreshingNodesKeySets)
+TEST_F(JointFabricDatastoreTest, RefreshSyncsOnlyTheRefreshingNodesKeySets)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -3352,7 +3367,7 @@ TEST(JointFabricDatastoreTest, RefreshSyncsOnlyTheRefreshingNodesKeySets)
 
 // RefreshNode collects the key set removals it sends before sending the first one. A removal cancelled by an add while
 // an earlier removal is in flight is not sent: the add, queued behind the refresh, would otherwise be undone.
-TEST(JointFabricDatastoreTest, RefreshDoesNotSendKeySetRemovalCancelledDuringIt)
+TEST_F(JointFabricDatastoreTest, RefreshDoesNotSendKeySetRemovalCancelledDuringIt)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -3406,7 +3421,7 @@ void SetUpFailedKeySetRemoval(JointFabricDatastore & store, TrackingDelegate & d
 
 // A node answers KeySetRemove of a key set it does not hold with NOT_FOUND. RefreshNode erases a removal of a key set
 // missing from the node's key-set list without sending KeySetRemove, and the node is Committed.
-TEST(JointFabricDatastoreTest, RefreshErasesKeySetRemovalTheNodeDoesNotNeed)
+TEST_F(JointFabricDatastoreTest, RefreshErasesKeySetRemovalTheNodeDoesNotNeed)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -3423,7 +3438,7 @@ TEST(JointFabricDatastoreTest, RefreshErasesKeySetRemovalTheNodeDoesNotNeed)
 }
 
 // A removal of a key set the node still holds is sent.
-TEST(JointFabricDatastoreTest, RefreshSendsKeySetRemovalTheNodeHolds)
+TEST_F(JointFabricDatastoreTest, RefreshSendsKeySetRemovalTheNodeHolds)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -3442,7 +3457,7 @@ TEST(JointFabricDatastoreTest, RefreshSendsKeySetRemovalTheNodeHolds)
 
 // As above when the key set is no longer in the datastore: a removal of a key set neither the datastore nor the node
 // holds is erased.
-TEST(JointFabricDatastoreTest, RefreshErasesRemovalOfKeySetNoLongerStored)
+TEST_F(JointFabricDatastoreTest, RefreshErasesRemovalOfKeySetNoLongerStored)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -3480,7 +3495,7 @@ void FillSyncQueue(JointFabricDatastore & store, TrackingDelegate & delegate)
 
 // BUSY is a temporary condition that commissioners retry. The rejected command changes nothing, so the retry
 // repeats it in full.
-TEST(JointFabricDatastoreTest, RemovalWhenSyncQueueFullIsBusyAndChangesNothing)
+TEST_F(JointFabricDatastoreTest, RemovalWhenSyncQueueFullIsBusyAndChangesNothing)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -3501,7 +3516,7 @@ TEST(JointFabricDatastoreTest, RemovalWhenSyncQueueFullIsBusyAndChangesNothing)
     EXPECT_EQ(FindAcl(store, 123, lastListId)->statusEntry.state, State::kDeletePending);
 }
 
-TEST(JointFabricDatastoreTest, AddWhenSyncQueueFullIsBusyAndChangesNothing)
+TEST_F(JointFabricDatastoreTest, AddWhenSyncQueueFullIsBusyAndChangesNothing)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -3534,7 +3549,7 @@ TEST(JointFabricDatastoreTest, AddWhenSyncQueueFullIsBusyAndChangesNothing)
 }
 
 // Each endpoint's fetched binding list only replaces that endpoint's bindings.
-TEST(JointFabricDatastoreTest, RefreshKeepsBindingsOnOtherEndpoints)
+TEST_F(JointFabricDatastoreTest, RefreshKeepsBindingsOnOtherEndpoints)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -3567,7 +3582,7 @@ TEST(JointFabricDatastoreTest, RefreshKeepsBindingsOnOtherEndpoints)
 
 // Single-entry syncs rewrite the whole attribute on the node, so the datastore issues them one at a
 // time per node.
-TEST(JointFabricDatastoreTest, SecondAclSyncOnSameNodeWaitsForFirst)
+TEST_F(JointFabricDatastoreTest, SecondAclSyncOnSameNodeWaitsForFirst)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -3588,7 +3603,7 @@ TEST(JointFabricDatastoreTest, SecondAclSyncOnSameNodeWaitsForFirst)
     EXPECT_TRUE(store.GetNodeACLList().empty());
 }
 
-TEST(JointFabricDatastoreTest, AclSyncsOnDifferentNodesRunConcurrently)
+TEST_F(JointFabricDatastoreTest, AclSyncsOnDifferentNodesRunConcurrently)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -3609,7 +3624,7 @@ TEST(JointFabricDatastoreTest, AclSyncsOnDifferentNodesRunConcurrently)
 }
 
 // Commands that name a node, endpoint, group, admin or list entry the Datastore doesn't have fail with NOT_FOUND.
-TEST(JointFabricDatastoreTest, CommandsOnMissingEntriesReturnNotFound)
+TEST_F(JointFabricDatastoreTest, CommandsOnMissingEntriesReturnNotFound)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -3648,7 +3663,7 @@ TEST(JointFabricDatastoreTest, CommandsOnMissingEntriesReturnNotFound)
 }
 
 // Only one refresh runs at a time. A refresh requested while another is running gets BUSY, so the caller retries.
-TEST(JointFabricDatastoreTest, RefreshNodeIsBusyWhileAnotherRefreshRuns)
+TEST_F(JointFabricDatastoreTest, RefreshNodeIsBusyWhileAnotherRefreshRuns)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -3666,7 +3681,7 @@ TEST(JointFabricDatastoreTest, RefreshNodeIsBusyWhileAnotherRefreshRuns)
     EXPECT_EQ(store.RefreshNode(456), CHIP_NO_ERROR);
 }
 
-TEST(JointFabricDatastoreTest, RefreshNodeIsBusyWhileSyncQueued)
+TEST_F(JointFabricDatastoreTest, RefreshNodeIsBusyWhileSyncQueued)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -3682,7 +3697,7 @@ TEST(JointFabricDatastoreTest, RefreshNodeIsBusyWhileSyncQueued)
     EXPECT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
 }
 
-TEST(JointFabricDatastoreTest, SyncQueuedDuringRefreshRunsAfterIt)
+TEST_F(JointFabricDatastoreTest, SyncQueuedDuringRefreshRunsAfterIt)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -3706,7 +3721,7 @@ TEST(JointFabricDatastoreTest, SyncQueuedDuringRefreshRunsAfterIt)
     EXPECT_TRUE(store.GetNodeACLList().empty());
 }
 
-TEST(JointFabricDatastoreTest, QueuedSyncForErasedEntryFinishesQuietly)
+TEST_F(JointFabricDatastoreTest, QueuedSyncForErasedEntryFinishesQuietly)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -3726,7 +3741,7 @@ TEST(JointFabricDatastoreTest, QueuedSyncForErasedEntryFinishesQuietly)
     EXPECT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
 }
 
-TEST(JointFabricDatastoreTest, BindingSyncsSerializedPerNode)
+TEST_F(JointFabricDatastoreTest, BindingSyncsSerializedPerNode)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -3755,7 +3770,7 @@ TEST(JointFabricDatastoreTest, BindingSyncsSerializedPerNode)
 
 // An add of an entry whose removal is in flight cancels the removal: the removal's completion does not
 // erase it, and the add runs next.
-TEST(JointFabricDatastoreTest, AddDuringInFlightAclRemovalKeepsEntry)
+TEST_F(JointFabricDatastoreTest, AddDuringInFlightAclRemovalKeepsEntry)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -3780,7 +3795,7 @@ TEST(JointFabricDatastoreTest, AddDuringInFlightAclRemovalKeepsEntry)
 
 // A removal sends the full stored value: entries read from the node carry no nodeID or listID to
 // match on.
-TEST(JointFabricDatastoreTest, AclRemovalSendsFullEntryValue)
+TEST_F(JointFabricDatastoreTest, AclRemovalSendsFullEntryValue)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -3797,7 +3812,7 @@ TEST(JointFabricDatastoreTest, AclRemovalSendsFullEntryValue)
     EXPECT_FALSE(delegate.lastAclSuperseded.has_value());
 }
 
-TEST(JointFabricDatastoreTest, AclAddSendsNoSupersededValue)
+TEST_F(JointFabricDatastoreTest, AclAddSendsNoSupersededValue)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -3833,7 +3848,7 @@ CHIP_ERROR SetGroupTenPermission(JointFabricDatastore & store, Privilege privile
 }
 
 // A permission change replaces the value the node holds: the sync carries the old value as superseded.
-TEST(JointFabricDatastoreTest, AclUpdateSendsSupersededValue)
+TEST_F(JointFabricDatastoreTest, AclUpdateSendsSupersededValue)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -3850,7 +3865,7 @@ TEST(JointFabricDatastoreTest, AclUpdateSendsSupersededValue)
 
 // The first of two permission changes fails: the node still holds the original value, so the second
 // change replaces that one.
-TEST(JointFabricDatastoreTest, BackToBackUpdatesKeepOldestSupersededValue)
+TEST_F(JointFabricDatastoreTest, BackToBackUpdatesKeepOldestSupersededValue)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -3871,7 +3886,7 @@ TEST(JointFabricDatastoreTest, BackToBackUpdatesKeepOldestSupersededValue)
 
 // The first of two permission changes succeeds: the node now holds the intermediate value, so the second
 // change replaces that one.
-TEST(JointFabricDatastoreTest, BackToBackUpdatesReplaceTheValueTheNodeHolds)
+TEST_F(JointFabricDatastoreTest, BackToBackUpdatesReplaceTheValueTheNodeHolds)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -3894,7 +3909,7 @@ TEST(JointFabricDatastoreTest, BackToBackUpdatesReplaceTheValueTheNodeHolds)
     EXPECT_EQ(FindAcl(store, 123, 7)->ACLEntry.privilege, Privilege::kAdminister);
 }
 
-TEST(JointFabricDatastoreTest, CommitClearsSupersededValue)
+TEST_F(JointFabricDatastoreTest, CommitClearsSupersededValue)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -3909,7 +3924,7 @@ TEST(JointFabricDatastoreTest, CommitClearsSupersededValue)
 
 // A permission change made while RefreshNode's ACL write is in flight: the write carried the old value,
 // so the entry is not Committed by it, and the queued sync replaces the value the write left on the node.
-TEST(JointFabricDatastoreTest, RefreshAclWriteDoesNotCommitUpdateMadeDuringIt)
+TEST_F(JointFabricDatastoreTest, RefreshAclWriteDoesNotCommitUpdateMadeDuringIt)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -3934,7 +3949,7 @@ TEST(JointFabricDatastoreTest, RefreshAclWriteDoesNotCommitUpdateMadeDuringIt)
 }
 
 // UpdateGroup changes entries on every node in the group: it is rejected whole if any node's queue is full.
-TEST(JointFabricDatastoreTest, UpdateGroupWhenSyncQueueFullIsBusyAndChangesNothing)
+TEST_F(JointFabricDatastoreTest, UpdateGroupWhenSyncQueueFullIsBusyAndChangesNothing)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -3953,7 +3968,7 @@ TEST(JointFabricDatastoreTest, UpdateGroupWhenSyncQueueFullIsBusyAndChangesNothi
 }
 
 // An entry removed while its update has not reached the node: the removal removes the old value too.
-TEST(JointFabricDatastoreTest, RemovingEntryWithPendingUpdateSendsSupersededValue)
+TEST_F(JointFabricDatastoreTest, RemovingEntryWithPendingUpdateSendsSupersededValue)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -3975,7 +3990,7 @@ TEST(JointFabricDatastoreTest, RemovingEntryWithPendingUpdateSendsSupersededValu
 
 // The node rejected an update for good and still holds the value from before it. The refresh restores the entry to
 // that value instead of dropping it, so the ACL write keeps the node's grant.
-TEST(JointFabricDatastoreTest, RefreshRestoresAclWhoseUpdateFailedForGood)
+TEST_F(JointFabricDatastoreTest, RefreshRestoresAclWhoseUpdateFailedForGood)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -4007,7 +4022,7 @@ TEST(JointFabricDatastoreTest, RefreshRestoresAclWhoseUpdateFailedForGood)
 // The update and then the removal of an entry failed, so the node still holds the value from before the update. The
 // refresh does not take the removal as done: after a failed write the entry is still being removed, and a later
 // refresh removes the value instead of adopting it.
-TEST(JointFabricDatastoreTest, RefreshKeepsRemovalWhileNodeHoldsSupersededValue)
+TEST_F(JointFabricDatastoreTest, RefreshKeepsRemovalWhileNodeHoldsSupersededValue)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -4034,7 +4049,7 @@ TEST(JointFabricDatastoreTest, RefreshKeepsRemovalWhileNodeHoldsSupersededValue)
 
 // Endpoints without a Groups cluster fail the group fetch. The merge for that endpoint is skipped, and
 // the refresh still commits the node.
-TEST(JointFabricDatastoreTest, RefreshCommitsNodeWhenGroupFetchFails)
+TEST_F(JointFabricDatastoreTest, RefreshCommitsNodeWhenGroupFetchFails)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -4085,7 +4100,7 @@ CHIP_ERROR UpdateCatGroup(JointFabricDatastore & store, std::optional<uint16_t> 
 
 // A CAT subject is kMinCASEAuthTag | (cat << 16) | version. UpdateGroup selects it by CAT identifier
 // and rewrites it to the new version.
-TEST(JointFabricDatastoreTest, UpdateGroupRewritesCatSubjectToNewVersion)
+TEST_F(JointFabricDatastoreTest, UpdateGroupRewritesCatSubjectToNewVersion)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -4107,7 +4122,7 @@ TEST(JointFabricDatastoreTest, UpdateGroupRewritesCatSubjectToNewVersion)
 }
 
 // A CASE subject 0x000A is node ID 10, not group 0x000A.
-TEST(JointFabricDatastoreTest, UpdateGroupIgnoresCaseSubjectEqualToGroupId)
+TEST_F(JointFabricDatastoreTest, UpdateGroupIgnoresCaseSubjectEqualToGroupId)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -4122,7 +4137,7 @@ TEST(JointFabricDatastoreTest, UpdateGroupIgnoresCaseSubjectEqualToGroupId)
     EXPECT_EQ(FindAcl(store, 123, 5)->ACLEntry.privilege, Privilege::kView);
 }
 
-TEST(JointFabricDatastoreTest, UpdateGroupRewritesOnCatIdentifierChange)
+TEST_F(JointFabricDatastoreTest, UpdateGroupRewritesOnCatIdentifierChange)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -4139,7 +4154,7 @@ TEST(JointFabricDatastoreTest, UpdateGroupRewritesOnCatIdentifierChange)
 }
 
 // Matching by CAT identifier also catches an entry left at an older version.
-TEST(JointFabricDatastoreTest, UpdateGroupRewritesEntryLeftAtOlderVersion)
+TEST_F(JointFabricDatastoreTest, UpdateGroupRewritesEntryLeftAtOlderVersion)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -4154,7 +4169,7 @@ TEST(JointFabricDatastoreTest, UpdateGroupRewritesEntryLeftAtOlderVersion)
     EXPECT_TRUE(FindAcl(store, 123, 5)->ACLEntry.subjects == std::vector<uint64_t>{ NodeIdFromCASEAuthTag(0x2345'0003) });
 }
 
-TEST(JointFabricDatastoreTest, UpdateGroupLeavesUnrelatedSubjectsOnVersionBump)
+TEST_F(JointFabricDatastoreTest, UpdateGroupLeavesUnrelatedSubjectsOnVersionBump)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -4173,7 +4188,7 @@ TEST(JointFabricDatastoreTest, UpdateGroupLeavesUnrelatedSubjectsOnVersionBump)
 }
 
 // A permission change applies only to the group's subjects: an entry that also grants other subjects is split.
-TEST(JointFabricDatastoreTest, UpdateGroupSplitsMixedEntryOnPermissionChange)
+TEST_F(JointFabricDatastoreTest, UpdateGroupSplitsMixedEntryOnPermissionChange)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -4209,7 +4224,7 @@ TEST(JointFabricDatastoreTest, UpdateGroupSplitsMixedEntryOnPermissionChange)
 }
 
 // The split's ListID is allocated before any change, so a failed allocation leaves the group and its ACL entries as they were.
-TEST(JointFabricDatastoreTest, UpdateGroupSplitThatCannotGetAListIdChangesNothing)
+TEST_F(JointFabricDatastoreTest, UpdateGroupSplitThatCannotGetAListIdChangesNothing)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -4231,7 +4246,7 @@ TEST(JointFabricDatastoreTest, UpdateGroupSplitThatCannotGetAListIdChangesNothin
 }
 
 // Each split gets its own ListID: with one ListID free, two splits fail the command.
-TEST(JointFabricDatastoreTest, UpdateGroupSplitsDoNotShareAListId)
+TEST_F(JointFabricDatastoreTest, UpdateGroupSplitsDoNotShareAListId)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -4261,7 +4276,7 @@ TEST(JointFabricDatastoreTest, UpdateGroupSplitsDoNotShareAListId)
 }
 
 // The ACL write replaces the node's whole list, so an entry that cannot be adopted for lack of a ListID ends the refresh.
-TEST(JointFabricDatastoreTest, RefreshEndsWhenAnAdoptedAclCannotGetAListId)
+TEST_F(JointFabricDatastoreTest, RefreshEndsWhenAnAdoptedAclCannotGetAListId)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -4284,7 +4299,7 @@ TEST(JointFabricDatastoreTest, RefreshEndsWhenAnAdoptedAclCannotGetAListId)
 
 // An entry being removed is left as it is. Splitting it would add the group's subjects back to the node in a new entry
 // that the removal does not cover.
-TEST(JointFabricDatastoreTest, UpdateGroupDoesNotSplitEntryBeingRemoved)
+TEST_F(JointFabricDatastoreTest, UpdateGroupDoesNotSplitEntryBeingRemoved)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -4315,7 +4330,7 @@ TEST(JointFabricDatastoreTest, UpdateGroupDoesNotSplitEntryBeingRemoved)
 
 // A removal that failed while the node was offline is still pending, and a version bump leaves the entry as it is: the
 // removal is retried with the value the node holds.
-TEST(JointFabricDatastoreTest, UpdateGroupDoesNotRewriteEntryBeingRemoved)
+TEST_F(JointFabricDatastoreTest, UpdateGroupDoesNotRewriteEntryBeingRemoved)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -4344,7 +4359,7 @@ TEST(JointFabricDatastoreTest, UpdateGroupDoesNotRewriteEntryBeingRemoved)
     EXPECT_EQ(store.GetGroupEntries()[0].groupCATVersion.Value(), 2u);
 }
 
-TEST(JointFabricDatastoreTest, UpdateGroupStillUpdatesGroupAuthPrivilege)
+TEST_F(JointFabricDatastoreTest, UpdateGroupStillUpdatesGroupAuthPrivilege)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -4359,7 +4374,7 @@ TEST(JointFabricDatastoreTest, UpdateGroupStillUpdatesGroupAuthPrivilege)
     EXPECT_TRUE(FindAcl(store, 123, 5)->ACLEntry.subjects == std::vector<uint64_t>{ 0x000A });
 }
 
-TEST(JointFabricDatastoreTest, UpdateGroupVersionBumpLeavesGroupAuthEntryAlone)
+TEST_F(JointFabricDatastoreTest, UpdateGroupVersionBumpLeavesGroupAuthEntryAlone)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -4374,7 +4389,7 @@ TEST(JointFabricDatastoreTest, UpdateGroupVersionBumpLeavesGroupAuthEntryAlone)
     EXPECT_EQ(FindAcl(store, 123, 5)->ACLEntry.privilege, Privilege::kView);
 }
 
-TEST(JointFabricDatastoreTest, UpdateGroupRejectsCatVersionZero)
+TEST_F(JointFabricDatastoreTest, UpdateGroupRejectsCatVersionZero)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -4391,7 +4406,7 @@ TEST(JointFabricDatastoreTest, UpdateGroupRejectsCatVersionZero)
 
 // GroupCAT values are 1 to 65534, and a group can't take the Administrator or Anchor CAT, which the specification
 // reserves.
-TEST(JointFabricDatastoreTest, UpdateGroupRejectsReservedCatAndChangesNothing)
+TEST_F(JointFabricDatastoreTest, UpdateGroupRejectsReservedCatAndChangesNothing)
 {
     for (const uint16_t cat : { kAdminCATIdentifier, kAnchorCATIdentifier, static_cast<uint16_t>(0) })
     {
@@ -4422,7 +4437,7 @@ TEST(JointFabricDatastoreTest, UpdateGroupRejectsReservedCatAndChangesNothing)
 // Administrator revocation raises the GroupCATVersion of the Administrator and Anchor CAT groups, which rewrites the
 // CAT subject of their ACL entries. Their GroupCAT, permission and key set can't change, and their version can't go
 // down: a NOC CAT matches an ACL CAT of the same or a lower version, so a lower version would undo the revocation.
-TEST(JointFabricDatastoreTest, UpdateGroupChangesOnlyVersionOfAdminAndAnchorCatGroups)
+TEST_F(JointFabricDatastoreTest, UpdateGroupChangesOnlyVersionOfAdminAndAnchorCatGroups)
 {
     for (const uint16_t cat : { kAdminCATIdentifier, kAnchorCATIdentifier })
     {
@@ -4468,7 +4483,7 @@ TEST(JointFabricDatastoreTest, UpdateGroupChangesOnlyVersionOfAdminAndAnchorCatG
 
 // A group can be stored with CAT version 0: ForceAddGroup, which JFAManager uses, stores the group as given. A CAT change
 // that keeps that version would write an invalid CAT into the group's ACL entries.
-TEST(JointFabricDatastoreTest, UpdateGroupRejectsCatChangeKeepingStoredVersionZero)
+TEST_F(JointFabricDatastoreTest, UpdateGroupRejectsCatChangeKeepingStoredVersionZero)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -4497,7 +4512,7 @@ TEST(JointFabricDatastoreTest, UpdateGroupRejectsCatChangeKeepingStoredVersionZe
 
 // AddGroup takes GroupCAT values 1 to 65534 other than the Administrator and Anchor CATs, and GroupCATVersion values
 // 1 to 65534.
-TEST(JointFabricDatastoreTest, AddGroupRejectsCatOrVersionOutOfRange)
+TEST_F(JointFabricDatastoreTest, AddGroupRejectsCatOrVersionOutOfRange)
 {
     StoredDatastore store;
     auto addGroup = [&store](GroupId groupId, uint16_t cat, uint16_t version) {
@@ -4522,7 +4537,7 @@ TEST(JointFabricDatastoreTest, AddGroupRejectsCatOrVersionOutOfRange)
 }
 
 // A rewrite whose sync failed is retried by RefreshNode as a replace: the node's old subject is not adopted.
-TEST(JointFabricDatastoreTest, FailedCatRewriteIsRetriedAsReplaceAtRefresh)
+TEST_F(JointFabricDatastoreTest, FailedCatRewriteIsRetriedAsReplaceAtRefresh)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -4551,7 +4566,7 @@ TEST(JointFabricDatastoreTest, FailedCatRewriteIsRetriedAsReplaceAtRefresh)
 
 // An update that reaches the node after the entry was updated again and marked for removal: the node now holds the value
 // that update sent, and the removal removes it.
-TEST(JointFabricDatastoreTest, RemovalRemovesValueLeftByInFlightUpdate)
+TEST_F(JointFabricDatastoreTest, RemovalRemovesValueLeftByInFlightUpdate)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -4579,7 +4594,7 @@ TEST(JointFabricDatastoreTest, RemovalRemovesValueLeftByInFlightUpdate)
 
 // As above, with the update written by RefreshNode: the node holds the value the refresh's ACL write sent, and the
 // removal removes it.
-TEST(JointFabricDatastoreTest, RemovalRemovesValueLeftByRefreshAclWrite)
+TEST_F(JointFabricDatastoreTest, RemovalRemovesValueLeftByRefreshAclWrite)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -4621,7 +4636,7 @@ TEST(JointFabricDatastoreTest, RemovalRemovesValueLeftByRefreshAclWrite)
 
 // Removing the joint fabric drops queued syncs. A sync in flight still completes, and its completion changes
 // nothing: it must not start an operation queued since, which would then run alongside the one in flight.
-TEST(JointFabricDatastoreTest, FabricRemovalIgnoresSyncCompletingAfterIt)
+TEST_F(JointFabricDatastoreTest, FabricRemovalIgnoresSyncCompletingAfterIt)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -4661,7 +4676,7 @@ TEST(JointFabricDatastoreTest, FabricRemovalIgnoresSyncCompletingAfterIt)
 
 // A refresh in flight when the joint fabric is removed no longer blocks refreshes, and its completion does not end
 // a later one.
-TEST(JointFabricDatastoreTest, FabricRemovalDuringRefreshReleasesIt)
+TEST_F(JointFabricDatastoreTest, FabricRemovalDuringRefreshReleasesIt)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -4688,7 +4703,7 @@ TEST(JointFabricDatastoreTest, FabricRemovalDuringRefreshReleasesIt)
 
 // When removing the anchor fabric, every record must be wiped and the anchor identity must be reset.
 // When other fabrics are removed, nothing should happen (the datastore holds no records owned by other fabrics.)
-TEST(JointFabricDatastoreTest, OnFabricRemovedWipesDatastoreOnlyForAnchorFabric)
+TEST_F(JointFabricDatastoreTest, OnFabricRemovedWipesDatastoreOnlyForAnchorFabric)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -5099,7 +5114,7 @@ TEST(ApplyBindingEditTest, RemoveOfAbsentEntryIsNoOp)
     EXPECT_TRUE(chip::app::detail::BindingEntryValueEquals(result[0], MakeBindingEntry(1, 10)));
 }
 
-TEST(JointFabricDatastorePersistenceTest, NodeListSurvivesReload)
+TEST_F(JointFabricDatastorePersistenceTest, NodeListSurvivesReload)
 {
     chip::TestPersistentStorageDelegate storage;
     {
@@ -5123,7 +5138,7 @@ TEST(JointFabricDatastorePersistenceTest, NodeListSurvivesReload)
     ExpectCharSpanEquals(nodes[1].friendlyName, "renamed");
 }
 
-TEST(JointFabricDatastorePersistenceTest, RemoveNodeDeletesOnlyItsKey)
+TEST_F(JointFabricDatastorePersistenceTest, RemoveNodeDeletesOnlyItsKey)
 {
     chip::TestPersistentStorageDelegate storage;
     {
@@ -5144,7 +5159,7 @@ TEST(JointFabricDatastorePersistenceTest, RemoveNodeDeletesOnlyItsKey)
     EXPECT_EQ(NodeIds(reloaded), (std::vector<NodeId>{ 0x10, 0x30 }));
 }
 
-TEST(JointFabricDatastorePersistenceTest, RemoveHeadMiddleAndTail)
+TEST_F(JointFabricDatastorePersistenceTest, RemoveHeadMiddleAndTail)
 {
     for (const NodeId removed : { NodeId(0x10), NodeId(0x20), NodeId(0x30) })
     {
@@ -5167,7 +5182,7 @@ TEST(JointFabricDatastorePersistenceTest, RemoveHeadMiddleAndTail)
     }
 }
 
-TEST(JointFabricDatastorePersistenceTest, RemovingAllNodesEmptiesList)
+TEST_F(JointFabricDatastorePersistenceTest, RemovingAllNodesEmptiesList)
 {
     StoredDatastore store;
     ASSERT_EQ(store.AddPendingNode(0x10, "a"_span), CHIP_NO_ERROR);
@@ -5180,7 +5195,7 @@ TEST(JointFabricDatastorePersistenceTest, RemovingAllNodesEmptiesList)
     EXPECT_EQ(NodeIds(store), (std::vector<NodeId>{ 0x30 }));
 }
 
-TEST(JointFabricDatastorePersistenceTest, AddRejectsDuplicateAndUndefinedNodeId)
+TEST_F(JointFabricDatastorePersistenceTest, AddRejectsDuplicateAndUndefinedNodeId)
 {
     StoredDatastore store;
     ASSERT_EQ(store.AddPendingNode(0x10, "a"_span), CHIP_NO_ERROR);
@@ -5194,7 +5209,7 @@ TEST(JointFabricDatastorePersistenceTest, AddRejectsDuplicateAndUndefinedNodeId)
     ExpectCharSpanEquals(nodes[0].friendlyName, "a");
 }
 
-TEST(JointFabricDatastorePersistenceTest, UpdateAndRemoveOfUnknownNodeFail)
+TEST_F(JointFabricDatastorePersistenceTest, UpdateAndRemoveOfUnknownNodeFail)
 {
     StoredDatastore store;
     ASSERT_EQ(store.AddPendingNode(0x10, "a"_span), CHIP_NO_ERROR);
@@ -5207,7 +5222,7 @@ TEST(JointFabricDatastorePersistenceTest, UpdateAndRemoveOfUnknownNodeFail)
     EXPECT_EQ(store.GetNodeEntry(0x99, entry), CHIP_ERROR_NOT_FOUND);
 }
 
-TEST(JointFabricDatastorePersistenceTest, AddStopsAtMaxNodes)
+TEST_F(JointFabricDatastorePersistenceTest, AddStopsAtMaxNodes)
 {
     constexpr size_t kMaxNodes = JointFabricDatastore::kMaxNodes;
     StoredDatastore store;
@@ -5220,7 +5235,7 @@ TEST(JointFabricDatastorePersistenceTest, AddStopsAtMaxNodes)
     EXPECT_FALSE(store.mStorage.HasKey(NodeEntryKey(kMaxNodes + 1)));
 }
 
-TEST(JointFabricDatastorePersistenceTest, FailedWritesLeaveListUnchangedAndDoNotNotify)
+TEST_F(JointFabricDatastorePersistenceTest, FailedWritesLeaveListUnchangedAndDoNotNotify)
 {
     StoredDatastore store;
     DummyListener listener;
@@ -5243,7 +5258,7 @@ TEST(JointFabricDatastorePersistenceTest, FailedWritesLeaveListUnchangedAndDoNot
     store.RemoveListener(listener);
 }
 
-TEST(JointFabricDatastorePersistenceTest, FailedLinkLeavesOnlyUnreachableEntry)
+TEST_F(JointFabricDatastorePersistenceTest, FailedLinkLeavesOnlyUnreachableEntry)
 {
     StoredDatastore store;
 
@@ -5268,7 +5283,7 @@ TEST(JointFabricDatastorePersistenceTest, FailedLinkLeavesOnlyUnreachableEntry)
     EXPECT_EQ(NodeIds(store), (std::vector<NodeId>{ 0x10, 0x20 }));
 }
 
-TEST(JointFabricDatastorePersistenceTest, InitRejectsBrokenLink)
+TEST_F(JointFabricDatastorePersistenceTest, InitRejectsBrokenLink)
 {
     chip::TestPersistentStorageDelegate storage;
     {
@@ -5283,7 +5298,7 @@ TEST(JointFabricDatastorePersistenceTest, InitRejectsBrokenLink)
     EXPECT_EQ(reloaded.Init(&storage), CHIP_ERROR_INTEGRITY_CHECK_FAILED);
 }
 
-TEST(JointFabricDatastorePersistenceTest, NodeApisNeedInit)
+TEST_F(JointFabricDatastorePersistenceTest, NodeApisNeedInit)
 {
     JointFabricDatastore store;
     size_t count = 0;
@@ -5298,7 +5313,7 @@ TEST(JointFabricDatastorePersistenceTest, NodeApisNeedInit)
     EXPECT_EQ(initialized.Init(&initialized.mStorage), CHIP_ERROR_INCORRECT_STATE);
 }
 
-TEST(JointFabricDatastorePersistenceTest, ForEachNodeEntryStopsOnCallbackError)
+TEST_F(JointFabricDatastorePersistenceTest, ForEachNodeEntryStopsOnCallbackError)
 {
     StoredDatastore store;
     ASSERT_EQ(store.AddPendingNode(0x10, "a"_span), CHIP_NO_ERROR);
@@ -5351,7 +5366,7 @@ JointFabricCluster::Structs::DatastoreAccessControlEntryStruct::DecodableType Vi
 }
 
 // A NodeID added again after RemoveNode doesn't inherit the removed node's entries.
-TEST(JointFabricDatastoreTest, RemoveNodeRemovesItsEndpointBindingAndAclEntries)
+TEST_F(JointFabricDatastoreTest, RemoveNodeRemovesItsEndpointBindingAndAclEntries)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -5382,7 +5397,7 @@ TEST(JointFabricDatastoreTest, RemoveNodeRemovesItsEndpointBindingAndAclEntries)
 }
 
 // The syncs queued for a removed node don't run. The one in flight completes without effect.
-TEST(JointFabricDatastoreTest, RemoveNodeDropsQueuedSyncs)
+TEST_F(JointFabricDatastoreTest, RemoveNodeDropsQueuedSyncs)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -5409,7 +5424,7 @@ TEST(JointFabricDatastoreTest, RemoveNodeDropsQueuedSyncs)
     EXPECT_EQ(store.GetNodeACLList()[0].statusEntry.state, State::kCommitted);
 }
 
-TEST(JointFabricDatastoreTest, RemoveNodeIsBusyWhileTheNodeIsRefreshing)
+TEST_F(JointFabricDatastoreTest, RemoveNodeIsBusyWhileTheNodeIsRefreshing)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -5443,7 +5458,7 @@ void FillBindingList(JointFabricDatastore & store)
     }
 }
 
-TEST(JointFabricDatastoreTest, AddsAtListLimitsReturnResourceExhausted)
+TEST_F(JointFabricDatastoreTest, AddsAtListLimitsReturnResourceExhausted)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -5498,7 +5513,7 @@ TEST(JointFabricDatastoreTest, AddsAtListLimitsReturnResourceExhausted)
     store.RemoveListener(listener);
 }
 
-TEST(JointFabricDatastoreTest, AdminAndGroupKeySetListsStopAtTheirLimits)
+TEST_F(JointFabricDatastoreTest, AdminAndGroupKeySetListsStopAtTheirLimits)
 {
     StoredDatastore store;
     DummyListener listener;
@@ -5534,7 +5549,7 @@ TEST(JointFabricDatastoreTest, AdminAndGroupKeySetListsStopAtTheirLimits)
 }
 
 // The Binding write replaces the node's whole list, so a refresh that cannot adopt the node's bindings must not write.
-TEST(JointFabricDatastoreTest, RefreshStopsWhenBindingListIsFull)
+TEST_F(JointFabricDatastoreTest, RefreshStopsWhenBindingListIsFull)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -5575,7 +5590,7 @@ TEST(JointFabricDatastoreTest, RefreshStopsWhenBindingListIsFull)
 }
 
 // The node's binding whose add failed for good is dropped by the refresh triage, so its room is free for the node's binding.
-TEST(JointFabricDatastoreTest, RefreshAdoptsABindingIntoRoomOfAFailedAdd)
+TEST_F(JointFabricDatastoreTest, RefreshAdoptsABindingIntoRoomOfAFailedAdd)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -5614,7 +5629,7 @@ TEST(JointFabricDatastoreTest, RefreshAdoptsABindingIntoRoomOfAFailedAdd)
 }
 
 // A refresh that runs out of room after dropping a failed add leaves the list within its limit.
-TEST(JointFabricDatastoreTest, RefreshThatRunsOutOfBindingRoomKeepsTheLimit)
+TEST_F(JointFabricDatastoreTest, RefreshThatRunsOutOfBindingRoomKeepsTheLimit)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -5652,7 +5667,7 @@ TEST(JointFabricDatastoreTest, RefreshThatRunsOutOfBindingRoomKeepsTheLimit)
     EXPECT_EQ(NodeState(store, 123), State::kPending);
 }
 
-TEST(JointFabricDatastoreTest, RefreshReplacesABindingInAFullList)
+TEST_F(JointFabricDatastoreTest, RefreshReplacesABindingInAFullList)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -5693,7 +5708,7 @@ TEST(JointFabricDatastoreTest, RefreshReplacesABindingInAFullList)
 
 // A full list drops a failed removal of a value the node still holds to make room. Its tombstone outlives the merge,
 // so the next refresh removes the value instead of adopting it.
-TEST(JointFabricDatastoreTest, GroupDroppedForRoomIsRemovedLater)
+TEST_F(JointFabricDatastoreTest, GroupDroppedForRoomIsRemovedLater)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -5727,7 +5742,7 @@ TEST(JointFabricDatastoreTest, GroupDroppedForRoomIsRemovedLater)
 }
 
 // Same for bindings: the failed binding write leaves the value on the node, and the next write leaves it out.
-TEST(JointFabricDatastoreTest, BindingDroppedForRoomIsRemovedLater)
+TEST_F(JointFabricDatastoreTest, BindingDroppedForRoomIsRemovedLater)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -5763,7 +5778,7 @@ TEST(JointFabricDatastoreTest, BindingDroppedForRoomIsRemovedLater)
 }
 
 // Same for ACLs.
-TEST(JointFabricDatastoreTest, AclDroppedForRoomIsRemovedLater)
+TEST_F(JointFabricDatastoreTest, AclDroppedForRoomIsRemovedLater)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -5795,7 +5810,7 @@ TEST(JointFabricDatastoreTest, AclDroppedForRoomIsRemovedLater)
     }
 }
 
-TEST(JointFabricDatastorePersistenceTest, AnchorInfoAndStatusSurviveReload)
+TEST_F(JointFabricDatastorePersistenceTest, AnchorInfoAndStatusSurviveReload)
 {
     chip::TestPersistentStorageDelegate storage;
     const uint8_t rootCA[] = { 0x30, 0x03, 0x01, 0x02, 0x03 };
@@ -5819,7 +5834,7 @@ TEST(JointFabricDatastorePersistenceTest, AnchorInfoAndStatusSurviveReload)
     EXPECT_EQ(reloaded.GetStatus().updateTimestamp, 1234u);
 }
 
-TEST(JointFabricDatastorePersistenceTest, AdminListSurvivesReloadInOrder)
+TEST_F(JointFabricDatastorePersistenceTest, AdminListSurvivesReloadInOrder)
 {
     chip::TestPersistentStorageDelegate storage;
     const uint8_t icacA[] = { 0x01, 0x02 };
@@ -5848,7 +5863,7 @@ TEST(JointFabricDatastorePersistenceTest, AdminListSurvivesReloadInOrder)
     EXPECT_TRUE(admins[1].icac.data_equal(ByteSpan(icacB)));
 }
 
-TEST(JointFabricDatastorePersistenceTest, GroupKeySetListSurvivesReload)
+TEST_F(JointFabricDatastorePersistenceTest, GroupKeySetListSurvivesReload)
 {
     chip::TestPersistentStorageDelegate storage;
     {
@@ -5875,7 +5890,7 @@ TEST(JointFabricDatastorePersistenceTest, GroupKeySetListSurvivesReload)
 
 // A removed entry's ListID is not given again until the IDs wrap, so a stale remove from another Administrator can't
 // remove a newer entry.
-TEST(JointFabricDatastorePersistenceTest, ListIdsAreNotReusedAfterRemoveOrReload)
+TEST_F(JointFabricDatastorePersistenceTest, ListIdsAreNotReusedAfterRemoveOrReload)
 {
     chip::TestPersistentStorageDelegate storage;
     uint16_t removedId = 0;
@@ -5909,7 +5924,7 @@ TEST(JointFabricDatastorePersistenceTest, ListIdsAreNotReusedAfterRemoveOrReload
     EXPECT_GT(reloaded.GetNodeACLList()[1].listID, lastId);
 }
 
-TEST(JointFabricDatastorePersistenceTest, FailedSaveLeavesDatastoreUnchanged)
+TEST_F(JointFabricDatastorePersistenceTest, FailedSaveLeavesDatastoreUnchanged)
 {
     StoredDatastore store;
     ASSERT_EQ(store.SetAnchorNodeId(0xABCD), CHIP_NO_ERROR);
@@ -5933,7 +5948,7 @@ TEST(JointFabricDatastorePersistenceTest, FailedSaveLeavesDatastoreUnchanged)
     EXPECT_EQ(store.GetGroupKeySetList()[0].groupKeySetID, 1u);
 }
 
-TEST(JointFabricDatastorePersistenceTest, AnchorFabricRemovalDeletesStoredRecords)
+TEST_F(JointFabricDatastorePersistenceTest, AnchorFabricRemovalDeletesStoredRecords)
 {
     StoredDatastore store;
     store.SetAnchorFabricIndex(1);
@@ -5949,7 +5964,7 @@ TEST(JointFabricDatastorePersistenceTest, AnchorFabricRemovalDeletesStoredRecord
     EXPECT_EQ(store.mStorage.GetNumKeys(), 0u);
 }
 
-TEST(JointFabricDatastorePersistenceTest, InitRejectsMissingAdminEntry)
+TEST_F(JointFabricDatastorePersistenceTest, InitRejectsMissingAdminEntry)
 {
     chip::TestPersistentStorageDelegate storage;
     {
@@ -5965,7 +5980,7 @@ TEST(JointFabricDatastorePersistenceTest, InitRejectsMissingAdminEntry)
 }
 
 // A failed Init keeps nothing it loaded, so Init can be retried once storage is repaired.
-TEST(JointFabricDatastorePersistenceTest, FailedInitCanBeRetried)
+TEST_F(JointFabricDatastorePersistenceTest, FailedInitCanBeRetried)
 {
     chip::TestPersistentStorageDelegate storage;
     {
@@ -5990,7 +6005,7 @@ TEST(JointFabricDatastorePersistenceTest, FailedInitCanBeRetried)
 }
 
 // UpdateKeySet replaces the whole key set, so a null field clears it in memory and in storage alike.
-TEST(JointFabricDatastorePersistenceTest, UpdateKeySetClearsNullStartTimes)
+TEST_F(JointFabricDatastorePersistenceTest, UpdateKeySetClearsNullStartTimes)
 {
     chip::TestPersistentStorageDelegate storage;
     {
@@ -6018,7 +6033,7 @@ TEST(JointFabricDatastorePersistenceTest, UpdateKeySetClearsNullStartTimes)
     EXPECT_TRUE(reloaded.GetGroupKeySetList()[0].epochStartTime1.IsNull());
 }
 
-TEST(JointFabricDatastoreTest, ListIdsWrapAndSkipIdsInUse)
+TEST_F(JointFabricDatastoreTest, ListIdsWrapAndSkipIdsInUse)
 {
     constexpr uint16_t kFirst = 1;
     std::set<uint16_t> used{ UINT16_MAX, kFirst, 2 };
@@ -6035,7 +6050,7 @@ TEST(JointFabricDatastoreTest, ListIdsWrapAndSkipIdsInUse)
     EXPECT_FALSE(chip::app::detail::FindFreeListId(kFirst, kFirst, allInUse, id));
 }
 
-TEST(JointFabricDatastorePersistenceTest, EndpointBindingAndAclListsSurviveReload)
+TEST_F(JointFabricDatastorePersistenceTest, EndpointBindingAndAclListsSurviveReload)
 {
     chip::TestPersistentStorageDelegate storage;
     uint16_t bindingListId = 0;
@@ -6088,7 +6103,7 @@ TEST(JointFabricDatastorePersistenceTest, EndpointBindingAndAclListsSurviveReloa
 }
 
 // A removal that is still being synced is resumed after a reboot, not forgotten.
-TEST(JointFabricDatastorePersistenceTest, PendingRemovalSurvivesReload)
+TEST_F(JointFabricDatastorePersistenceTest, PendingRemovalSurvivesReload)
 {
     chip::TestPersistentStorageDelegate storage;
     uint16_t aclListId = 0;
@@ -6115,7 +6130,7 @@ TEST(JointFabricDatastorePersistenceTest, PendingRemovalSurvivesReload)
 
 // The tombstone of a removal that failed for good survives a reboot, so the next refresh still removes the value
 // instead of adopting it.
-TEST(JointFabricDatastorePersistenceTest, AclTombstoneSurvivesReload)
+TEST_F(JointFabricDatastorePersistenceTest, AclTombstoneSurvivesReload)
 {
     chip::TestPersistentStorageDelegate storage;
     TrackingDelegate delegate;
@@ -6164,7 +6179,7 @@ void StoreTwoNodesWithEndpoints(chip::TestPersistentStorageDelegate & storage)
     ASSERT_EQ(store.TestAddEndpointEntry(3, 456, "third"_span), CHIP_NO_ERROR);
 }
 
-TEST(JointFabricDatastorePersistenceTest, InitDropsUnreadableNodeRecord)
+TEST_F(JointFabricDatastorePersistenceTest, InitDropsUnreadableNodeRecord)
 {
     chip::TestPersistentStorageDelegate storage;
     StoreTwoNodesWithEndpoints(storage);
@@ -6180,7 +6195,7 @@ TEST(JointFabricDatastorePersistenceTest, InitDropsUnreadableNodeRecord)
 }
 
 // A record holding another node's endpoint is dropped without changing the name of that node's loaded endpoint.
-TEST(JointFabricDatastorePersistenceTest, InitKeepsNamesWhenARecordNamesAnotherNode)
+TEST_F(JointFabricDatastorePersistenceTest, InitKeepsNamesWhenARecordNamesAnotherNode)
 {
     chip::TestPersistentStorageDelegate storage;
     StoreTwoNodesWithEndpoints(storage);
@@ -6214,7 +6229,7 @@ TEST(JointFabricDatastorePersistenceTest, InitKeepsNamesWhenARecordNamesAnotherN
 }
 
 // A record that holds the same endpoint twice is dropped: each endpoint has one name storage.
-TEST(JointFabricDatastorePersistenceTest, InitDropsRecordWithARepeatedEndpoint)
+TEST_F(JointFabricDatastorePersistenceTest, InitDropsRecordWithARepeatedEndpoint)
 {
     chip::TestPersistentStorageDelegate storage;
     StoreTwoNodesWithEndpoints(storage);
@@ -6245,8 +6260,43 @@ TEST(JointFabricDatastorePersistenceTest, InitDropsRecordWithARepeatedEndpoint)
     EXPECT_EQ(reloaded.GetNodeEndpointList()[0].nodeID, 456u);
 }
 
+// RemoveNode deletes the node's stored records, so a node added again with the same NodeID starts empty after a reload.
+TEST_F(JointFabricDatastorePersistenceTest, RemoveNodeDeletesItsStoredRecords)
+{
+    chip::TestPersistentStorageDelegate storage;
+    {
+        JointFabricDatastore store;
+        TrackingDelegate delegate;
+        ASSERT_EQ(store.Init(&storage), CHIP_NO_ERROR);
+        ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+        ASSERT_EQ(store.AddPendingNode(123, "node"_span), CHIP_NO_ERROR);
+        ASSERT_EQ(store.TestAddEndpointEntry(1, 123, "endpoint"_span), CHIP_NO_ERROR);
+        JointFabricCluster::Structs::DatastoreBindingTargetStruct::Type binding;
+        binding.group.SetValue(10);
+        ASSERT_EQ(store.AddBindingToEndpointForNode(123, 1, binding), CHIP_NO_ERROR);
+        ASSERT_EQ(store.AddACLToNode(123, ViewAcl()), CHIP_NO_ERROR);
+        for (const char * list : { "ac", "bd", "ep" })
+        {
+            ASSERT_TRUE(storage.HasKey(DefaultStorageKeyAllocator::JointFabricDatastoreNodeRecord(list, 123).KeyName()));
+        }
+
+        ASSERT_EQ(store.RemoveNode(123), CHIP_NO_ERROR);
+        ASSERT_EQ(store.AddPendingNode(123, "node"_span), CHIP_NO_ERROR);
+    }
+    for (const char * list : { "ac", "bd", "ep" })
+    {
+        EXPECT_FALSE(storage.HasKey(DefaultStorageKeyAllocator::JointFabricDatastoreNodeRecord(list, 123).KeyName()));
+    }
+
+    JointFabricDatastore reloaded;
+    ASSERT_EQ(reloaded.Init(&storage), CHIP_NO_ERROR);
+    EXPECT_TRUE(reloaded.GetNodeEndpointList().empty());
+    EXPECT_TRUE(reloaded.GetEndpointBindingList().empty());
+    EXPECT_TRUE(reloaded.GetNodeACLList().empty());
+}
+
 // A truncated item makes the whole record unreadable, so the record is dropped instead of loading only the items before it.
-TEST(JointFabricDatastorePersistenceTest, InitDropsRecordWithTruncatedItem)
+TEST_F(JointFabricDatastorePersistenceTest, InitDropsRecordWithTruncatedItem)
 {
     chip::TestPersistentStorageDelegate storage;
     {
@@ -6294,7 +6344,7 @@ TEST(JointFabricDatastorePersistenceTest, InitDropsRecordWithTruncatedItem)
 }
 
 // A read error is not treated as a missing record, which the next PersistLists would delete.
-TEST(JointFabricDatastorePersistenceTest, InitFailsOnStorageReadError)
+TEST_F(JointFabricDatastorePersistenceTest, InitFailsOnStorageReadError)
 {
     chip::TestPersistentStorageDelegate storage;
     StoreTwoNodesWithEndpoints(storage);
@@ -6317,7 +6367,7 @@ public:
 };
 
 // The node is stored as Committed only after the lists the refresh changed are stored.
-TEST(JointFabricDatastorePersistenceTest, RefreshLeavesNodePendingWhenListsCannotBeStored)
+TEST_F(JointFabricDatastorePersistenceTest, RefreshLeavesNodePendingWhenListsCannotBeStored)
 {
     class RejectingStorage : public chip::TestPersistentStorageDelegate
     {
@@ -6352,7 +6402,7 @@ TEST(JointFabricDatastorePersistenceTest, RefreshLeavesNodePendingWhenListsCanno
 }
 
 // Each node's entries are stored in their own record, so removing an entry doesn't write the other nodes' records.
-TEST(JointFabricDatastorePersistenceTest, RemovalRewritesOnlyTheNodesRecord)
+TEST_F(JointFabricDatastorePersistenceTest, RemovalRewritesOnlyTheNodesRecord)
 {
     WriteCountingStorage storage;
     JointFabricDatastore store;

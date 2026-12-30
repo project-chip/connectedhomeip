@@ -765,7 +765,7 @@ CHIP_ERROR JointFabricDatastore::FlushList(StoredList list, const std::vector<En
         {
             err = EncodeStoredArray(writer, StoredNodeRecordTag::kEntries, entries, contents.entries, encodeEntry);
         }
-        if (err == CHIP_NO_ERROR && !contents.tombstones.empty())
+        if (err == CHIP_NO_ERROR && tombstones != nullptr && !contents.tombstones.empty())
         {
             err = EncodeStoredArray(writer, StoredNodeRecordTag::kTombstones, *tombstones, contents.tombstones, encodeTombstone);
         }
@@ -1422,7 +1422,7 @@ void JointFabricDatastore::RemoveNodeEntries(NodeId nodeId)
     mBindingTombstones.erase(std::remove_if(mBindingTombstones.begin(), mBindingTombstones.end(), ofNode),
                              mBindingTombstones.end());
     mAclTombstones.erase(std::remove_if(mAclTombstones.begin(), mAclTombstones.end(),
-                                        [nodeId](const AclTombstone & tombstone) { return tombstone.nodeId == nodeId; }),
+                                        [nodeId](const AclTombstone & tombstone) { return tombstone.nodeID == nodeId; }),
                          mAclTombstones.end());
 
     // A sync in flight completes, finds no entry, and ends the queue. The queued ones never start.
