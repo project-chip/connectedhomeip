@@ -63,21 +63,12 @@ static CHIP_ERROR create_EVP_PKEY(int nid, const BIGNUM * private_key, const P25
 {
     // BoringSSL has no EVP_PKEY_fromdata, and OpenSSL 3.0 deprecates the EC_KEY functions.
 #if CHIP_CRYPTO_BORINGSSL || OPENSSL_VERSION_NUMBER < 0x30000000L
-    ScopedEcKey ec_key(EC_KEY_new_by_curve_name(nid));
-    VerifyOrReturnError(ec_key, CHIP_ERROR_INTERNAL);
+    ScopedEvpPkey evp_pkey;
+    ReturnErrorOnFailure(CreateEvpPkeyFromP256PublicKey(public_key, evp_pkey));
 
-    const EC_GROUP * group = EC_KEY_get0_group(ec_key.get());
-    ScopedEcPoint point(EC_POINT_new(group));
-    VerifyOrReturnError(point, CHIP_ERROR_INTERNAL);
-    VerifyOrReturnError(EC_POINT_oct2point(group, point.get(), Uint8::to_const_uchar(public_key), public_key.Length(), nullptr) ==
-                            1,
-                        CHIP_ERROR_INTERNAL);
-    VerifyOrReturnError(EC_KEY_set_public_key(ec_key.get(), point.get()) == 1, CHIP_ERROR_INTERNAL);
-    VerifyOrReturnError(EC_KEY_set_private_key(ec_key.get(), private_key) == 1, CHIP_ERROR_INTERNAL);
-
-    ScopedEvpPkey evp_pkey(EVP_PKEY_new());
-    VerifyOrReturnError(evp_pkey, CHIP_ERROR_INTERNAL);
-    VerifyOrReturnError(EVP_PKEY_set1_EC_KEY(evp_pkey.get(), ec_key.get()) == 1, CHIP_ERROR_INTERNAL);
+    EC_KEY * ec_key = EVP_PKEY_get0_EC_KEY(evp_pkey.get());
+    VerifyOrReturnError(ec_key != nullptr, CHIP_ERROR_INTERNAL);
+    VerifyOrReturnError(EC_KEY_set_private_key(ec_key, private_key) == 1, CHIP_ERROR_INTERNAL);
 #else
     ScopedEvpPkeyCtx import_ctx(EVP_PKEY_CTX_new_from_name(nullptr, "EC", nullptr));
     VerifyOrReturnError(import_ctx, CHIP_ERROR_INTERNAL);
@@ -513,9 +504,10 @@ CHIP_ERROR P256Keypair::Initialize(ECPKeyTarget key_target)
 
     Clear();
 
-    CHIP_ERROR error    = CHIP_NO_ERROR;
-    int result          = 0;
-    EVP_PKEY * raw_pkey = nullptr;
+    CHIP_ERROR error     = CHIP_NO_ERROR;
+    int result           = 0;
+    uint8_t * pubkey_out = nullptr;
+    EVP_PKEY * raw_pkey  = nullptr;
     ScopedEvpPkey evp_pkey;
     ScopedEvpPkeyCtx keygen_ctx;
 
@@ -535,17 +527,9 @@ CHIP_ERROR P256Keypair::Initialize(ECPKeyTarget key_target)
     evp_pkey.reset(raw_pkey);
     VerifyOrExit(result == 1, error = CHIP_ERROR_INTERNAL);
 
-#if CHIP_CRYPTO_BORINGSSL || OPENSSL_VERSION_NUMBER < 0x30000000L
-    SuccessOrExit(error = P256PublicKeyFromECKey(EVP_PKEY_get0_EC_KEY(evp_pkey.get()), mPublicKey));
-#else
-    {
-        size_t pubkey_size = 0;
-        result             = EVP_PKEY_get_octet_string_param(evp_pkey.get(), OSSL_PKEY_PARAM_PUB_KEY, Uint8::to_uchar(mPublicKey),
-                                                             mPublicKey.Length(), &pubkey_size);
-        VerifyOrExit(result == 1, error = CHIP_ERROR_INTERNAL);
-        VerifyOrExit(pubkey_size == mPublicKey.Length(), error = CHIP_ERROR_INTERNAL);
-    }
-#endif
+    VerifyOrExit(i2d_PublicKey(evp_pkey.get(), nullptr) == static_cast<int>(mPublicKey.Length()), error = CHIP_ERROR_INTERNAL);
+    pubkey_out = mPublicKey.Bytes();
+    VerifyOrExit(i2d_PublicKey(evp_pkey.get(), &pubkey_out) == static_cast<int>(mPublicKey.Length()), error = CHIP_ERROR_INTERNAL);
 
     SuccessOrExit(error = store_EVP_PKEY(evp_pkey, &mKeypair));
     mInitialized = true;
