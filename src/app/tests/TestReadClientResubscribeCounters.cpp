@@ -27,6 +27,7 @@
 #include <app/ReadClient.h>
 #include <app/tests/AppTestContext.h>
 #include <lib/core/CHIPCore.h>
+#include <lib/support/tests/ExtraPwTestMacros.h>
 
 namespace chip {
 namespace Testing {
