@@ -208,7 +208,8 @@ struct TariffUpdateCtx
 {
     TariffUpdateCtx(DataModel::Nullable<uint32_t> & aTariffStartTimestamp, BitMask<Feature> aFeature,
                     uint32_t aTariffUpdateTimestamp) :
-        TariffStartTimestamp(aTariffStartTimestamp), mFeature(aFeature), TariffUpdateTimestamp(aTariffUpdateTimestamp)
+        TariffStartTimestamp(aTariffStartTimestamp),
+        mFeature(aFeature), TariffUpdateTimestamp(aTariffUpdateTimestamp)
     {}
 
     BlockModeEnum blockMode = BlockModeEnum::kNoBlock;
