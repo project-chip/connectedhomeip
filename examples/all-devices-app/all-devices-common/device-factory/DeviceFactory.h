@@ -40,6 +40,7 @@
 #include <device/types/closure/impl/SimulatedClosure.h>
 #include <device/types/color-dimmer-switch/ColorDimmerSwitch.h>
 #include <device/types/color-temperature-light/impl/LoggingColorTemperatureLight.h>
+#include <device/types/control-bridge/ControlBridge.h>
 #include <device/types/cooktop/impl/LoggingCooktop.h>
 #include <device/types/device-energy-management/EnergyManagement.h>
 #include <device/types/dimmable-light/impl/LoggingDimmableLight.h>
@@ -632,6 +633,21 @@ private:
                 VerifyOrDie(mContext.has_value());
                 return MakeDevice<BooleanStateSensor>(mContext->timerDelegate,
                                                       Span<const DataModel::DeviceTypeEntry>(&Device::Type::kContactSensor, 1));
+            });
+        }
+        if constexpr (ALL_DEVICES_ENABLE_CONTROL_BRIDGE)
+        {
+            RegisterCreator("control-bridge", [this]() {
+                VerifyOrDie(mContext.has_value());
+                return MakeDevice<ControlBridge>(ControlBridge::Config{
+                    .timerDelegate                    = mContext->timerDelegate,
+                    .bindingTable                     = mContext->bindingTable,
+                    .bindingManager                   = mContext->bindingManager,
+                    .platformManager                  = mContext->platformManager,
+                    .bindingHandler                   = mContext->bindingHandler,
+                    .withIlluminanceMeasurementClient = true,
+                    .withOccupancySensingClient       = true,
+                });
             });
         }
         if constexpr (ALL_DEVICES_ENABLE_COOKTOP)
