@@ -558,27 +558,6 @@ class TestCHIPTestBase(unittest.TestCase):
             home._stop_processes("dev-00000000-xxxx", "hostapd", timeout_s=0.01)
         self.assertIn("CHIPEndDevice(dev-0000...)", "\n".join(logs.output))
 
-    def test_kill_existing_wpa_supplicant_falls_back_on_stale_socket(self):
-        home = self._make_home()
-        with (
-            mock.patch.object(home, "execute_device_cmd", return_value={"return_code": "0", "output": ""}) as exec_mock,
-            mock.patch.object(home, "_stop_processes") as stop_mock,
-        ):
-            home.kill_existing_wpa_supplicant("dev-00000000-xxxx")
-            exec_mock.assert_called_once()
-            stop_mock.assert_not_called()
-
-        with (
-            mock.patch.object(home, "execute_device_cmd", return_value={"return_code": "1", "output": ""}) as exec_mock,
-            mock.patch.object(home, "_stop_processes") as stop_mock,
-        ):
-            home.kill_existing_wpa_supplicant("dev-00000000-xxxx")
-            stop_mock.assert_called_once_with("dev-00000000-xxxx", "wpa_supplicant")
-            self.assertEqual(
-                exec_mock.call_args_list[1],
-                mock.call("dev-00000000-xxxx", "rm -f /run/wpa_supplicant/wlan0 /var/run/wpa_supplicant/wlan0", check=True),
-            )
-
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

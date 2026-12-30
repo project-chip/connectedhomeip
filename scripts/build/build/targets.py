@@ -63,6 +63,7 @@ _ALL_DEVICES_APP_DEVICES = [
     'dimmable-plug-in-unit',
     'dimmer-switch',
     'dishwasher',
+    'door-lock-controller',
     'doorbell',
     'electrical-energy-tariff',
     'electrical-sensor',
@@ -92,6 +93,7 @@ _ALL_DEVICES_APP_DEVICES = [
     'power-source',
     'pressure-sensor',
     'proximity-ranger',
+    'pump-controller',
     'rain-sensor',
     'refrigerator',
     'robotic-vacuum-cleaner',
@@ -344,8 +346,6 @@ def BuildEsp32Target():
         TargetPart('light', app=Esp32App.LIGHT),
         TargetPart('lock', app=Esp32App.LOCK),
         TargetPart('bridge', app=Esp32App.BRIDGE),
-        TargetPart('temperature-measurement',
-                   app=Esp32App.TEMPERATURE_MEASUREMENT),
         TargetPart('tests', app=Esp32App.TESTS).OnlyIfRe('-qemu-'),
     ]
     # Single-device subset builds for all-devices-app.
@@ -608,7 +608,6 @@ def BuildASRTarget():
         TargetPart('light-switch', app=ASRApp.LIGHT_SWITCH),
         TargetPart('lock', app=ASRApp.LOCK),
         TargetPart('bridge', app=ASRApp.BRIDGE),
-        TargetPart('temperature-measurement', app=ASRApp.TEMPERATURE_MEASUREMENT),
         TargetPart('thermostat', app=ASRApp.THERMOSTAT),
         TargetPart('ota-requestor', app=ASRApp.OTA_REQUESTOR),
         TargetPart('refrigerator', app=ASRApp.REFRIGERATOR),
@@ -917,8 +916,6 @@ def BuildTelinkTarget():
         TargetPart('pump-controller', app=TelinkApp.PUMP_CONTROLLER),
         TargetPart('shell', app=TelinkApp.SHELL),
         TargetPart('smoke-co-alarm', app=TelinkApp.SMOKE_CO_ALARM),
-        TargetPart('temperature-measurement',
-                   app=TelinkApp.TEMPERATURE_MEASUREMENT),
         TargetPart('thermostat', app=TelinkApp.THERMOSTAT),
     ]
 

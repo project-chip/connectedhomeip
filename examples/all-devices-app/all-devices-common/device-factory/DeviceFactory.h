@@ -34,7 +34,7 @@
 #include <device/types/battery-storage/impl/SimulatedBatteryStorage.h>
 #include <device/types/boolean-state-sensor/BooleanStateSensor.h>
 #include <device/types/bridged-node/BridgedNode.h>
-#include <device/types/chime/Chime.h>
+#include <device/types/chime/impl/LoggingChime.h>
 #include <device/types/closure-controller/ClosureController.h>
 #include <device/types/closure/impl/ClosureVariants.h>
 #include <device/types/closure/impl/SimulatedClosure.h>
@@ -46,6 +46,7 @@
 #include <device/types/dimmable-plug-in-unit/impl/LoggingDimmablePlugInUnit.h>
 #include <device/types/dimmer-switch/DimmerSwitch.h>
 #include <device/types/dishwasher/impl/EmulatedDishwasher.h>
+#include <device/types/door-lock-controller/DoorLockController.h>
 #include <device/types/doorbell/Doorbell.h>
 #include <device/types/electrical-energy-tariff/impl/SimulatedElectricalEnergyTariff.h>
 #include <device/types/electrical-sensor/impl/SimulatedElectricalSensor.h>
@@ -83,6 +84,7 @@
 #include <device/types/pressure-sensor/impl/IncreasingPressureSensor.h>
 #include <device/types/proximity-ranger/ProximityRanger.h>
 #include <device/types/proximity-ranger/impl/LoggingProximityRanger.h>
+#include <device/types/pump-controller/PumpController.h>
 #include <device/types/refrigerator/impl/LoggingRefrigerator.h>
 #include <device/types/robotic-vacuum-cleaner/impl/SimulatedRoboticVacuumCleaner.h>
 #include <device/types/room-air-conditioner/impl/LoggingRoomAirConditioner.h>
@@ -432,7 +434,6 @@ private:
                 VerifyOrDie(mContext.has_value());
                 return MakeDevice<LoggingAirPurifier>(LoggingAirPurifier::Context{
                     .groupDataProvider = mContext->groupDataProvider,
-                    .fabricTable       = mContext->fabricTable,
                     .timerDelegate     = mContext->timerDelegate,
                     .fanControl        = FanLoad::FanControlConfig::Defaults(),
                 });
@@ -551,11 +552,11 @@ private:
         {
             RegisterCreator("chime", [this]() {
                 VerifyOrDie(mContext.has_value());
-                static const Chime::Sound kDefaultSounds[] = {
+                static const LoggingChime::Sound kDefaultSounds[] = {
                     { 0, "Ding Dong"_span },
                     { 1, "Ring Ring"_span },
                 };
-                return MakeDevice<Chime>(mContext->timerDelegate, Span<const Chime::Sound>(kDefaultSounds));
+                return MakeDevice<LoggingChime>(mContext->timerDelegate, Span<const LoggingChime::Sound>(kDefaultSounds));
             });
         }
         if constexpr (ALL_DEVICES_ENABLE_CLOSURE)
@@ -644,10 +645,14 @@ private:
         {
             RegisterCreator("device-energy-management", [this]() {
                 VerifyOrDie(mContext.has_value());
-                return MakeDevice<EnergyManagement>(EnergyManagement::Context{
-                    .timerDelegate            = mContext->timerDelegate,
-                    .testEventTriggerDelegate = mContext->testEventTriggerDelegate,
-                });
+                return MakeDevice<EnergyManagement>(
+                    EnergyManagement::Context{
+                        .timerDelegate            = mContext->timerDelegate,
+                        .testEventTriggerDelegate = mContext->testEventTriggerDelegate,
+                    },
+                    EnergyManagement::Config{
+                        .featureFlags = BitMask<EnergyManagement::Feature>(EnergyManagement::Feature::kPowerAdjustment),
+                    });
             });
         }
         if constexpr (ALL_DEVICES_ENABLE_DIMMABLE_LIGHT)
@@ -727,6 +732,20 @@ private:
                     },
                     LoggingMountedDimmableLoadControl::Config{ .levelControl =
                                                                    DimmableLoad::LevelControlConfig::CiPicsDefaults() });
+            });
+        }
+        if constexpr (ALL_DEVICES_ENABLE_DOOR_LOCK_CONTROLLER)
+        {
+            RegisterCreator("door-lock-controller", [this]() {
+                VerifyOrDie(mContext.has_value());
+                return MakeDevice<DoorLockController>(DoorLockController::Config{
+                    .bindingTable               = mContext->bindingTable,
+                    .bindingManager             = mContext->bindingManager,
+                    .platformManager            = mContext->platformManager,
+                    .bindingHandler             = mContext->bindingHandler,
+                    .withGroupsClient           = true,
+                    .withScenesManagementClient = true,
+                });
             });
         }
         if constexpr (ALL_DEVICES_ENABLE_DOORBELL)
@@ -1122,11 +1141,16 @@ private:
             RegisterCreator("extractor-hood", [this]() {
                 VerifyOrDie(mContext.has_value());
                 return MakeDevice<LoggingExtractorHood>(LoggingExtractorHood::Context{
-                    .groupDataProvider   = mContext->groupDataProvider,
-                    .fabricTable         = mContext->fabricTable,
-                    .timerDelegate       = mContext->timerDelegate,
-                    .includeOnOffCluster = true,
-                    .fanControl          = FanLoad::FanControlConfig::Defaults(),
+                    .groupDataProvider    = mContext->groupDataProvider,
+                    .timerDelegate        = mContext->timerDelegate,
+                    .includeOnOffCluster  = false,
+                    .includeGroupsCluster = false,
+                    .fanControl =
+                        FanLoad::FanControlConfig{
+                            .fanModeSequence = Clusters::FanControl::FanModeSequenceEnum::kOffLowHigh,
+                            .speedMax        = 10,
+                            .step            = true,
+                        },
                 });
             });
         }
@@ -1149,7 +1173,6 @@ private:
                 };
                 return MakeDevice<LoggingFan>(FanLoad::Context{
                     .groupDataProvider   = mContext->groupDataProvider,
-                    .fabricTable         = mContext->fabricTable,
                     .timerDelegate       = mContext->timerDelegate,
                     .includeOnOffCluster = true,
                     .fanControl          = FanLoad::FanControlConfig::Defaults(),
@@ -1166,7 +1189,6 @@ private:
                 };
                 return MakeDevice<LoggingFan>(FanLoad::Context{
                     .groupDataProvider   = mContext->groupDataProvider,
-                    .fabricTable         = mContext->fabricTable,
                     .timerDelegate       = mContext->timerDelegate,
                     .includeOnOffCluster = false,
                     .fanControl          = FanLoad::FanControlConfig::Defaults(),
@@ -1187,6 +1209,26 @@ private:
             RegisterCreator("proximity-ranger", [this]() {
                 VerifyOrDie(mContext.has_value());
                 return MakeDevice<LoggingProximityRanger>(mContext->timerDelegate, mContext->storageDelegate);
+            });
+        }
+        if constexpr (ALL_DEVICES_ENABLE_PUMP_CONTROLLER)
+        {
+            RegisterCreator("pump-controller", [this]() {
+                VerifyOrDie(mContext.has_value());
+                return MakeDevice<PumpController>(PumpController::Config{
+                    .timerDelegate                    = mContext->timerDelegate,
+                    .bindingTable                     = mContext->bindingTable,
+                    .bindingManager                   = mContext->bindingManager,
+                    .platformManager                  = mContext->platformManager,
+                    .bindingHandler                   = mContext->bindingHandler,
+                    .withIdentifyClient               = true,
+                    .withGroupsClient                 = true,
+                    .withLevelControlClient           = true,
+                    .withScenesManagementClient       = true,
+                    .withTemperatureMeasurementClient = true,
+                    .withPressureMeasurementClient    = true,
+                    .withFlowMeasurementClient        = true,
+                });
             });
         }
         if constexpr (ALL_DEVICES_ENABLE_POWER_SOURCE)

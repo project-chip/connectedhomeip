@@ -96,6 +96,7 @@ The application supports the following device types (specified via the
 -   `dimmable-plug-in-unit`
 -   `dimmer-switch`
 -   `dishwasher-simulated`
+-   `door-lock-controller`
 -   `doorbell`
 -   `electrical-energy-tariff`
 -   `electrical-sensor-simulated`
@@ -134,6 +135,7 @@ The application supports the following device types (specified via the
 -   `pressure-sensor`
 -   `pressure-sensor-simulated`
 -   `proximity-ranger`
+-   `pump-controller`
 -   `rain-sensor`
 -   `refrigerator`
 -   `refrigerator-2`
@@ -365,7 +367,7 @@ BLE and so omits the proxy:
 ```bash
 # From the root of your checkout, on the host:
 docker run -it --user "$(id -u):$(id -g)" -v "$PWD":"$PWD" -w "$PWD" \
-    ghcr.io/project-chip/chip-build-crosscompile:215 /bin/bash
+    ghcr.io/project-chip/chip-build-crosscompile:224 /bin/bash
 
 # Then, inside the container:
 ./scripts/run_in_build_env.sh "./scripts/build/build_examples.py --target linux-arm64-all-devices-boringssl-clang build"
