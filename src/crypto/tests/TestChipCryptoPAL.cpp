@@ -2255,6 +2255,11 @@ TEST_F(TestChipCryptoPAL, TestP256_LoadRejectsPrivateKeyOutOfRange)
     // The smallest and the largest valid key, each with its own public key.
     EXPECT_SUCCESS(load(kOne, kBasePoint));
     EXPECT_SUCCESS(load(kOrderMinusOne, kBasePointNegated));
+
+    // A keypair that rejected a key can still load a valid one.
+    P256Keypair keypair;
+    EXPECT_NE(keypair.HazardousOperationLoadKeypairFromRaw(ByteSpan(kZero), ByteSpan(kBasePoint)), CHIP_NO_ERROR);
+    EXPECT_SUCCESS(keypair.HazardousOperationLoadKeypairFromRaw(ByteSpan(kOne), ByteSpan(kBasePoint)));
 }
 
 TEST_F(TestChipCryptoPAL, TestSPAKE2P_spake2p_FEMul)
