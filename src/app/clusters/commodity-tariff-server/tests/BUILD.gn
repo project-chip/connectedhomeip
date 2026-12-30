@@ -46,6 +46,7 @@ chip_test_suite("tests") {
   if (current_cpu == host_cpu && current_os == host_os) {
     test_sources += [ "TestCommodityTariffFindDay.cpp" ]
     sources += [
+      "../CommodityTariffDayLookup.h",
       "../commodity-tariff-server.cpp",
       "../commodity-tariff-server.h",
     ]

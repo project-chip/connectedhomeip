@@ -16,30 +16,14 @@
  *    limitations under the License.
  */
 
-#include "pw_unit_test/framework.h"
+#include "../CommodityTariffDayLookup.h"
 
-#include "../commodity-tariff-server.h"
 #include <lib/support/TimeUtils.h>
+#include <lib/support/tests/ExtraPwTestMacros.h>
 
 using chip::kSecondsPerDay;
 
 using namespace chip::app::Clusters::CommodityTariff;
-
-// Utils::FindDay() and Utils::DayIsValid() have external linkage but no header
-// declaration, since they are implementation details of commodity-tariff-server.cpp.
-// Declare them here to link against the real definitions for white-box testing.
-namespace chip {
-namespace app {
-namespace Clusters {
-namespace CommodityTariff {
-namespace Utils {
-Structs::DayStruct::Type FindDay(Instance::CurrentTariffAttrsCtx & aCtx, uint32_t timestamp);
-bool DayIsValid(Structs::DayStruct::Type * aDay);
-} // namespace Utils
-} // namespace CommodityTariff
-} // namespace Clusters
-} // namespace app
-} // namespace chip
 
 namespace {
 
@@ -61,8 +45,8 @@ template <typename T>
 void CommitValue(Delegate & delegate, Delegate::CommodityTariffAttrTypeEnum attrType, const T & value)
 {
     auto & mgmt = delegate.GetMgmtObj(attrType);
-    ASSERT_EQ(mgmt.SetNewValueFromVoid(&value), CHIP_NO_ERROR);
-    ASSERT_EQ(mgmt.UpdateBegin(nullptr), CHIP_NO_ERROR);
+    ASSERT_SUCCESS(mgmt.SetNewValueFromVoid(&value));
+    ASSERT_SUCCESS(mgmt.UpdateBegin(nullptr));
     ASSERT_TRUE(mgmt.UpdateFinish(true));
 }
 
@@ -164,6 +148,58 @@ TEST_F(TestCommodityTariffFindDay, SecondCalendarPeriodOnlyAppliesFromItsOwnStar
     ASSERT_TRUE(Utils::DayIsValid(&onSecondPeriod));
     ASSERT_EQ(onSecondPeriod.dayEntryIDs.size(), 2u);
     EXPECT_EQ(onSecondPeriod.dayEntryIDs[0], 30u);
+
+    auto dayAfterSecondPeriodStart = Utils::FindDay(ctx, secondPeriodDayStart + kSecondsPerDay + 1);
+    ASSERT_TRUE(Utils::DayIsValid(&dayAfterSecondPeriodStart));
+    EXPECT_EQ(dayAfterSecondPeriodStart.date, secondPeriodDayStart + kSecondsPerDay);
+    ASSERT_EQ(dayAfterSecondPeriodStart.dayEntryIDs.size(), 2u);
+    EXPECT_EQ(dayAfterSecondPeriodStart.dayEntryIDs[0], 30u);
+}
+
+// A null StartDate is only allowed on the first CalendarPeriod, when the tariff's StartDate is 0.
+TEST_F(TestCommodityTariffFindDay, NullStartDatePeriodAppliesUntilNextPeriod)
+{
+    Delegate delegate;
+
+    CommitValue(delegate, Delegate::CommodityTariffAttrTypeEnum::kStartDate, chip::app::DataModel::MakeNullable<uint32_t>(0));
+
+    const uint32_t firstPeriodDayEntryIds[]  = { 10 };
+    const uint32_t secondPeriodDayEntryIds[] = { 30 };
+    Structs::DayPatternStruct::Type dayPatterns[2];
+    dayPatterns[0].dayPatternID = 1;
+    dayPatterns[0].daysOfWeek   = static_cast<chip::BitMask<DayPatternDayOfWeekBitmap>>(0x7F); // every day
+    dayPatterns[0].dayEntryIDs  = firstPeriodDayEntryIds;
+    dayPatterns[1].dayPatternID = 2;
+    dayPatterns[1].daysOfWeek   = static_cast<chip::BitMask<DayPatternDayOfWeekBitmap>>(0x7F); // every day
+    dayPatterns[1].dayEntryIDs  = secondPeriodDayEntryIds;
+    CommitValue(delegate, Delegate::CommodityTariffAttrTypeEnum::kDayPatterns,
+                chip::app::DataModel::MakeNullable(chip::app::DataModel::List<Structs::DayPatternStruct::Type>(dayPatterns)));
+
+    constexpr uint32_t kSecondPeriodStart   = 1000 * kSecondsPerDay;
+    const uint32_t firstPeriodPatternIds[]  = { 1 };
+    const uint32_t secondPeriodPatternIds[] = { 2 };
+    Structs::CalendarPeriodStruct::Type calendarPeriods[2];
+    calendarPeriods[0].startDate.SetNull();
+    calendarPeriods[0].dayPatternIDs = firstPeriodPatternIds;
+    calendarPeriods[1].startDate.SetNonNull(kSecondPeriodStart);
+    calendarPeriods[1].dayPatternIDs = secondPeriodPatternIds;
+    CommitValue(
+        delegate, Delegate::CommodityTariffAttrTypeEnum::kCalendarPeriods,
+        chip::app::DataModel::MakeNullable(chip::app::DataModel::List<Structs::CalendarPeriodStruct::Type>(calendarPeriods)));
+
+    Instance::CurrentTariffAttrsCtx ctx;
+    ctx.mTariffProvider = &delegate;
+    ctx.mEndpointId     = 1;
+
+    auto beforeSecondPeriod = Utils::FindDay(ctx, kSecondPeriodStart - 1);
+    ASSERT_TRUE(Utils::DayIsValid(&beforeSecondPeriod));
+    ASSERT_EQ(beforeSecondPeriod.dayEntryIDs.size(), 1u);
+    EXPECT_EQ(beforeSecondPeriod.dayEntryIDs[0], 10u);
+
+    auto afterSecondPeriodStart = Utils::FindDay(ctx, kSecondPeriodStart + kSecondsPerDay);
+    ASSERT_TRUE(Utils::DayIsValid(&afterSecondPeriodStart));
+    ASSERT_EQ(afterSecondPeriodStart.dayEntryIDs.size(), 1u);
+    EXPECT_EQ(afterSecondPeriodStart.dayEntryIDs[0], 30u);
 }
 
 } // namespace

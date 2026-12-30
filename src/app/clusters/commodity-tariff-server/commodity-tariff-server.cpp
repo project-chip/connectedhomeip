@@ -16,6 +16,7 @@
 
 #include "commodity-tariff-server.h"
 #include "CommodityTariffConsts.h"
+#include "CommodityTariffDayLookup.h"
 
 #include <app/AttributeAccessInterface.h>
 #include <app/AttributeAccessInterfaceRegistry.h>
