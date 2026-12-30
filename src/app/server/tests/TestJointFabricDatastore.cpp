@@ -5567,4 +5567,108 @@ TEST(JointFabricDatastoreTest, RefreshReplacesABindingInAFullList)
     EXPECT_FALSE(adopted.binding.group.HasValue());
 }
 
+// A full list drops a failed removal of a value the node still holds to make room. Its tombstone outlives the merge,
+// so the next refresh removes the value instead of adopting it.
+TEST(JointFabricDatastoreTest, GroupDroppedForRoomIsRemovedLater)
+{
+    StoredDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    AddEndpointOneToRefresh(store, delegate);
+    AddGroupTen(store, std::nullopt);
+    ASSERT_EQ(store.AddGroupIDToEndpointForNode(123, 1, 10), CHIP_NO_ERROR);
+    delegate.completeWith[SyncKind::kEndpointGroup] = CHIP_IM_GLOBAL_STATUS(ConstraintError);
+    ASSERT_EQ(store.RemoveGroupIDFromEndpointForNode(123, 1, 10), CHIP_NO_ERROR);
+    for (uint32_t i = 0; store.GetEndpointGroupIDList().size() < JointFabricDatastore::kMaxEndpointGroupIDEntries; ++i)
+    {
+        datastore::EndpointGroupIDEntryStruct entry;
+        entry.nodeID            = static_cast<NodeId>(0x10000 + i);
+        entry.endpointID        = 1;
+        entry.groupID           = 10;
+        entry.statusEntry.state = State::kCommitted;
+        store.GetEndpointGroupIDList().push_back(entry);
+    }
+    delegate.groupsToFetch[1] = { 10, 11 };
+
+    ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+
+    auto & groups = store.GetEndpointGroupIDList();
+    groups.erase(std::find_if(groups.begin(), groups.end(), [](const auto & entry) { return entry.nodeID != 123; }));
+    delegate.ResetCapturedSyncs();
+    ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+    ASSERT_TRUE(delegate.hasLastEndpointGroupSync);
+    EXPECT_EQ(delegate.lastEndpointGroupSync.groupID, 10u);
+    EXPECT_EQ(delegate.lastEndpointGroupSync.statusEntry.state, State::kDeletePending);
+}
+
+// Same for bindings: the failed binding write leaves the value on the node, and the next write leaves it out.
+TEST(JointFabricDatastoreTest, BindingDroppedForRoomIsRemovedLater)
+{
+    StoredDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    AddEndpointOneToRefresh(store, delegate);
+    JointFabricCluster::Structs::DatastoreBindingTargetStruct::Type binding;
+    binding.group.SetValue(10);
+    ASSERT_EQ(store.AddBindingToEndpointForNode(123, 1, binding), CHIP_NO_ERROR);
+    const auto removedBinding                 = store.GetEndpointBindingList()[0];
+    delegate.completeWith[SyncKind::kBinding] = CHIP_IM_GLOBAL_STATUS(ConstraintError);
+    ASSERT_EQ(store.RemoveBindingFromEndpointForNode(removedBinding.listID, 123, 1), CHIP_NO_ERROR);
+    FillBindingList(store);
+
+    BindingEntryType added = removedBinding;
+    added.binding.group.ClearValue();
+    added.binding.node.SetValue(0x2000);
+    added.binding.endpoint.SetValue(2);
+    delegate.bindingsToFetch = { removedBinding, added };
+
+    delegate.completeWith[SyncKind::kBindingList] = CHIP_IM_GLOBAL_STATUS(Timeout);
+    ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+
+    auto & bindings = store.GetEndpointBindingList();
+    bindings.erase(std::find_if(bindings.begin(), bindings.end(), [](const auto & entry) { return entry.nodeID != 123; }));
+    const size_t bindingListWrites = delegate.bindingListSyncs.size();
+    ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+    ASSERT_EQ(delegate.bindingListSyncs.size(), bindingListWrites + 1);
+    for (const auto & written : delegate.bindingListSyncs.back().second)
+    {
+        EXPECT_FALSE(chip::app::detail::BindingEntryValueEquals(written, removedBinding));
+    }
+}
+
+// Same for ACLs.
+TEST(JointFabricDatastoreTest, AclDroppedForRoomIsRemovedLater)
+{
+    StoredDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
+    SeedAcl(store, 123, 7, Privilege::kManage, AuthMode::kCase, { 0x1111 }, State::kCommitted);
+    delegate.aclListToFetch               = store.GetNodeACLList();
+    delegate.completeWith[SyncKind::kAcl] = CHIP_IM_GLOBAL_STATUS(ConstraintError);
+    ASSERT_EQ(store.RemoveACLFromNode(7, 123), CHIP_NO_ERROR);
+    FillAclList(store);
+
+    datastore::ACLEntryStruct added;
+    added.ACLEntry.privilege = Privilege::kAdminister;
+    added.ACLEntry.authMode  = AuthMode::kCase;
+    added.ACLEntry.subjects  = { 0x2222 };
+    delegate.aclListToFetch.push_back(added);
+
+    delegate.completeWith[SyncKind::kAclList] = CHIP_IM_GLOBAL_STATUS(Timeout);
+    ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+
+    auto & acls = store.GetNodeACLList();
+    acls.erase(std::find_if(acls.begin(), acls.end(), [](const auto & entry) { return entry.nodeID != 123; }));
+    const size_t aclListWrites = delegate.aclListSyncs.size();
+    ASSERT_EQ(store.RefreshNode(123), CHIP_NO_ERROR);
+    ASSERT_EQ(delegate.aclListSyncs.size(), aclListWrites + 1);
+    for (const auto & written : delegate.aclListSyncs.back().second)
+    {
+        EXPECT_FALSE(written.subjects == std::vector<uint64_t>{ 0x1111 });
+    }
+}
+
 } // namespace

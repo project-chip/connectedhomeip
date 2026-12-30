@@ -792,11 +792,14 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                             }
                         }
 
-                        // The node no longer holds the values of the remaining tombstones for this endpoint.
+                        // Tombstones are dropped once the node no longer holds their values. A tombstone recorded
+                        // during the merge to make room can name a value the node still holds.
                         mEndpointGroupTombstones.erase(
                             std::remove_if(mEndpointGroupTombstones.begin(), mEndpointGroupTombstones.end(),
-                                           [this, currentEndpointId](const auto & t) {
-                                               return t.nodeID == mRefreshingNodeId && t.endpointID == currentEndpointId;
+                                           [this, currentEndpointId, &endpointGroups](const auto & t) {
+                                               return t.nodeID == mRefreshingNodeId && t.endpointID == currentEndpointId &&
+                                                   std::none_of(endpointGroups.begin(), endpointGroups.end(),
+                                                                [&t](const auto & eg) { return eg.groupID == t.groupID; });
                                            }),
                             mEndpointGroupTombstones.end());
                     }
@@ -998,13 +1001,17 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                             }
                         }
 
-                        // The node no longer holds the values of the remaining tombstones for this endpoint.
-                        mBindingTombstones.erase(std::remove_if(mBindingTombstones.begin(), mBindingTombstones.end(),
-                                                                [this, currentEndpointId](const auto & t) {
-                                                                    return t.nodeID == mRefreshingNodeId &&
-                                                                        t.endpointID == currentEndpointId;
-                                                                }),
-                                                 mBindingTombstones.end());
+                        // Tombstones are dropped once the node no longer holds their values. A tombstone recorded
+                        // during the merge to make room can name a value the node still holds.
+                        mBindingTombstones.erase(
+                            std::remove_if(mBindingTombstones.begin(), mBindingTombstones.end(),
+                                           [this, currentEndpointId, &endpointBindings](const auto & t) {
+                                               return t.nodeID == mRefreshingNodeId && t.endpointID == currentEndpointId &&
+                                                   std::none_of(
+                                                          endpointBindings.begin(), endpointBindings.end(),
+                                                          [&t](const auto & eb) { return detail::BindingEntryValueEquals(t, eb); });
+                                           }),
+                            mBindingTombstones.end());
                     }
 
                     else if (err == CHIP_IM_GLOBAL_STATUS(UnsupportedCluster) || err == CHIP_IM_GLOBAL_STATUS(UnsupportedEndpoint))
@@ -1458,9 +1465,6 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                     // entries by value.
                     std::vector<uint16_t> seenListIds;
                     size_t notAdoptedCount = 0;
-                    // Fetched values with a tombstone that are not added back for lack of room.
-                    std::vector<const Clusters::JointFabricDatastore::Structs::DatastoreACLEntryStruct::Type *>
-                        tombstonedValuesLeftOut;
                     for (const auto & acl : acls)
                     {
                         bool matched = false;
@@ -1479,16 +1483,17 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                         }
 
                         // A value whose removal failed unrecoverably: added back to be removed.
-                        auto tombstone = std::find_if(mAclTombstones.begin(), mAclTombstones.end(), [this, &acl](const auto & t) {
-                            return AclTombstoneMatches(t, mRefreshingNodeId, acl.ACLEntry);
-                        });
-                        if (tombstone != mAclTombstones.end())
+                        const auto findTombstone = [this, &acl]() {
+                            return std::find_if(mAclTombstones.begin(), mAclTombstones.end(), [this, &acl](const auto & t) {
+                                return AclTombstoneMatches(t, mRefreshingNodeId, acl.ACLEntry);
+                            });
+                        };
+                        if (findTombstone() != mAclTombstones.end())
                         {
                             if (!hasRoom())
                             {
                                 // The ACL write replaces the node's whole list, so leaving the value out of it removes
                                 // the value too. The tombstone is kept until the node no longer holds the value.
-                                tombstonedValuesLeftOut.push_back(&acl);
                                 continue;
                             }
                             datastore::ACLEntryStruct readded;
@@ -1510,7 +1515,12 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                                                                 acl.ACLEntry.targets.Value().end());
                             }
                             MarkRemovalRequested(readded);
-                            mAclTombstones.erase(tombstone);
+                            // hasRoom() can record a tombstone, which moves the others.
+                            auto tombstone = findTombstone();
+                            if (tombstone != mAclTombstones.end())
+                            {
+                                mAclTombstones.erase(tombstone);
+                            }
                             seenListIds.push_back(readded.listID);
                             mACLEntries.push_back(std::move(readded));
                             continue;
@@ -1600,16 +1610,15 @@ CHIP_ERROR JointFabricDatastore::ContinueRefresh()
                         return;
                     }
 
-                    // The node no longer holds the values of the remaining tombstones, other than those left out of the
-                    // write for lack of room.
+                    // Tombstones are dropped once the node no longer holds their values. The node still holds the
+                    // values left out of the write for lack of room, and those of tombstones that hasRoom() recorded.
                     mAclTombstones.erase(
                         std::remove_if(mAclTombstones.begin(), mAclTombstones.end(),
-                                       [this, &tombstonedValuesLeftOut](const auto & t) {
+                                       [this, &acls](const auto & t) {
                                            return t.nodeId == mRefreshingNodeId &&
-                                               std::none_of(tombstonedValuesLeftOut.begin(), tombstonedValuesLeftOut.end(),
-                                                            [this, &t](const auto * acl) {
-                                                                return AclTombstoneMatches(t, mRefreshingNodeId, acl->ACLEntry);
-                                                            });
+                                               std::none_of(acls.begin(), acls.end(), [this, &t](const auto & acl) {
+                                                      return AclTombstoneMatches(t, mRefreshingNodeId, acl.ACLEntry);
+                                                  });
                                        }),
                         mAclTombstones.end());
 
