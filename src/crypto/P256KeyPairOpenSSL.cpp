@@ -110,9 +110,11 @@ static inline EVP_PKEY * to_EVP_PKEY(const P256KeypairContext * context)
 static CHIP_ERROR get_public_key(EVP_PKEY * evp_pkey, P256PublicKey & out_public_key)
 {
 #if CHIP_CRYPTO_BORINGSSL || OPENSSL_VERSION_NUMBER < 0x30000000L
-    return P256PublicKeyFromECKey(EVP_PKEY_get0_EC_KEY(evp_pkey), out_public_key);
+    EC_KEY * ec_key = EVP_PKEY_get0_EC_KEY(evp_pkey);
+    VerifyOrReturnError(ec_key != nullptr, CHIP_ERROR_INTERNAL);
+    return P256PublicKeyFromECKey(ec_key, out_public_key);
 #else
-    // OSSL_PKEY_PARAM_PUB_KEY returns a compressed point on OpenSSL 3.0.0 and 3.0.1.
+    // OSSL_PKEY_PARAM_PUB_KEY returns a compressed point before OpenSSL 3.0.8.
     size_t size = 0;
     int result  = EVP_PKEY_get_octet_string_param(evp_pkey, OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY, Uint8::to_uchar(out_public_key),
                                                   out_public_key.Length(), &size);
@@ -134,7 +136,8 @@ static CHIP_ERROR get_private_key(EVP_PKEY * evp_pkey, MutableByteSpan out_priva
 
     const int size = BN_bn2binpad(private_key, out_private_key.data(), static_cast<int>(out_private_key.size()));
 #else
-    // EVP_PKEY_get_bn_param does not wipe its temporary buffer before OpenSSL 3.0.9 and 3.1.1.
+    // Read into the caller's buffer so the key can be wiped. EVP_PKEY_get_bn_param leaves a copy in its
+    // temporary buffer before OpenSSL 3.0.9 and 3.1.1.
     OSSL_PARAM params[] = {
         OSSL_PARAM_construct_BN(OSSL_PKEY_PARAM_PRIV_KEY, out_private_key.data(), out_private_key.size()),
         OSSL_PARAM_construct_end(),
