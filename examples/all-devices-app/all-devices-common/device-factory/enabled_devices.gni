@@ -131,6 +131,10 @@ _available_devices = [
     "DISHWASHER",
   ],
   [
+    "door-lock-controller",
+    "DOOR_LOCK_CONTROLLER",
+  ],
+  [
     "doorbell",
     "DOORBELL",
   ],
@@ -249,6 +253,10 @@ _available_devices = [
   [
     "proximity-ranger",
     "PROXIMITY_RANGER",
+  ],
+  [
+    "pump-controller",
+    "PUMP_CONTROLLER",
   ],
   [
     "rain-sensor",
