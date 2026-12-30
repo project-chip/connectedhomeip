@@ -25,6 +25,7 @@
 #include <device/types/closure-controller/OOBAccessors.h>
 #include <device/types/dimmable-light/OOBAccessors.h>
 #include <device/types/dimmable-plug-in-unit/OOBAccessors.h>
+#include <device/types/door-lock-controller/OOBAccessors.h>
 #include <device/types/doorbell/OOBAccessors.h>
 #include <device/types/electrical-sensor/OOBAccessors.h>
 #include <device/types/heat-pump/impl/OOBAccessors.h>
