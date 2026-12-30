@@ -1269,6 +1269,7 @@ TEST_F(TestNamedPipeTranslators, ControlBridgeTranslator)
 
     // Commands without fields still carry an empty tag 2 structure.
     EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "ControlBridgeToggle"})"), mRegistry), CHIP_NO_ERROR);
+    EXPECT_EQ(mMockAccessor->mLastAction, "ControlBridgeToggle");
     {
         TLV::TLVReader reader;
         readFields(reader);
