@@ -35,7 +35,7 @@ runs:
       run: |
         brew install ccache
     - name: Configure ccache
-      uses: pyTooling/Actions/with-post-step@2a0ab37e97feeb06d545da58111dfbaf54e2ea13 # v9.5.0
+      uses: pyTooling/Actions/with-post-step@3ccec281280198fe828106a184c4bc08600c2e10 # v9.6.0
       with:
         main: |
           # Created here rather than by the cache-volume step below, which links an
