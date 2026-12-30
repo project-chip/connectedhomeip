@@ -37,7 +37,7 @@ jobs:
         if: github.actor != 'restyled-io[bot]'
 
         container:
-            image: ghcr.io/project-chip/chip-build-asr:215
+            image: ghcr.io/project-chip/chip-build-asr:224
             options: --user root
             volumes:
                 - "/:/runner-root-volume"
@@ -70,7 +70,6 @@ jobs:
                       asr-asr582x-lock-no_logging
                       asr-asr582x-ota-requestor
                       asr-asr582x-bridge-factory
-                      asr-asr582x-temperature-measurement-rotating_id
                       asr-asr582x-thermostat-rio
                       asr-asr582x-refrigerator
                   )

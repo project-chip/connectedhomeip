@@ -45,26 +45,17 @@ CHIP_ERROR FanLoad::Register(chip::EndpointId endpoint, CodeDrivenDataModelProvi
     mIdentifyCluster.Create(IdentifyCluster::Config(endpoint, mTimerDelegate));
     ReturnErrorOnFailure(provider.AddCluster(mIdentifyCluster.Registration()));
 
-    // ScenesManagement
-    mScenesTableProvider.SetEndpoint(endpoint);
-    mScenesManagementCluster.Create(endpoint,
-                                    ScenesManagementCluster::Context{
-                                        .groupDataProvider  = &mContext.groupDataProvider,
-                                        .fabricTable        = &mContext.fabricTable,
-                                        .features           = {},
-                                        .sceneTableProvider = mScenesTableProvider,
-                                        .supportsCopyScene  = true,
-                                    });
-    ReturnErrorOnFailure(provider.AddCluster(mScenesManagementCluster.Registration()));
-
     // Groups
-    mGroupsCluster.Create(endpoint,
-                          GroupsCluster::Context{
-                              .groupDataProvider   = mContext.groupDataProvider,
-                              .scenesIntegration   = &mScenesManagementCluster.Cluster(),
-                              .identifyIntegration = &mIdentifyCluster.Cluster(),
-                          });
-    ReturnErrorOnFailure(provider.AddCluster(mGroupsCluster.Registration()));
+    if (mContext.includeGroupsCluster)
+    {
+        mGroupsCluster.Create(endpoint,
+                              GroupsCluster::Context{
+                                  .groupDataProvider   = mContext.groupDataProvider,
+                                  .scenesIntegration   = nullptr,
+                                  .identifyIntegration = &mIdentifyCluster.Cluster(),
+                              });
+        ReturnErrorOnFailure(provider.AddCluster(mGroupsCluster.Registration()));
+    }
 
     // Fan
     FanControlCluster::Config fanConfig(endpoint, mFanDelegate);
@@ -100,11 +91,6 @@ CHIP_ERROR FanLoad::Register(chip::EndpointId endpoint, CodeDrivenDataModelProvi
         mOnOffCluster.Create(endpoint, onOffContext);
         mOnOffCluster.Cluster().AddDelegate(mOnOffDelegate);
         ReturnErrorOnFailure(provider.AddCluster(mOnOffCluster.Registration()));
-
-        {
-            ScopedSceneTable table(mScenesTableProvider);
-            table->RegisterHandler(&mOnOffCluster.Cluster());
-        }
     }
 
     ReturnErrorOnFailure(provider.AddEndpoint(mEndpointRegistration));
@@ -124,12 +110,6 @@ void FanLoad::Unregister(CodeDrivenDataModelProvider & provider)
 
     if (mOnOffCluster.IsConstructed())
     {
-        if (mOnOffCluster.Cluster().IsInList())
-        {
-            ScopedSceneTable table(mScenesTableProvider);
-            table->UnregisterHandler(&mOnOffCluster.Cluster());
-        }
-
         mOnOffCluster.Cluster().RemoveDelegate(mOnOffDelegate);
         LogErrorOnFailure(provider.RemoveCluster(&mOnOffCluster.Cluster()));
         mOnOffCluster.Destroy();
@@ -139,12 +119,6 @@ void FanLoad::Unregister(CodeDrivenDataModelProvider & provider)
     {
         LogErrorOnFailure(provider.RemoveCluster(&mGroupsCluster.Cluster()));
         mGroupsCluster.Destroy();
-    }
-
-    if (mScenesManagementCluster.IsConstructed())
-    {
-        LogErrorOnFailure(provider.RemoveCluster(&mScenesManagementCluster.Cluster()));
-        mScenesManagementCluster.Destroy();
     }
 
     if (mIdentifyCluster.IsConstructed())

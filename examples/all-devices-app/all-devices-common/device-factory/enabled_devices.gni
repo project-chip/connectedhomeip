@@ -131,6 +131,10 @@ _available_devices = [
     "DISHWASHER",
   ],
   [
+    "door-lock-controller",
+    "DOOR_LOCK_CONTROLLER",
+  ],
+  [
     "doorbell",
     "DOORBELL",
   ],
