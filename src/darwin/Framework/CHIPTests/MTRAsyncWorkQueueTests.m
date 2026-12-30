@@ -791,15 +791,20 @@
     MTRAsyncWorkItem * item = [[MTRAsyncWorkItem alloc] initWithQueue:self.backgroundQueue];
     [queue enqueueWorkItem:item];
 
-    // dispatch_apply runs the block synchronously, so a pointer to a local atomic is enough; a __block variable
-    // would race with the block being copied.
+    // dispatch_async with a group, not dispatch_apply: under ThreadSanitizer, dispatch_apply copies the block after
+    // it publishes the iterations, which TSan reports as a race on the block's captures. The group wait keeps the
+    // local atomic alive for every cancel.
     atomic_uint successes = 0;
     atomic_uint * successesPointer = &successes;
-    dispatch_apply(8, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^(size_t i) {
-        if ([queue cancelWorkItemIfUnsent:item]) {
-            atomic_fetch_add(successesPointer, 1);
-        }
-    });
+    dispatch_group_t cancels = dispatch_group_create();
+    for (int i = 0; i < 8; i++) {
+        dispatch_group_async(cancels, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+            if ([queue cancelWorkItemIfUnsent:item]) {
+                atomic_fetch_add(successesPointer, 1);
+            }
+        });
+    }
+    XCTAssertEqual(dispatch_group_wait(cancels, dispatch_time(DISPATCH_TIME_NOW, (int64_t) (10 * NSEC_PER_SEC))), 0);
     dispatch_semaphore_signal(release);
     XCTAssertEqual(atomic_load(&successes), 1U);
 }
