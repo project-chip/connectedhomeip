@@ -159,7 +159,7 @@ public:
 
     void OnNoResponse(CommandSender *, const CommandSender::NoResponseData &) override
     {
-        mResult = BindingTargetResult(CHIP_ERROR_TIMEOUT);
+        mResult = BindingTargetResult(CHIP_END_OF_TLV);
     }
 
     void OnError(const CommandSender *, const CommandSender::ErrorData & error) override
@@ -174,7 +174,7 @@ public:
         }
     }
 
-    void OnDone(CommandSender *) override { Finish(mResult.value_or(BindingTargetResult(CHIP_ERROR_TIMEOUT))); }
+    void OnDone(CommandSender *) override { Finish(mResult.value_or(BindingTargetResult(CHIP_END_OF_TLV))); }
 
 private:
     enum class Phase : uint8_t
@@ -443,6 +443,7 @@ CHIP_ERROR BindingHandler::Dispatch(BindingDispatchHandle & handle, EndpointId l
                                               .timedInvoke     = command->IsTimedInvoke(),
                                               .responseTimeout = options.invokeResponseTimeout };
     VerifyOrReturnError(!dispatchScope.WasCancelled(), CHIP_NO_ERROR);
+    VerifyOrReturnError(requestParams.responseDecoder != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
     BindingDispatchHandle & targetHandle = dispatchScope.GetHandle();
     const ClusterId clusterId            = requestParams.clusterId;
     auto & bindingTable                  = bindingManager.GetBindingTable();

@@ -34,6 +34,7 @@ if (chip_build_tests) {
       "${chip_root}/zzz_generated/app-common/clusters/ClosureControl",
       "${chip_root}/zzz_generated/app-common/clusters/Identify",
       "${chip_root}/zzz_generated/app-common/clusters/OnOff",
+      "${chip_root}/zzz_generated/app-common/clusters/UnitTesting",
     ]
   }
 }

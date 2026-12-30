@@ -209,6 +209,12 @@ private:
     std::function<void()> mHook;
 };
 
+class NullResponseDecoderCommand : public ToggleTestCommand
+{
+public:
+    BindingResponseDecoder GetResponseDecoder() const override { return nullptr; }
+};
+
 class TestBindingDispatchDelegate : public BindingDispatchDelegate
 {
 public:
@@ -656,6 +662,22 @@ TEST_F(TestBindingHandlerWithManager, DispatchFromResponseDecoderGetterCancelsOu
     EXPECT_FALSE(handle.IsInProgress());
 }
 
+TEST_F(TestBindingHandlerWithManager, TrackedDispatchRejectsNullResponseDecoder)
+{
+    PendingResolver resolver;
+    ASSERT_EQ(AddUnicastBinding(Clusters::OnOff::Id), CHIP_NO_ERROR);
+
+    BindingDispatchHandle handle;
+    TestBindingDispatchDelegate delegate;
+    Platform::UniquePtr<BindingCommand> command(Platform::New<NullResponseDecoderCommand>());
+    ASSERT_NE(command, nullptr);
+
+    EXPECT_EQ(mHandler.Dispatch(handle, kLocalEndpoint, std::move(command), delegate), CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_TRUE(delegate.results.empty());
+    EXPECT_EQ(delegate.allCompleteCount, 0);
+    EXPECT_FALSE(handle.IsInProgress());
+}
+
 TEST_F(TestBindingHandlerWithManager, UnencodedUnicastRequestFailsWhenSessionIsReady)
 {
     PendingResolver resolver;
@@ -1079,6 +1101,7 @@ public:
         kWrongStatusCluster,
         kWrongStatusCommand,
         kConflictingStatus,
+        kEmptyInvokeResponses,
         kData,
         kWrongDataPath,
         kWrongDataEndpoint,
@@ -1155,6 +1178,11 @@ public:
         if (mResponse == Response::kConflictingStatus)
         {
             return SendConflictingStatusResponses(ec);
+        }
+
+        if (mResponse == Response::kEmptyInvokeResponses)
+        {
+            return SendEmptyInvokeResponses(ec);
         }
 
         if (mResponse == Response::kTimedInvokeSuccess || mResponse == Response::kStatusSuccess)
@@ -1272,6 +1300,22 @@ private:
             ReturnErrorOnFailure(response.EndOfInvokeResponseIB());
         }
         ReturnErrorOnFailure(responses.EndOfInvokeResponses());
+        ReturnErrorOnFailure(message.EndOfInvokeResponseMessage());
+        ReturnErrorOnFailure(writer.Finalize(&payload));
+        return ec->SendMessage(Protocols::InteractionModel::MsgType::InvokeCommandResponse, std::move(payload));
+    }
+
+    CHIP_ERROR SendEmptyInvokeResponses(Messaging::ExchangeContext * ec)
+    {
+        System::PacketBufferHandle payload = System::PacketBufferHandle::New(System::PacketBuffer::kMaxSize);
+        VerifyOrReturnError(!payload.IsNull(), CHIP_ERROR_NO_MEMORY);
+        System::PacketBufferTLVWriter writer;
+        writer.Init(std::move(payload));
+
+        InvokeResponseMessage::Builder message;
+        ReturnErrorOnFailure(message.Init(&writer));
+        message.SuppressResponse(false);
+        ReturnErrorOnFailure(message.CreateInvokeResponses().EndOfInvokeResponses());
         ReturnErrorOnFailure(message.EndOfInvokeResponseMessage());
         ReturnErrorOnFailure(writer.Finalize(&payload));
         return ec->SendMessage(Protocols::InteractionModel::MsgType::InvokeCommandResponse, std::move(payload));
@@ -1554,6 +1598,33 @@ TEST_F(TestBindingHandlerWithManager, TrackedInvokeRejectsMismatchedDataResponse
     ASSERT_EQ(delegate.results.size(), 1u);
     ASSERT_TRUE(std::holds_alternative<CHIP_ERROR>(delegate.results[0]));
     EXPECT_EQ(std::get<CHIP_ERROR>(delegate.results[0]), CHIP_ERROR_SCHEMA_MISMATCH);
+    EXPECT_EQ(delegate.allCompleteCount, 1);
+    EXPECT_FALSE(handle.IsInProgress());
+}
+
+TEST_F(TestBindingHandlerWithManager, TrackedInvokeReportsEndOfTlvForEmptyInvokeResponses)
+{
+    PendingResolver resolver;
+    ASSERT_EQ(AddUnicastBinding(Clusters::OnOff::Id), CHIP_NO_ERROR);
+
+    InteractionModelMessageRecorder responder(InteractionModelMessageRecorder::Response::kEmptyInvokeResponses);
+    ASSERT_EQ(GetExchangeManager().RegisterUnsolicitedMessageHandlerForProtocol(Protocols::InteractionModel::Id, &responder),
+              CHIP_NO_ERROR);
+    auto unregisterResponder = MakeDefer([&] {
+        EXPECT_EQ(GetExchangeManager().UnregisterUnsolicitedMessageHandlerForProtocol(Protocols::InteractionModel::Id),
+                  CHIP_NO_ERROR);
+    });
+
+    BindingDispatchHandle handle;
+    TestBindingDispatchDelegate delegate;
+    ASSERT_EQ(mHandler.DispatchSimple(handle, kLocalEndpoint, Clusters::OnOff::Commands::Toggle::Type{}, delegate), CHIP_NO_ERROR);
+    ASSERT_EQ(CompleteCaseSessionSetupForBoundPeer(), CHIP_NO_ERROR);
+    DrainAndServiceIO();
+
+    ASSERT_EQ(responder.invokeRequestCount, 1u);
+    ASSERT_EQ(delegate.results.size(), 1u);
+    ASSERT_TRUE(std::holds_alternative<CHIP_ERROR>(delegate.results[0]));
+    EXPECT_EQ(std::get<CHIP_ERROR>(delegate.results[0]), CHIP_END_OF_TLV);
     EXPECT_EQ(delegate.allCompleteCount, 1);
     EXPECT_FALSE(handle.IsInProgress());
 }

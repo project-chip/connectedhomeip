@@ -130,8 +130,8 @@ public:
     virtual bool IsTimedInvoke() const { return false; }
 
     /**
-     * Returns the decoder that checks each Invoke response for tracked unicast targets. The default accepts
-     * only status responses.
+     * Returns the decoder that checks each Invoke response for tracked unicast targets. Must not return null.
+     * The default accepts only status responses.
      */
     virtual BindingResponseDecoder GetResponseDecoder() const { return DecodeStatusOnlyResponse; }
 
