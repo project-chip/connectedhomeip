@@ -90,12 +90,12 @@ runs:
 
     - name: Save bootstrap cache
       uses: ./.github/actions/dynamic
-      # The `actions` backend has a 10 GB quota for the whole repository. Save there only from master, because
-      # other branches can restore master's caches, and only from GitHub-hosted runners: self-hosted (Namespace)
-      # runners need a separate copy and bootstrap quickly without one.
+      # macOS caches count against the repository's 10 GB GitHub Actions cache quota. Save them only from master,
+      # because other branches can restore master's caches, and only from GitHub-hosted runners: self-hosted
+      # (Namespace) runners need a separate copy and bootstrap quickly without one.
       if: >-
         ${{ fromJSON(steps.restore.outputs.outputs).cache-hit != 'true' && github.event_name != 'pull_request' &&
-        (steps.prepare.outputs.backend != 'actions' ||
+        (runner.os != 'macOS' ||
         (github.ref == 'refs/heads/master' && runner.environment != 'self-hosted')) }}
       continue-on-error: true
       with:
