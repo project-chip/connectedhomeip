@@ -322,9 +322,12 @@ def BuildEsp32Target():
     target = BuildTarget('esp32', Esp32Builder)
 
     # boards
+    # CompletionStrings uses the first board whose name prefixes the input, so
+    # boards whose name extends another board's name must come first.
     target.AppendFixedTargets([
-        TargetPart('m5stack', board=Esp32Board.M5Stack),
+        TargetPart('m5stack-core2', board=Esp32Board.M5StackCore2),
         TargetPart('m5stack-cores3', board=Esp32Board.M5StackCoreS3),
+        TargetPart('m5stack', board=Esp32Board.M5Stack),
         TargetPart('c3devkit', board=Esp32Board.C3DevKit),
         TargetPart('devkitc', board=Esp32Board.DevKitC),
         TargetPart('p4functionev', board=Esp32Board.P4FunctionEV),
