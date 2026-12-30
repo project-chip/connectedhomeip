@@ -6041,7 +6041,7 @@ TEST(JointFabricDatastoreTest, KeySetZeroRequiresEpochKey0)
 }
 
 // An update that nodes would reject is a CONSTRAINT_ERROR even while the node's sync queue is full.
-TEST(JointFabricDatastoreTest, UpdateKeySetChecksStartTimeBeforeSyncQueue)
+TEST(JointFabricDatastoreTest, UpdateKeySetIsCheckedBeforeSyncQueue)
 {
     StoredDatastore store;
     TrackingDelegate delegate;
@@ -6054,6 +6054,9 @@ TEST(JointFabricDatastoreTest, UpdateKeySetChecksStartTimeBeforeSyncQueue)
 
     auto unsendable = MakeKeySet(11, kEpochKeyB, 0);
     EXPECT_EQ(store.UpdateGroupKeySetEntry(unsendable), CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    auto shortKey = MakeKeySet(11, kEpochKeyB, 2);
+    shortKey.epochKey0.SetNonNull(ByteSpan(kEpochKeyB).SubSpan(0, 8));
+    EXPECT_EQ(store.UpdateGroupKeySetEntry(shortKey), CHIP_IM_GLOBAL_STATUS(ConstraintError));
     auto valid = MakeKeySet(11, kEpochKeyB, 2);
     EXPECT_EQ(store.UpdateGroupKeySetEntry(valid), CHIP_IM_GLOBAL_STATUS(Busy));
 }
