@@ -865,6 +865,18 @@ MTR_DEVICE_COMPLEX_REMOTE_XPC_GETTER(_unvalidatedReadAttributePaths
                  queue:(dispatch_queue_t)queue
             completion:(MTRDeviceResponseHandler)completion
 {
+    mtr_weakify(self);
+    [self _sendOrHold:^{
+        mtr_strongify(self);
+        VerifyOrReturn(self);
+        [self _sendInvokeCommands:commands queue:queue completion:completion];
+    }];
+}
+
+- (void)_sendInvokeCommands:(NSArray<NSArray<MTRCommandWithRequiredResponse *> *> *)commands
+                      queue:(dispatch_queue_t)queue
+                 completion:(MTRDeviceResponseHandler)completion
+{
     NSXPCConnection * xpcConnection = [(MTRDeviceController_XPC *) [self deviceController] xpcConnection];
 
     @try {
