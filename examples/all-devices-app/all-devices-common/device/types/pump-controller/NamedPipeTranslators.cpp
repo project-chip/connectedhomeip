@@ -1,7 +1,5 @@
 /*
- *
  *    Copyright (c) 2026 Project CHIP Authors
- *    All rights reserved.
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
  *    you may not use this file except in compliance with the License.
@@ -16,22 +14,15 @@
  *    limitations under the License.
  */
 
-#pragma once
+#include "NamedPipeTranslators.h"
+#include <lib/support/CodeUtils.h>
+#include <posix/named_pipe/translators/PumpControllerTranslator.h>
 
-#include "Screen.h"
-#include <string>
-#include <vector>
+namespace chip::app {
 
-class QRCodeScreen : public Screen
+void RegisterNamedPipeTranslators(PumpController & device, NamedPipe::Dispatcher & dispatcher)
 {
-public:
-    explicit QRCodeScreen(std::string text, std::string title = "QR Code");
+    LogErrorOnFailure(dispatcher.EnsureTranslatorRegistered<NamedPipe::PumpControllerTranslator>());
+}
 
-    std::string GetTitle() override { return title; }
-
-    void Display() override;
-
-private:
-    std::string title;
-    std::vector<uint8_t> qrCode;
-};
+} // namespace chip::app
