@@ -636,6 +636,9 @@ public:
     /**
      * Used to notify of changes in the node list and more TODO.
      */
+    /**
+     * Callbacks must not add or remove listeners: the datastore follows the list while it notifies.
+     */
     class Listener
     {
     public:
