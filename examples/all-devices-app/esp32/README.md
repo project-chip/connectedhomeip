@@ -22,7 +22,8 @@ Boards with a display get the touch-driven LVGL UI described in
 
 ### M5Stack Core2 (ESP32)
 
-The Core2 has no `build_examples.py` target. Build it with `idf.py`:
+Build it with the `esp32-m5stack-core2-all-devices` target of
+`build_examples.py`, or with `idf.py`:
 
 ```
 export SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig_m5stack_core2.defaults"
@@ -96,6 +97,7 @@ put it into ROM download mode by hand first:
 | Board          | Build target                       | Notes                           |
 | -------------- | ---------------------------------- | ------------------------------- |
 | ESP32-DevKitC  | `esp32-devkitc-all-devices`        | headless                        |
+| M5Stack Core2  | `esp32-m5stack-core2-all-devices`  | ESP32, 16MB flash, 8MB PSRAM    |
 | M5Stack CoreS3 | `esp32-m5stack-cores3-all-devices` | ESP32-S3, 16MB flash, 8MB PSRAM |
 
 > **Note:** The Core2, the CoreS3 and the Mosaico have no menu buttons. They are
@@ -170,13 +172,13 @@ supported types.
 
 ## Audio (Chime)
 
-The M5Stack CoreS3 and the ESP-Mosaico have a speaker, so they can act as a
-Chime device. Two switches gate it:
+The M5Stack Core2, the CoreS3 and the ESP-Mosaico have a speaker, so they can
+act as a Chime device. Two switches gate it:
 
-| Switch                     | Where                                                       | Effect                                               |
-| -------------------------- | ----------------------------------------------------------- | ---------------------------------------------------- |
-| `CONFIG_HAVE_SPEAKER`      | `main/Kconfig.projbuild`, default `y` on CoreS3 and Mosaico | Compiles `main/devices/chime/` and the audio backend |
-| `ALL_DEVICES_ENABLE_CHIME` | device list passed to CMake (`enabled_devices_config.h.in`) | Registers the Chime device type in the factory       |
+| Switch                     | Where                                                              | Effect                                               |
+| -------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------- |
+| `CONFIG_HAVE_SPEAKER`      | `main/Kconfig.projbuild`, default `y` on Core2, CoreS3 and Mosaico | Compiles `main/devices/chime/` and the audio backend |
+| `ALL_DEVICES_ENABLE_CHIME` | device list passed to CMake (`enabled_devices_config.h.in`)        | Registers the Chime device type in the factory       |
 
 The three installed sounds are synthesized at playback time, so the build
 carries no audio assets:
@@ -194,14 +196,18 @@ Tone synthesis lives in `TonePlayingChime`; each board supplies only its audio
 output path. Audio hardware is brought up lazily, on the first `PlayChimeSound`.
 On the CoreS3 the `AXP2101` PMIC enables the amplifier rails, the `AW9523` I/O
 controller enables the boost rail and the amplifier PA, and the `AW88298`
-amplifier is configured over I2C, after which the I2S channel is created. On the
-Mosaico the BSP opens the `ES8311` codec. Everything stays initialized
-afterwards, so only the first chime pays that cost. The tone itself is rendered
-on a short-lived task so the CHIP event loop is not blocked for the duration of
-the sound.
+amplifier is configured over I2C, after which the I2S channel is created. The
+Core2 and the Mosaico open their speaker through the BSP and play through
+`esp_codec_dev`: the Mosaico `ES8311` codec applies the chime volume in
+hardware, while the Core2 has a fixed-gain amplifier, so `TonePlayingChime`
+scales the samples in software. Everything stays initialized afterwards, so only
+the first chime pays that cost. The tone itself is rendered on a short-lived
+task so the CHIP event loop is not blocked for the duration of the sound.
 
 `CONFIG_CHIME_ATTENUATION_DB` (0-96, default 40) sets how far below the
-amplifier's maximum gain the output sits; each 6 dB halves the amplitude.
+amplifier's maximum gain the output sits; each 6 dB halves the amplitude. On the
+Core2, the chime is silent above about 87 dB because the 16-bit samples round to
+zero.
 
 `PlayChimeSound` returns `Failure` if audio bring-up fails, and `Busy` if a
 sound is already playing — the overlapping request is refused rather than queued

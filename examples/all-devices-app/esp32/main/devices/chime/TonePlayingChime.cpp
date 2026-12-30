@@ -64,8 +64,8 @@ uint32_t FrequencyToPhaseIncrement(float frequency)
 
 } // namespace
 
-TonePlayingChime::TonePlayingChime(TimerDelegate & timerDelegate, ChimeAudioSink & sink) :
-    LoggingChime(timerDelegate, Span<const Sound>(kSounds)), mSink(sink)
+TonePlayingChime::TonePlayingChime(TimerDelegate & timerDelegate, ChimeAudioSink & sink, float amplitude) :
+    LoggingChime(timerDelegate, Span<const Sound>(kSounds)), mSink(sink), mAmplitude(amplitude)
 {}
 
 Protocols::InteractionModel::Status TonePlayingChime::PlayChimeSound(uint8_t chimeID)
@@ -171,7 +171,7 @@ void TonePlayingChime::Play(uint8_t chimeID)
             {
                 sample = 0.0f;
             }
-            const int16_t value     = static_cast<int16_t>(sample * 28000.0f);
+            const int16_t value     = static_cast<int16_t>(sample * mAmplitude * 28000.0f);
             mChunkBuffer[2 * i]     = value;
             mChunkBuffer[2 * i + 1] = value;
             phase += phaseIncrement;

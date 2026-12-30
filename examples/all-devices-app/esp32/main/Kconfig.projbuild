@@ -114,8 +114,8 @@ menu "Demo"
 
     config HAVE_SPEAKER
         bool
-        default y if DEVICE_TYPE_M5STACK_CORES3 || DEVICE_TYPE_ESP_MOSAICO
-        default n if !(DEVICE_TYPE_M5STACK_CORES3 || DEVICE_TYPE_ESP_MOSAICO)
+        default y if DEVICE_TYPE_M5STACK_CORES3 || DEVICE_TYPE_M5STACK_CORE2 || DEVICE_TYPE_ESP_MOSAICO
+        default n if !(DEVICE_TYPE_M5STACK_CORES3 || DEVICE_TYPE_M5STACK_CORE2 || DEVICE_TYPE_ESP_MOSAICO)
 
     config CHIME_ATTENUATION_DB
         int "Chime attenuation (dB below maximum)"
@@ -127,7 +127,9 @@ menu "Demo"
             amplifier's maximum gain. 0 is full volume; each 6 dB halves the
             amplitude. The value is applied in the codec or amplifier (AW88298
             volume register on the CoreS3, ES8311 output volume on the
-            Mosaico), so digital resolution is unaffected.
+            Mosaico), so digital resolution is unaffected. The Core2 has no
+            volume-control codec, so the tone synthesis scales the samples in
+            software there; above about 87 dB they all round to zero.
 
 
 
