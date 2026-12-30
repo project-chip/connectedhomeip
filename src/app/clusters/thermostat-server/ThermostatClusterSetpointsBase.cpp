@@ -170,7 +170,8 @@ void ThermostatSetpointsBase::UpdateSetpointChangeAttributes(const Setpoints & o
     {
         int32_t amount =
             static_cast<int32_t>(changedNewSetpoint->Temperature()) - static_cast<int32_t>(changedOldSetpoint->Temperature());
-        amount = std::clamp(amount, static_cast<int32_t>(INT16_MIN), static_cast<int32_t>(INT16_MAX));
+        // INT16_MIN is the null value of a nullable int16s, so it cannot be reported as an amount.
+        amount = std::clamp(amount, static_cast<int32_t>(INT16_MIN + 1), static_cast<int32_t>(INT16_MAX));
         mSetpointChangeAmount.SetNonNull(static_cast<int16_t>(amount));
         mCluster.NotifyAttributeChanged(Attributes::SetpointChangeAmount::Id);
     }

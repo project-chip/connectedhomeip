@@ -20,6 +20,7 @@
 #include <app-common/zap-generated/ids/Attributes.h>
 #include <app-common/zap-generated/ids/Commands.h>
 #include <lib/support/TimeUtils.h>
+#include <lib/support/tests/ExtraPwTestMacros.h>
 #include <system/RAIIMockClock.h>
 
 using namespace chip;
@@ -172,6 +173,39 @@ TEST_F(ThermostatTestFixture, TestSetpointChangeAmountIsClampedToInt16Range)
     EXPECT_EQ(tester.ReadAttribute(SetpointChangeAmount::Id, amount), Status::Success);
     ASSERT_FALSE(amount.IsNull());
     EXPECT_EQ(amount.Value(), INT16_MAX);
+
+    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
+TEST_F(ThermostatTestFixture, TestNegativeSetpointChangeAmountIsClampedToEncodableRange)
+{
+    EnableAllSetpointChangeAttributes(mOptionalAttributes);
+    // Widen the heating limits so that a full int16_t swing is accepted by the setpoint write validation;
+    // only the SetpointChangeAmount clamping behavior is under test here.
+    mOptionalAttributes.AbsMinHeatSetpointLimit = true;
+    mOptionalAttributes.AbsMaxHeatSetpointLimit = true;
+    mOptionalAttributes.MinHeatSetpointLimit    = true;
+    mOptionalAttributes.MaxHeatSetpointLimit    = true;
+    mHeatingDelegate.mAbsMinHeat                = INT16_MIN;
+    mHeatingDelegate.mAbsMaxHeat                = INT16_MAX;
+    mHeatingDelegate.mMinHeat                   = INT16_MIN;
+    mHeatingDelegate.mMaxHeat                   = INT16_MAX;
+    mHeatingDelegate.mOccupiedHeatingSetpoint   = INT16_MAX;
+
+    BitFlags<Feature> features(Feature::kHeating, Feature::kCooling);
+    ThermostatCluster cluster(kTestEndpointId, features, MakeConfig(), mThermostatDelegate, mHeatingDelegate, mCoolingDelegate);
+    ClusterTester tester(cluster);
+    SetupTesterSubject(tester);
+    ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+
+    // INT16_MIN is the null value of a nullable int16s, so the lowest amount that can be reported is INT16_MIN + 1.
+    EXPECT_EQ(tester.WriteAttribute(OccupiedHeatingSetpoint::Id, static_cast<temperature>(INT16_MIN)), Status::Success);
+
+    DataModel::Nullable<int16_t> amount;
+    EXPECT_EQ(tester.ReadAttribute(SetpointChangeAmount::Id, amount), Status::Success);
+    ASSERT_FALSE(amount.IsNull());
+    EXPECT_EQ(amount.Value(), INT16_MIN + 1);
+    EXPECT_TRUE(amount.ExistingValueInEncodableRange());
 
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
@@ -442,6 +476,33 @@ TEST_F(ThermostatTestFixture, TestHeatingSaveFailureStillReportsSavedCoolingChan
     EXPECT_EQ(tester.ReadAttribute(SetpointChangeAmount::Id, amount), Status::Success);
     ASSERT_FALSE(amount.IsNull());
     EXPECT_EQ(amount.Value(), -550);
+
+    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
+TEST_F(ThermostatTestFixture, TestInitiatingHeatingSaveFailureReportsCascadedCoolingChange)
+{
+    EnableAllSetpointChangeAttributes(mOptionalAttributes);
+    mHeatingDelegate.mSetOccupiedHeatingStatus = Status::Failure;
+
+    BitFlags<Feature> features(Feature::kHeating, Feature::kCooling, Feature::kAutoMode);
+    ThermostatCluster cluster(kTestEndpointId, features, MakeConfig(), mThermostatDelegate, mHeatingDelegate, mCoolingDelegate,
+                              mAutoDelegate);
+    ClusterTester tester(cluster);
+    SetupTesterSubject(tester);
+    ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+
+    // Writing OccupiedHeatingSetpoint up to 2500 also moves OccupiedCoolingSetpoint from 2600 to 2700 to keep the
+    // deadband. Only the cooling change is applied, so its delta is reported although heating was written.
+    EXPECT_NE(tester.WriteAttribute(OccupiedHeatingSetpoint::Id, static_cast<temperature>(2500)), Status::Success);
+    EXPECT_EQ(mCoolingDelegate.mOccupiedCoolingSetpoint, 2700);
+    EXPECT_TRUE(tester.IsAttributeDirty(OccupiedCoolingSetpoint::Id));
+    EXPECT_FALSE(tester.IsAttributeDirty(OccupiedHeatingSetpoint::Id));
+
+    DataModel::Nullable<int16_t> amount;
+    EXPECT_EQ(tester.ReadAttribute(SetpointChangeAmount::Id, amount), Status::Success);
+    ASSERT_FALSE(amount.IsNull());
+    EXPECT_EQ(amount.Value(), 100);
 
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }

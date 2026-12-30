@@ -237,7 +237,8 @@ chip-tool-x86-64 thermostat read setpoint-change-source <nodeID> 1 | grep TOO
 
 #### Read SetpointChangeAmount
 
-Delta (`new - old`, in 0.01°C) of the setpoint write above:
+Delta (`new - old`, in 0.01°C) of the setpoint write above, starting from this
+example's default `OccupiedHeatingSetpoint` of 2000:
 
 ```shell
 chip-tool-x86-64 thermostat read setpoint-change-amount <nodeID> 1 | grep TOO
@@ -245,13 +246,13 @@ chip-tool-x86-64 thermostat read setpoint-change-amount <nodeID> 1 | grep TOO
 [1758995400.511] [4668:4670] [TOO] Sending ReadAttribute to:
 [1758995400.511] [4668:4670] [TOO]      cluster 0x0000_0201, attribute: 0x0000_0031, endpoint 1
 [1758995400.519] [4668:4670] [TOO] Endpoint: 1 Cluster: 0x0000_0201 Attribute 0x0000_0031 DataVersion: 1113257474
-[1758995400.519] [4668:4670] [TOO]   SetpointChangeAmount: 50
+[1758995400.519] [4668:4670] [TOO]   SetpointChangeAmount: 150
 ```
 
 #### Read SetpointChangeSourceTimestamp
 
-`epoch_s` timestamp of the write. If Matter time is not synchronized, the
-attribute is set to 0:
+`epoch_s` timestamp of the write, in seconds since 2000-01-01 00:00:00 UTC. If
+Matter time is not synchronized, the attribute is set to 0:
 
 ```shell
 chip-tool-x86-64 thermostat read setpoint-change-source-timestamp <nodeID> 1 | grep TOO

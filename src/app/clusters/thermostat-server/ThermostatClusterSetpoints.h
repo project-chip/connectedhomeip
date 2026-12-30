@@ -313,6 +313,11 @@ public:
                     .Clear(Attributes::UnoccupiedHeatingSetpoint::Id)
                     .Clear(Attributes::MinHeatSetpointLimit::Id)
                     .Clear(Attributes::MaxHeatSetpointLimit::Id);
+                if (initiatingAttributeId == Attributes::OccupiedHeatingSetpoint::Id)
+                {
+                    // The written setpoint was not saved, so the only change to report is the cascaded cooling one.
+                    initiatingAttributeId = Attributes::OccupiedCoolingSetpoint::Id;
+                }
                 UpdateSetpointChangeAttributes(currentSetpoints, setpoints, savedAttributes, initiatedByOperationalSetpointWrite,
                                                initiatingAttributeId);
                 NotifyAttributesChanged(savedAttributes);
