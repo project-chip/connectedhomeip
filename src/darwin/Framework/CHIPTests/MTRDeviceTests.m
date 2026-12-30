@@ -6710,8 +6710,11 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     NSNumber * onOffBefore = [self readOnOffFromAccessory];
     __auto_type * token = [[MTRUserInvokeToken alloc] initWithTimeout:nil];
 
+    // The blocker completes only once the invoke is queued behind it, so the invoke's turn has come before the cancel.
+    dispatch_semaphore_t invokeQueued = dispatch_semaphore_create(0);
     MTRAsyncWorkItem * blockingItem = [[MTRAsyncWorkItem alloc] initWithQueue:dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0)];
     [blockingItem setReadyHandler:^(id blockedDevice, NSInteger retryCount, MTRAsyncWorkCompletionBlock workCompletion) {
+        XCTAssertEqual(dispatch_semaphore_wait(invokeQueued, dispatch_time(DISPATCH_TIME_NOW, (int64_t) (10 * NSEC_PER_SEC))), 0);
         workCompletion(MTRAsyncWorkComplete);
         [token cancel];
     }];
@@ -6721,6 +6724,7 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
         XCTAssertNil(error);
         [invokeDone fulfill];
     }];
+    dispatch_semaphore_signal(invokeQueued);
     [self waitForExpectations:@[ invokeDone ] timeout:kTimeoutInSeconds];
 
     XCTAssertNotEqualObjects([self readOnOffFromAccessory], onOffBefore);
