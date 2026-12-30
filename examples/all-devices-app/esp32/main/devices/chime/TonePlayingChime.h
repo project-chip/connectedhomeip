@@ -44,7 +44,8 @@ class TonePlayingChime : public LoggingChime
 public:
     static constexpr uint32_t kSampleRateHz = 48000;
 
-    TonePlayingChime(TimerDelegate & timerDelegate, ChimeAudioSink & sink);
+    /// `amplitude` (0..1) scales the samples, for boards whose audio output has no volume control.
+    TonePlayingChime(TimerDelegate & timerDelegate, ChimeAudioSink & sink, float amplitude = 1.0f);
     ~TonePlayingChime() override = default;
 
     Protocols::InteractionModel::Status PlayChimeSound(uint8_t chimeID) override;
@@ -68,6 +69,7 @@ private:
     float SineAt(uint32_t phase) const { return mSineTable[phase >> kSineTableShift]; }
 
     ChimeAudioSink & mSink;
+    const float mAmplitude;
     std::atomic<bool> mPlaybackActive{ false };
     uint8_t mPendingChimeID = 0;
 

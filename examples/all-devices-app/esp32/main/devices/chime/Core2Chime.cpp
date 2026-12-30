@@ -20,20 +20,20 @@
 
 #include "sdkconfig.h"
 #include <bsp/esp-bsp.h>
+#include <cmath>
 #include <esp_codec_dev.h>
 #include <lib/support/logging/CHIPLogging.h>
 
 namespace chip::app {
 namespace {
 
-// The Core2 amplifier has a fixed gain, so esp_codec_dev scales the samples in software.
-// Its default volume curve maps 0..100 onto -50..0 dB; 0 is a hard mute, so Kconfig limits the
-// attenuation to 49 dB.
-int AttenuationToVolumePercent(int attenuationDb)
+// The software volume of esp_codec_dev stays muted for attenuations above about 22 dB at 48 kHz,
+// so it is set to full volume and TonePlayingChime applies the attenuation.
+constexpr int kFullVolumePercent = 100;
+
+float AttenuationToAmplitude(int attenuationDb)
 {
-    constexpr int kMaxVolumePercent = 100;
-    constexpr int kPercentPerDb     = 2;
-    return kMaxVolumePercent - attenuationDb * kPercentPerDb;
+    return std::pow(10.0f, static_cast<float>(-attenuationDb) / 20.0f);
 }
 
 class Core2AudioSink : public ChimeAudioSink
@@ -74,7 +74,7 @@ public:
             return false;
         }
 
-        err = esp_codec_dev_set_out_vol(speaker, AttenuationToVolumePercent(CONFIG_CHIME_ATTENUATION_DB));
+        err = esp_codec_dev_set_out_vol(speaker, kFullVolumePercent);
         if (err != ESP_CODEC_DEV_OK)
         {
             ChipLogError(DeviceLayer, "Core2Chime: Failed to set the speaker volume: %d", err);
@@ -106,6 +106,8 @@ private:
 
 } // namespace
 
-Core2Chime::Core2Chime(TimerDelegate & timerDelegate) : TonePlayingChime(timerDelegate, Core2AudioSink::Instance()) {}
+Core2Chime::Core2Chime(TimerDelegate & timerDelegate) :
+    TonePlayingChime(timerDelegate, Core2AudioSink::Instance(), AttenuationToAmplitude(CONFIG_CHIME_ATTENUATION_DB))
+{}
 
 } // namespace chip::app

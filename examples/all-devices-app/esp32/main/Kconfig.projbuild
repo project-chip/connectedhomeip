@@ -120,7 +120,6 @@ menu "Demo"
     config CHIME_ATTENUATION_DB
         int "Chime attenuation (dB below maximum)"
         depends on HAVE_SPEAKER
-        range 0 49 if DEVICE_TYPE_M5STACK_CORE2
         range 0 96
         default 40
         help
@@ -129,8 +128,8 @@ menu "Demo"
             amplitude. The value is applied in the codec or amplifier (AW88298
             volume register on the CoreS3, ES8311 output volume on the
             Mosaico), so digital resolution is unaffected. The Core2 has no
-            volume-control codec, so esp_codec_dev scales the PCM samples in
-            software there, and its volume curve limits the range to 49 dB.
+            volume-control codec, so the tone synthesis scales the samples in
+            software there; above about 87 dB they all round to zero.
 
 
 

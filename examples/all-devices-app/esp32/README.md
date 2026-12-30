@@ -199,14 +199,13 @@ controller enables the boost rail and the amplifier PA, and the `AW88298`
 amplifier is configured over I2C, after which the I2S channel is created. The
 Core2 and the Mosaico open their speaker through the BSP and play through
 `esp_codec_dev`: the Mosaico `ES8311` codec applies the chime volume in
-hardware, while the Core2 has a fixed-gain amplifier, so `esp_codec_dev` scales
-the PCM samples in software. Everything stays initialized afterwards, so only
+hardware, while the Core2 has a fixed-gain amplifier, so `TonePlayingChime`
+scales the samples in software. Everything stays initialized afterwards, so only
 the first chime pays that cost. The tone itself is rendered on a short-lived
 task so the CHIP event loop is not blocked for the duration of the sound.
 
-`CONFIG_CHIME_ATTENUATION_DB` (0-96, or 0-49 on the Core2; default 40) sets how
-far below the amplifier's maximum gain the output sits; each 6 dB halves the
-amplitude.
+`CONFIG_CHIME_ATTENUATION_DB` (0-96, default 40) sets how far below the
+amplifier's maximum gain the output sits; each 6 dB halves the amplitude.
 
 `PlayChimeSound` returns `Failure` if audio bring-up fails, and `Busy` if a
 sound is already playing — the overlapping request is refused rather than queued
