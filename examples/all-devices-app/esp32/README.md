@@ -204,8 +204,9 @@ the PCM samples in software. Everything stays initialized afterwards, so only
 the first chime pays that cost. The tone itself is rendered on a short-lived
 task so the CHIP event loop is not blocked for the duration of the sound.
 
-`CONFIG_CHIME_ATTENUATION_DB` (0-96, default 40) sets how far below the
-amplifier's maximum gain the output sits; each 6 dB halves the amplitude.
+`CONFIG_CHIME_ATTENUATION_DB` (0-96, or 0-49 on the Core2; default 40) sets how
+far below the amplifier's maximum gain the output sits; each 6 dB halves the
+amplitude.
 
 `PlayChimeSound` returns `Failure` if audio bring-up fails, and `Busy` if a
 sound is already playing — the overlapping request is refused rather than queued

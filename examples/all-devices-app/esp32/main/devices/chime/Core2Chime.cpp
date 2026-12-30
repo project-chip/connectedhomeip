@@ -27,14 +27,13 @@ namespace chip::app {
 namespace {
 
 // The Core2 amplifier has a fixed gain, so esp_codec_dev scales the samples in software.
-// Its default volume curve maps 0..100 onto -50..0 dB; 0 is a hard mute.
+// Its default volume curve maps 0..100 onto -50..0 dB; 0 is a hard mute, so Kconfig limits the
+// attenuation to 49 dB.
 int AttenuationToVolumePercent(int attenuationDb)
 {
-    constexpr int kMaxVolumePercent  = 100;
-    constexpr int kMinAudiblePercent = 1;
-    constexpr int kPercentPerDb      = 2;
-    const int volume                 = kMaxVolumePercent - attenuationDb * kPercentPerDb;
-    return volume < kMinAudiblePercent ? kMinAudiblePercent : volume;
+    constexpr int kMaxVolumePercent = 100;
+    constexpr int kPercentPerDb     = 2;
+    return kMaxVolumePercent - attenuationDb * kPercentPerDb;
 }
 
 class Core2AudioSink : public ChimeAudioSink
