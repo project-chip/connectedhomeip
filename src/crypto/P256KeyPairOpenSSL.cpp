@@ -123,7 +123,7 @@ static CHIP_ERROR get_public_key(EVP_PKEY * evp_pkey, P256PublicKey & out_public
 }
 
 // Reads the private key as big-endian bytes. The caller has to wipe out_private_key, also on failure.
-static CHIP_ERROR get_private_key(EVP_PKEY * evp_pkey, uint8_t (&out_private_key)[kP256_PrivateKey_Length])
+static CHIP_ERROR get_private_key(EVP_PKEY * evp_pkey, MutableByteSpan out_private_key)
 {
 #if CHIP_CRYPTO_BORINGSSL || OPENSSL_VERSION_NUMBER < 0x30000000L
     const EC_KEY * ec_key = EVP_PKEY_get0_EC_KEY(evp_pkey);
@@ -132,11 +132,11 @@ static CHIP_ERROR get_private_key(EVP_PKEY * evp_pkey, uint8_t (&out_private_key
     const BIGNUM * private_key = EC_KEY_get0_private_key(ec_key);
     VerifyOrReturnError(private_key != nullptr, CHIP_ERROR_INTERNAL);
 
-    const int size = BN_bn2binpad(private_key, out_private_key, sizeof(out_private_key));
+    const int size = BN_bn2binpad(private_key, out_private_key.data(), static_cast<int>(out_private_key.size()));
 #else
     // EVP_PKEY_get_bn_param does not wipe its temporary buffer before OpenSSL 3.0.9 and 3.1.1.
     OSSL_PARAM params[] = {
-        OSSL_PARAM_construct_BN(OSSL_PKEY_PARAM_PRIV_KEY, out_private_key, sizeof(out_private_key)),
+        OSSL_PARAM_construct_BN(OSSL_PKEY_PARAM_PRIV_KEY, out_private_key.data(), out_private_key.size()),
         OSSL_PARAM_construct_end(),
     };
     VerifyOrReturnError(EVP_PKEY_get_params(evp_pkey, params) == 1, CHIP_ERROR_INTERNAL);
@@ -145,10 +145,10 @@ static CHIP_ERROR get_private_key(EVP_PKEY * evp_pkey, uint8_t (&out_private_key
     // OSSL_PARAM integers are in native byte order; convert to big-endian.
     BIGNUM * private_key = nullptr;
     VerifyOrReturnError(OSSL_PARAM_get_BN(&params[0], &private_key) == 1, CHIP_ERROR_INTERNAL);
-    const int size = BN_bn2binpad(private_key, out_private_key, sizeof(out_private_key));
+    const int size = BN_bn2binpad(private_key, out_private_key.data(), static_cast<int>(out_private_key.size()));
     BN_clear_free(private_key);
 #endif
-    VerifyOrReturnError(size == static_cast<int>(sizeof(out_private_key)), CHIP_ERROR_INTERNAL);
+    VerifyOrReturnError(size == static_cast<int>(out_private_key.size()), CHIP_ERROR_INTERNAL);
     return CHIP_NO_ERROR;
 }
 
@@ -558,7 +558,7 @@ CHIP_ERROR P256Keypair::Serialize(P256SerializedKeypair & output) const
     VerifyOrReturnError(mInitialized, CHIP_ERROR_UNINITIALIZED);
     uint8_t privkey[kP256_PrivateKey_Length];
 
-    SuccessOrExit(error = get_private_key(to_EVP_PKEY(&mKeypair), privkey));
+    SuccessOrExit(error = get_private_key(to_EVP_PKEY(&mKeypair), MutableByteSpan(privkey)));
 
     {
         size_t len = output.Length() == 0 ? output.Capacity() : output.Length();
