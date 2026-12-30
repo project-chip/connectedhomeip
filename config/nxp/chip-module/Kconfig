@@ -63,4 +63,18 @@ if CHIP_APP_OPERATIONAL_KEYSTORE
 	endchoice # CHIP_APP_OPERATIONAL_KEYSTORE_SELECTION
 endif # CHIP_APP_OPERATIONAL_KEYSTORE
 
+config CHIP_REGISTER_SIMPLE_TEST_EVENT_TRIGGER_DELEGATE
+	bool "Registration of simple test event trigger delegate"
+	default y if CHIP_ENABLE_ICD_SUPPORT
+	help
+	  Enable registration of a simple test event trigger delegate, ONLY enable it for matter certification testing.
+
+config CHIP_REGISTER_WIFI_DIAGNOSTICS_TEST_EVENT_TRIGGER
+	bool "Registration of Wi-Fi diagnostics test event trigger handler"
+	depends on CHIP_REGISTER_SIMPLE_TEST_EVENT_TRIGGER_DELEGATE
+	depends on CHIP_WIFI
+	default n
+	help
+	  Register the Wi-Fi diagnostics test event trigger handler, ONLY enable it for matter certification testing.
+
 endif # SOC_FAMILY_NXP_RW || SOC_FAMILY_MCXW
