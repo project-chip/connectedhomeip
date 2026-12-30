@@ -17,6 +17,7 @@
 #import <Matter/Matter.h>
 #import <XCTest/XCTest.h>
 #import <os/lock.h>
+#import <stdatomic.h>
 
 #import "MTRAsyncWorkQueue.h"
 
@@ -790,17 +791,17 @@
     MTRAsyncWorkItem * item = [[MTRAsyncWorkItem alloc] initWithQueue:self.backgroundQueue];
     [queue enqueueWorkItem:item];
 
-    __block os_unfair_lock successesLock = OS_UNFAIR_LOCK_INIT;
-    __block NSUInteger successes = 0;
+    // dispatch_apply runs the block synchronously, so a pointer to a local atomic is enough; a __block variable
+    // would race with the block being copied.
+    atomic_uint successes = 0;
+    atomic_uint * successesPointer = &successes;
     dispatch_apply(8, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^(size_t i) {
         if ([queue cancelWorkItemIfUnsent:item]) {
-            os_unfair_lock_lock(&successesLock);
-            successes++;
-            os_unfair_lock_unlock(&successesLock);
+            atomic_fetch_add(successesPointer, 1);
         }
     });
     dispatch_semaphore_signal(release);
-    XCTAssertEqual(successes, 1U);
+    XCTAssertEqual(atomic_load(&successes), 1U);
 }
 
 // Regression guards: these hold before and after the method has a body.
