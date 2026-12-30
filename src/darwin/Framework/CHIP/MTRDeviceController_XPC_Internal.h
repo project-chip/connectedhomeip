@@ -16,9 +16,30 @@
 
 #import "MTRDeviceController_XPC.h"
 
+NS_ASSUME_NONNULL_BEGIN
+
+/**
+ * Whether the server on the current connection supports user invoke tokens.  It is unknown from when a connection
+ * is set up until the server sends a controller context.
+ */
+typedef NS_ENUM(NSUInteger, MTRUserInvokeTokenSupport) {
+    MTRUserInvokeTokenSupportUnknown,
+    MTRUserInvokeTokenSupportYes,
+    MTRUserInvokeTokenSupportNo,
+};
+
 @interface MTRDeviceController_XPC (Internal)
 
 - (id)initWithMachServiceName:(NSString *)machServiceName options:(NSXPCConnectionOptions)options;
 - (void)_updateRegistrationInfo;
 
+@property (nonatomic, readonly) MTRUserInvokeTokenSupport userInvokeTokenSupport;
+
+/**
+ * Calls the block once userInvokeTokenSupport is not MTRUserInvokeTokenSupportUnknown, right away if it already is not.
+ */
+- (void)whenUserInvokeTokenSupportKnown:(dispatch_block_t)block;
+
 @end
+
+NS_ASSUME_NONNULL_END

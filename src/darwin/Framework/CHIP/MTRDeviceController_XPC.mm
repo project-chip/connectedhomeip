@@ -15,6 +15,7 @@
  */
 
 #import "MTRDeviceController_XPC.h"
+#import "MTRDeviceController_XPC_Internal.h"
 
 #import "MTRDefines_Internal.h"
 #import "MTRDeviceController_Internal.h"
@@ -65,6 +66,8 @@ NSString * const MTRDeviceControllerRegistrationControllerAcceptsUserInvokeToken
 @implementation MTRDeviceController_XPC {
     // Protects access to the data set in controllerConfigurationUpdated:
     os_unfair_lock _configurationLock;
+    MTRUserInvokeTokenSupport _userInvokeTokenSupport;
+    NSMutableArray<dispatch_block_t> * _userInvokeTokenSupportWaiters;
 }
 
 #pragma mark - Node ID Management
@@ -184,6 +187,33 @@ MTR_DEVICECONTROLLER_SIMPLE_REMOTE_XPC_GETTER(_unvalidatedNodesWithStoredData,
 
 #pragma mark - XPC
 
+- (MTRUserInvokeTokenSupport)userInvokeTokenSupport
+{
+    std::lock_guard lock(_configurationLock);
+    return _userInvokeTokenSupport;
+}
+
+- (void)whenUserInvokeTokenSupportKnown:(dispatch_block_t)block
+{
+    {
+        std::lock_guard lock(_configurationLock);
+        if (_userInvokeTokenSupport == MTRUserInvokeTokenSupportUnknown) {
+            if (!_userInvokeTokenSupportWaiters) {
+                _userInvokeTokenSupportWaiters = [NSMutableArray array];
+            }
+            [_userInvokeTokenSupportWaiters addObject:block];
+            return;
+        }
+    }
+    block();
+}
+
+- (void)_resetUserInvokeTokenSupport
+{
+    std::lock_guard lock(_configurationLock);
+    _userInvokeTokenSupport = MTRUserInvokeTokenSupportUnknown;
+}
+
 @synthesize controllerNodeID = _controllerNodeID;
 - (nullable NSNumber *)controllerNodeID
 {
@@ -224,6 +254,11 @@ MTR_DEVICECONTROLLER_SIMPLE_REMOTE_XPC_GETTER(_unvalidatedNodesWithStoredData,
 
     [interface setClasses:allowedClasses
               forSelector:@selector(deviceController:nodeID:invokeCommandWithEndpointID:clusterID:commandID:commandFields:expectedValues:expectedValueInterval:timedInvokeTimeout:serverSideProcessingTimeout:completion:)
+            argumentIndex:0
+                  ofReply:YES];
+
+    [interface setClasses:allowedClasses
+              forSelector:@selector(deviceController:nodeID:invokeCommandWithEndpointID:clusterID:commandID:commandFields:expectedValues:expectedValueInterval:timedInvokeTimeout:serverSideProcessingTimeout:userInvokeIdentifier:queueTimeout:completion:)
             argumentIndex:0
                   ofReply:YES];
 
@@ -362,6 +397,7 @@ MTR_DEVICECONTROLLER_SIMPLE_REMOTE_XPC_GETTER(_unvalidatedNodesWithStoredData,
         self.xpcConnection.interruptionHandler = ^{
             mtr_strongify(self);
             MTR_LOG_ERROR("XPC Connection for device controller interrupted: %@", self.xpcParameters.uniqueIdentifier);
+            [self _resetUserInvokeTokenSupport];
             self.xpcConnectedOrConnecting = NO;
             self.xpcConnection = nil;
             [self _startXPCConnectionRetry];
@@ -370,11 +406,13 @@ MTR_DEVICECONTROLLER_SIMPLE_REMOTE_XPC_GETTER(_unvalidatedNodesWithStoredData,
         self.xpcConnection.invalidationHandler = ^{
             mtr_strongify(self);
             MTR_LOG_ERROR("XPC Connection for device controller invalidated: %@", self.xpcParameters.uniqueIdentifier);
+            [self _resetUserInvokeTokenSupport];
             self.xpcConnectedOrConnecting = NO;
             self.xpcConnection = nil;
             [self _startXPCConnectionRetry];
         };
 
+        [self _resetUserInvokeTokenSupport];
         MTR_LOG("%@ Activating new XPC connection", self);
         [self.xpcConnection activate];
 
@@ -603,6 +641,7 @@ MTR_DEVICECONTROLLER_SIMPLE_REMOTE_XPC_GETTER(_unvalidatedNodesWithStoredData,
     }
 
     NSDictionary * controllerContext = MTR_SAFE_CAST(configuration[MTRDeviceControllerRegistrationControllerContextKey], NSDictionary);
+    NSArray<dispatch_block_t> * supportWaiters;
     if (controllerContext) {
         std::lock_guard lock(_configurationLock);
 
@@ -615,6 +654,17 @@ MTR_DEVICECONTROLLER_SIMPLE_REMOTE_XPC_GETTER(_unvalidatedNodesWithStoredData,
         if (compressedFabricID) {
             _compressedFabricID = compressedFabricID;
         }
+
+        if (MTR_SAFE_CAST(controllerContext[MTRDeviceControllerRegistrationControllerAcceptsUserInvokeTokensKey], NSNumber).boolValue) {
+            _userInvokeTokenSupport = MTRUserInvokeTokenSupportYes;
+        } else if (_userInvokeTokenSupport != MTRUserInvokeTokenSupportYes) {
+            _userInvokeTokenSupport = MTRUserInvokeTokenSupportNo;
+        }
+        supportWaiters = _userInvokeTokenSupportWaiters;
+        _userInvokeTokenSupportWaiters = nil;
+    }
+    for (dispatch_block_t waiter in supportWaiters) {
+        waiter();
     }
 
     NSArray * deviceInfoList = MTR_SAFE_CAST(configuration[MTRDeviceControllerRegistrationNodeIDsKey], NSArray);

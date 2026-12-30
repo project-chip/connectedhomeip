@@ -49,6 +49,7 @@
 #import "MTRError_Internal.h"
 #import "MTRKeypair.h"
 #import "MTRLogging_Internal.h"
+#import "MTRUserInvokeToken_Internal.h"
 #import "MTRMetricKeys.h"
 #import "MTRMetricsCollector.h"
 #import "MTRP256KeypairBridge.h"
@@ -82,7 +83,32 @@
                                   : [[self deviceController] uniqueIdentifier] nodeID                                                                           \
                                   : [self nodeID])
 
-@implementation MTRDevice_XPC
+// One message to the server that waits behind a user invoke held until the server's token support is known.
+@interface MTRDeviceXPCHeldWork : NSObject
+- (instancetype)initWaitingForTokenSupport:(BOOL)waitsForTokenSupport run:(void (^)(MTRUserInvokeTokenSupport support))run;
+@property (nonatomic, readonly) BOOL waitsForTokenSupport;
+@property (nonatomic, readonly) void (^run)(MTRUserInvokeTokenSupport support);
+@end
+
+@implementation MTRDeviceXPCHeldWork
+- (instancetype)initWaitingForTokenSupport:(BOOL)waitsForTokenSupport run:(void (^)(MTRUserInvokeTokenSupport support))run
+{
+    if (self = [super init]) {
+        _waitsForTokenSupport = waitsForTokenSupport;
+        _run = [run copy];
+    }
+    return self;
+}
+@end
+
+// How long a token invoke with no timeout of its own is held for the server to say whether it supports tokens.
+static const int64_t kMTRUserInvokeTokenSupportWaitCapMs = 10000;
+
+@implementation MTRDevice_XPC {
+    // Protects _heldWork.
+    os_unfair_lock _heldWorkLock;
+    NSMutableArray<MTRDeviceXPCHeldWork *> * _heldWork;
+}
 
 @synthesize _internalState;
 @synthesize queue = _queue;
@@ -91,6 +117,8 @@
 {
     if (self = [super initForSubclassesWithNodeID:nodeID controller:controller]) {
         _queue = dispatch_queue_create("org.csa-iot.matter.framework.devicexpc.workqueue", DISPATCH_QUEUE_SERIAL_WITH_AUTORELEASE_POOL);
+        _heldWorkLock = OS_UNFAIR_LOCK_INIT;
+        _heldWork = [NSMutableArray array];
     }
 
     return self;
@@ -458,7 +486,7 @@ MTR_DEVICE_COMPLEX_REMOTE_XPC_GETTER(_unvalidatedReadAttributeWithEndpointID
     return value;
 }
 
-MTR_DEVICE_SIMPLE_REMOTE_XPC_COMMAND(writeAttributeWithEndpointID
+MTR_DEVICE_SIMPLE_REMOTE_XPC_COMMAND(_sendWriteAttributeWithEndpointID
                                      : (NSNumber *) endpointID clusterID
                                      : (NSNumber *) clusterID attributeID
                                      : (NSNumber *) attributeID value
@@ -498,7 +526,46 @@ MTR_DEVICE_COMPLEX_REMOTE_XPC_GETTER(_unvalidatedReadAttributePaths
     return values;
 }
 
-- (void)_invokeCommandWithEndpointID:(NSNumber *)endpointID
+// Validates an invoke reply from the server and passes it to the completion on the caller's queue.
+- (MTRDeviceResponseHandler)_invokeReplyHandlerWithEndpointID:(NSNumber *)endpointID
+                                                    clusterID:(NSNumber *)clusterID
+                                                    commandID:(NSNumber *)commandID
+                                                        queue:(dispatch_queue_t)queue
+                                                   completion:(MTRDeviceResponseHandler)completion
+{
+    return ^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+        dispatch_async(queue, ^{
+            if (values == nil && error == nil) {
+                MTR_LOG_ERROR("%@ got invoke response for (%@, %@, %@) without values or error", self, endpointID, clusterID, commandID);
+                completion(nil, [MTRError errorForCHIPErrorCode:CHIP_ERROR_INVALID_ARGUMENT]);
+                return;
+            }
+
+            if (error != nil && !MTR_SAFE_CAST(error, NSError)) {
+                MTR_LOG_ERROR("%@ got invoke response for (%@, %@, %@) that has invalid error object: %@", self, endpointID, clusterID, commandID, error);
+                completion(nil, [MTRError errorForCHIPErrorCode:CHIP_ERROR_INVALID_ARGUMENT]);
+                return;
+            }
+
+            if (values != nil && !MTRInvokeResponseIsWellFormed(values)) {
+                MTR_LOG_ERROR("%@ got invoke response for (%@, %@, %@) that has invalid data: %@", self, clusterID, commandID, values, values);
+                completion(nil, [MTRError errorForCHIPErrorCode:CHIP_ERROR_INVALID_ARGUMENT]);
+                return;
+            }
+
+            if (values != nil && error != nil) {
+                MTR_LOG_ERROR("%@ got invoke response for (%@, %@, %@) with both values and error: %@, %@", self, endpointID, clusterID, commandID, values, error);
+                // Just propagate through the error.
+                completion(nil, error);
+                return;
+            }
+
+            completion(values, error);
+        });
+    };
+}
+
+- (void)_sendInvokeCommandWithEndpointID:(NSNumber *)endpointID
                            clusterID:(NSNumber *)clusterID
                            commandID:(NSNumber *)commandID
                        commandFields:(MTRDeviceDataValueDictionary)commandFields
@@ -527,42 +594,271 @@ MTR_DEVICE_COMPLEX_REMOTE_XPC_GETTER(_unvalidatedReadAttributePaths
                   expectedValueInterval:expectedValueInterval
                      timedInvokeTimeout:timeout
             serverSideProcessingTimeout:serverSideProcessingTimeout
-                             completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
-                                 dispatch_async(queue, ^{
-                                     if (values == nil && error == nil) {
-                                         MTR_LOG_ERROR("%@ got invoke response for (%@, %@, %@) without values or error", self, endpointID, clusterID, commandID);
-                                         completion(nil, [MTRError errorForCHIPErrorCode:CHIP_ERROR_INVALID_ARGUMENT]);
-                                         return;
-                                     }
-
-                                     if (error != nil && !MTR_SAFE_CAST(error, NSError)) {
-                                         MTR_LOG_ERROR("%@ got invoke response for (%@, %@, %@) that has invalid error object: %@", self, endpointID, clusterID, commandID, error);
-                                         completion(nil, [MTRError errorForCHIPErrorCode:CHIP_ERROR_INVALID_ARGUMENT]);
-                                         return;
-                                     }
-
-                                     if (values != nil && !MTRInvokeResponseIsWellFormed(values)) {
-                                         MTR_LOG_ERROR("%@ got invoke response for (%@, %@, %@) that has invalid data: %@", self, clusterID, commandID, values, values);
-                                         completion(nil, [MTRError errorForCHIPErrorCode:CHIP_ERROR_INVALID_ARGUMENT]);
-                                         return;
-                                     }
-
-                                     if (values != nil && error != nil) {
-                                         MTR_LOG_ERROR("%@ got invoke response for (%@, %@, %@) with both values and error: %@, %@", self, endpointID, clusterID, commandID, values, error);
-                                         // Just propagate through the error.
-                                         completion(nil, error);
-                                         return;
-                                     }
-
-                                     completion(values, error);
-                                 });
-                             }];
+                             completion:[self _invokeReplyHandlerWithEndpointID:endpointID clusterID:clusterID commandID:commandID queue:queue completion:completion]];
     } @catch (NSException * exception) {
         MTR_LOG_ERROR("Exception sending XPC message: %@", exception);
         dispatch_async(queue, ^{
             completion(nil, [NSError errorWithDomain:MTRErrorDomain code:MTRErrorCodeGeneralError userInfo:nil]);
         });
     }
+}
+
+#pragma mark - User invoke tokens
+
+// Sends now, or behind held work so that a held user invoke is never overtaken by later messages to this device.
+- (void)_sendOrHold:(dispatch_block_t)send
+{
+    {
+        std::lock_guard lock(_heldWorkLock);
+        if (_heldWork.count > 0) {
+            [_heldWork addObject:[[MTRDeviceXPCHeldWork alloc] initWaitingForTokenSupport:NO run:^(MTRUserInvokeTokenSupport support) {
+                send();
+            }]];
+            return;
+        }
+    }
+    send();
+}
+
+- (BOOL)_removeHeldWork:(MTRDeviceXPCHeldWork * _Nullable)work
+{
+    std::lock_guard lock(_heldWorkLock);
+    if (work == nil || ![_heldWork containsObject:work]) {
+        return NO;
+    }
+    [_heldWork removeObjectIdenticalTo:work];
+    return YES;
+}
+
+// Runs held work in order until it reaches a user invoke that still waits for token support to be known.
+- (void)_drainHeldWork
+{
+    MTRUserInvokeTokenSupport support = [(MTRDeviceController_XPC *) [self deviceController] userInvokeTokenSupport];
+    while (true) {
+        MTRDeviceXPCHeldWork * work;
+        {
+            std::lock_guard lock(_heldWorkLock);
+            work = _heldWork.firstObject;
+            if (work == nil || (work.waitsForTokenSupport && support == MTRUserInvokeTokenSupportUnknown)) {
+                return;
+            }
+            [_heldWork removeObjectAtIndex:0];
+        }
+        work.run(support);
+    }
+}
+
+- (void)_invokeCommandWithEndpointID:(NSNumber *)endpointID
+                           clusterID:(NSNumber *)clusterID
+                           commandID:(NSNumber *)commandID
+                       commandFields:(MTRDeviceDataValueDictionary)commandFields
+                      expectedValues:(NSArray<NSDictionary<NSString *, id> *> * _Nullable)expectedValues
+               expectedValueInterval:(NSNumber * _Nullable)expectedValueInterval
+                  timedInvokeTimeout:(NSNumber * _Nullable)timeout
+         serverSideProcessingTimeout:(NSNumber * _Nullable)serverSideProcessingTimeout
+                               queue:(dispatch_queue_t)queue
+                          completion:(MTRDeviceResponseHandler)completion
+{
+    mtr_weakify(self);
+    [self _sendOrHold:^{
+        mtr_strongify(self);
+        VerifyOrReturn(self);
+        [self _sendInvokeCommandWithEndpointID:endpointID
+                                     clusterID:clusterID
+                                     commandID:commandID
+                                 commandFields:commandFields
+                                expectedValues:expectedValues
+                         expectedValueInterval:expectedValueInterval
+                            timedInvokeTimeout:timeout
+                   serverSideProcessingTimeout:serverSideProcessingTimeout
+                                         queue:queue
+                                    completion:completion];
+    }];
+}
+
+- (void)writeAttributeWithEndpointID:(NSNumber *)endpointID
+                           clusterID:(NSNumber *)clusterID
+                         attributeID:(NSNumber *)attributeID
+                               value:(id)value
+               expectedValueInterval:(NSNumber *)expectedValueInterval
+                   timedWriteTimeout:(NSNumber * _Nullable)timeout
+{
+    mtr_weakify(self);
+    [self _sendOrHold:^{
+        mtr_strongify(self);
+        [self _sendWriteAttributeWithEndpointID:endpointID clusterID:clusterID attributeID:attributeID value:value expectedValueInterval:expectedValueInterval timedWriteTimeout:timeout];
+    }];
+}
+
+- (void)_invokeCommandWithEndpointID:(NSNumber *)endpointID
+                           clusterID:(NSNumber *)clusterID
+                           commandID:(NSNumber *)commandID
+                       commandFields:(MTRDeviceDataValueDictionary)commandFields
+                      expectedValues:(NSArray<NSDictionary<NSString *, id> *> * _Nullable)expectedValues
+               expectedValueInterval:(NSNumber * _Nullable)expectedValueInterval
+                  timedInvokeTimeout:(NSNumber * _Nullable)timeout
+         serverSideProcessingTimeout:(NSNumber * _Nullable)serverSideProcessingTimeout
+                     userInvokeToken:(MTRUserInvokeToken * _Nullable)userInvokeToken
+                               queue:(dispatch_queue_t)queue
+                          completion:(MTRDeviceResponseHandler)completion
+{
+    if (userInvokeToken == nil) {
+        [super _invokeCommandWithEndpointID:endpointID
+                                  clusterID:clusterID
+                                  commandID:commandID
+                              commandFields:commandFields
+                             expectedValues:expectedValues
+                      expectedValueInterval:expectedValueInterval
+                         timedInvokeTimeout:timeout
+                serverSideProcessingTimeout:serverSideProcessingTimeout
+                            userInvokeToken:nil
+                                      queue:queue
+                                 completion:completion];
+        return;
+    }
+
+    MTRDeviceController_XPC * controller = (MTRDeviceController_XPC *) [self deviceController];
+    NSDate * invokeTime = [NSDate now];
+    auto fail = ^(MTRErrorCode code) {
+        [userInvokeToken invokeCompleted];
+        dispatch_async(queue, ^{
+            completion(nil, [NSError errorWithDomain:MTRErrorDomain code:code userInfo:nil]);
+        });
+    };
+    mtr_weakify(self);
+    MTRDeviceXPCHeldWork * work = [[MTRDeviceXPCHeldWork alloc] initWaitingForTokenSupport:YES run:^(MTRUserInvokeTokenSupport support) {
+        mtr_strongify(self);
+        if (!self || support != MTRUserInvokeTokenSupportYes) {
+            MTR_LOG_ERROR("%@ user invoke for (%@, %@, %@) failed: the server does not accept user invoke tokens", self, endpointID, clusterID, commandID);
+            fail(MTRErrorCodeInvalidState);
+            return;
+        }
+        [self _sendUserInvokeWithEndpointID:endpointID
+                                  clusterID:clusterID
+                                  commandID:commandID
+                              commandFields:commandFields
+                             expectedValues:expectedValues
+                      expectedValueInterval:expectedValueInterval
+                         timedInvokeTimeout:timeout
+                serverSideProcessingTimeout:serverSideProcessingTimeout
+                            userInvokeToken:userInvokeToken
+                                 invokeTime:invokeTime
+                                      queue:queue
+                                 completion:completion];
+    }];
+
+    MTRUserInvokeTokenSupport support = controller.userInvokeTokenSupport;
+    BOOL held;
+    {
+        std::lock_guard lock(_heldWorkLock);
+        held = _heldWork.count > 0 || support == MTRUserInvokeTokenSupportUnknown;
+        if (held) {
+            [_heldWork addObject:work];
+        }
+    }
+    if (!held) {
+        work.run(support);
+        return;
+    }
+
+    MTR_LOG("%@ holding user invoke for (%@, %@, %@) until the server says whether it accepts user invoke tokens", self, endpointID, clusterID, commandID);
+    __weak MTRDeviceXPCHeldWork * weakWork = work;
+    auto failIfHeld = ^(MTRErrorCode code) {
+        mtr_strongify(self);
+        VerifyOrReturn(self && [self _removeHeldWork:weakWork]);
+        fail(code);
+        [self _drainHeldWork];
+    };
+    [userInvokeToken setCancelAction:^{
+        failIfHeld(MTRErrorCodeCancelled);
+    }];
+    int64_t holdMs = kMTRUserInvokeTokenSupportWaitCapMs;
+    if (userInvokeToken.timeoutMs != nil) {
+        holdMs = MIN(holdMs, MTRClampedNumber(userInvokeToken.timeoutMs, @(1), @(UINT32_MAX)).longLongValue);
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, holdMs * (int64_t) NSEC_PER_MSEC), self.queue, ^{
+        failIfHeld(MTRErrorCodeInvalidState);
+    });
+    [controller whenUserInvokeTokenSupportKnown:^{
+        mtr_strongify(self);
+        [self _drainHeldWork];
+    }];
+}
+
+- (void)_sendUserInvokeWithEndpointID:(NSNumber *)endpointID
+                            clusterID:(NSNumber *)clusterID
+                            commandID:(NSNumber *)commandID
+                        commandFields:(MTRDeviceDataValueDictionary)commandFields
+                       expectedValues:(NSArray<NSDictionary<NSString *, id> *> * _Nullable)expectedValues
+                expectedValueInterval:(NSNumber * _Nullable)expectedValueInterval
+                   timedInvokeTimeout:(NSNumber * _Nullable)timeout
+          serverSideProcessingTimeout:(NSNumber * _Nullable)serverSideProcessingTimeout
+                      userInvokeToken:(MTRUserInvokeToken *)userInvokeToken
+                           invokeTime:(NSDate *)invokeTime
+                                queue:(dispatch_queue_t)queue
+                           completion:(MTRDeviceResponseHandler)completion
+{
+    NSXPCConnection * xpcConnection = [(MTRDeviceController_XPC *) [self deviceController] xpcConnection];
+    NSUUID * controllerID = [[self deviceController] uniqueIdentifier];
+    NSNumber * nodeID = [self nodeID];
+    NSUUID * identifier = [NSUUID UUID];
+
+    // The time spent held on this side counts against the token's timeout.
+    NSNumber * queueTimeout = nil;
+    if (userInvokeToken.timeoutMs != nil) {
+        double remainingMs = userInvokeToken.timeoutMs.doubleValue + [invokeTime timeIntervalSinceNow] * 1000;
+        queueTimeout = MTRClampedNumber(@(remainingMs), @(1), @(UINT32_MAX));
+    }
+
+    MTRDeviceResponseHandler replyHandler = [self _invokeReplyHandlerWithEndpointID:endpointID
+                                                                          clusterID:clusterID
+                                                                          commandID:commandID
+                                                                              queue:queue
+                                                                         completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+                                                                             [userInvokeToken invokeCompleted];
+                                                                             completion(values, error);
+                                                                         }];
+    auto failSend = ^{
+        [userInvokeToken invokeCompleted];
+        dispatch_async(queue, ^{
+            completion(nil, [NSError errorWithDomain:MTRErrorDomain code:MTRErrorCodeGeneralError userInfo:nil]);
+        });
+    };
+
+    @try {
+        [[xpcConnection remoteObjectProxyWithErrorHandler:^(NSError * _Nonnull error) {
+            MTR_LOG_ERROR("User invoke error: %@", error);
+            failSend();
+        }] deviceController:controllerID
+                           nodeID:nodeID
+        invokeCommandWithEndpointID:endpointID
+                          clusterID:clusterID
+                          commandID:commandID
+                      commandFields:commandFields
+                     expectedValues:expectedValues
+              expectedValueInterval:expectedValueInterval
+                 timedInvokeTimeout:timeout
+        serverSideProcessingTimeout:serverSideProcessingTimeout
+               userInvokeIdentifier:identifier
+                       queueTimeout:queueTimeout
+                         completion:replyHandler];
+    } @catch (NSException * exception) {
+        MTR_LOG_ERROR("Exception sending XPC message: %@", exception);
+        failSend();
+        return;
+    }
+
+    // Set only after the invoke is sent, so the cancel follows it on the same connection.
+    __weak NSXPCConnection * weakConnection = xpcConnection;
+    [userInvokeToken setCancelAction:^{
+        NSXPCConnection * connection = weakConnection;
+        VerifyOrReturn(connection);
+        @try {
+            [[connection remoteObjectProxy] deviceController:controllerID nodeID:nodeID cancelUserInvokeWithIdentifier:identifier];
+        } @catch (NSException * exception) {
+            MTR_LOG_ERROR("Exception sending XPC message: %@", exception);
+        }
+    }];
 }
 
 - (void)invokeCommands:(NSArray<NSArray<MTRCommandWithRequiredResponse *> *> *)commands
