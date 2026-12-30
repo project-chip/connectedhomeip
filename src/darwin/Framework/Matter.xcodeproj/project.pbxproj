@@ -170,6 +170,7 @@
 		B65A1F8C2BB128267C5EC7FF /* MTRUserInvokeToken.mm in Sources */ = {isa = PBXBuildFile; fileRef = 63CF0028ED81302301A170DF /* MTRUserInvokeToken.mm */; };
 		512E8E7B2D52F7B6009407E3 /* MTRCommandWithRequiredResponse.h in Headers */ = {isa = PBXBuildFile; fileRef = 512E8E782D52F7B6009407E3 /* MTRCommandWithRequiredResponse.h */; settings = {ATTRIBUTES = (Public, ); }; };
 		5D406FBD1BCC3EAC70BAF4AB /* MTRUserInvokeToken.h in Headers */ = {isa = PBXBuildFile; fileRef = 77D35BFCE3A24B75364ECF75 /* MTRUserInvokeToken.h */; settings = {ATTRIBUTES = (Public, ); }; };
+		3F044CCE00C200DA3AE88995 /* MTRUserInvokeToken_Internal.h in Headers */ = {isa = PBXBuildFile; fileRef = 8FF852F90AE72DE7973A1142 /* MTRUserInvokeToken_Internal.h */; };
 		5131BF662BE2E1B000D5D6BC /* MTRTestCase.mm in Sources */ = {isa = PBXBuildFile; fileRef = 5131BF642BE2E1B000D5D6BC /* MTRTestCase.mm */; };
 		51339B1F2A0DA64D00C798C1 /* MTRCertificateValidityTests.m in Sources */ = {isa = PBXBuildFile; fileRef = 51339B1E2A0DA64D00C798C1 /* MTRCertificateValidityTests.m */; };
 		5136661328067D550025EDAE /* MTRDeviceController_Internal.h in Headers */ = {isa = PBXBuildFile; fileRef = 5136660F28067D540025EDAE /* MTRDeviceController_Internal.h */; };
@@ -775,6 +776,7 @@
 		512E8E792D52F7B6009407E3 /* MTRCommandWithRequiredResponse.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = MTRCommandWithRequiredResponse.mm; sourceTree = "<group>"; };
 		77D35BFCE3A24B75364ECF75 /* MTRUserInvokeToken.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MTRUserInvokeToken.h; sourceTree = "<group>"; };
 		63CF0028ED81302301A170DF /* MTRUserInvokeToken.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = MTRUserInvokeToken.mm; sourceTree = "<group>"; };
+		8FF852F90AE72DE7973A1142 /* MTRUserInvokeToken_Internal.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MTRUserInvokeToken_Internal.h; sourceTree = "<group>"; };
 		5131BF642BE2E1B000D5D6BC /* MTRTestCase.mm */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.objcpp; path = MTRTestCase.mm; sourceTree = "<group>"; };
 		5131BF652BE2E1B000D5D6BC /* MTRTestCase.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = MTRTestCase.h; sourceTree = "<group>"; };
 		51339B1E2A0DA64D00C798C1 /* MTRCertificateValidityTests.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = MTRCertificateValidityTests.m; sourceTree = "<group>"; };
@@ -1732,6 +1734,7 @@
 				512E8E792D52F7B6009407E3 /* MTRCommandWithRequiredResponse.mm */,
 				77D35BFCE3A24B75364ECF75 /* MTRUserInvokeToken.h */,
 				63CF0028ED81302301A170DF /* MTRUserInvokeToken.mm */,
+				8FF852F90AE72DE7973A1142 /* MTRUserInvokeToken_Internal.h */,
 				3D010DCD2D408FA300CFFA02 /* MTRCommissioneeInfo.h */,
 				3D010DD12D4091C800CFFA02 /* MTRCommissioneeInfo_Internal.h */,
 				3D010DCE2D408FA300CFFA02 /* MTRCommissioneeInfo.mm */,
@@ -2209,6 +2212,7 @@
 				754F3DF427FBB94B00E60580 /* MTREventTLVValueDecoder_Internal.h in Headers */,
 				512E8E7B2D52F7B6009407E3 /* MTRCommandWithRequiredResponse.h in Headers */,
 				5D406FBD1BCC3EAC70BAF4AB /* MTRUserInvokeToken.h in Headers */,
+				3F044CCE00C200DA3AE88995 /* MTRUserInvokeToken_Internal.h in Headers */,
 				3CF134AF289D90FF0017A19E /* MTROperationalCertificateIssuer.h in Headers */,
 				5178E6822AE098520069DF72 /* MTRCommissionableBrowserResult_Internal.h in Headers */,
 				516415FD2B6ACA8300D5CE11 /* MTRServerAccessControl.h in Headers */,
