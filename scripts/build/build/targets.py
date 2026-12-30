@@ -63,6 +63,7 @@ _ALL_DEVICES_APP_DEVICES = [
     'dimmable-plug-in-unit',
     'dimmer-switch',
     'dishwasher',
+    'door-lock-controller',
     'doorbell',
     'electrical-energy-tariff',
     'electrical-sensor',

@@ -96,6 +96,7 @@ The application supports the following device types (specified via the
 -   `dimmable-plug-in-unit`
 -   `dimmer-switch`
 -   `dishwasher-simulated`
+-   `door-lock-controller`
 -   `doorbell`
 -   `electrical-energy-tariff`
 -   `electrical-sensor-simulated`
