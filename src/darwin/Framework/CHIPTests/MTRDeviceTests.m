@@ -10101,6 +10101,9 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     SEL readAttributePaths = @selector(deviceController:nodeID:readAttributePaths:withReply:);
     NSSet * readClasses = [[exportedInterface classesForSelector:readAttributePaths argumentIndex:2 ofReply:NO] setByAddingObject:[MTRAttributeRequestPath class]];
     [exportedInterface setClasses:readClasses forSelector:readAttributePaths argumentIndex:2 ofReply:NO];
+    SEL invokeCommands = @selector(deviceController:nodeID:invokeCommands:completion:);
+    NSSet * invokeCommandsClasses = [[exportedInterface classesForSelector:invokeCommands argumentIndex:2 ofReply:NO] setByAddingObjectsFromArray:@[ [MTRCommandWithRequiredResponse class], [MTRCommandPath class] ]];
+    [exportedInterface setClasses:invokeCommandsClasses forSelector:invokeCommands argumentIndex:2 ofReply:NO];
 
     newConnection.exportedInterface = exportedInterface;
     newConnection.exportedObject = self;
@@ -10165,6 +10168,12 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
         }
     }
     completion(self.tokenInvokeReply, self.tokenInvokeReplyError);
+}
+
+- (oneway void)deviceController:(NSUUID *)controller nodeID:(NSNumber *)nodeID invokeCommands:(NSArray<NSArray<MTRCommandWithRequiredResponse *> *> *)commands completion:(MTRDeviceResponseHandler)completion
+{
+    [self _logMessage:@"invokeCommands"];
+    completion(@[], nil);
 }
 
 - (oneway void)deviceController:(NSUUID *)controller nodeID:(NSNumber *)nodeID cancelUserInvokeWithIdentifier:(NSUUID *)userInvokeIdentifier
@@ -11051,6 +11060,35 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     [self _invokeToggleOnDevice:device token:[[MTRUserInvokeToken alloc] initWithTimeout:@(300)] expectingErrorCode:@(MTRErrorCodeInvalidState) fulfilling:heldDone];
     [self waitForExpectations:@[ heldDone ] timeout:kTimeoutInSeconds];
     XCTAssertEqualObjects(server.messageLog ?: @[], @[]);
+
+    [controller shutdown];
+}
+
+- (void)test020_UserInvokeTokenHoldKeepsBatchedInvokeOrder
+{
+    __auto_type * server = [[MTRXPCValidationTestServer alloc] init];
+    __auto_type * controller = [self createControllerWithServer:server];
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(kDeviceId1) controller:controller];
+    [self _waitForConnectionToServer:server];
+    server.tokenInvokeReply = @[ @{ MTRCommandPathKey : [MTRCommandPath commandPathWithEndpointID:@1 clusterID:@(MTRClusterIDTypeOnOffID) commandID:@(MTRCommandIDTypeClusterOnOffCommandToggleID)] } ];
+
+    XCTestExpectation * heldDone = [self expectationWithDescription:@"Held token invoke completed"];
+    [self _invokeToggleOnDevice:device token:[[MTRUserInvokeToken alloc] initWithTimeout:nil] expectingErrorCode:nil fulfilling:heldDone];
+    XCTestExpectation * batchDone = [self expectationWithDescription:@"Batched invoke completed"];
+    __auto_type * offPath = [MTRCommandPath commandPathWithEndpointID:@1 clusterID:@(MTRClusterIDTypeOnOffID) commandID:@(MTRCommandIDTypeClusterOnOffCommandOffID)];
+    [device invokeCommands:@[ @[ [[MTRCommandWithRequiredResponse alloc] initWithPath:offPath commandFields:nil requiredResponse:nil] ] ]
+                     queue:dispatch_get_main_queue()
+                completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+                    XCTAssertNil(error);
+                    [batchDone fulfill];
+                }];
+
+    [self _settle];
+    XCTAssertEqualObjects(server.messageLog ?: @[], @[]);
+
+    [self _waitForConnectionToServer:server advertisingUserInvokeTokens:@YES controller:controller];
+    [self waitForExpectations:@[ heldDone, batchDone ] timeout:kTimeoutInSeconds];
+    XCTAssertEqualObjects(server.messageLog, (@[ @"tokenInvoke", @"invokeCommands" ]));
 
     [controller shutdown];
 }
