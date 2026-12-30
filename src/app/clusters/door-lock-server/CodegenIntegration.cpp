@@ -349,38 +349,47 @@ bool DoorLockServer::checkExpiringUserAccess(chip::EndpointId endpointId, EmberA
         return false;
     }
 
-    if (!expiringUsers.IsTracked(userIndex))
+    if (expiringUsers.IsTracked(userIndex))
     {
-        if (expiringUsers.Track(userIndex, currentTime))
+        VerifyOrReturnValue(expiringUsers.CheckExpired(userIndex, currentTime, expiringUserTimeoutMinutes), true);
+        disableExpiredUser(endpointId, endpointContext, userIndex, accessingFabricIndex, sourceNodeId);
+        return false;
+    }
+
+    VerifyOrReturnValue(!expiringUsers.Track(userIndex, currentTime), true);
+
+    // The table is full. Expired users that never came back can be disabled to free a slot.
+    for (size_t slot = 0; slot < ExpiringUserTracker::kMaxTrackedUsers; slot++)
+    {
+        auto trackedUser = expiringUsers.GetTrackedUser(slot);
+        if (trackedUser.has_value() && expiringUsers.CheckExpired(*trackedUser, currentTime, expiringUserTimeoutMinutes) &&
+            disableExpiredUser(endpointId, endpointContext, *trackedUser, accessingFabricIndex, sourceNodeId))
         {
-            return true;
+            return expiringUsers.Track(userIndex, currentTime);
         }
-        ChipLogError(Zcl,
-                     "[checkExpiringUserAccess] Tracking table full, denying first use for userIndex=%d "
-                     "[endpointId=%d]",
-                     userIndex, endpointId);
-        return false;
     }
 
-    VerifyOrReturnValue(expiringUsers.CheckExpired(userIndex, currentTime, expiringUserTimeoutMinutes), true);
-
-    ChipLogProgress(Zcl, "ExpiringUserTimeout elapsed, disabling user [endpointId=%d,userIndex=%d,timeoutMinutes=%d]", endpointId,
-                    userIndex, expiringUserTimeoutMinutes);
-
-    auto modifyStatus = modifyUser(endpointId, accessingFabricIndex, sourceNodeId, userIndex, NullNullable, NullNullable,
-                                   MakeNullable(UserStatusEnum::kOccupiedDisabled), NullNullable, NullNullable);
-    if (Status::Success != modifyStatus)
-    {
-        // Keep tracking the user, so that the next attempt is denied and retries the update.
-        ChipLogError(Zcl,
-                     "[checkExpiringUserAccess] Failed to set OccupiedDisabled, will retry on next access "
-                     "[endpointId=%d,userIndex=%d,status=%d]",
-                     endpointId, userIndex, to_underlying(modifyStatus));
-        return false;
-    }
-
-    expiringUsers.Clear(userIndex);
+    ChipLogError(Zcl, "[checkExpiringUserAccess] Tracking table full, denying first use [endpointId=%d,userIndex=%d]", endpointId,
+                 userIndex);
     return false;
+}
+
+bool DoorLockServer::disableExpiredUser(chip::EndpointId endpointId, EmberAfDoorLockEndpointContext * endpointContext,
+                                        uint16_t userIndex, chip::FabricIndex accessingFabricIndex, chip::NodeId sourceNodeId)
+{
+    ChipLogProgress(Zcl, "ExpiringUserTimeout elapsed, disabling user [endpointId=%d,userIndex=%d]", endpointId, userIndex);
+
+    auto status = modifyUser(endpointId, accessingFabricIndex, sourceNodeId, userIndex, NullNullable, NullNullable,
+                             MakeNullable(UserStatusEnum::kOccupiedDisabled), NullNullable, NullNullable);
+    if (Status::Success != status)
+    {
+        ChipLogError(Zcl, "[disableExpiredUser] Failed to set OccupiedDisabled [endpointId=%d,userIndex=%d,status=%d]", endpointId,
+                     userIndex, to_underlying(status));
+        return false;
+    }
+
+    endpointContext->expiringUsers.Clear(userIndex);
+    return true;
 }
 
 bool DoorLockServer::GetAutoRelockTime(chip::EndpointId endpointId, uint32_t & autoRelockTime)

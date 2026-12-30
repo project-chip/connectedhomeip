@@ -96,6 +96,39 @@ TEST(TestExpiringUserTracker, ClearOnlyAffectsTheGivenUser)
     EXPECT_FALSE(tracker.CheckExpired(kUser, kFirstUse + 60_s, 1));
 }
 
+TEST(TestExpiringUserTracker, ExpiredUserCanBeReplacedWhenTableIsFull)
+{
+    constexpr uint16_t kMaxUsers  = static_cast<uint16_t>(ExpiringUserTracker::kMaxTrackedUsers);
+    constexpr uint16_t kExtraUser = kMaxUsers + 1;
+
+    ExpiringUserTracker tracker;
+    EXPECT_EQ(tracker.GetTrackedUser(0), std::nullopt);
+
+    // Only the last user has expired 60 seconds after kFirstUse.
+    for (uint16_t userIndex = 1; userIndex < kMaxUsers; userIndex++)
+    {
+        ASSERT_TRUE(tracker.Track(userIndex, kFirstUse + 30_s));
+    }
+    ASSERT_TRUE(tracker.Track(kMaxUsers, kFirstUse));
+    ASSERT_FALSE(tracker.Track(kExtraUser, kFirstUse + 60_s));
+
+    size_t expiredCount = 0;
+    for (size_t slot = 0; slot < ExpiringUserTracker::kMaxTrackedUsers; slot++)
+    {
+        auto userIndex = tracker.GetTrackedUser(slot);
+        ASSERT_TRUE(userIndex.has_value());
+        if (tracker.CheckExpired(*userIndex, kFirstUse + 60_s, 1))
+        {
+            expiredCount++;
+            EXPECT_EQ(*userIndex, kMaxUsers);
+            tracker.Clear(*userIndex);
+            EXPECT_EQ(tracker.GetTrackedUser(slot), std::nullopt);
+        }
+    }
+    EXPECT_EQ(expiredCount, 1u);
+    EXPECT_TRUE(tracker.Track(kExtraUser, kFirstUse + 60_s));
+}
+
 TEST(TestExpiringUserTracker, FullTableRejectsNewUserWithoutEviction)
 {
     ExpiringUserTracker tracker;

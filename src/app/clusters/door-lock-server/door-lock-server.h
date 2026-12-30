@@ -523,6 +523,9 @@ private:
      * Starts the user's timeout if they are not tracked yet. The caller must stop tracking the user if that first
      * operation is then rejected. If the timeout has elapsed, sets the user to OccupiedDisabled.
      *
+     * If the maximum number of users is already tracked, disables a tracked user whose timeout has elapsed to make room.
+     * Denies access if there is none.
+     *
      * Always returns true if the endpoint does not have the optional ExpiringUserTimeout attribute.
      *
      * @param accessingFabricIndex fabric of the command that triggered this check, recorded as the modifier of the user
@@ -531,6 +534,15 @@ private:
     bool checkExpiringUserAccess(chip::EndpointId endpointId, EmberAfDoorLockEndpointContext * endpointContext, uint16_t userIndex,
                                  chip::FabricIndex accessingFabricIndex, chip::NodeId sourceNodeId,
                                  chip::System::Clock::Timestamp currentTime);
+
+    /**
+     * Sets a user whose ExpiringUserTimeout has elapsed to OccupiedDisabled and stops tracking them.
+     *
+     * @return false if the application failed to store the new status. The user is then still tracked, so that their next
+     *         attempt is denied.
+     */
+    bool disableExpiredUser(chip::EndpointId endpointId, EmberAfDoorLockEndpointContext * endpointContext, uint16_t userIndex,
+                            chip::FabricIndex accessingFabricIndex, chip::NodeId sourceNodeId);
 
     static void sendClusterResponse(chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
                                     chip::Protocols::InteractionModel::ClusterStatusCode status);

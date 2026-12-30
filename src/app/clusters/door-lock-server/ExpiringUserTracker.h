@@ -22,6 +22,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace chip {
 namespace app {
@@ -67,6 +68,12 @@ public:
             }
         }
         return false;
+    }
+
+    /** Returns the user tracked in the given slot, or std::nullopt if the slot is free. slot must be less than kMaxTrackedUsers. */
+    std::optional<uint16_t> GetTrackedUser(size_t slot) const
+    {
+        return mEntries[slot].valid ? std::make_optional(mEntries[slot].userIndex) : std::nullopt;
     }
 
     /**
