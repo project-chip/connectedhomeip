@@ -1,7 +1,5 @@
 /*
- *
- *    Copyright (c) 2020 Project CHIP Authors
- *    All rights reserved.
+ *    Copyright (c) 2026 Project CHIP Authors
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
  *    you may not use this file except in compliance with the License.
@@ -16,26 +14,15 @@
  *    limitations under the License.
  */
 
-/**
- * @file Screen.cpp
- *
- * Simple screen.
- *
- */
+#pragma once
 
-#include "Screen.h"
+#include <device/types/pump-controller/PumpController.h>
+#include <posix/named_pipe/Dispatcher.h>
 
-#if CONFIG_HAVE_DISPLAY
+namespace chip::app {
 
-namespace {
+class PumpController;
 
-const char * buttonText[] = { "Previous", "Next", "Action" };
+void RegisterNamedPipeTranslators(PumpController & device, NamedPipe::Dispatcher & dispatcher);
 
-};
-
-std::string Screen::GetButtonText(int id)
-{
-    return buttonText[id - 1];
-}
-
-#endif // CONFIG_HAVE_DISPLAY
+} // namespace chip::app

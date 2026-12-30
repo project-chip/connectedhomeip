@@ -96,6 +96,7 @@ The application supports the following device types (specified via the
 -   `dimmable-plug-in-unit`
 -   `dimmer-switch`
 -   `dishwasher-simulated`
+-   `door-lock-controller`
 -   `doorbell`
 -   `electrical-energy-tariff`
 -   `electrical-sensor-simulated`
@@ -134,6 +135,7 @@ The application supports the following device types (specified via the
 -   `pressure-sensor`
 -   `pressure-sensor-simulated`
 -   `proximity-ranger`
+-   `pump-controller`
 -   `rain-sensor`
 -   `refrigerator`
 -   `refrigerator-2`
