@@ -53,6 +53,7 @@ config("nxp_platform_config") {
   include_dirs = [
     ".",
     "../../common",
+    "../../common/ota",
   ]
   if (nxp_use_factory_data) {
     include_dirs += [

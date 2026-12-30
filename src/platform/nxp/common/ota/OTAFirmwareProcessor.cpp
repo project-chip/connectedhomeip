@@ -21,6 +21,7 @@
 #include <platform/nxp/common/ota/OTAImageProcessorImpl.h>
 
 #include "OtaSupport.h"
+#include <platform/nxp/common/ota/OtaTransactionGuard.h>
 
 namespace chip {
 
@@ -143,8 +144,15 @@ CHIP_ERROR OTAFirmwareProcessor::ApplyAction()
 
 CHIP_ERROR OTAFirmwareProcessor::AbortAction()
 {
+    /* Abort runs in task context and may wait. If the Idle hook is already
+     * inside OTA_TransactionResume(), let it finish and release the SDK
+     * transaction mutex before purging the queue and deinitializing it. */
+    OtaTransactionGuardLock();
+
     OTA_CancelImage();
     OTA_ServiceDeInit();
+
+    OtaTransactionGuardUnlock();
 
 #if CONFIG_NXP_USE_LOW_POWER
     // Disable OTA storage

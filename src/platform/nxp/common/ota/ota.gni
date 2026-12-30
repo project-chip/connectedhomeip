@@ -18,6 +18,7 @@ import("${nxp_sdk_build_root}/nxp_sdk.gni")
 ota_root = get_path_info(".", "abspath")
 
 ota_sources = [
+  # Serialize Idle OTA queue processing with task-context OTA teardown.
   "${ota_root}/OTAFirmwareProcessor.cpp",
   "${ota_root}/OTAFirmwareProcessor.h",
   "${ota_root}/OTAHooks.cpp",
@@ -25,6 +26,8 @@ ota_sources = [
   "${ota_root}/OTAImageProcessorImpl.h",
   "${ota_root}/OTATlvProcessor.cpp",
   "${ota_root}/OTATlvProcessor.h",
+  "${ota_root}/OtaTransactionGuard.cpp",
+  "${ota_root}/OtaTransactionGuard.h",
 ]
 
 if (nxp_use_factory_data && nxp_enable_ota_factory_data_processor) {
