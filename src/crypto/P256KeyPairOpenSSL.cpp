@@ -114,7 +114,8 @@ static CHIP_ERROR get_public_key(EVP_PKEY * evp_pkey, P256PublicKey & out_public
     VerifyOrReturnError(ec_key != nullptr, CHIP_ERROR_INTERNAL);
     return P256PublicKeyFromECKey(ec_key, out_public_key);
 #else
-    // OSSL_PKEY_PARAM_PUB_KEY returns a compressed point before OpenSSL 3.0.8.
+    // OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY is always uncompressed. OSSL_PKEY_PARAM_PUB_KEY is compressed before
+    // OpenSSL 3.0.8.
     size_t size = 0;
     int result  = EVP_PKEY_get_octet_string_param(evp_pkey, OSSL_PKEY_PARAM_ENCODED_PUBLIC_KEY, Uint8::to_uchar(out_public_key),
                                                   out_public_key.Length(), &size);
