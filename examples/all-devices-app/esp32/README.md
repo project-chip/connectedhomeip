@@ -205,7 +205,9 @@ the first chime pays that cost. The tone itself is rendered on a short-lived
 task so the CHIP event loop is not blocked for the duration of the sound.
 
 `CONFIG_CHIME_ATTENUATION_DB` (0-96, default 40) sets how far below the
-amplifier's maximum gain the output sits; each 6 dB halves the amplitude.
+amplifier's maximum gain the output sits; each 6 dB halves the amplitude. On the
+Core2, the chime is silent above about 87 dB because the 16-bit samples round to
+zero.
 
 `PlayChimeSound` returns `Failure` if audio bring-up fails, and `Busy` if a
 sound is already playing — the overlapping request is refused rather than queued
