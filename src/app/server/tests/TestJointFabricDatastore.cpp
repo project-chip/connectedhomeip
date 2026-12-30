@@ -6029,7 +6029,8 @@ TEST(JointFabricDatastoreTest, ListIdsWrapAndSkipIdsInUse)
 TEST(JointFabricDatastoreTest, KeySetZeroRequiresEpochKey0)
 {
     StoredDatastore store;
-    auto keySet = MakeKeySet(0, kEpochKeyA, 0);
+    // A valid start time, so that the update below is rejected for its missing EpochKey0 alone.
+    auto keySet = MakeKeySet(0, kEpochKeyA, 1);
     keySet.epochKey0.SetNull();
     EXPECT_EQ(store.AddGroupKeySetEntry(keySet), CHIP_IM_GLOBAL_STATUS(ConstraintError));
     EXPECT_TRUE(store.GetGroupKeySetList().empty());
@@ -6039,7 +6040,6 @@ TEST(JointFabricDatastoreTest, KeySetZeroRequiresEpochKey0)
     ExpectNullableByteSpanEquals(store.GetGroupKeySetList()[0].epochKey0, ByteSpan(kEpochKeyA));
 }
 
-// KeySetWrite can set the IPK, so an update of key set 0 is sent to the nodes that hold it, as for any key set.
 // An update that nodes would reject is a CONSTRAINT_ERROR even while the node's sync queue is full.
 TEST(JointFabricDatastoreTest, UpdateKeySetChecksStartTimeBeforeSyncQueue)
 {
@@ -6058,6 +6058,7 @@ TEST(JointFabricDatastoreTest, UpdateKeySetChecksStartTimeBeforeSyncQueue)
     EXPECT_EQ(store.UpdateGroupKeySetEntry(valid), CHIP_IM_GLOBAL_STATUS(Busy));
 }
 
+// KeySetWrite can set the IPK, so an update of key set 0 is sent to the nodes that hold it, as for any key set.
 TEST(JointFabricDatastoreTest, UpdateKeySetZeroIsSyncedToNodes)
 {
     StoredDatastore store;
