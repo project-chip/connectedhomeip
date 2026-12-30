@@ -109,6 +109,8 @@ CHIP_ERROR P256Keypair::ECDSA_sign_msg(const uint8_t * msg, const size_t msg_len
         uint8_t der_sig[kMax_ECDSA_Signature_Length_Der];
         size_t der_sig_len = sizeof(der_sig);
         VerifyOrExit(EVP_DigestSign(md_ctx.get(), der_sig, &der_sig_len, msg, msg_length) == 1, error = CHIP_ERROR_INTERNAL);
+        // OpenSSL can report success with an out-of-range length if encoding the signature fails.
+        VerifyOrExit(der_sig_len <= sizeof(der_sig), error = CHIP_ERROR_INTERNAL);
 
         const uint8_t * p = der_sig;
         sig               = d2i_ECDSA_SIG(nullptr, &p, static_cast<long>(der_sig_len));
