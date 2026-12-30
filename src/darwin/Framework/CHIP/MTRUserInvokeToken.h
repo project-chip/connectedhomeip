@@ -49,9 +49,15 @@ MTR_PROVISIONALLY_AVAILABLE
  *                   without being sent.  A value greater than UINT32_MAX is
  *                   clamped to UINT32_MAX.
  *
- *                   On a device in this process the time counts from the
- *                   invoke call.  On a device reached over XPC it counts from
- *                   when the server receives the invoke.
+ *                   The time counts from the invoke call.  On a device reached
+ *                   over XPC, time the invoke spends held on this side counts
+ *                   against it, and the server gets what is left.
+ *
+ *                   On a device reached over XPC, an invoke is held until the
+ *                   server says whether it supports tokens, for at most the
+ *                   lesser of timeoutMs and 10 seconds.  If the server has not
+ *                   said so by then, or says it does not, the invoke completes
+ *                   with MTRErrorCodeInvalidState and is never sent.
  */
 - (instancetype)initWithTimeout:(NSNumber * _Nullable)timeoutMs;
 

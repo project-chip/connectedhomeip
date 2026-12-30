@@ -30,7 +30,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 /**
  * Sets the block that cancel calls.  If the token is already cancelled, calls
- * the block now instead.
+ * the block now instead.  Does nothing once invokeCompleted has been called.
  */
 - (void)setCancelAction:(dispatch_block_t)cancelAction;
 

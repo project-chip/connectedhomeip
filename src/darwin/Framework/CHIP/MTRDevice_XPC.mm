@@ -64,6 +64,7 @@
 
 #include <atomic>
 #include <dns_sd.h>
+#include <mutex>
 #include <string>
 
 #import <os/lock.h>
@@ -105,9 +106,13 @@
 static const int64_t kMTRUserInvokeTokenSupportWaitCapMs = 10000;
 
 @implementation MTRDevice_XPC {
-    // Protects _heldWork.
+    // Protects _heldWork and _waitingForTokenSupport.
     os_unfair_lock _heldWorkLock;
     NSMutableArray<MTRDeviceXPCHeldWork *> * _heldWork;
+    BOOL _waitingForTokenSupport;
+    // Held while a message is sent or held, and while held work is sent, so that a later message cannot be sent
+    // between a held item leaving _heldWork and its send.
+    std::recursive_mutex _sendOrderLock;
 }
 
 @synthesize _internalState;
@@ -608,6 +613,7 @@ MTR_DEVICE_COMPLEX_REMOTE_XPC_GETTER(_unvalidatedReadAttributePaths
 // Sends now, or behind held work so that a held user invoke is never overtaken by later messages to this device.
 - (void)_sendOrHold:(dispatch_block_t)send
 {
+    std::lock_guard sendOrder(_sendOrderLock);
     {
         std::lock_guard lock(_heldWorkLock);
         if (_heldWork.count > 0) {
@@ -633,6 +639,7 @@ MTR_DEVICE_COMPLEX_REMOTE_XPC_GETTER(_unvalidatedReadAttributePaths
 // Runs held work in order until it reaches a user invoke that still waits for token support to be known.
 - (void)_drainHeldWork
 {
+    std::lock_guard sendOrder(_sendOrderLock);
     MTRUserInvokeTokenSupport support = [(MTRDeviceController_XPC *) [self deviceController] userInvokeTokenSupport];
     while (true) {
         MTRDeviceXPCHeldWork * work;
@@ -725,10 +732,10 @@ MTR_DEVICE_COMPLEX_REMOTE_XPC_GETTER(_unvalidatedReadAttributePaths
             completion(nil, [NSError errorWithDomain:MTRErrorDomain code:code userInfo:nil]);
         });
     };
-    mtr_weakify(self);
+    // The held work, its time limit and the support callback keep this device alive until the invoke is sent or
+    // completed, at most the hold limit; removing the work from _heldWork ends the cycle.
     MTRDeviceXPCHeldWork * work = [[MTRDeviceXPCHeldWork alloc] initWaitingForTokenSupport:YES run:^(MTRUserInvokeTokenSupport support) {
-        mtr_strongify(self);
-        if (!self || support != MTRUserInvokeTokenSupportYes) {
+        if (support != MTRUserInvokeTokenSupportYes) {
             MTR_LOG_ERROR("%@ user invoke for (%@, %@, %@) failed: the server does not accept user invoke tokens", self, endpointID, clusterID, commandID);
             fail(MTRErrorCodeInvalidState);
             return;
@@ -747,31 +754,38 @@ MTR_DEVICE_COMPLEX_REMOTE_XPC_GETTER(_unvalidatedReadAttributePaths
                                  completion:completion];
     }];
 
-    MTRUserInvokeTokenSupport support = controller.userInvokeTokenSupport;
-    BOOL held;
-    {
-        std::lock_guard lock(_heldWorkLock);
-        held = _heldWork.count > 0 || support == MTRUserInvokeTokenSupportUnknown;
-        if (held) {
-            [_heldWork addObject:work];
-        }
-    }
-    if (!held) {
-        work.run(support);
-        return;
-    }
-
-    MTR_LOG("%@ holding user invoke for (%@, %@, %@) until the server says whether it accepts user invoke tokens", self, endpointID, clusterID, commandID);
     __weak MTRDeviceXPCHeldWork * weakWork = work;
     auto failIfHeld = ^(MTRErrorCode code) {
-        mtr_strongify(self);
-        VerifyOrReturn(self && [self _removeHeldWork:weakWork]);
+        VerifyOrReturn([self _removeHeldWork:weakWork]);
         fail(code);
         [self _drainHeldWork];
     };
+    // Set before the work can be sent, so the cancel action set once it is sent replaces this one, not the reverse.
     [userInvokeToken setCancelAction:^{
         failIfHeld(MTRErrorCodeCancelled);
     }];
+
+    BOOL held;
+    BOOL registerWaiter = NO;
+    {
+        std::lock_guard sendOrder(_sendOrderLock);
+        MTRUserInvokeTokenSupport support = controller.userInvokeTokenSupport;
+        {
+            std::lock_guard lock(_heldWorkLock);
+            held = _heldWork.count > 0 || support == MTRUserInvokeTokenSupportUnknown;
+            if (held) {
+                [_heldWork addObject:work];
+                registerWaiter = !_waitingForTokenSupport;
+                _waitingForTokenSupport = YES;
+            }
+        }
+        if (!held) {
+            work.run(support);
+            return;
+        }
+    }
+
+    MTR_LOG("%@ holding user invoke for (%@, %@, %@) until the server says whether it accepts user invoke tokens", self, endpointID, clusterID, commandID);
     int64_t holdMs = kMTRUserInvokeTokenSupportWaitCapMs;
     if (userInvokeToken.timeoutMs != nil) {
         holdMs = MIN(holdMs, MTRClampedNumber(userInvokeToken.timeoutMs, @(1), @(UINT32_MAX)).longLongValue);
@@ -779,10 +793,18 @@ MTR_DEVICE_COMPLEX_REMOTE_XPC_GETTER(_unvalidatedReadAttributePaths
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, holdMs * (int64_t) NSEC_PER_MSEC), self.queue, ^{
         failIfHeld(MTRErrorCodeInvalidState);
     });
-    [controller whenUserInvokeTokenSupportKnown:^{
-        mtr_strongify(self);
-        [self _drainHeldWork];
-    }];
+    if (registerWaiter) {
+        mtr_weakify(self);
+        [controller whenUserInvokeTokenSupportKnown:^{
+            mtr_strongify(self);
+            VerifyOrReturn(self);
+            {
+                std::lock_guard lock(self->_heldWorkLock);
+                self->_waitingForTokenSupport = NO;
+            }
+            [self _drainHeldWork];
+        }];
+    }
 }
 
 - (void)_sendUserInvokeWithEndpointID:(NSNumber *)endpointID
@@ -798,15 +820,40 @@ MTR_DEVICE_COMPLEX_REMOTE_XPC_GETTER(_unvalidatedReadAttributePaths
                                 queue:(dispatch_queue_t)queue
                            completion:(MTRDeviceResponseHandler)completion
 {
-    NSXPCConnection * xpcConnection = [(MTRDeviceController_XPC *) [self deviceController] xpcConnection];
-    NSUUID * controllerID = [[self deviceController] uniqueIdentifier];
+    MTRDeviceController_XPC * controller = (MTRDeviceController_XPC *) [self deviceController];
+    NSXPCConnection * xpcConnection = controller.xpcConnection;
+    NSUUID * controllerID = [controller uniqueIdentifier];
     NSNumber * nodeID = [self nodeID];
     NSUUID * identifier = [NSUUID UUID];
+    auto failLocally = ^(MTRErrorCode code) {
+        [userInvokeToken invokeCompleted];
+        dispatch_async(queue, ^{
+            completion(nil, [NSError errorWithDomain:MTRErrorDomain code:code userInfo:nil]);
+        });
+    };
 
-    // The time spent held on this side counts against the token's timeout.
+    // A token cancelled while the invoke was being taken out of the hold is never sent.
+    if (userInvokeToken.cancelled) {
+        failLocally(MTRErrorCodeCancelled);
+        return;
+    }
+
+    // Support is reset when the connection is set up anew, so read it again with the connection the invoke goes on.
+    if (xpcConnection == nil || controller.userInvokeTokenSupport != MTRUserInvokeTokenSupportYes) {
+        MTR_LOG_ERROR("%@ user invoke for (%@, %@, %@) failed: no connection to a server that accepts user invoke tokens", self, endpointID, clusterID, commandID);
+        failLocally(MTRErrorCodeInvalidState);
+        return;
+    }
+
+    // The time spent held on this side counts against the token's timeout; if none is left, the invoke is not sent.
     NSNumber * queueTimeout = nil;
     if (userInvokeToken.timeoutMs != nil) {
         double remainingMs = userInvokeToken.timeoutMs.doubleValue + [invokeTime timeIntervalSinceNow] * 1000;
+        if (remainingMs < 1) {
+            MTR_LOG_ERROR("%@ user invoke for (%@, %@, %@) timed out: its token's timeout passed while it was held", self, endpointID, clusterID, commandID);
+            failLocally(MTRErrorCodeTimeout);
+            return;
+        }
         queueTimeout = MTRClampedNumber(@(remainingMs), @(1), @(UINT32_MAX));
     }
 

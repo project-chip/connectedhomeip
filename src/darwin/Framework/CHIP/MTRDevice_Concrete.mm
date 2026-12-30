@@ -4092,8 +4092,10 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
     }];
     // Stops the token's queue timeout; nil when the invoke has no token timeout.
     dispatch_source_t queueTimer = nil;
+    NSDate * queueDeadline = nil;
     if (userInvokeToken.timeoutMs != nil) {
         queueTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, self.queue);
+        queueDeadline = [NSDate dateWithTimeIntervalSinceNow:MTRClampedNumber(userInvokeToken.timeoutMs, @(1), @(UINT32_MAX)).doubleValue / 1000];
     }
     [workItem setReadyHandler:^(MTRDevice_Concrete * self, NSInteger retryCount, MTRAsyncWorkCompletionBlock workCompletion) {
         auto workDone = ^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
@@ -4110,6 +4112,13 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
             });
             workCompletion(MTRAsyncWorkComplete);
         };
+
+        // The queue can start the invoke after its token's deadline but before the timer runs; it is not sent then either.
+        if (queueDeadline && retryCount == 0 && [[NSDate now] compare:queueDeadline] != NSOrderedAscending) {
+            MTR_LOG("Invoke work item [%llu] reached its turn after its user invoke token timed out", workItemID);
+            workDone(nil, [NSError errorWithDomain:MTRErrorDomain code:MTRErrorCodeTimeout userInfo:nil]);
+            return;
+        }
 
         NSNumber * timedInvokeTimeout = nil;
         if (timeout) {

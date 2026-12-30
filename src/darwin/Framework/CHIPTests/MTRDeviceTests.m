@@ -40,6 +40,7 @@
 #import "MTRTestKeys.h"
 #import "MTRTestResponseValues.h"
 #import "MTRTestStorage.h"
+#import "MTRUserInvokeToken_Internal.h"
 
 #import <math.h> // For INFINITY
 #import <os/lock.h>
@@ -10144,6 +10145,40 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     completion(self.invokeReply, nil);
 }
 
+// The handlers replace these arrays under @synchronized(self), so the getters read them under it too.
+@synthesize messageLog = _messageLog;
+@synthesize tokenInvokeIdentifiers = _tokenInvokeIdentifiers;
+@synthesize tokenInvokeQueueTimeouts = _tokenInvokeQueueTimeouts;
+@synthesize cancelIdentifiers = _cancelIdentifiers;
+
+- (NSArray<NSString *> *)messageLog
+{
+    @synchronized(self) {
+        return _messageLog;
+    }
+}
+
+- (NSArray<NSUUID *> *)tokenInvokeIdentifiers
+{
+    @synchronized(self) {
+        return _tokenInvokeIdentifiers;
+    }
+}
+
+- (NSArray *)tokenInvokeQueueTimeouts
+{
+    @synchronized(self) {
+        return _tokenInvokeQueueTimeouts;
+    }
+}
+
+- (NSArray<NSUUID *> *)cancelIdentifiers
+{
+    @synchronized(self) {
+        return _cancelIdentifiers;
+    }
+}
+
 - (void)_logMessage:(NSString *)message
 {
     @synchronized(self) {
@@ -11095,6 +11130,29 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     XCTAssertEqualObjects(server.messageLog, (@[ @"tokenInvoke", @"invokeCommands" ]));
 
     [controller shutdown];
+}
+
+- (void)test021_UserInvokeTokenIgnoresCancelActionAfterCompletion
+{
+    // An action set after the invoke completed is dropped, so it never runs and keeps nothing alive.
+    __auto_type * completedToken = [[MTRUserInvokeToken alloc] initWithTimeout:nil];
+    __block BOOL completedActionRan = NO;
+    [completedToken invokeCompleted];
+    [completedToken setCancelAction:^{
+        completedActionRan = YES;
+    }];
+    [completedToken cancel];
+    XCTAssertFalse(completedActionRan);
+
+    // The same when the token was cancelled before the invoke completed.
+    __auto_type * cancelledToken = [[MTRUserInvokeToken alloc] initWithTimeout:nil];
+    __block BOOL cancelledActionRan = NO;
+    [cancelledToken cancel];
+    [cancelledToken invokeCompleted];
+    [cancelledToken setCancelAction:^{
+        cancelledActionRan = YES;
+    }];
+    XCTAssertFalse(cancelledActionRan);
 }
 
 @end

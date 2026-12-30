@@ -23,6 +23,7 @@
     NSNumber * _Nullable _timeoutMs;
     BOOL _claimed;
     BOOL _cancelled;
+    BOOL _completed;
     dispatch_block_t _Nullable _cancelAction;
 }
 
@@ -78,6 +79,10 @@
 - (void)setCancelAction:(dispatch_block_t)cancelAction
 {
     os_unfair_lock_lock(&_lock);
+    if (_completed) {
+        os_unfair_lock_unlock(&_lock);
+        return;
+    }
     if (!_cancelled) {
         _cancelAction = cancelAction;
         os_unfair_lock_unlock(&_lock);
@@ -90,6 +95,7 @@
 - (void)invokeCompleted
 {
     os_unfair_lock_lock(&_lock);
+    _completed = YES;
     _cancelAction = nil;
     os_unfair_lock_unlock(&_lock);
 }
