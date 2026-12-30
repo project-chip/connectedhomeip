@@ -518,17 +518,12 @@ private:
     bool engageLockout(chip::EndpointId endpointId);
 
     /**
-     * Implements the UserType::kExpiringUser access rule (spec 5.2.6.18.8) for a resolved user found by
-     * HandleRemoteLockOperation. Returns true if access should be granted. On first use, records the
-     * timestamp and grants access, unless the tracking table is already full of other in-flight
-     * countdowns -- evicting one of those to make room would let it lose its own tracking and extend
-     * past its real timeout, so this first use is denied instead. On a later use, grants access if still
-     * within ExpiringUserTimeout minutes of that first use; once it has elapsed, or if the attribute can't
-     * be read to tell, denies access. On expiry it also persists UserStatus = OccupiedDisabled via
-     * modifyUser() so the disabled state itself survives a reboot even though the in-flight countdown does
-     * not -- the tracking entry is only cleared once that persist actually succeeds, so a failure there
-     * keeps denying (and retrying the persist) on every subsequent attempt instead of reverting to "first
-     * use" and granting again.
+     * Checks whether a user of type ExpiringUser may operate the lock (spec 5.2.6.18.8).
+     *
+     * Starts the user's timeout if they are not tracked yet. The caller must stop tracking the user if that first
+     * operation is then rejected. If the timeout has elapsed, sets the user to OccupiedDisabled.
+     *
+     * Always returns true if the endpoint does not have the optional ExpiringUserTimeout attribute.
      *
      * @param accessingFabricIndex fabric of the command that triggered this check, recorded as the modifier of the user
      * @param sourceNodeId         node of the command that triggered this check, reported in the LockUserChange event

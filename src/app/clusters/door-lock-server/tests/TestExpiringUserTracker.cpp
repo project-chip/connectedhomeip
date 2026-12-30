@@ -18,6 +18,7 @@
 #include <pw_unit_test/framework.h>
 
 #include <app/clusters/door-lock-server/ExpiringUserTracker.h>
+#include <lib/support/tests/ExtraPwTestMacros.h>
 
 namespace {
 
@@ -32,7 +33,7 @@ TEST(TestExpiringUserTracker, UntrackedUserHasNotExpired)
 {
     ExpiringUserTracker tracker;
     EXPECT_FALSE(tracker.IsTracked(kUser));
-    EXPECT_FALSE(tracker.HasExpired(kUser, kFirstUse, 1));
+    EXPECT_FALSE(tracker.CheckExpired(kUser, kFirstUse, 1));
 }
 
 TEST(TestExpiringUserTracker, ExpiresWhenTimeoutHasElapsedSinceFirstUse)
@@ -40,9 +41,9 @@ TEST(TestExpiringUserTracker, ExpiresWhenTimeoutHasElapsedSinceFirstUse)
     ExpiringUserTracker tracker;
     ASSERT_TRUE(tracker.Track(kUser, kFirstUse));
 
-    EXPECT_FALSE(tracker.HasExpired(kUser, kFirstUse, 1));
-    EXPECT_FALSE(tracker.HasExpired(kUser, kFirstUse + 59999_ms64, 1));
-    EXPECT_TRUE(tracker.HasExpired(kUser, kFirstUse + 60000_ms64, 1));
+    EXPECT_FALSE(tracker.CheckExpired(kUser, kFirstUse, 1));
+    EXPECT_FALSE(tracker.CheckExpired(kUser, kFirstUse + 59999_ms64, 1));
+    EXPECT_TRUE(tracker.CheckExpired(kUser, kFirstUse + 60000_ms64, 1));
 }
 
 TEST(TestExpiringUserTracker, MaximumTimeoutDoesNotOverflow)
@@ -52,8 +53,8 @@ TEST(TestExpiringUserTracker, MaximumTimeoutDoesNotOverflow)
     ExpiringUserTracker tracker;
     ASSERT_TRUE(tracker.Track(kUser, kFirstUse));
 
-    EXPECT_FALSE(tracker.HasExpired(kUser, kFirstUse + 172799_s, kMaxTimeoutMinutes));
-    EXPECT_TRUE(tracker.HasExpired(kUser, kFirstUse + 172800_s, kMaxTimeoutMinutes));
+    EXPECT_FALSE(tracker.CheckExpired(kUser, kFirstUse + 172799_s, kMaxTimeoutMinutes));
+    EXPECT_TRUE(tracker.CheckExpired(kUser, kFirstUse + 172800_s, kMaxTimeoutMinutes));
 }
 
 // A user that expired must stay denied until the lock application has stored the disabled status.
@@ -62,9 +63,22 @@ TEST(TestExpiringUserTracker, ExpiredUserStaysExpiredUntilCleared)
     ExpiringUserTracker tracker;
     ASSERT_TRUE(tracker.Track(kUser, kFirstUse));
 
-    EXPECT_TRUE(tracker.HasExpired(kUser, kFirstUse + 60_s, 1));
-    EXPECT_TRUE(tracker.HasExpired(kUser, kFirstUse + 120_s, 1));
+    EXPECT_TRUE(tracker.CheckExpired(kUser, kFirstUse + 60_s, 1));
+    EXPECT_TRUE(tracker.CheckExpired(kUser, kFirstUse + 120_s, 1));
     EXPECT_TRUE(tracker.IsTracked(kUser));
+}
+
+TEST(TestExpiringUserTracker, ExpiredUserStaysExpiredWhenTimeoutIncreases)
+{
+    ExpiringUserTracker tracker;
+    ASSERT_TRUE(tracker.Track(kUser, kFirstUse));
+    ASSERT_TRUE(tracker.CheckExpired(kUser, kFirstUse + 61_s, 1));
+
+    EXPECT_TRUE(tracker.CheckExpired(kUser, kFirstUse + 62_s, 2));
+
+    tracker.Clear(kUser);
+    ASSERT_TRUE(tracker.Track(kUser, kFirstUse + 63_s));
+    EXPECT_FALSE(tracker.CheckExpired(kUser, kFirstUse + 63_s, 1));
 }
 
 TEST(TestExpiringUserTracker, ClearOnlyAffectsTheGivenUser)
@@ -75,11 +89,11 @@ TEST(TestExpiringUserTracker, ClearOnlyAffectsTheGivenUser)
 
     tracker.Clear(kUser);
     EXPECT_FALSE(tracker.IsTracked(kUser));
-    EXPECT_TRUE(tracker.HasExpired(kOtherUser, kFirstUse + 60_s, 1));
+    EXPECT_TRUE(tracker.CheckExpired(kOtherUser, kFirstUse + 60_s, 1));
 
     // The next use of the cleared user starts a new timeout.
     ASSERT_TRUE(tracker.Track(kUser, kFirstUse + 60_s));
-    EXPECT_FALSE(tracker.HasExpired(kUser, kFirstUse + 60_s, 1));
+    EXPECT_FALSE(tracker.CheckExpired(kUser, kFirstUse + 60_s, 1));
 }
 
 TEST(TestExpiringUserTracker, FullTableRejectsNewUserWithoutEviction)
@@ -96,7 +110,7 @@ TEST(TestExpiringUserTracker, FullTableRejectsNewUserWithoutEviction)
     EXPECT_FALSE(tracker.IsTracked(kExtraUser));
     for (uint16_t userIndex = 1; userIndex <= kMaxUsers; userIndex++)
     {
-        EXPECT_TRUE(tracker.HasExpired(userIndex, kFirstUse + 60_s, 1));
+        EXPECT_TRUE(tracker.CheckExpired(userIndex, kFirstUse + 60_s, 1));
     }
 
     tracker.Clear(kUser);

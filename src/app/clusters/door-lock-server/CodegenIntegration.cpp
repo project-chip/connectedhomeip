@@ -107,6 +107,7 @@ CHIP_ERROR DoorLockServer::InitEndpoint(EndpointId endpointId, Delegate * delega
     endpointContext->lockoutEndTimestamp    = endpointContext->lockoutEndTimestamp.zero();
     endpointContext->wrongCodeEntryAttempts = 0;
     endpointContext->delegate               = delegate;
+    endpointContext->expiringUsers          = ExpiringUserTracker();
     return CHIP_NO_ERROR;
 }
 
@@ -337,9 +338,19 @@ bool DoorLockServer::checkExpiringUserAccess(chip::EndpointId endpointId, EmberA
 {
     auto & expiringUsers = endpointContext->expiringUsers;
 
+    uint16_t expiringUserTimeoutMinutes = 0;
+    auto status                         = Attributes::ExpiringUserTimeout::Get(endpointId, &expiringUserTimeoutMinutes);
+    // ExpiringUserTimeout is optional. Without it there is no timeout to enforce.
+    VerifyOrReturnValue(Status::UnsupportedAttribute != status, true);
+    if (Status::Success != status)
+    {
+        ChipLogError(Zcl, "[checkExpiringUserAccess] Unable to read ExpiringUserTimeout attribute [status=%d]",
+                     to_underlying(status));
+        return false;
+    }
+
     if (!expiringUsers.IsTracked(userIndex))
     {
-        // appclusters 5.2.6.18.8: the timeout starts at the first use, so the first use itself is granted.
         if (expiringUsers.Track(userIndex, currentTime))
         {
             return true;
@@ -351,42 +362,24 @@ bool DoorLockServer::checkExpiringUserAccess(chip::EndpointId endpointId, EmberA
         return false;
     }
 
-    uint16_t expiringUserTimeoutMinutes = 0;
-    auto status                         = Attributes::ExpiringUserTimeout::Get(endpointId, &expiringUserTimeoutMinutes);
-    if (Status::Success != status)
-    {
-        ChipLogError(Zcl, "[checkExpiringUserAccess] Unable to read ExpiringUserTimeout attribute [status=%d]",
-                     to_underlying(status));
-        // Can't evaluate expiry without the attribute; fail closed, consistent with how other attribute
-        // read failures are handled elsewhere in HandleRemoteLockOperation.
-        return false;
-    }
-
-    VerifyOrReturnValue(expiringUsers.HasExpired(userIndex, currentTime, expiringUserTimeoutMinutes), true);
+    VerifyOrReturnValue(expiringUsers.CheckExpired(userIndex, currentTime, expiringUserTimeoutMinutes), true);
 
     ChipLogProgress(Zcl, "ExpiringUserTimeout elapsed, disabling user [endpointId=%d,userIndex=%d,timeoutMinutes=%d]", endpointId,
                     userIndex, expiringUserTimeoutMinutes);
 
-    // Persist the disabled status through the same path any other UserStatus change already uses, so it
-    // survives a reboot even though the in-flight countdown itself does not (see the "Known limitation"
-    // note on HandleRemoteLockOperation). The entry is only cleared once that actually succeeds -- if it
-    // fails, access must keep being denied on every subsequent attempt (this entry staying valid and
-    // already past expiresAt guarantees that), and the next attempt will retry the persist rather than
-    // silently reverting to "first use" and granting access again.
     auto modifyStatus = modifyUser(endpointId, accessingFabricIndex, sourceNodeId, userIndex, NullNullable, NullNullable,
                                    MakeNullable(UserStatusEnum::kOccupiedDisabled), NullNullable, NullNullable);
     if (Status::Success != modifyStatus)
     {
+        // Keep tracking the user, so that the next attempt is denied and retries the update.
         ChipLogError(Zcl,
-                     "[checkExpiringUserAccess] Failed to persist OccupiedDisabled, will retry on next access "
+                     "[checkExpiringUserAccess] Failed to set OccupiedDisabled, will retry on next access "
                      "[endpointId=%d,userIndex=%d,status=%d]",
                      endpointId, userIndex, to_underlying(modifyStatus));
-    }
-    else
-    {
-        expiringUsers.Clear(userIndex);
+        return false;
     }
 
+    expiringUsers.Clear(userIndex);
     return false;
 }
 
@@ -2108,9 +2101,7 @@ ClusterStatusCode DoorLockServer::createUser(chip::EndpointId endpointId, chip::
                     to_underlying(newUserStatus), to_underlying(newUserType), to_underlying(newCredentialRule),
                     static_cast<unsigned int>(newTotalCredentials));
 
-    // This slot held Available (cleared) before this call, so no live ExpiringUser countdown should exist
-    // for it -- but a slot can be re-Added without an intervening ClearUser in some flows, so clear
-    // defensively rather than assume.
+    // The application may have freed this user index without a ClearUser command.
     if (auto * endpointContext = getContext(endpointId))
     {
         endpointContext->expiringUsers.Clear(userIndex);
@@ -2188,10 +2179,9 @@ Status DoorLockServer::modifyUser(chip::EndpointId endpointId, chip::FabricIndex
                     endpointId, modifierFabricIndex, userIndex, NullTerminated(newUserName).c_str(), newUserUniqueId,
                     to_underlying(newUserStatus), to_underlying(newUserType), to_underlying(newCredentialRule));
 
-    // A changed UserUniqueID or UserType means this slot's identity changed, so any pending ExpiringUser
-    // first-use timestamp belongs to whoever held the slot before -- carrying it over would let a new
-    // ExpiringUser inherit a stale countdown, or deny access outright if it had already elapsed.
-    if (newUserUniqueId != user.userUniqueId || newUserType != user.userType)
+    // A different user at this index, or a user that is enabled again, gets a new ExpiringUserTimeout on their next use.
+    const bool isReenabled = UserStatusEnum::kOccupiedDisabled == user.userStatus && newUserStatus != user.userStatus;
+    if (newUserUniqueId != user.userUniqueId || newUserType != user.userType || isReenabled)
     {
         if (auto * endpointContext = getContext(endpointId))
         {
@@ -2257,8 +2247,6 @@ Status DoorLockServer::clearUser(chip::EndpointId endpointId, chip::FabricIndex 
         return Status::Failure;
     }
 
-    // The slot may be reused by a different user later; don't let a stale first-use timestamp from this
-    // user leak onto whoever ends up at this index next.
     if (auto * endpointContext = getContext(endpointId))
     {
         endpointContext->expiringUsers.Clear(userIndex);
@@ -3750,8 +3738,9 @@ bool DoorLockServer::HandleRemoteLockOperation(chip::app::CommandHandler * comma
     OperationErrorEnum reason = OperationErrorEnum::kUnspecified;
     Nullable<uint16_t> pinUserIdx;                                  // Will get set to non-null if we find a user for the PIN.
     Optional<uint16_t> pinCredIdx{ Optional<uint16_t>::Missing() }; // Will get set to a value if the PIN is one we know about.
-    bool success   = false;
-    bool sendEvent = true;
+    bool success                  = false;
+    bool sendEvent                = true;
+    bool isFirstUseByExpiringUser = false;
 
     auto currentTime = chip::System::SystemClock().GetMonotonicTimestamp();
 
@@ -3813,12 +3802,13 @@ bool DoorLockServer::HandleRemoteLockOperation(chip::app::CommandHandler * comma
         // the first use of their credential, after which they SHALL be treated as OccupiedDisabled.
         if (UserTypeEnum::kExpiringUser == user.userType)
         {
+            isFirstUseByExpiringUser = !endpointContext->expiringUsers.IsTracked(userIdx);
             VerifyOrExit(checkExpiringUserAccess(endpoint, endpointContext, userIdx, getFabricIndex(commandObj),
                                                  getNodeId(commandObj), currentTime),
                          {
                              reason = OperationErrorEnum::kDisabledUserDenied;
                              ChipLogProgress(Zcl,
-                                             "Unable to perform remote lock operation: ExpiringUser timeout elapsed "
+                                             "Unable to perform remote lock operation: ExpiringUser access denied "
                                              "[endpoint=%d, lock_op=%d, userIndex=%d]",
                                              endpoint, to_underlying(opType), userIdx);
                          });
@@ -3849,6 +3839,12 @@ bool DoorLockServer::HandleRemoteLockOperation(chip::app::CommandHandler * comma
     // credentials check succeeded, try to lock/unlock door
     success = opHandler(endpoint, MakeNullable(getFabricIndex(commandObj)), MakeNullable(getNodeId(commandObj)), pinCode, reason);
     // The app should trigger the lock state change as it may take a while before the lock actually locks/unlocks
+
+    // A rejected operation does not count as the first use.
+    if (!success && isFirstUseByExpiringUser)
+    {
+        endpointContext->expiringUsers.Clear(pinUserIdx.Value());
+    }
 exit:
     if (!success && reason == OperationErrorEnum::kInvalidCredential)
     {

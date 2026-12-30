@@ -62,21 +62,27 @@ public:
         {
             if (!entry.valid)
             {
-                entry = { true, userIndex, firstUse };
+                entry = { true, false, userIndex, firstUse };
                 return true;
             }
         }
         return false;
     }
 
-    /** Returns true if the user is tracked and at least timeoutMinutes have elapsed since their first use. */
-    bool HasExpired(uint16_t userIndex, System::Clock::Timestamp now, uint16_t timeoutMinutes) const
+    /**
+     * Returns true if the user is tracked and at least timeoutMinutes have elapsed since their first use.
+     *
+     * Once a user has expired, they stay expired until Clear() is called, even if timeoutMinutes increases.
+     */
+    bool CheckExpired(uint16_t userIndex, System::Clock::Timestamp now, uint16_t timeoutMinutes)
     {
-        for (const auto & entry : mEntries)
+        for (auto & entry : mEntries)
         {
             if (entry.valid && entry.userIndex == userIndex)
             {
-                return now >= entry.firstUse + System::Clock::Seconds32(static_cast<uint32_t>(timeoutMinutes) * 60);
+                const auto timeout = System::Clock::Seconds32(static_cast<uint32_t>(timeoutMinutes) * 60);
+                entry.expired      = entry.expired || now >= entry.firstUse + timeout;
+                return entry.expired;
             }
         }
         return false;
@@ -99,6 +105,7 @@ private:
     struct Entry
     {
         bool valid         = false;
+        bool expired       = false;
         uint16_t userIndex = 0;
         System::Clock::Timestamp firstUse{};
     };
