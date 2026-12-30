@@ -23,6 +23,8 @@
 #include <app/ConcreteAttributePath.h>
 #include <app/InteractionModelEngine.h>
 #include <cstdint>
+#include <lib/support/CHIPMem.h>
+#include <type_traits>
 
 using namespace chip;
 using namespace chip::app;
@@ -42,26 +44,26 @@ namespace CommodityTariff {
 
 void Delegate::TariffDataUpdate(uint32_t aNowTimestamp)
 {
-
-    TariffUpdateCtx UpdCtx = {
-        .blockMode = static_cast<BlockModeEnum>(0),
-        .TariffStartTimestamp =
-            static_cast<StartDateDataClass &>(GetMgmtObj(CommodityTariffAttrTypeEnum::kStartDate)).GetNewValue(),
-        .mFeature              = mFeature,
-        .TariffUpdateTimestamp = aNowTimestamp
-    };
     CHIP_ERROR err = CHIP_NO_ERROR;
-    if (CHIP_NO_ERROR != (err = TariffDataUpd_Init(UpdCtx)))
+    auto updCtx    = Platform::MakeUnique<TariffUpdateCtx>(
+        static_cast<StartDateDataClass &>(GetMgmtObj(CommodityTariffAttrTypeEnum::kStartDate)).GetNewValue(), mFeature,
+        aNowTimestamp);
+    if (!updCtx)
+    {
+        err = CHIP_ERROR_NO_MEMORY;
+        ChipLogError(AppServer, "EGW-CTC: New tariff data rejected: no memory for the validation context");
+    }
+    else if (CHIP_NO_ERROR != (err = TariffDataUpd_Init(*updCtx)))
     {
         ChipLogError(AppServer, "EGW-CTC: New tariff data rejected due to internal inconsistencies");
     }
-    else if (CHIP_NO_ERROR != (err = TariffDataUpd_CrossValidator(UpdCtx)))
+    else if (CHIP_NO_ERROR != (err = TariffDataUpd_CrossValidator(*updCtx)))
     {
         ChipLogError(AppServer, "EGW-CTC: New tariff data rejected due to some cross-fields inconsistencies");
     }
     else
     {
-        if (!UpdCtx.TariffStartTimestamp.IsNull() && (UpdCtx.TariffStartTimestamp.Value() > UpdCtx.TariffUpdateTimestamp))
+        if (!updCtx->TariffStartTimestamp.IsNull() && (updCtx->TariffStartTimestamp.Value() > updCtx->TariffUpdateTimestamp))
         {
             DelayedTariffUpdateIsActive = true;
             return;
@@ -104,8 +106,7 @@ struct ThresholdsPerFeatureValidationContext
         }
     };
 
-    CommodityTariffContainers::CTC_UnorderedSet<FeatureEntry, CommodityTariffConsts::kTariffComponentsAttrMaxLength>
-        featuresPerThreshold;
+    CommodityTariffContainers::CTC_UnorderedSet<FeatureEntry, CommodityTariffConsts::kTariffPeriodItemMaxIDs> featuresPerThreshold;
 
     CHIP_ERROR AddThreshold(uint32_t feature, int64_t threshold)
     {
@@ -122,18 +123,51 @@ struct ThresholdsPerFeatureValidationContext
     }
 };
 
-// Private helper function to build an ID set using CTC_UnorderedSet
-template <typename ListType, typename MemberPtr>
-static CommodityTariffContainers::CTC_UnorderedSet<uint32_t, CommodityTariffConsts::kDefaultListAttrMaxLength>
-BuildIdSetFromList(const ListType & list, MemberPtr member)
+namespace Utils {
+
+static constexpr uint32_t kNotFoundPattern = UINT32_MAX;
+
+template <typename T>
+uint32_t GetIdFromEntry(const T & aEntry)
 {
-    CommodityTariffContainers::CTC_UnorderedSet<uint32_t, CommodityTariffConsts::kDefaultListAttrMaxLength> idSet;
-    for (const auto & entry : list)
-    {
-        idSet.insert(entry.*member);
-    }
-    return idSet;
+    return kNotFoundPattern;
 }
+
+template <>
+uint32_t GetIdFromEntry<Structs::DayEntryStruct::Type>(const Structs::DayEntryStruct::Type & aEntry)
+{
+    return aEntry.dayEntryID;
+}
+
+template <>
+uint32_t GetIdFromEntry<Structs::DayPatternStruct::Type>(const Structs::DayPatternStruct::Type & aEntry)
+{
+    return aEntry.dayPatternID;
+}
+
+template <>
+uint32_t GetIdFromEntry<Structs::TariffComponentStruct::Type>(const Structs::TariffComponentStruct::Type & aEntry)
+{
+    return aEntry.tariffComponentID;
+}
+
+template <typename T>
+const T * GetListEntryById(const DataModel::List<const T> & aList, uint32_t aId)
+{
+    for (size_t i = 0; i < aList.size(); ++i)
+    {
+        const T & item  = aList[i];
+        uint32_t itemId = GetIdFromEntry(item);
+
+        if (itemId == aId) // Replace 'id' with the actual field name
+        {
+            return &item;
+        }
+    }
+    return nullptr;
+}
+
+} // namespace Utils
 
 CHIP_ERROR Delegate::TariffDataUpd_CrossValidator(TariffUpdateCtx & UpdCtx)
 {
@@ -160,34 +194,30 @@ CHIP_ERROR Delegate::TariffDataUpd_CrossValidator(TariffUpdateCtx & UpdCtx)
     const auto & tariffPeriods =
         static_cast<TariffPeriodsDataClass &>(GetMgmtObj(CommodityTariffAttrTypeEnum::kTariffPeriods)).GetNewValue().Value();
 
-    // Build ID sets for O(1) lookups
-    const auto dayEntryIdSet        = BuildIdSetFromList(dayEntries, &DayEntryStruct::Type::dayEntryID);
-    const auto tariffComponentIdSet = BuildIdSetFromList(tariffComponents, &TariffComponentStruct::Type::tariffComponentID);
-    const auto dayPatternIdSet      = BuildIdSetFromList(dayPatterns, &DayPatternStruct::Type::dayPatternID);
-
-    const auto validateIdsInSet = [](const auto & idSet, const auto & idsToValidate) -> CHIP_ERROR {
+    const auto validateIdsInList = [](const auto & list, const auto & idsToValidate) -> CHIP_ERROR {
+        using EntryType = std::remove_const_t<std::remove_pointer_t<decltype(list.data())>>;
         for (uint32_t id : idsToValidate)
         {
-            VerifyOrReturnLogError(idSet.contains(id), CHIP_ERROR_KEY_NOT_FOUND);
+            VerifyOrReturnLogError(Utils::GetListEntryById<EntryType>(list, id) != nullptr, CHIP_ERROR_KEY_NOT_FOUND);
         }
         return CHIP_NO_ERROR;
     };
 
     // Validate references from TariffPeriods
-    ReturnLogErrorOnFailure(validateIdsInSet(dayEntryIdSet, UpdCtx.RefsToDayEntryIDsFromTariffPeriods));
-    ReturnLogErrorOnFailure(validateIdsInSet(tariffComponentIdSet, UpdCtx.RefsToTariffComponentIDsFromTariffPeriods));
+    ReturnLogErrorOnFailure(validateIdsInList(dayEntries, UpdCtx.RefsToDayEntryIDsFromTariffPeriods));
+    ReturnLogErrorOnFailure(validateIdsInList(tariffComponents, UpdCtx.RefsToTariffComponentIDsFromTariffPeriods));
 
     // Validate DayPatterns references
     if (GetMgmtObj(CommodityTariffAttrTypeEnum::kDayPatterns).IsValid())
     {
-        ReturnLogErrorOnFailure(validateIdsInSet(dayEntryIdSet, UpdCtx.RefsToDayEntryIDsFromDays));
+        ReturnLogErrorOnFailure(validateIdsInList(dayEntries, UpdCtx.RefsToDayEntryIDsFromDays));
     }
 
     // Validate IndividualDays references
     if (GetMgmtObj(CommodityTariffAttrTypeEnum::kIndividualDays).IsValid() &&
         GetMgmtObj(CommodityTariffAttrTypeEnum::kIndividualDays).HasNewValue())
     {
-        ReturnLogErrorOnFailure(validateIdsInSet(dayEntryIdSet, UpdCtx.RefsToDayEntryIDsFromDays));
+        ReturnLogErrorOnFailure(validateIdsInList(dayEntries, UpdCtx.RefsToDayEntryIDsFromDays));
         DayEntriesData_is_available = true;
     }
 
@@ -195,28 +225,11 @@ CHIP_ERROR Delegate::TariffDataUpd_CrossValidator(TariffUpdateCtx & UpdCtx)
     if (GetMgmtObj(CommodityTariffAttrTypeEnum::kCalendarPeriods).IsValid() &&
         GetMgmtObj(CommodityTariffAttrTypeEnum::kCalendarPeriods).HasNewValue())
     {
-        ReturnLogErrorOnFailure(validateIdsInSet(dayPatternIdSet, UpdCtx.RefsToDayPatternIDsFromCalendarPeriods));
+        ReturnLogErrorOnFailure(validateIdsInList(dayPatterns, UpdCtx.RefsToDayPatternIDsFromCalendarPeriods));
         DayEntriesData_is_available = true;
     }
 
     VerifyOrReturnLogError(DayEntriesData_is_available, CHIP_ERROR_INVALID_DATA_LIST);
-
-    // Create lookup maps with const correctness
-    CTC_UnorderedMap<uint32_t, const Structs::DayEntryStruct::Type *, CommodityTariffConsts::kDayEntriesAttrMaxLength>
-        dayEntriesMap;
-    CTC_UnorderedMap<uint32_t, const Structs::TariffComponentStruct::Type *, CommodityTariffConsts::kTariffComponentsAttrMaxLength>
-        tariffComponentsMap;
-
-    // Populate maps for O(1) lookup
-    for (const auto & entry : dayEntries)
-    {
-        dayEntriesMap.insert(entry.dayEntryID, &entry);
-    }
-
-    for (const auto & component : tariffComponents)
-    {
-        tariffComponentsMap.insert(component.tariffComponentID, &component);
-    }
 
     struct DeStartDurationPair
     {
@@ -235,17 +248,12 @@ CHIP_ERROR Delegate::TariffDataUpd_CrossValidator(TariffUpdateCtx & UpdCtx)
         const auto & tcIDs = period.tariffComponentIDs;
 
         // Validate Day Entries
-        CTC_UnorderedSet<DeStartDurationPair, CommodityTariffConsts::kDayEntriesAttrMaxLength> seenStartDurationPairs;
+        CTC_UnorderedSet<DeStartDurationPair, CommodityTariffConsts::kTariffPeriodItemMaxIDs> seenStartDurationPairs;
 
         for (const uint32_t deID : deIDs)
         {
-            // Check if DE exists in original context
-            VerifyOrReturnLogError(dayEntryIdSet.contains(deID), CHIP_ERROR_KEY_NOT_FOUND);
-
-            const auto it = dayEntriesMap.find(deID);
-            VerifyOrReturnLogError(it != dayEntriesMap.end(), CHIP_ERROR_KEY_NOT_FOUND);
-
-            const auto dayEntry = dayEntriesMap[deID];
+            const auto * dayEntry = Utils::GetListEntryById<DayEntryStruct::Type>(dayEntries, deID);
+            VerifyOrReturnLogError(dayEntry != nullptr, CHIP_ERROR_KEY_NOT_FOUND);
 
             DeStartDurationPair pair;
             pair.startTime = dayEntry->startTime;
@@ -260,18 +268,12 @@ CHIP_ERROR Delegate::TariffDataUpd_CrossValidator(TariffUpdateCtx & UpdCtx)
 
         for (const uint32_t tcID : tcIDs)
         {
-            // O(1) existence check using set
-            VerifyOrReturnLogError(tariffComponentIdSet.contains(tcID), CHIP_ERROR_KEY_NOT_FOUND);
+            const auto * tariffComponent = Utils::GetListEntryById<TariffComponentStruct::Type>(tariffComponents, tcID);
+            VerifyOrReturnLogError(tariffComponent != nullptr, CHIP_ERROR_KEY_NOT_FOUND);
 
-            VerifyOrReturnLogError(UpdCtx.TariffComponentKeyIDsFeatureMap.find(tcID) !=
-                                       UpdCtx.TariffComponentKeyIDsFeatureMap.end(),
-                                   CHIP_ERROR_KEY_NOT_FOUND);
-
-            const auto it = tariffComponentsMap.find(tcID);
-            VerifyOrReturnLogError(it != tariffComponentsMap.end(), CHIP_ERROR_KEY_NOT_FOUND);
-
-            const auto tariffComponent = it->second;
-            const uint32_t featureID   = UpdCtx.TariffComponentKeyIDsFeatureMap[tcID];
+            const auto featureIt = UpdCtx.TariffComponentKeyIDsFeatureMap.find(tcID);
+            VerifyOrReturnLogError(featureIt != UpdCtx.TariffComponentKeyIDsFeatureMap.end(), CHIP_ERROR_KEY_NOT_FOUND);
+            const uint32_t featureID = featureIt->second;
 
             // Skip validation for null thresholds, predicted components, or invalid feature IDs
             if (tariffComponent->threshold.IsNull() || tariffComponent->predicted.ValueOr(false) || featureID == 0)
@@ -612,48 +614,6 @@ void Instance::TariffDataUpdatedCb(bool is_erased, const AttributeId * aUpdatedA
 namespace Utils {
 
 using CurrentTariffAttrsCtx = CommodityTariff::Instance::CurrentTariffAttrsCtx;
-
-static constexpr uint32_t kNotFoundPattern = UINT32_MAX;
-
-template <typename T>
-uint32_t GetIdFromEntry(const T & aEntry)
-{
-    return kNotFoundPattern;
-}
-
-template <>
-uint32_t GetIdFromEntry<Structs::DayEntryStruct::Type>(const Structs::DayEntryStruct::Type & aEntry)
-{
-    return aEntry.dayEntryID;
-}
-
-template <>
-uint32_t GetIdFromEntry<Structs::DayPatternStruct::Type>(const Structs::DayPatternStruct::Type & aEntry)
-{
-    return aEntry.dayPatternID;
-}
-
-template <>
-uint32_t GetIdFromEntry<Structs::TariffComponentStruct::Type>(const Structs::TariffComponentStruct::Type & aEntry)
-{
-    return aEntry.tariffComponentID;
-}
-
-template <typename T>
-const T * GetListEntryById(const DataModel::List<const T> & aList, uint32_t aId)
-{
-    for (size_t i = 0; i < aList.size(); ++i)
-    {
-        const T & item  = aList[i];
-        uint32_t itemId = GetIdFromEntry(item);
-
-        if (itemId == aId) // Replace 'id' with the actual field name
-        {
-            return &item;
-        }
-    }
-    return nullptr;
-}
 
 DayPatternDayOfWeekBitmap GetDayOfWeek(uint32_t matterTimestamp_s)
 {
