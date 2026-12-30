@@ -88,12 +88,9 @@ CHIP_ERROR P256Keypair::ECDSA_sign_msg(const uint8_t * msg, const size_t msg_len
     CHIP_ERROR error = CHIP_NO_ERROR;
     int nid          = NID_undef;
     ECDSA_SIG * sig  = nullptr;
-    ScopedEvpPkeyCtx context;
+    ScopedEvpMdCtx md_ctx;
 
     VerifyOrReturnError((msg != nullptr) && (msg_length > 0), CHIP_ERROR_INVALID_ARGUMENT);
-
-    uint8_t digest[kSHA256_Hash_Length];
-    SHA256(msg, msg_length, digest);
 
     ERR_clear_error();
 
@@ -102,16 +99,16 @@ CHIP_ERROR P256Keypair::ECDSA_sign_msg(const uint8_t * msg, const size_t msg_len
     nid = GetNidForCurve(MapECName(mPublicKey.Type()));
     VerifyOrExit(nid != NID_undef, error = CHIP_ERROR_INVALID_ARGUMENT);
 
-    context.reset(EVP_PKEY_CTX_new(to_EVP_PKEY(&mKeypair), nullptr));
-    VerifyOrExit(context, error = CHIP_ERROR_INTERNAL);
-    VerifyOrExit(EVP_PKEY_sign_init(context.get()) == 1, error = CHIP_ERROR_INTERNAL);
-    VerifyOrExit(EVP_PKEY_CTX_set_signature_md(context.get(), EVP_sha256()) == 1, error = CHIP_ERROR_INTERNAL);
+    md_ctx.reset(EVP_MD_CTX_new());
+    VerifyOrExit(md_ctx, error = CHIP_ERROR_INTERNAL);
+    VerifyOrExit(EVP_DigestSignInit(md_ctx.get(), nullptr, EVP_sha256(), nullptr, to_EVP_PKEY(&mKeypair)) == 1,
+                 error = CHIP_ERROR_INTERNAL);
 
-    // EVP_PKEY_sign produces a DER-encoded ECDSA signature; decode it to raw (r || s).
+    // EVP_DigestSign produces a DER-encoded ECDSA signature; decode it to raw (r || s).
     {
         uint8_t der_sig[kMax_ECDSA_Signature_Length_Der];
         size_t der_sig_len = sizeof(der_sig);
-        VerifyOrExit(EVP_PKEY_sign(context.get(), der_sig, &der_sig_len, digest, sizeof(digest)) == 1, error = CHIP_ERROR_INTERNAL);
+        VerifyOrExit(EVP_DigestSign(md_ctx.get(), der_sig, &der_sig_len, msg, msg_length) == 1, error = CHIP_ERROR_INTERNAL);
 
         const uint8_t * p = der_sig;
         sig               = d2i_ECDSA_SIG(nullptr, &p, static_cast<long>(der_sig_len));
