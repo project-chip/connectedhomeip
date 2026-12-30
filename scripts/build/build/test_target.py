@@ -195,6 +195,37 @@ class TestBuildTarget(unittest.TestCase):
         self.assertEqual(t.CompletionStrings('fake-bar-one-m1'),
                          ['fake-bar-one-m1'])
 
+    def test_completion_strings_overlapping_names(self):
+        t = BuildTarget('fake', FakeBuilder)
+
+        t.AppendFixedTargets([
+            TargetPart('foo', foo=1),
+            TargetPart('foo-long', foo=2),
+        ])
+
+        t.AppendFixedTargets([
+            TargetPart('one', value=1),
+            TargetPart('one-more', value=2),
+        ])
+
+        t.AppendModifier('m1', m=1)
+
+        self.assertCountEqual(t.CompletionStrings('fake-foo'),
+                              ['fake-foo-', 'fake-foo-long-'])
+        self.assertCountEqual(t.CompletionStrings('fake-foo-'),
+                              ['fake-foo-long-', 'fake-foo-one', 'fake-foo-one-more'])
+        for value in ('fake-foo-l', 'fake-foo-long'):
+            self.assertEqual(t.CompletionStrings(value), ['fake-foo-long-'])
+        self.assertCountEqual(t.CompletionStrings('fake-foo-long-'),
+                              ['fake-foo-long-one', 'fake-foo-long-one-more'])
+
+        self.assertCountEqual(t.CompletionStrings('fake-foo-one'),
+                              ['fake-foo-one', 'fake-foo-one-m1', 'fake-foo-one-more'])
+        self.assertEqual(t.CompletionStrings('fake-foo-one-mo'),
+                         ['fake-foo-one-more'])
+        self.assertCountEqual(t.CompletionStrings('fake-foo-long-one-more'),
+                              ['fake-foo-long-one-more', 'fake-foo-long-one-more-m1'])
+
 
 if __name__ == '__main__':
     unittest.main()
