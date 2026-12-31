@@ -79,6 +79,8 @@ jobs:
                  $JAVA_HOME/bin/java \
                    -cp 'third_party/java_deps/artifacts/*:out/linux-x64-tests/lib/src/controller/java/*' \
                    org.junit.runner.JUnitCore       \
+                   chip.devicecontroller.ReportCallbackJniTest \
+                   matter.controller.ReportCallbackJniTest \
                    matter.tlv.TlvWriterTest           \
                    matter.tlv.TlvReadWriteTest        \
                    matter.tlv.TlvReaderTest           \

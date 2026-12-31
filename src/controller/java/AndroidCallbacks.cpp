@@ -192,9 +192,8 @@ void ReportCallback::OnReportBegin()
     CHIP_ERROR err = JniReferences::GetInstance().FindMethod(env, wrapperCallback, "onReportBegin", "()V", &onReportBeginMethod);
     VerifyOrReturn(err == CHIP_NO_ERROR, ChipLogError(Controller, "Could not find onReportBegin method"));
 
-    DeviceLayer::StackUnlock unlock;
     env->CallVoidMethod(wrapperCallback, onReportBeginMethod);
-    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe());
+    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
 }
 
 void ReportCallback::OnDeallocatePaths(app::ReadPrepareParams && aReadPrepareParams)
@@ -238,9 +237,8 @@ void ReportCallback::OnReportEnd()
     err = JniReferences::GetInstance().FindMethod(env, wrapperCallback, "onReportEnd", "()V", &onReportEndMethod);
     VerifyOrReturn(err == CHIP_NO_ERROR, ChipLogError(Controller, "Could not find onReportEnd method"));
 
-    DeviceLayer::StackUnlock unlock;
     env->CallVoidMethod(wrapperCallback, onReportEndMethod);
-    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe());
+    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
 }
 
 // Convert TLV blob to Json with structure, the element's tag is replaced with the actual attributeId.
@@ -272,7 +270,6 @@ CHIP_ERROR ConvertReportTlvToJson(const uint32_t id, TLV::TLVReader & data, std:
 void ReportCallback::OnAttributeData(const app::ConcreteDataAttributePath & aPath, TLV::TLVReader * apData,
                                      const app::StatusIB & aStatus)
 {
-    DeviceLayer::StackUnlock unlock;
     CHIP_ERROR err = CHIP_NO_ERROR;
     JNIEnv * env   = JniReferences::GetInstance().GetEnvForCurrentThread();
     VerifyOrReturn(env != nullptr, ChipLogError(Controller, "Could not get JNIEnv for current thread"));
@@ -306,7 +303,7 @@ void ReportCallback::OnAttributeData(const app::ConcreteDataAttributePath & aPat
         env->CallVoidMethod(nodeState, addAttributeStatusMethod, static_cast<jint>(aPath.mEndpointId),
                             static_cast<jlong>(aPath.mClusterId), static_cast<jlong>(aPath.mAttributeId),
                             static_cast<jint>(aStatus.mStatus), jClusterState);
-        VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe());
+        VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
     }
 
     VerifyOrReturn(aStatus.IsSuccess(),
@@ -334,7 +331,7 @@ void ReportCallback::OnAttributeData(const app::ConcreteDataAttributePath & aPat
     VerifyOrReturn(err == CHIP_NO_ERROR,
                    ChipLogError(Controller, "Fail to decode attribute with error %" CHIP_ERROR_FORMAT, err.Format());
                    aPath.LogPath());
-    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe());
+    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
 #else
     value = DecodeGeneralTLVValue(env, readerForJavaObject, err);
 #endif
@@ -371,7 +368,7 @@ void ReportCallback::OnAttributeData(const app::ConcreteDataAttributePath & aPat
                    ChipLogError(Controller, "Could not find addAttribute method with error %" CHIP_ERROR_FORMAT, err.Format()));
     env->CallVoidMethod(nodeState, addAttributeMethod, static_cast<jint>(aPath.mEndpointId), static_cast<jlong>(aPath.mClusterId),
                         static_cast<jlong>(aPath.mAttributeId), value, jniByteArray.jniValue(), jsonString.jniValue());
-    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe());
+    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
 
     UpdateClusterDataVersion();
 }
@@ -413,15 +410,15 @@ void ReportCallback::UpdateClusterDataVersion()
     VerifyOrReturn(err == CHIP_NO_ERROR, ChipLogError(Controller, "Could not find setDataVersion method"));
     env->CallVoidMethod(nodeState, setDataVersionMethod, static_cast<jint>(lastConcreteClusterPath.mEndpointId),
                         static_cast<jlong>(lastConcreteClusterPath.mClusterId), static_cast<jlong>(committedDataVersion.Value()));
-    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe());
+    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
 }
 
 void ReportCallback::OnEventData(const app::EventHeader & aEventHeader, TLV::TLVReader * apData, const app::StatusIB * apStatus)
 {
-    DeviceLayer::StackUnlock unlock;
     CHIP_ERROR err = CHIP_NO_ERROR;
     JNIEnv * env   = JniReferences::GetInstance().GetEnvForCurrentThread();
     VerifyOrReturn(env != nullptr, ChipLogError(Controller, "Could not get JNIEnv for current thread"));
+    JniLocalReferenceScope scope(env);
 
     VerifyOrReturn(mWrapperCallbackRef.HasValidObjectRef(),
                    ChipLogError(Controller, "mReportCallbackRef is not valid in %s", __func__));
@@ -449,7 +446,7 @@ void ReportCallback::OnEventData(const app::EventHeader & aEventHeader, TLV::TLV
         env->CallVoidMethod(nodeState, addEventStatusMethod, static_cast<jint>(aEventHeader.mPath.mEndpointId),
                             static_cast<jlong>(aEventHeader.mPath.mClusterId), static_cast<jlong>(aEventHeader.mPath.mEventId),
                             static_cast<jint>(apStatus->mStatus), jClusterState);
-        VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe());
+        VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
         return;
     }
     VerifyOrReturn(apData != nullptr, ChipLogError(Controller, "Receive empty apData"); aEventHeader.LogPath());
@@ -493,7 +490,7 @@ void ReportCallback::OnEventData(const app::EventHeader & aEventHeader, TLV::TLV
     VerifyOrReturn(err == CHIP_NO_ERROR,
                    ChipLogError(Controller, "Fail to decode event with error %" CHIP_ERROR_FORMAT, err.Format());
                    aEventHeader.LogPath());
-    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe());
+    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
 #else
     value = DecodeGeneralTLVValue(env, readerForJavaObject, err);
 #endif
@@ -533,7 +530,7 @@ void ReportCallback::OnEventData(const app::EventHeader & aEventHeader, TLV::TLV
                         static_cast<jlong>(aEventHeader.mPath.mClusterId), static_cast<jlong>(aEventHeader.mPath.mEventId),
                         eventNumber, priorityLevel, timestampType, timestampValue, value, jniByteArray.jniValue(),
                         jsonString.jniValue());
-    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); aEventHeader.LogPath());
+    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear(); aEventHeader.LogPath());
 }
 
 void ReportCallback::OnError(CHIP_ERROR aError)
@@ -543,6 +540,12 @@ void ReportCallback::OnError(CHIP_ERROR aError)
 
 void ReportCallback::OnDone(app::ReadClient *)
 {
+    if (mReadClient != nullptr)
+    {
+        Platform::Delete(mReadClient);
+        mReadClient = nullptr;
+    }
+
     CHIP_ERROR err = CHIP_NO_ERROR;
     JNIEnv * env   = JniReferences::GetInstance().GetEnvForCurrentThread();
     VerifyOrReturn(env != nullptr, ChipLogError(Controller, "Could not get JNIEnv for current thread"));
@@ -550,21 +553,14 @@ void ReportCallback::OnDone(app::ReadClient *)
     VerifyOrReturn(mWrapperCallbackRef.HasValidObjectRef(),
                    ChipLogError(Controller, "mWrapperCallbackRef is not valid in %s", __func__));
     jmethodID onDoneMethod;
-    jobject wrapperCallback = mWrapperCallbackRef.ObjectRef();
     JniGlobalReference globalRef(std::move(mWrapperCallbackRef));
+    jobject wrapperCallback = globalRef.ObjectRef();
 
     err = JniReferences::GetInstance().FindMethod(env, wrapperCallback, "onDone", "()V", &onDoneMethod);
     VerifyOrReturn(err == CHIP_NO_ERROR, ChipLogError(Controller, "Could not find onDone method"));
 
-    if (mReadClient != nullptr)
-    {
-        Platform::Delete(mReadClient);
-    }
-    mReadClient = nullptr;
-
-    DeviceLayer::StackUnlock unlock;
     env->CallVoidMethod(wrapperCallback, onDoneMethod);
-    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe());
+    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
 }
 
 void ReportCallback::OnSubscriptionEstablished(SubscriptionId aSubscriptionId)
@@ -572,11 +568,16 @@ void ReportCallback::OnSubscriptionEstablished(SubscriptionId aSubscriptionId)
     JNIEnv * env = JniReferences::GetInstance().GetEnvForCurrentThread();
     VerifyOrReturn(env != nullptr, ChipLogError(Controller, "Could not get JNIEnv for current thread"));
     JniLocalReferenceScope scope(env);
-    DeviceLayer::StackUnlock unlock;
     VerifyOrReturn(mSubscriptionEstablishedCallbackRef.HasValidObjectRef(),
-                   ChipLogError(Controller, " mSubscriptionEstablishedCallbackRef is not valid in %s", __func__));
-    CHIP_ERROR err =
-        JniReferences::GetInstance().CallSubscriptionEstablished(mSubscriptionEstablishedCallbackRef.ObjectRef(), aSubscriptionId);
+                   ChipLogError(Controller, "mSubscriptionEstablishedCallbackRef is not valid in %s", __func__));
+    VerifyOrReturn(mWrapperCallbackRef.HasValidObjectRef(),
+                   ChipLogError(Controller, "mWrapperCallbackRef is not valid in %s", __func__));
+    CHIP_ERROR err = JniReferences::GetInstance().CallSubscriptionEstablished(mWrapperCallbackRef.ObjectRef(), aSubscriptionId);
+    if (env->ExceptionCheck())
+    {
+        env->ExceptionDescribe();
+        env->ExceptionClear();
+    }
     VerifyOrReturn(err == CHIP_NO_ERROR,
                    ChipLogError(Controller, "CallSubscriptionEstablished error! : %" CHIP_ERROR_FORMAT, err.Format()));
 }
@@ -589,15 +590,20 @@ CHIP_ERROR ReportCallback::OnResubscriptionNeeded(app::ReadClient * apReadClient
     JniLocalReferenceScope scope(env);
     jmethodID onResubscriptionAttemptMethod;
     VerifyOrReturnLogError(mResubscriptionAttemptCallbackRef.HasValidObjectRef(), CHIP_ERROR_INCORRECT_STATE);
-    jobject resubscriptionAttemptCallbackRef = mResubscriptionAttemptCallbackRef.ObjectRef();
-    ReturnLogErrorOnFailure(JniReferences::GetInstance().FindMethod(
-        env, resubscriptionAttemptCallbackRef, "onResubscriptionAttempt", "(JJ)V", &onResubscriptionAttemptMethod));
+    VerifyOrReturnLogError(mWrapperCallbackRef.HasValidObjectRef(), CHIP_ERROR_INCORRECT_STATE);
+    jobject wrapperCallback = mWrapperCallbackRef.ObjectRef();
+    ReturnLogErrorOnFailure(JniReferences::GetInstance().FindMethod(env, wrapperCallback, "onResubscriptionAttempt", "(JJ)V",
+                                                                    &onResubscriptionAttemptMethod));
 
-    DeviceLayer::StackUnlock unlock;
-    env->CallVoidMethod(resubscriptionAttemptCallbackRef, onResubscriptionAttemptMethod,
-                        static_cast<jlong>(aTerminationCause.AsInteger()),
-                        static_cast<jlong>(apReadClient->ComputeTimeTillNextSubscription()));
-    VerifyOrReturnError(!env->ExceptionCheck(), CHIP_JNI_ERROR_EXCEPTION_THROWN);
+    jlong nextResubscribeIntervalMsec = static_cast<jlong>(apReadClient->ComputeTimeTillNextSubscription());
+    env->CallVoidMethod(wrapperCallback, onResubscriptionAttemptMethod, static_cast<jlong>(aTerminationCause.AsInteger()),
+                        nextResubscribeIntervalMsec);
+    if (env->ExceptionCheck())
+    {
+        env->ExceptionDescribe();
+        env->ExceptionClear();
+        return CHIP_JNI_ERROR_EXCEPTION_THROWN;
+    }
     return CHIP_NO_ERROR;
 }
 
@@ -636,8 +642,6 @@ void ReportCallback::ReportError(const app::ConcreteAttributePath * attributePat
     VerifyOrReturn(err == CHIP_NO_ERROR,
                    ChipLogError(Controller, "Unable to find onError method: %" CHIP_ERROR_FORMAT, err.Format()));
 
-    DeviceLayer::StackUnlock unlock;
-
     jboolean isAttributePath = JNI_FALSE;
     jint attributeEndpointId = static_cast<jint>(kInvalidEndpointId);
     jlong attributeClusterId = static_cast<jlong>(kInvalidClusterId);
@@ -665,7 +669,7 @@ void ReportCallback::ReportError(const app::ConcreteAttributePath * attributePat
     }
     env->CallVoidMethod(wrapperCallback, onErrorMethod, isAttributePath, attributeEndpointId, attributeClusterId, attributeId,
                         isEventPath, eventEndpointId, eventClusterId, eventId, exception);
-    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe());
+    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
 }
 
 WriteAttributesCallback::WriteAttributesCallback(jobject wrapperCallback) : mChunkedWriteCallback(this)
