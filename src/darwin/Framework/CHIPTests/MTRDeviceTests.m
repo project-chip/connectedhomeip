@@ -6711,13 +6711,12 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     NSNumber * onOffBefore = [self readOnOffFromAccessory];
     __auto_type * token = [[MTRUserInvokeToken alloc] initWithTimeout:nil];
 
-    // The blocker completes only once the invoke is queued behind it, so the invoke's turn has come before the cancel.
+    // The blocker completes only once the invoke is queued behind it.
     dispatch_semaphore_t invokeQueued = dispatch_semaphore_create(0);
     MTRAsyncWorkItem * blockingItem = [[MTRAsyncWorkItem alloc] initWithQueue:dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0)];
     [blockingItem setReadyHandler:^(id blockedDevice, NSInteger retryCount, MTRAsyncWorkCompletionBlock workCompletion) {
         XCTAssertEqual(dispatch_semaphore_wait(invokeQueued, dispatch_time(DISPATCH_TIME_NOW, (int64_t) (10 * NSEC_PER_SEC))), 0);
         workCompletion(MTRAsyncWorkComplete);
-        [token cancel];
     }];
     XCTestExpectation * invokeDone = [self expectationWithDescription:@"Invoke completed"];
     [device.asyncWorkQueue enqueueWorkItem:blockingItem description:@"Blocking work item"];
@@ -6726,6 +6725,15 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
         [invokeDone fulfill];
     }];
     dispatch_semaphore_signal(invokeQueued);
+
+    // The session setup item the device queued ahead of the invoke runs after the blocker; once only the invoke is
+    // left, its turn has come, and the cancel comes after that.
+    NSDate * deadline = [NSDate dateWithTimeIntervalSinceNow:kTimeoutInSeconds];
+    while (device.asyncWorkQueue.itemCount > 1 && [deadline timeIntervalSinceNow] > 0) {
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    }
+    XCTAssertLessThanOrEqual(device.asyncWorkQueue.itemCount, 1);
+    [token cancel];
     [self waitForExpectations:@[ invokeDone ] timeout:kTimeoutInSeconds];
 
     XCTAssertNotEqualObjects([self readOnOffFromAccessory], onOffBefore);
@@ -6770,8 +6778,9 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
         }];
     }
 
-    // Only the first invoke with usedToken joined the queue.
-    XCTAssertEqual(device.asyncWorkQueue.itemCount, itemCount + 1);
+    // Only the first invoke with usedToken joined the queue, behind the session setup item the device has no
+    // subscription for.
+    XCTAssertEqual(device.asyncWorkQueue.itemCount, itemCount + 2);
     NSMutableArray<XCTestExpectation *> * whileHeld = [NSMutableArray arrayWithObject:cancelledDone];
     [whileHeld addObjectsFromArray:refusedDone];
     XCTWaiterResult result = [XCTWaiter waitForExpectations:whileHeld timeout:kTimeoutInSeconds];
