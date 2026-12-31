@@ -49,19 +49,24 @@
 namespace chip {
 namespace Crypto {
 
-static inline void from_EC_KEY(EC_KEY * key, P256KeypairContext * context)
+// Stores ec_key in context as an EVP_PKEY, which takes its own reference. The caller still has to free ec_key.
+static CHIP_ERROR store_EC_KEY(EC_KEY * ec_key, P256KeypairContext * context)
 {
-    *SafePointerCast<EC_KEY **>(context) = key;
+    EVP_PKEY * evp_pkey = EVP_PKEY_new();
+    VerifyOrReturnError(evp_pkey != nullptr, CHIP_ERROR_INTERNAL);
+    if (EVP_PKEY_set1_EC_KEY(evp_pkey, ec_key) != 1)
+    {
+        EVP_PKEY_free(evp_pkey);
+        return CHIP_ERROR_INTERNAL;
+    }
+    *SafePointerCast<EVP_PKEY **>(context) = evp_pkey;
+    return CHIP_NO_ERROR;
 }
 
-static inline EC_KEY * to_EC_KEY(P256KeypairContext * context)
+// The context keeps ownership of the returned key.
+static inline EVP_PKEY * to_EVP_PKEY(const P256KeypairContext * context)
 {
-    return *SafePointerCast<EC_KEY **>(context);
-}
-
-static inline const EC_KEY * to_const_EC_KEY(const P256KeypairContext * context)
-{
-    return *SafePointerCast<const EC_KEY * const *>(context);
+    return *SafePointerCast<EVP_PKEY * const *>(context);
 }
 
 // Encode an ECDSA_SIG (r, s) pair as a raw P256ECDSASignature (r || s, each zero-padded to kP256_FE_Length).
@@ -82,13 +87,10 @@ CHIP_ERROR P256Keypair::ECDSA_sign_msg(const uint8_t * msg, const size_t msg_len
 {
     CHIP_ERROR error = CHIP_NO_ERROR;
     int nid          = NID_undef;
-    EC_KEY * ec_key  = nullptr;
     ECDSA_SIG * sig  = nullptr;
+    ScopedEvpMdCtx md_ctx;
 
     VerifyOrReturnError((msg != nullptr) && (msg_length > 0), CHIP_ERROR_INVALID_ARGUMENT);
-
-    uint8_t digest[kSHA256_Hash_Length];
-    SHA256(msg, msg_length, digest);
 
     ERR_clear_error();
 
@@ -97,12 +99,24 @@ CHIP_ERROR P256Keypair::ECDSA_sign_msg(const uint8_t * msg, const size_t msg_len
     nid = GetNidForCurve(MapECName(mPublicKey.Type()));
     VerifyOrExit(nid != NID_undef, error = CHIP_ERROR_INVALID_ARGUMENT);
 
-    ec_key = to_EC_KEY(&mKeypair);
-    VerifyOrExit(ec_key != nullptr, error = CHIP_ERROR_INTERNAL);
+    md_ctx.reset(EVP_MD_CTX_new());
+    VerifyOrExit(md_ctx, error = CHIP_ERROR_INTERNAL);
+    VerifyOrExit(EVP_DigestSignInit(md_ctx.get(), nullptr, EVP_sha256(), nullptr, to_EVP_PKEY(&mKeypair)) == 1,
+                 error = CHIP_ERROR_INTERNAL);
 
-    sig = ECDSA_do_sign(Uint8::to_const_uchar(&digest[0]), static_cast<boringssl_size_t_openssl_int>(sizeof(digest)), ec_key);
-    VerifyOrExit(sig != nullptr, error = CHIP_ERROR_INTERNAL);
-    error = encode_signature(sig, out_signature);
+    // EVP_DigestSign produces a DER-encoded ECDSA signature; decode it to raw (r || s).
+    {
+        uint8_t der_sig[kMax_ECDSA_Signature_Length_Der];
+        size_t der_sig_len = sizeof(der_sig);
+        VerifyOrExit(EVP_DigestSign(md_ctx.get(), der_sig, &der_sig_len, msg, msg_length) == 1, error = CHIP_ERROR_INTERNAL);
+        // OpenSSL can report success with an out-of-range length if encoding the signature fails.
+        VerifyOrExit(der_sig_len <= sizeof(der_sig), error = CHIP_ERROR_INTERNAL);
+
+        const uint8_t * p = der_sig;
+        sig               = d2i_ECDSA_SIG(nullptr, &p, static_cast<long>(der_sig_len));
+        VerifyOrExit(sig != nullptr, error = CHIP_ERROR_INTERNAL);
+        error = encode_signature(sig, out_signature);
+    }
 
 exit:
     if (sig != nullptr)
@@ -128,25 +142,17 @@ CHIP_ERROR P256Keypair::ECDSA_sign_msg_det(const uint8_t * msg, size_t msg_lengt
 
     ERR_clear_error();
 
-    CHIP_ERROR error    = CHIP_NO_ERROR;
-    EVP_MD_CTX * md_ctx = nullptr;
-    EVP_PKEY * evp_pkey = nullptr;
-    EC_KEY * ec_key     = nullptr;
+    CHIP_ERROR error = CHIP_NO_ERROR;
+    ScopedEvpMdCtx md_ctx;
 
-    ec_key = EC_KEY_dup(to_const_EC_KEY(&mKeypair));
-    VerifyOrExit(ec_key != nullptr, error = CHIP_ERROR_INTERNAL);
-
-    evp_pkey = EVP_PKEY_new();
-    VerifyOrExit(evp_pkey != nullptr, error = CHIP_ERROR_INTERNAL);
-    VerifyOrExit(EVP_PKEY_set1_EC_KEY(evp_pkey, ec_key) == 1, error = CHIP_ERROR_INTERNAL);
-
-    md_ctx = EVP_MD_CTX_new();
-    VerifyOrExit(md_ctx != nullptr, error = CHIP_ERROR_INTERNAL);
+    md_ctx.reset(EVP_MD_CTX_new());
+    VerifyOrExit(md_ctx, error = CHIP_ERROR_INTERNAL);
 
     {
         // EVP_DigestSignInit sets pkey_ctx; it is owned by md_ctx and must not be freed separately.
         EVP_PKEY_CTX * pkey_ctx = nullptr;
-        VerifyOrExit(EVP_DigestSignInit(md_ctx, &pkey_ctx, EVP_sha256(), nullptr, evp_pkey) == 1, error = CHIP_ERROR_INTERNAL);
+        VerifyOrExit(EVP_DigestSignInit(md_ctx.get(), &pkey_ctx, EVP_sha256(), nullptr, to_EVP_PKEY(&mKeypair)) == 1,
+                     error = CHIP_ERROR_INTERNAL);
 
         // Request deterministic nonce generation (RFC 6979).
         // Ensure OSSL_SIGNATURE_PARAM_NONCE_TYPE is understood by the signature provider,
@@ -168,7 +174,9 @@ CHIP_ERROR P256Keypair::ECDSA_sign_msg_det(const uint8_t * msg, size_t msg_lengt
     {
         uint8_t der_sig[kP256_ECDSA_Signature_Length_Raw + 16]; // DER overhead is at most ~8 bytes for P-256
         size_t der_sig_len = sizeof(der_sig);
-        VerifyOrExit(EVP_DigestSign(md_ctx, der_sig, &der_sig_len, msg, msg_length) == 1, error = CHIP_ERROR_INTERNAL);
+        VerifyOrExit(EVP_DigestSign(md_ctx.get(), der_sig, &der_sig_len, msg, msg_length) == 1, error = CHIP_ERROR_INTERNAL);
+        // OpenSSL can report success with an out-of-range length if encoding the signature fails.
+        VerifyOrExit(der_sig_len <= sizeof(der_sig), error = CHIP_ERROR_INTERNAL);
 
         const uint8_t * p = der_sig;
         ECDSA_SIG * sig   = d2i_ECDSA_SIG(nullptr, &p, static_cast<long>(der_sig_len));
@@ -178,18 +186,6 @@ CHIP_ERROR P256Keypair::ECDSA_sign_msg_det(const uint8_t * msg, size_t msg_lengt
     }
 
 exit:
-    if (md_ctx != nullptr)
-    {
-        EVP_MD_CTX_free(md_ctx);
-    }
-    if (evp_pkey != nullptr)
-    {
-        EVP_PKEY_free(evp_pkey);
-    }
-    if (ec_key != nullptr)
-    {
-        EC_KEY_free(ec_key);
-    }
     if (error != CHIP_NO_ERROR)
     {
         SSLErrorLog();
@@ -361,7 +357,7 @@ CHIP_ERROR P256Keypair::ECDSA_sign_msg_det(const uint8_t * msg, size_t msg_lengt
     uint8_t h1[kSHA256_Hash_Length];
     SHA256(msg, msg_length, h1);
 
-    const EC_KEY * ec_key = to_const_EC_KEY(&mKeypair);
+    const EC_KEY * ec_key = EVP_PKEY_get0_EC_KEY(to_EVP_PKEY(&mKeypair));
     VerifyOrExit(ec_key != nullptr, error = CHIP_ERROR_INTERNAL);
 
     // Extract private key as big-endian bytes: int2octets(x)
@@ -408,25 +404,15 @@ CHIP_ERROR P256Keypair::ECDH_derive_secret(const P256PublicKey & remote_public_k
     int result            = -1;
     size_t out_buf_length = 0;
 
-    ScopedEvpPkey local_key;
     ScopedEvpPkey remote_key;
     ScopedEvpPkeyCtx context;
 
-    ScopedEcKey ec_key(EC_KEY_dup(to_const_EC_KEY(&mKeypair)));
-    VerifyOrExit(ec_key, error = CHIP_ERROR_INTERNAL);
-
     VerifyOrExit(mInitialized, error = CHIP_ERROR_UNINITIALIZED);
-
-    local_key.reset(EVP_PKEY_new());
-    VerifyOrExit(local_key, error = CHIP_ERROR_INTERNAL);
-
-    result = EVP_PKEY_set1_EC_KEY(local_key.get(), ec_key.get());
-    VerifyOrExit(result == 1, error = CHIP_ERROR_INTERNAL);
 
     error = CreateEvpPkeyFromP256PublicKey(remote_public_key, remote_key);
     SuccessOrExit(error);
 
-    context.reset(EVP_PKEY_CTX_new(local_key.get(), nullptr));
+    context.reset(EVP_PKEY_CTX_new(to_EVP_PKEY(&mKeypair), nullptr));
     VerifyOrExit(context, error = CHIP_ERROR_INTERNAL);
 
     result = EVP_PKEY_derive_init(context.get());
@@ -468,9 +454,8 @@ CHIP_ERROR P256Keypair::Initialize(ECPKeyTarget key_target)
     error = P256PublicKeyFromECKey(ec_key, mPublicKey);
     SuccessOrExit(error);
 
-    from_EC_KEY(ec_key, &mKeypair);
+    SuccessOrExit(error = store_EC_KEY(ec_key, &mKeypair));
     mInitialized = true;
-    ec_key       = nullptr;
 
 exit:
     if (ec_key != nullptr)
@@ -487,7 +472,9 @@ CHIP_ERROR P256Keypair::Serialize(P256SerializedKeypair & output) const
 {
     CHIP_ERROR error = CHIP_NO_ERROR;
 
-    const EC_KEY * ec_key = to_const_EC_KEY(&mKeypair);
+    VerifyOrReturnError(mInitialized, CHIP_ERROR_UNINITIALIZED);
+    const EC_KEY * ec_key = EVP_PKEY_get0_EC_KEY(to_EVP_PKEY(&mKeypair));
+    VerifyOrReturnError(ec_key != nullptr, CHIP_ERROR_INTERNAL);
     uint8_t privkey[kP256_PrivateKey_Length];
 
     int privkey_size          = 0;
@@ -563,9 +550,8 @@ CHIP_ERROR P256Keypair::Deserialize(P256SerializedKeypair & input)
     result = EC_KEY_set_private_key(ec_key, pvt_key);
     VerifyOrExit(result == 1, error = CHIP_ERROR_INTERNAL);
 
-    from_EC_KEY(ec_key, &mKeypair);
+    SuccessOrExit(error = store_EC_KEY(ec_key, &mKeypair));
     mInitialized = true;
-    ec_key       = nullptr;
 
 exit:
     if (ec_key != nullptr)
@@ -641,9 +627,8 @@ CHIP_ERROR P256Keypair::InitializeFromBitsOrReject(FixedByteSpan<kP256_PrivateKe
 
     SuccessOrExit(error = P256PublicKeyFromECKey(ec_key, mPublicKey));
 
-    from_EC_KEY(ec_key, &mKeypair);
+    SuccessOrExit(error = store_EC_KEY(ec_key, &mKeypair));
     mInitialized = true;
-    ec_key       = nullptr;
 
 exit:
     if (ec_key != nullptr)
@@ -672,8 +657,7 @@ void P256Keypair::Clear()
 {
     if (mInitialized)
     {
-        EC_KEY * ec_key = to_EC_KEY(&mKeypair);
-        EC_KEY_free(ec_key);
+        EVP_PKEY_free(to_EVP_PKEY(&mKeypair));
         mInitialized = false;
     }
 }
@@ -693,8 +677,6 @@ CHIP_ERROR P256Keypair::NewCertificateSigningRequest(uint8_t * out_csr, size_t &
     X509_REQ * x509_req = X509_REQ_new();
     EVP_PKEY * evp_pkey = nullptr;
 
-    EC_KEY * ec_key = to_EC_KEY(&mKeypair);
-
     X509_NAME * subject = X509_NAME_new();
     VerifyOrExit(subject != nullptr, error = CHIP_ERROR_INTERNAL);
 
@@ -703,13 +685,9 @@ CHIP_ERROR P256Keypair::NewCertificateSigningRequest(uint8_t * out_csr, size_t &
     result = X509_REQ_set_version(x509_req, 0);
     VerifyOrExit(result == 1, error = CHIP_ERROR_INTERNAL);
 
-    result = EC_KEY_check_key(ec_key);
-    VerifyOrExit(result == 1, error = CHIP_ERROR_INTERNAL);
+    evp_pkey = to_EVP_PKEY(&mKeypair);
 
-    evp_pkey = EVP_PKEY_new();
-    VerifyOrExit(evp_pkey != nullptr, error = CHIP_ERROR_INTERNAL);
-
-    result = EVP_PKEY_set1_EC_KEY(evp_pkey, ec_key);
+    result = EC_KEY_check_key(EVP_PKEY_get0_EC_KEY(evp_pkey));
     VerifyOrExit(result == 1, error = CHIP_ERROR_INTERNAL);
 
     result = X509_REQ_set_pubkey(x509_req, evp_pkey);
@@ -734,14 +712,6 @@ CHIP_ERROR P256Keypair::NewCertificateSigningRequest(uint8_t * out_csr, size_t &
     csr_length = static_cast<size_t>(i2d_X509_REQ(x509_req, &out_csr));
 
 exit:
-    ec_key = nullptr;
-
-    if (evp_pkey != nullptr)
-    {
-        EVP_PKEY_free(evp_pkey);
-        evp_pkey = nullptr;
-    }
-
     X509_NAME_free(subject);
     subject = nullptr;
 

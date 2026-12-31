@@ -114,6 +114,10 @@ REPORT_CONFIG: ConfigDescription = {
 }
 
 
+# Each lookup takes about 22 requests.
+MAX_BASE_LOOKUPS = 20
+
+
 class SizeContext:
     """Generate reports from size artifacts."""
 
@@ -138,6 +142,23 @@ class SizeContext:
                 size_artifacts[a.group] = {}
             size_artifacts[a.group][a.commit] = a
             log.debug("ASG: artifact %d '%s'", a.id, a.name)
+
+        # The listing covers only recent artifacts, and a parent can be older.
+        reports_without_parent = [
+            report
+            for group_reports in size_artifacts.values()
+            for report in group_reports.values()
+            if report.event == 'pull_request' and self.should_report(report.event)
+            and report.parent not in group_reports
+        ]
+        reports_without_parent.sort(key=lambda report: report.created_at, reverse=True)
+        missing_parents = list(dict.fromkeys(report.parent for report in reports_without_parent))
+        if len(missing_parents) > MAX_BASE_LOOKUPS:
+            log.warning("Looking up %d of %d missing base commits",
+                        MAX_BASE_LOOKUPS, len(missing_parents))
+        for parent_commit in missing_parents[:MAX_BASE_LOOKUPS]:
+            for a in self.gh.get_size_artifacts_for_push(parent_commit):
+                size_artifacts.setdefault(a.group, {}).setdefault(a.commit, a)
 
         # Determine required size artifacts.
         artifact_limit = self.config['github.limit-artifacts']
