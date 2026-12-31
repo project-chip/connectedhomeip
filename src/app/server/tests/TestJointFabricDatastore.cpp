@@ -6049,8 +6049,14 @@ TEST(JointFabricDatastoreTest, UpdateKeySetIsCheckedBeforeSyncQueue)
     ASSERT_EQ(store.AddPendingNode(123, "node-a"_span), CHIP_NO_ERROR);
     ASSERT_EQ(store.AddGroupKeySetEntry(MakeKeySet(11, kEpochKeyA, 1)), CHIP_NO_ERROR);
     ASSERT_EQ(store.ForceAddNodeKeySetEntry(11, 123), CHIP_NO_ERROR);
+    ASSERT_EQ(store.AddGroupKeySetEntry(MakeKeySet(0, kEpochKeyA, 1)), CHIP_NO_ERROR);
+    ASSERT_EQ(store.ForceAddNodeKeySetEntry(0, 123), CHIP_NO_ERROR);
     SeedAcls(store, JointFabricDatastore::kMaxQueuedNodeSyncs + 1);
     FillSyncQueue(store, delegate);
+
+    auto withoutIpk = MakeKeySet(0, kEpochKeyB, 1);
+    withoutIpk.epochKey0.SetNull();
+    EXPECT_EQ(store.UpdateGroupKeySetEntry(withoutIpk), CHIP_IM_GLOBAL_STATUS(ConstraintError));
 
     auto unsendable = MakeKeySet(11, kEpochKeyB, 0);
     EXPECT_EQ(store.UpdateGroupKeySetEntry(unsendable), CHIP_IM_GLOBAL_STATUS(ConstraintError));
