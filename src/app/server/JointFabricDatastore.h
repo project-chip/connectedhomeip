@@ -24,6 +24,7 @@
 #include <crypto/CHIPCryptoPAL.h>
 #include <deque>
 #include <functional>
+#include <lib/core/CHIPConfig.h>
 #include <lib/core/CHIPPersistentStorageDelegate.h>
 #include <lib/core/CHIPVendorIdentifiers.hpp>
 #include <lib/core/DataModelTypes.h>
@@ -292,6 +293,32 @@ private:
 class JointFabricDatastore
 {
 public:
+    static constexpr size_t kMaxNodes                  = CHIP_CONFIG_JFDS_MAX_NODES;
+    static constexpr size_t kMaxAdminNodes             = CHIP_CONFIG_JFDS_MAX_ADMINS;
+    static constexpr size_t kMaxGroupKeySet            = CHIP_CONFIG_JFDS_MAX_GROUP_KEY_SETS;
+    static constexpr size_t kMaxNodeKeySetEntries      = CHIP_CONFIG_JFDS_MAX_NODE_KEY_SET_ENTRIES;
+    static constexpr size_t kMaxEndpointEntries        = CHIP_CONFIG_JFDS_MAX_ENDPOINT_ENTRIES;
+    static constexpr size_t kMaxEndpointGroupIDEntries = CHIP_CONFIG_JFDS_MAX_ENDPOINT_GROUP_ID_ENTRIES;
+    static constexpr size_t kMaxEndpointBindingEntries = CHIP_CONFIG_JFDS_MAX_ENDPOINT_BINDING_ENTRIES;
+    static constexpr size_t kMaxACLEntries             = CHIP_CONFIG_JFDS_MAX_ACL_ENTRIES;
+    // Bounds a walk of the stored node list. It does not depend on kMaxNodes, so that a node list stored by a build
+    // with a higher limit still loads.
+    static constexpr size_t kMaxStoredNodeListLength = UINT16_MAX;
+    static_assert(kMaxNodes <= kMaxStoredNodeListLength, "CHIP_CONFIG_JFDS_MAX_NODES must be at most 65535");
+
+    // The lists that have a limit, as reported to Listener::OnStorageLimitReached.
+    enum class DatastoreList : uint8_t
+    {
+        kNodes,
+        kAdmins,
+        kGroupKeySets,
+        kNodeKeySets,
+        kEndpoints,
+        kEndpointGroupIDs,
+        kEndpointBindings,
+        kACLs,
+    };
+
     static JointFabricDatastore & GetInstance()
     {
         static JointFabricDatastore sInstance;
@@ -609,6 +636,9 @@ public:
     /**
      * Used to notify of changes in the node list and more TODO.
      */
+    /**
+     * Callbacks must not add or remove listeners: the datastore follows the list while it notifies.
+     */
     class Listener
     {
     public:
@@ -618,6 +648,12 @@ public:
          * Notifies of a change in the node list.
          */
         virtual void MarkNodeListChanged() = 0;
+
+        /**
+         * Notifies that `list` is at its limit, so a command failed with RESOURCE_EXHAUSTED or RefreshNode could not add an
+         * entry. The cluster requires the user to be told, so that entries can be freed.
+         */
+        virtual void OnStorageLimitReached(DatastoreList list) {}
 
     private:
         Listener * mNext = nullptr;
@@ -675,12 +711,7 @@ private:
         Crypto::SensitiveDataBuffer<Credentials::kMaxDERCertLength> icac;
     };
 
-    static constexpr size_t kMaxNodes            = 256;
-    static constexpr size_t kMaxAdminNodes       = 32;
-    static constexpr size_t kMaxGroups           = kMaxNodes / 16;
-    static constexpr size_t kMaxGroupKeySet      = kMaxGroups * 16;
     static constexpr size_t kMaxFriendlyNameSize = 32;
-    static constexpr size_t kMaxACLs             = 64;
 
     uint8_t mAnchorRootCA[Credentials::kMaxDERCertLength] = { 0 };
     size_t mAnchorRootCALength                            = 0;
@@ -822,7 +853,7 @@ private:
         }
 
         NodeEntryRecord record(list.firstEntry);
-        for (size_t i = 0; i < kMaxNodes && record.entry.nodeID != kUndefinedNodeId; ++i)
+        for (size_t i = 0; i < kMaxStoredNodeListLength && record.entry.nodeID != kUndefinedNodeId; ++i)
         {
             VerifyOrReturn(record.Load(mStorageDelegate) == CHIP_NO_ERROR);
             err = record.Delete(mStorageDelegate);
@@ -1065,6 +1096,17 @@ private:
     CHIP_ERROR QueueNodeKeySetSyncs(const std::vector<NodeId> & nodeIds, uint16_t groupKeySetId);
     // Nodes with an endpoint in `groupId`.
     std::unordered_set<NodeId> NodesInGroup(GroupId groupId) const;
+    // True if NodeKeySetList has room for an entry of `groupKeySetId` for each node in the group that lacks one.
+    bool HasNodeKeySetRoom(GroupId groupId, uint16_t groupKeySetId) const;
+    // Erases one of the refreshing node's entries whose sync failed for good, recording a tombstone if it was being
+    // removed. Returns false if there is none. The refresh triage drops these entries anyway, so a refresh that needs
+    // room in a full list drops one early.
+    template <typename Entries>
+    bool DropUnrecoverableEntry(Entries & entries);
+    // Logs and notifies the listeners that `list` is full.
+    void NotifyStorageLimitReached(DatastoreList list);
+    // Calls NotifyStorageLimitReached, then returns RESOURCE_EXHAUSTED.
+    CHIP_ERROR StorageLimitReached(DatastoreList list);
     CHIP_ERROR AddNodeKeySetEntry(GroupId groupId, uint16_t groupKeySetId);
     CHIP_ERROR RemoveNodeKeySetEntry(GroupId groupId, uint16_t groupKeySetId);
 
