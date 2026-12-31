@@ -65,12 +65,13 @@ driver. Or vice versa.
 ---
 
 This demo app illustrates controlling OnOff cluster (Server) attributes of an
-endpoint. For `ESP32-DevKitC`, `ESP32-WROVER-KIT_V4.1` and `ESP32C3-DevKitM`, a
-GPIO (configurable through `STATUS_LED_GPIO_NUM` in `main/main.cpp`) is updated
-through the on/off/toggle commands from the `python-controller`. For `M5Stack`,
-a virtual Green LED on the display is used for the same.
+endpoint. For `ESP32-DevKitC`, a GPIO (configurable through
+`CONFIG_STATUS_LED_GPIO_NUM` in menuconfig) is updated through the on/off/toggle
+commands from the `python-controller`. For `ESP32C3-DevKitM`, the on-board LED
+shows the actual effect of the commands; on `ESP32-DevKitC` connect an external
+LED to the GPIO set by `CONFIG_STATUS_LED_GPIO_NUM`. On boards without an LED,
+read the attribute instead:
 
-If you wish to see the actual effect of the commands on `ESP32-DevKitC`,
-`ESP32-WROVER-KIT_V4.1`, you will have to connect an external LED to GPIO
-`STATUS_LED_GPIO_NUM`. For `ESP32C3-DevKitM`, the on-board LED will show the
-actual effect of the commands.
+```
+$ ./out/debug/chip-tool onoff read on-off <NODE ID> <ENDPOINT>
+```
