@@ -289,7 +289,11 @@ struct ContextSnapshot {
         [item cancel];
         return;
     }
-    [_items addObject:item];
+    NSUInteger index = [self _enqueueIndexForWorkItem:item];
+    [_items insertObject:item atIndex:index];
+    if (index < _items.count - 1) {
+        MTR_LOG("MTRAsyncWorkQueue<%@> user command work item [%llu] queued at index %lu, ahead of %lu unstarted reads", context.description, item.uniqueID, static_cast<unsigned long>(index), static_cast<unsigned long>(_items.count - 1 - index));
+    }
 
     if (description) {
         // Logging the description once is enough because other log messages
@@ -301,6 +305,35 @@ struct ContextSnapshot {
     }
 
     [self _callNextReadyWorkItemWithContext:context];
+}
+
+// Where a newly enqueued item goes (queue lock held): the end of the queue, except that a user command goes right after
+// a queued or running session setup item, and after user commands already placed there, when everything behind that
+// point is a read that has not started.
+- (NSUInteger)_enqueueIndexForWorkItem:(MTRAsyncWorkItem *)item
+{
+    NSUInteger count = _items.count;
+    if (item.ordering != MTRAsyncWorkItemOrderingUserCommand) {
+        return count;
+    }
+
+    // Items at indexes below _runningWorkItemCount have started; a user command never goes ahead of one.
+    NSUInteger index = count;
+    while (index > _runningWorkItemCount && _items[index - 1].ordering == MTRAsyncWorkItemOrderingOvertakable) {
+        index--;
+    }
+    if (index == count) {
+        return count;
+    }
+
+    NSUInteger anchor = index;
+    while (anchor > 0 && _items[anchor - 1].ordering == MTRAsyncWorkItemOrderingUserCommand) {
+        anchor--;
+    }
+    if (anchor == 0 || _items[anchor - 1].ordering != MTRAsyncWorkItemOrderingSessionSetup) {
+        return count;
+    }
+    return index;
 }
 
 - (void)invalidate
