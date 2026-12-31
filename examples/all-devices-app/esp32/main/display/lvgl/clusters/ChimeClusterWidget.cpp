@@ -129,7 +129,7 @@ lv_obj_t * CreateChimeClusterWidget(lv_obj_t * parent, Chime & device)
         uint8_t soundId                                                  = 0;
         char nameBuf[Clusters::ChimeCluster::kMaxChimeSoundNameSize + 1] = {};
         MutableCharSpan nameSpan(nameBuf, Clusters::ChimeCluster::kMaxChimeSoundNameSize);
-        if (device.GetChimeSoundByIndex(idx, soundId, nameSpan) != CHIP_NO_ERROR)
+        if (device.ChimeDelegate().GetChimeSoundByIndex(idx, soundId, nameSpan) != CHIP_NO_ERROR)
         {
             break;
         }
@@ -176,7 +176,8 @@ lv_obj_t * CreateChimeClusterWidget(lv_obj_t * parent, Chime & device)
             DeviceLayer::SystemLayer().ScheduleLambda([devPtr]() {
                 if (devPtr->ChimeCluster().GetEnabled())
                 {
-                    LogCommandFailure("PlayChimeSound", devPtr->PlayChimeSound(devPtr->ChimeCluster().GetSelectedChime()));
+                    LogCommandFailure("PlayChimeSound",
+                                      devPtr->ChimeDelegate().PlayChimeSound(devPtr->ChimeCluster().GetSelectedChime()));
                 }
             });
         },
