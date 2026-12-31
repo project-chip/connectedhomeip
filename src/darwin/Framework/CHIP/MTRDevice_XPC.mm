@@ -882,11 +882,12 @@ MTR_DEVICE_COMPLEX_REMOTE_XPC_GETTER(_unvalidatedReadAttributePaths
     }
 
     // The time spent held on this side counts against the token's timeout; if none is left, the invoke is not sent.
+    // A remainder under 1 ms goes to the server as its 1 ms minimum.
     NSNumber * queueTimeout = nil;
     if (userInvokeToken.timeoutMs != nil) {
         double heldMs = (double) (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - invokeTimeNs) / NSEC_PER_MSEC;
         double remainingMs = MTRClampedNumber(userInvokeToken.timeoutMs, @(1), @(UINT32_MAX)).doubleValue - heldMs;
-        if (remainingMs < 1) {
+        if (remainingMs <= 0) {
             MTR_LOG_ERROR("%@ user invoke for (%@, %@, %@) timed out: its token's timeout passed while it was held", self, endpointID, clusterID, commandID);
             failLocally(MTRErrorCodeTimeout);
             return;

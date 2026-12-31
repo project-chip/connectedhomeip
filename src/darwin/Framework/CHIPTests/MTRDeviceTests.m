@@ -11223,4 +11223,21 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     [controller shutdown];
 }
 
+- (void)test024_UserInvokeTokenOneMillisecondTimeoutIsSent
+{
+    __auto_type * server = [[MTRXPCValidationTestServer alloc] init];
+    __auto_type * controller = [self createControllerWithServer:server];
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(kDeviceId1) controller:controller];
+    [self _waitForConnectionToServer:server advertisingUserInvokeTokens:@YES controller:controller];
+    server.tokenInvokeReply = @[ @{ MTRCommandPathKey : [MTRCommandPath commandPathWithEndpointID:@1 clusterID:@(MTRClusterIDTypeOnOffID) commandID:@(MTRCommandIDTypeClusterOnOffCommandToggleID)] } ];
+
+    // With nothing held, the smallest valid timeout still reaches the server, as its 1 ms minimum.
+    XCTestExpectation * sentDone = [self expectationWithDescription:@"Token invoke completed"];
+    [self _invokeToggleOnDevice:device token:[[MTRUserInvokeToken alloc] initWithTimeout:@(1)] expectingErrorCode:nil fulfilling:sentDone];
+    [self waitForExpectations:@[ sentDone ] timeout:kTimeoutInSeconds];
+    XCTAssertEqualObjects(server.tokenInvokeQueueTimeouts, @[ @(1) ]);
+
+    [controller shutdown];
+}
+
 @end
