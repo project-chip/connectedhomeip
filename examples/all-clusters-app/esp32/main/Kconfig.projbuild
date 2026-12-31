@@ -105,13 +105,14 @@ menu "Demo"
        default 6 if RENDEZVOUS_MODE_BLE_ON_NETWORK
 
     config STATUS_LED_GPIO_NUM
-        int
-        range 0 40
+        int "Status LED GPIO number"
+        range 0 33
         default 2 if DEVICE_TYPE_ESP32_DEVKITC         #Use LED1 (blue LED) as status LED on DevKitC
         default 2 if DEVICE_TYPE_ESP32_ETHERNET_KIT
         default 8 if DEVICE_TYPE_ESP32_C3_DEVKITM || DEVICE_TYPE_ESP32_C2_DEVKITM || DEVICE_TYPE_ESP32_C6_DEVKITC || DEVICE_TYPE_ESP32_S31_DEVKITC || DEVICE_TYPE_ESP32_H2_DEVKITM || DEVICE_TYPE_ESP32_H21_DEVKITM || DEVICE_TYPE_ESP32_H4_DEVKITM || DEVICE_TYPE_ESP32_P4_FUNCTION_EV_BOARD
         help
-            Each board has a status led, define its pin number.
+            Each board has a status led, define its pin number. The pin must be
+            output capable; GPIO 34-39 on the ESP32 are input only.
 
 endmenu
 
