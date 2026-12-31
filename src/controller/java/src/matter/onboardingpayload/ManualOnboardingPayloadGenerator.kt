@@ -17,6 +17,8 @@
 
 package matter.onboardingpayload
 
+import java.util.Locale
+
 class ManualOnboardingPayloadGenerator(private val payloadContents: OnboardingPayload) {
   private var skipPayloadValidation = false
   private var forceShortCode = false
@@ -184,6 +186,6 @@ class ManualOnboardingPayloadGenerator(private val payloadContents: OnboardingPa
       throw OnboardingPayloadException("The outBuffer has insufficient size")
     }
 
-    String.format("%0${len}d", number).toCharArray(buffer, offset, 0, len)
+    String.format(Locale.ROOT, "%0${len}d", number).toCharArray(buffer, offset, 0, len)
   }
 }
