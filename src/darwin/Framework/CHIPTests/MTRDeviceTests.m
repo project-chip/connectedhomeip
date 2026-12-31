@@ -6827,6 +6827,55 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     XCTAssertNotNil(token);
 }
 
+- (void)test045q_UnsubscribedReadQueuesSessionSetupFirst
+{
+    // No delegate, so no subscription and no CASE session the device knows of.
+    __auto_type * device = [MTRDevice deviceWithNodeID:kDeviceId1 deviceController:sController];
+
+    dispatch_block_t releaseQueue = [self holdWorkQueueOfDevice:device];
+    XCTAssertEqual(device.asyncWorkQueue.itemCount, 1);
+    [device readAttributeWithEndpointID:@1 clusterID:@(MTRClusterIDTypeOnOffID) attributeID:@(MTRAttributeIDTypeClusterOnOffAttributeOnOffID) params:nil];
+
+    // The blocker, then a session setup item, then the read.
+    XCTAssertEqual(device.asyncWorkQueue.itemCount, 3);
+    releaseQueue();
+}
+
+- (void)test045r_UserInvokeRunsAheadOfReadsWaitingForSession
+{
+    __auto_type * device = [MTRDevice deviceWithNodeID:kDeviceId1 deviceController:sController];
+
+    dispatch_block_t releaseQueue = [self holdWorkQueueOfDevice:device];
+    [device readAttributeWithEndpointID:@1 clusterID:@(MTRClusterIDTypeOnOffID) attributeID:@(MTRAttributeIDTypeClusterOnOffAttributeOnOffID) params:nil];
+
+    // A later read, queued before the user command is made.
+    XCTestExpectation * laterReadStarted = [self expectationWithDescription:@"Later read started"];
+    MTRAsyncWorkItem * laterRead = [[MTRAsyncWorkItem alloc] initWithQueue:dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0)];
+    laterRead.ordering = MTRAsyncWorkItemOrderingOvertakable;
+    [laterRead setReadyHandler:^(id readDevice, NSInteger retryCount, MTRAsyncWorkCompletionBlock workCompletion) {
+        [laterReadStarted fulfill];
+        workCompletion(MTRAsyncWorkComplete);
+    }];
+    [device.asyncWorkQueue enqueueWorkItem:laterRead description:@"Later read"];
+
+    XCTestExpectation * invokeDone = [self expectationWithDescription:@"User invoke completed"];
+    [self invokeToggleOnDevice:device token:[[MTRUserInvokeToken alloc] initWithTimeout:nil] completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+        XCTAssertNil(error);
+        [invokeDone fulfill];
+    }];
+    releaseQueue();
+
+    // The user command goes right after the session setup, ahead of both reads.
+    [self waitForExpectations:@[ invokeDone, laterReadStarted ] timeout:kTimeoutInSeconds enforceOrder:YES];
+
+    // Toggle back.
+    XCTestExpectation * restoreDone = [self expectationWithDescription:@"Toggle back"];
+    [self invokeToggleOnDevice:device token:nil completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+        [restoreDone fulfill];
+    }];
+    [self waitForExpectations:@[ restoreDone ] timeout:kTimeoutInSeconds];
+}
+
 - (void)test046_MTRCommandWithRequiredResponseEncoding
 {
     // Basic test with no command fields or required response.
