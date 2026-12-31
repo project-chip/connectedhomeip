@@ -65,6 +65,9 @@ config ALL_DEVICES_DEVICE_COMMISSIONING_PROXY
 config ALL_DEVICES_DEVICE_CONTACT_SENSOR
 	bool "Contact sensor"
 
+config ALL_DEVICES_DEVICE_CONTROL_BRIDGE
+	bool "Control bridge"
+
 config ALL_DEVICES_DEVICE_COOKTOP
 	bool "Cooktop"
 
@@ -85,6 +88,9 @@ config ALL_DEVICES_DEVICE_DISHWASHER
 
 config ALL_DEVICES_DEVICE_DOORBELL
 	bool "Doorbell"
+
+config ALL_DEVICES_DEVICE_DOOR_LOCK_CONTROLLER
+	bool "Door lock controller"
 
 config ALL_DEVICES_DEVICE_ELECTRICAL_ENERGY_TARIFF
 	bool "Electrical energy tariff"
@@ -173,6 +179,9 @@ config ALL_DEVICES_DEVICE_PRESSURE_SENSOR
 
 config ALL_DEVICES_DEVICE_PROXIMITY_RANGER
 	bool "Proximity ranger"
+
+config ALL_DEVICES_DEVICE_PUMP_CONTROLLER
+	bool "Pump controller"
 
 config ALL_DEVICES_DEVICE_RAIN_SENSOR
 	bool "Rain sensor"
