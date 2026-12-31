@@ -48,6 +48,12 @@ endif()
 idf_component_register(SRCS chip.c chip.cpp
                        PRIV_REQUIRES ${CHIP_REQUIRE_COMPONENTS})
 
+# ESP-Hosted (Wi-Fi and Bluetooth through a co-processor, e.g. on the ESP32-P4) is the application's
+# dependency (ESP-Hosted 3.x with esp_wifi_remote 1.x). The SDK only
+# needs its headers, for Bluetooth: take them when the application has it (from the component
+# registry, its component is named espressif__esp_hosted).
+idf_component_optional_requires(PRIVATE espressif__esp_hosted esp_hosted)
+
 # Prepare initial args file (lacking compile flags)
 # This will be saved as args.gn.in
 set(chip_gn_args "import(\"//args.gni\")\n")
