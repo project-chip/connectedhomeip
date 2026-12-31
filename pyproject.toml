@@ -20,7 +20,6 @@ exclude = [
     # Exclude submodules since we do not maintain them
     # TODO: Use exact paths once we will have a way to sync and validate them in CI
     "examples/common/QRCode/repo",
-    "examples/common/m5stack-tft/repo",
     "third_party",
     "examples/tv-casting-app/tests/",
     # TODO(#37698)
@@ -46,7 +45,6 @@ exclude = [
     "integrations/mobly/build",
     # Submodules
     "examples/common/QRCode/repo",
-    "examples/common/m5stack-tft/repo",
     "third_party",
 ]
 

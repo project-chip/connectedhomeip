@@ -19,7 +19,8 @@ import itertools
 import logging
 import os
 import subprocess
-from collections.abc import Iterable, Mapping
+import time
+from collections.abc import Callable, Iterable, Mapping
 
 import dateutil  # type: ignore
 import dateutil.parser  # type: ignore
@@ -27,6 +28,13 @@ import ghapi.all  # type: ignore
 from memdf import Config, ConfigDescription
 
 log = logging.getLogger(__name__)
+
+QUERY_ATTEMPTS = 3
+QUERY_RETRY_SECONDS = 2
+MAX_CONSECUTIVE_FAILED_PAGES = 3
+
+# Workflows that upload size artifacts have paths starting with this.
+SIZE_WORKFLOW_PREFIX = '.github/workflows/examples-'
 
 
 def postprocess_config(config: Config, _key: str, _info: Mapping) -> None:
@@ -107,6 +115,26 @@ class Gh:
     def __bool__(self):
         return self.ghapi is not None
 
+    def _query(self, operation: Callable, *args, **kwargs):
+        """Return the response to a GitHub query, or None if it fails.
+
+        GitHub intermittently answers artifact queries with HTTP 500 for
+        repositories that have many artifacts, so server errors are retried.
+        """
+        for attempt in range(1, QUERY_ATTEMPTS + 1):
+            try:
+                return operation(*args, **kwargs)
+            except Exception as e:
+                log.warning("GitHub query %r %r failed (attempt %d of %d): %r",
+                            args, kwargs, attempt, QUERY_ATTEMPTS, e)
+                # ghapi v2+ sets status_code; v1 raises HTTPError, which has code.
+                status = getattr(e, 'status_code', None) or getattr(e, 'code', None)
+                if isinstance(status, int) and status < 500:
+                    break
+                if attempt < QUERY_ATTEMPTS:
+                    time.sleep(QUERY_RETRY_SECONDS)
+        return None
+
     def get_comments_for_pr(self, pr: int):
         """Iterate PR comments."""
         assert self.ghapi
@@ -135,25 +163,48 @@ class Gh:
             per_page = self.config['github.artifacts-per-page'] or 100
 
         assert self.ghapi
-        try:
-            for page, i in enumerate(_sync_paged(
-                    self.ghapi.actions.list_artifacts_for_repo,
-                    per_page=per_page)):
-                if not i.artifacts:
+        failed_pages = 0
+        for page in itertools.count(1):
+            response = self._query(self.ghapi.actions.list_artifacts_for_repo,
+                                   per_page=per_page, page=page)
+            if response:
+                if not response.artifacts:
                     break
-                yield from i.artifacts
+                failed_pages = 0
+                yield from response.artifacts
                 log.debug("ASP: artifact page %d of %d", page, page_limit)
-                if page_limit and page >= page_limit:
+            else:
+                failed_pages += 1
+                if failed_pages >= MAX_CONSECUTIVE_FAILED_PAGES:
+                    log.error("Artifact listing stopped at page %d", page)
                     break
-        except Exception as e:
-            log.exception("Failed to get artifact list: %r", e)
+            if page_limit and page >= page_limit:
+                break
 
     def get_size_artifacts(self,
                            page_limit: int = -1,
                            per_page: int = -1,
                            label: str = ''):
         """Iterate size artifact descriptions."""
-        for a in self.get_artifacts(page_limit, per_page):
+        yield from self._select_size_artifacts(
+            self.get_artifacts(page_limit, per_page), label)
+
+    def get_size_artifacts_for_push(self, commit: str):
+        """Iterate descriptions of size artifacts built from a pushed commit."""
+        assert self.ghapi
+        response = self._query(self.ghapi.actions.list_workflow_runs_for_repo,
+                               head_sha=commit, event='push', per_page=100)
+        for run in response.workflow_runs if response else []:
+            if run.path.startswith(SIZE_WORKFLOW_PREFIX):
+                listing = self._query(self.ghapi.actions.list_workflow_run_artifacts,
+                                      run.id, per_page=100)
+                if listing:
+                    yield from self._select_size_artifacts(listing.artifacts)
+
+    @staticmethod
+    def _select_size_artifacts(artifacts: Iterable, label: str = ''):
+        """Iterate the size artifacts among the given artifact descriptions."""
+        for a in artifacts:
             # Size artifacts have names of the form:
             #   Size,{group},{pr},{commit_hash},{parent_hash}[,{event}]
             # This information is added to the attribute record from GitHub.
