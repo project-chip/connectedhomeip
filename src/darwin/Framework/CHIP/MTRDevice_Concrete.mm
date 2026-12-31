@@ -467,6 +467,9 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     NSUInteger _unitTestEventsReportedSinceLastCheck;
 #endif
 
+    // The session setup work item queued and not yet finished, if any. Protected by _lock.
+    MTRAsyncWorkItem * _pendingSessionSetupWorkItem;
+
     // _deviceCachePrimed is true if we have the data that comes from an initial
     // subscription priming report (whether it came from storage or from our
     // subscription).
@@ -1361,6 +1364,57 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 }
 
 // Notification that read-through was skipped for an attribute read.
+// Queues a work item that sets up a CASE session to the device before the work item about to be queued, unless the device
+// has a subscription, which needs that session, or such an item is already queued or running. A user command can then be
+// queued right after it, ahead of reads that will use the session.
+- (void)_enqueueSessionSetupWorkItemIfNeeded
+{
+    MTRAsyncWorkItem * workItem;
+    {
+        std::lock_guard lock(_lock);
+        if (HaveSubscriptionEstablishedRightNow(_internalDeviceState) || _pendingSessionSetupWorkItem != nil) {
+            return;
+        }
+        workItem = [[MTRAsyncWorkItem alloc] initWithQueue:self.queue];
+        workItem.ordering = MTRAsyncWorkItemOrderingSessionSetup;
+        _pendingSessionSetupWorkItem = workItem;
+    }
+
+    uint64_t workItemID = workItem.uniqueID;
+    mtr_weakify(self);
+    auto clearPending = ^{
+        mtr_strongify(self);
+        VerifyOrReturn(self);
+        std::lock_guard lock(self->_lock);
+        if (self->_pendingSessionSetupWorkItem.uniqueID == workItemID) {
+            self->_pendingSessionSetupWorkItem = nil;
+        }
+    };
+    [workItem setReadyHandler:^(MTRDevice_Concrete * self, NSInteger retryCount, MTRAsyncWorkCompletionBlock workCompletion) {
+        // Any result ends the item: an item behind it that still has no session gets one itself.
+        MTRDeviceController_Concrete * controller = self._concreteController;
+        if (controller == nil) {
+            clearPending();
+            workCompletion(MTRAsyncWorkComplete);
+            return;
+        }
+        [controller getSessionForNode:self.nodeID.unsignedLongLongValue
+                           completion:^(chip::Messaging::ExchangeManager * _Nullable exchangeManager,
+                               const chip::Optional<chip::SessionHandle> & session, NSError * _Nullable error,
+                               NSNumber * _Nullable retryDelay) {
+                               if (error != nil) {
+                                   MTR_LOG("%@ session setup work item [%llu] got no session: %@", self, workItemID, error);
+                               }
+                               clearPending();
+                               workCompletion(MTRAsyncWorkComplete);
+                           }];
+    }];
+    [workItem setCancelHandler:^{
+        clearPending();
+    }];
+    [_asyncWorkQueue enqueueWorkItem:workItem description:@"set up CASE session"];
+}
+
 - (void)_readThroughSkipped
 {
     std::lock_guard lock(_lock);
@@ -3705,6 +3759,7 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
 
         // Create work item, set ready handler to perform task, then enqueue the work
         MTRAsyncWorkItem * workItem = [[MTRAsyncWorkItem alloc] initWithQueue:self.queue];
+        workItem.ordering = MTRAsyncWorkItemOrderingOvertakable;
         uint64_t workItemID = workItem.uniqueID; // capture only the ID, not the work item
         NSNumber * nodeID = [self nodeID];
 
@@ -3788,6 +3843,7 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
                             }
                         }];
         }];
+        [self _enqueueSessionSetupWorkItemIfNeeded];
         [_asyncWorkQueue enqueueWorkItem:workItem descriptionWithFormat:@"read %@ 0x%llx (%@) 0x%llx (%@)",
                                                   endpointID,
                                                   clusterID.unsignedLongLongValue, MTRClusterNameForID(static_cast<MTRClusterIDType>(clusterID.unsignedLongLongValue)),
@@ -3924,6 +3980,7 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
                                    completion(MTRAsyncWorkComplete);
                                }];
     }];
+    [self _enqueueSessionSetupWorkItemIfNeeded];
     [_asyncWorkQueue enqueueWorkItem:workItem descriptionWithFormat:@"write %@ 0x%llx (%@) 0x%llx (%@): %@",
                                               endpointID,
                                               clusterID.unsignedLongLongValue, MTRClusterNameForID(static_cast<MTRClusterIDType>(clusterID.unsignedLongLongValue)),
@@ -4086,6 +4143,9 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
         }
     }
     MTRAsyncWorkItem * workItem = [[MTRAsyncWorkItem alloc] initWithQueue:self.queue];
+    if (userInvokeToken != nil) {
+        workItem.ordering = MTRAsyncWorkItemOrderingUserCommand;
+    }
     uint64_t workItemID = workItem.uniqueID; // capture only the ID, not the work item
     // The command operation will install a duplicate check handler, to return NO for "isDuplicate". Since a command operation may
     // change values, only read requests after this should be considered for duplicate requests.
@@ -4205,6 +4265,7 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
             completeIfUnsent(MTRErrorCodeCancelled);
         }];
     }
+    [self _enqueueSessionSetupWorkItemIfNeeded];
     [_asyncWorkQueue enqueueWorkItem:workItem descriptionWithFormat:@"invoke %@ 0x%llx (%@) 0x%llx (%@): %@",
                                               endpointID,
                                               clusterID.unsignedLongLongValue, MTRClusterNameForID(static_cast<MTRClusterIDType>(clusterID.unsignedLongLongValue)),
@@ -4319,6 +4380,7 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
                                                                     completion:workDone];
                                               }];
     }];
+    [self _enqueueSessionSetupWorkItemIfNeeded];
     [_asyncWorkQueue enqueueWorkItem:workItem descriptionWithFormat:@"invokeCommands (%llu groups)", static_cast<unsigned long long>(commands.count)];
 }
 
