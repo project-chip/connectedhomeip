@@ -4230,6 +4230,36 @@ TEST(JointFabricDatastoreTest, UpdateGroupSplitThatCannotGetAListIdChangesNothin
     EXPECT_TRUE(delegate.syncCalls.empty());
 }
 
+// Each split gets its own ListID: with one ListID free, two splits fail the command.
+TEST(JointFabricDatastoreTest, UpdateGroupSplitsDoNotShareAListId)
+{
+    StoredDatastore store;
+    TrackingDelegate delegate;
+    ASSERT_EQ(store.SetDelegate(&delegate), CHIP_NO_ERROR);
+    SetUpCatGroup(store);
+    const NodeId catSubject = NodeIdFromCASEAuthTag(0x2345'0001);
+    SeedAcl(store, 123, 5, Privilege::kOperate, AuthMode::kCase, { catSubject, 0xDEADBEEF }, State::kCommitted);
+    SeedAcl(store, 123, 6, Privilege::kOperate, AuthMode::kCase, { catSubject, 0xFEEDFACE }, State::kCommitted);
+    for (uint32_t id = 8; id <= UINT16_MAX; ++id)
+    {
+        datastore::EndpointBindingEntryStruct entry;
+        entry.nodeID = 0xB;
+        entry.listID = static_cast<uint16_t>(id);
+        store.GetEndpointBindingList().push_back(entry);
+    }
+    for (uint16_t id = 1; id < 5; ++id)
+    {
+        datastore::EndpointBindingEntryStruct entry;
+        entry.nodeID = 0xB;
+        entry.listID = id;
+        store.GetEndpointBindingList().push_back(entry);
+    }
+
+    EXPECT_EQ(UpdateCatGroup(store, std::nullopt, std::nullopt, Privilege::kManage), CHIP_IM_GLOBAL_STATUS(ResourceExhausted));
+    EXPECT_EQ(store.GetNodeACLList().size(), 2u);
+    EXPECT_TRUE(delegate.syncCalls.empty());
+}
+
 // The ACL write replaces the node's whole list, so an entry that cannot be adopted for lack of a ListID ends the refresh.
 TEST(JointFabricDatastoreTest, RefreshEndsWhenAnAdoptedAclCannotGetAListId)
 {

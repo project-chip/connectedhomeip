@@ -1026,7 +1026,8 @@ private:
     CHIP_ERROR IsNodeIdInNodeInformationEntries(NodeId nodeId);
     CHIP_ERROR IsNodeIdAndEndpointInEndpointInformationEntries(NodeId nodeId, EndpointId endpointId, size_t & index);
 
-    CHIP_ERROR GenerateAndAssignAUniqueListID(uint16_t & listId);
+    // `reserved` holds IDs assigned to entries not yet in the lists.
+    CHIP_ERROR GenerateAndAssignAUniqueListID(uint16_t & listId, Span<const uint16_t> reserved = {});
     bool BindingMatches(const Clusters::JointFabricDatastore::Structs::DatastoreBindingTargetStruct::Type & binding1,
                         const Clusters::JointFabricDatastore::Structs::DatastoreBindingTargetStruct::Type & binding2);
 

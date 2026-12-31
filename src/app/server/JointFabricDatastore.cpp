@@ -2727,9 +2727,9 @@ JointFabricDatastore::UpdateGroup(const Clusters::JointFabricDatastore::Commands
 
     // Allocated before any change, so that a failure leaves the datastore as it was and the command can be retried.
     std::vector<uint16_t> splitListIds(splits);
-    for (auto & listId : splitListIds)
+    for (size_t i = 0; i < splitListIds.size(); ++i)
     {
-        ReturnErrorOnFailure(GenerateAndAssignAUniqueListID(listId));
+        ReturnErrorOnFailure(GenerateAndAssignAUniqueListID(splitListIds[i], Span<const uint16_t>(splitListIds.data(), i)));
     }
     auto nextSplitListId = splitListIds.begin();
 
@@ -3108,11 +3108,12 @@ CHIP_ERROR JointFabricDatastore::RemoveGroupIDFromEndpointForNode(NodeId nodeId,
 
 // A removed entry's ListID is not given again until the IDs wrap, so a stale remove from another Administrator can't
 // remove a different entry.
-CHIP_ERROR JointFabricDatastore::GenerateAndAssignAUniqueListID(uint16_t & listId)
+CHIP_ERROR JointFabricDatastore::GenerateAndAssignAUniqueListID(uint16_t & listId, Span<const uint16_t> reserved)
 {
-    auto inUse = [this](uint16_t id) {
+    auto inUse = [this, reserved](uint16_t id) {
         auto matches = [id](const auto & entry) { return entry.listID == id; };
-        return std::any_of(mACLEntries.begin(), mACLEntries.end(), matches) ||
+        return std::find(reserved.begin(), reserved.end(), id) != reserved.end() ||
+            std::any_of(mACLEntries.begin(), mACLEntries.end(), matches) ||
             std::any_of(mEndpointBindingEntries.begin(), mEndpointBindingEntries.end(), matches) ||
             std::any_of(mBindingTombstones.begin(), mBindingTombstones.end(), matches);
     };
