@@ -370,6 +370,43 @@ private:
                                                                            const ConcreteCommandPath & path);
     Protocols::InteractionModel::Status HandleClearCredential(const DataModel::InvokeRequest & request,
                                                               const Commands::ClearCredential::DecodableType & commandData);
+
+    /// Schedule command handlers. Schedule slots are 1-based ScheduleIndex;
+    /// only the Get* handlers carry a response (returning nullopt after it,
+    /// mirroring HandleGetCredentialStatus); the Set/Clear paths return the
+    /// interaction-model status. Holiday schedules are node-wide (no user
+    /// index and no LockUserChange events).
+    Protocols::InteractionModel::Status HandleSetWeekDaySchedule(const DataModel::InvokeRequest & request,
+                                                                 ScheduleIndex weekDayIndex, UserIndex userIndex,
+                                                                 chip::BitMask<DaysMaskMap> daysMask, uint8_t startHour,
+                                                                 uint8_t startMinute, uint8_t endHour, uint8_t endMinute);
+    std::optional<DataModel::ActionReturnStatus> HandleGetWeekDaySchedule(ScheduleIndex weekDayIndex, UserIndex userIndex,
+                                                                          CommandHandler * handler,
+                                                                          const ConcreteCommandPath & path);
+    Protocols::InteractionModel::Status HandleClearWeekDaySchedule(const DataModel::InvokeRequest & request,
+                                                                   ScheduleIndex weekDayIndex, UserIndex userIndex);
+
+    Protocols::InteractionModel::Status HandleSetYearDaySchedule(const DataModel::InvokeRequest & request,
+                                                                 ScheduleIndex yearDayIndex, UserIndex userIndex,
+                                                                 uint32_t localStartTime, uint32_t localEndTime);
+    std::optional<DataModel::ActionReturnStatus> HandleGetYearDaySchedule(ScheduleIndex yearDayIndex, UserIndex userIndex,
+                                                                          CommandHandler * handler,
+                                                                          const ConcreteCommandPath & path);
+    Protocols::InteractionModel::Status HandleClearYearDaySchedule(const DataModel::InvokeRequest & request,
+                                                                   ScheduleIndex yearDayIndex, UserIndex userIndex);
+
+    Protocols::InteractionModel::Status HandleSetHolidaySchedule(ScheduleIndex holidayIndex, uint32_t localStartTime,
+                                                                 uint32_t localEndTime, OperatingModeEnum operatingMode);
+    std::optional<DataModel::ActionReturnStatus> HandleGetHolidaySchedule(ScheduleIndex holidayIndex, CommandHandler * handler,
+                                                                          const ConcreteCommandPath & path);
+    Protocols::InteractionModel::Status HandleClearHolidaySchedule(ScheduleIndex holidayIndex);
+
+    /// Aliro reader provisioning (mustUseTimedInvoke per the model). The
+    /// handlers report CHIP_ERROR through DataModel::ActionReturnStatus.
+    DataModel::ActionReturnStatus HandleSetAliroReaderConfig(const ByteSpan & signingKey, const ByteSpan & verificationKey,
+                                                             const ByteSpan & groupIdentifier,
+                                                             const Optional<ByteSpan> & groupResolvingKey);
+    DataModel::ActionReturnStatus HandleClearAliroReaderConfig();
     // ---- Command helpers (ported from the ember implementation) -----------------
 
     /// True when the user management feature is enabled (also required for
@@ -380,6 +417,10 @@ private:
     bool SupportsFingers() const { return mFeatures.Has(Feature::kFingerCredentials); }
     bool SupportsFace() const { return mFeatures.Has(Feature::kFaceCredentials); }
     bool SupportsAliroProvisioning() const { return mFeatures.Has(Feature::kAliroProvisioning); }
+    bool SupportsAliroBLEUWB() const { return mFeatures.Has(Feature::kAliroBLEUWB); }
+    bool SupportsWeekDaySchedules() const { return mFeatures.Has(Feature::kWeekDayAccessSchedules); }
+    bool SupportsYearDaySchedules() const { return mFeatures.Has(Feature::kYearDayAccessSchedules); }
+    bool SupportsHolidaySchedules() const { return mFeatures.Has(Feature::kHolidaySchedules); }
 
     bool UserIndexValid(UserIndex userIndex) const;
     bool UserIndexValid(UserIndex userIndex, uint16_t & maxNumberOfUsers) const;
@@ -397,6 +438,11 @@ private:
     /// wrap around. The per-user credential limit is a uint8_t and cannot
     /// reach the sentinel.
     bool CredentialCapacityValid() const;
+
+    /// True when none of the schedule capacities reaches the clear-all
+    /// wildcard (0xFE, the wire max is 0xFD): capacities at the sentinel
+    /// would make the bulk-clear scans wrap or miss the top slot.
+    bool ScheduleCapacityValid() const;
 
     /// Sets userIndex to the first occupied slot at or after startIndex, or the
     /// invalid index when no occupied slot exists. Returns CHIP_ERROR_INTERNAL
@@ -418,6 +464,20 @@ private:
     CHIP_ERROR FindUnoccupiedUserSlot(uint16_t & userIndex) const;
     CHIP_ERROR FindUnoccupiedUserSlot(uint16_t startIndex, uint16_t & userIndex) const;
     bool CredentialIndexValid(CredentialTypeEnum type, uint16_t credentialIndex, uint16_t & maxNumberOfCredentials) const;
+
+    /// Distinguishes a delegate lookup failure (returned as CHIP_ERROR, with
+    /// exists left false) from a nonexistent user (exists=false), unlike a
+    /// plain bool read: schedule responses reserve kNotFound for absence.
+    CHIP_ERROR UserExists(UserIndex userIndex, bool & exists) const;
+    bool WeekDayIndexValid(ScheduleIndex weekDayIndex) const;
+    bool YearDayIndexValid(ScheduleIndex yearDayIndex) const;
+    bool HolidayIndexValid(ScheduleIndex holidayIndex) const;
+    DlStatus ClearWeekDaySchedule(UserIndex userIndex, ScheduleIndex weekDayIndex) const;
+    DlStatus ClearWeekDaySchedules(UserIndex userIndex) const;
+    DlStatus ClearYearDaySchedule(UserIndex userIndex, ScheduleIndex yearDayIndex) const;
+    DlStatus ClearYearDaySchedules(UserIndex userIndex) const;
+    DlStatus ClearHolidaySchedule(ScheduleIndex holidayIndex) const;
+    DlStatus ClearHolidaySchedules() const;
     chip::app::Clusters::DoorLock::DlStatus CredentialLengthWithinRange(CredentialTypeEnum type,
                                                                         const ByteSpan & credentialData) const;
     chip::app::Clusters::DoorLock::DlStatus AliroCredentialDataValid(CredentialTypeEnum type,
@@ -505,6 +565,14 @@ private:
                                                                            LockOperationTypeEnum opType,
                                                                            DelegateLockOpHandler handler,
                                                                            const Optional<chip::ByteSpan> & pinCode);
+    void SendGetWeekDayScheduleResponse(CommandHandler * handler, const ConcreteCommandPath & path, uint8_t weekDayIndex,
+                                        uint16_t userIndex, DlStatus status, chip::BitMask<DaysMaskMap> daysMask, uint8_t startHour,
+                                        uint8_t startMinute, uint8_t endHour, uint8_t endMinute) const;
+    void SendGetYearDayScheduleResponse(CommandHandler * handler, const ConcreteCommandPath & path, uint8_t yearDayIndex,
+                                        uint16_t userIndex, DlStatus status, uint32_t localStartTime, uint32_t localEndTime) const;
+    void SendGetHolidayScheduleResponse(CommandHandler * handler, const ConcreteCommandPath & path, uint8_t holidayIndex,
+                                        DlStatus status, uint32_t localStartTime, uint32_t localEndTime,
+                                        OperatingModeEnum operatingMode) const;
 
     /// Engages the wrong-code lockout window and emits the corresponding alarm.
     CHIP_ERROR EngageLockout();
