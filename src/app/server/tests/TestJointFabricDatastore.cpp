@@ -2493,13 +2493,14 @@ TEST_F(JointFabricDatastoreTest, UnrecoverableAclRemovalTombstoneDroppedWhenNode
 
 constexpr size_t kMaxAclEntries = JointFabricDatastore::kMaxACLEntries;
 
-// Fills the datastore's ACL list with Committed entries of node 0xB.
+// Fills the datastore's ACL list with Committed entries of other nodes, 64 per node so that each node's stored record
+// fits in kMaxStoredRecordSize.
 void FillAclList(JointFabricDatastore & store)
 {
     ASSERT_EQ(store.AddPendingNode(0xB, "node-b"_span), CHIP_NO_ERROR);
     for (uint16_t listId = 100; store.GetNodeACLList().size() < kMaxAclEntries; ++listId)
     {
-        SeedAcl(store, 0xB, listId, Privilege::kView, AuthMode::kCase, { listId }, State::kCommitted);
+        SeedAcl(store, 0x1000 + listId / 64, listId, Privilege::kView, AuthMode::kCase, { listId }, State::kCommitted);
     }
 
     JointFabricCluster::Structs::DatastoreAccessControlEntryStruct::DecodableType aclEntry;
@@ -5442,13 +5443,14 @@ TEST_F(JointFabricDatastoreTest, RemoveNodeIsBusyWhileTheNodeIsRefreshing)
     EXPECT_EQ(store.RemoveNode(123), CHIP_NO_ERROR);
 }
 
-// Fills the binding list with Committed entries of node 0xB, endpoint 1.
+// Fills the binding list with Committed entries of other nodes' endpoint 1, 64 per node so that each node's stored
+// record fits in kMaxStoredRecordSize.
 void FillBindingList(JointFabricDatastore & store)
 {
     for (uint32_t i = 0; store.GetEndpointBindingList().size() < JointFabricDatastore::kMaxEndpointBindingEntries; ++i)
     {
         datastore::EndpointBindingEntryStruct entry;
-        entry.nodeID     = 0xB;
+        entry.nodeID     = 0x1000 + i / 64;
         entry.endpointID = 1;
         entry.listID     = static_cast<uint16_t>(1000 + i);
         entry.binding.node.SetValue(0x10000 + i);
