@@ -120,10 +120,10 @@ MTR_DIRECT_MEMBERS
                                completion:(void (^)(id _Nullable response, NSError * _Nullable error))completion;
 
 /**
- * The internal invoke every MTRDevice invoke goes through, with the caller's MTRUserInvokeToken (nil for a
- * command that is not a user command).  The base implementation, which is what an XPC device uses, marks the
- * token used and calls the method without one; a token cancelled before that completes the command with a
- * cancelled error instead of sending it.  MTRDevice_Concrete implements it.
+ * The invoke that the public token overload calls once it has checked the
+ * token.  A nil token behaves like the invoke without one.  The base class
+ * accepts only a nil token, and completes with MTRErrorCodeInvalidState for any
+ * other; subclasses that support tokens override it.
  */
 - (void)_invokeCommandWithEndpointID:(NSNumber *)endpointID
                            clusterID:(NSNumber *)clusterID

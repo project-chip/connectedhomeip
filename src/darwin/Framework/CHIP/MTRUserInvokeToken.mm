@@ -14,18 +14,17 @@
  *    limitations under the License.
  */
 
-#import "MTRUnfairLock.h"
 #import "MTRUserInvokeToken_Internal.h"
 
 #import <os/lock.h>
 
 @implementation MTRUserInvokeToken {
     os_unfair_lock _lock;
-    BOOL _used;
-    BOOL _cancelledBeforeUse;
-    // Weak: the queue owns the item.  Once the item is gone (sent and finished, or cancelled), cancel returns NO.
-    __weak MTRAsyncWorkItem * _workItem;
-    __weak MTRAsyncWorkQueue * _queue;
+    NSNumber * _Nullable _timeoutMs;
+    BOOL _claimed;
+    BOOL _cancelled;
+    BOOL _completed;
+    dispatch_block_t _Nullable _cancelAction;
 }
 
 - (instancetype)initWithTimeout:(NSNumber * _Nullable)timeoutMs
@@ -37,63 +36,68 @@
     return self;
 }
 
-// Must be called with _lock held.
-- (MTRUserInvokeTokenUse)_useIfUnused
+- (NSNumber * _Nullable)timeoutMs
 {
-    if (_cancelledBeforeUse) {
-        return MTRUserInvokeTokenUseCancelledBeforeUse;
-    }
-    if (_used) {
-        return MTRUserInvokeTokenUseAlreadyUsed;
-    }
-    _used = YES;
-    return MTRUserInvokeTokenUseTied;
+    return _timeoutMs;
 }
 
-- (MTRUserInvokeTokenUse)attachToWorkItem:(MTRAsyncWorkItem *)workItem queue:(MTRAsyncWorkQueue *)queue
+- (void)cancel
 {
-    std::lock_guard lock(_lock);
-    MTRUserInvokeTokenUse use = [self _useIfUnused];
-    if (use == MTRUserInvokeTokenUseTied) {
-        _workItem = workItem;
-        _queue = queue;
+    dispatch_block_t cancelAction;
+    os_unfair_lock_lock(&_lock);
+    if (_cancelled) {
+        os_unfair_lock_unlock(&_lock);
+        return;
     }
-    return use;
+    _cancelled = YES;
+    cancelAction = _cancelAction;
+    _cancelAction = nil;
+    os_unfair_lock_unlock(&_lock);
+
+    if (cancelAction) {
+        cancelAction();
+    }
 }
 
-- (MTRUserInvokeTokenUse)markUsedWithoutWorkItem
+- (BOOL)claimForInvoke
 {
-    std::lock_guard lock(_lock);
-    return [self _useIfUnused];
+    os_unfair_lock_lock(&_lock);
+    BOOL claimed = !_claimed;
+    _claimed = YES;
+    os_unfair_lock_unlock(&_lock);
+    return claimed;
 }
 
-- (BOOL)cancelledBeforeUse
+- (BOOL)isCancelled
 {
-    std::lock_guard lock(_lock);
-    return _cancelledBeforeUse;
+    os_unfair_lock_lock(&_lock);
+    BOOL cancelled = _cancelled;
+    os_unfair_lock_unlock(&_lock);
+    return cancelled;
 }
 
-- (BOOL)cancel
+- (void)setCancelAction:(dispatch_block_t)cancelAction
 {
-    MTRAsyncWorkItem * workItem;
-    MTRAsyncWorkQueue * queue;
-    {
-        std::lock_guard lock(_lock);
-        if (!_used) {
-            // Not tied to an invoke yet: the invoke it is passed to is never queued.
-            BOOL wasCancelled = _cancelledBeforeUse;
-            _cancelledBeforeUse = YES;
-            return !wasCancelled;
-        }
-        workItem = _workItem;
-        queue = _queue;
+    os_unfair_lock_lock(&_lock);
+    if (_completed) {
+        os_unfair_lock_unlock(&_lock);
+        return;
     }
-    if (!workItem || !queue) {
-        return NO;
+    if (!_cancelled) {
+        _cancelAction = cancelAction;
+        os_unfair_lock_unlock(&_lock);
+        return;
     }
-    // Only a command that has sent nothing is cancelled; one already sent completes, and its caller drops a late
-    // result if it no longer wants it.
-    return [queue cancelWorkItemIfUnsent:workItem];
+    os_unfair_lock_unlock(&_lock);
+    cancelAction();
+}
+
+- (void)invokeCompleted
+{
+    os_unfair_lock_lock(&_lock);
+    _completed = YES;
+    _cancelAction = nil;
+    os_unfair_lock_unlock(&_lock);
 }
 
 @end

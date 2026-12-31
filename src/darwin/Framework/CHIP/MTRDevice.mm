@@ -187,8 +187,6 @@ static NSArray<id> * MTRSortedInterestedPaths(NSSet<id> * paths)
 - (void)unitTestReportEndForDevice:(MTRDevice *)device;
 - (BOOL)unitTestShouldSetUpSubscriptionForDevice:(MTRDevice *)device;
 - (BOOL)unitTestShouldSkipExpectedValuesForWrite:(MTRDevice *)device;
-- (void)unitTestWriteDidInstallExpectedValue:(MTRDevice *)device attributePath:(MTRAttributePath *)attributePath;
-- (void)unitTestInvokeWillCancelForQueueTimeout:(MTRDevice *)device;
 - (NSNumber *)unitTestMaxIntervalOverrideForSubscription:(MTRDevice *)device;
 - (BOOL)unitTestForceAttributeReportsIfMatchingCache:(MTRDevice *)device;
 - (BOOL)unitTestPretendThreadEnabled:(MTRDevice *)device;
@@ -592,10 +590,47 @@ MTR_DIRECT_MEMBERS
                               queue:(dispatch_queue_t)queue
                          completion:(MTRDeviceResponseHandler)completion
 {
-    if (![commandFields isKindOfClass:NSDictionary.class] || ![MTRStructureValueType isEqual:((NSDictionary *) commandFields)[MTRTypeKey]]) {
+    if (userInvokeToken == nil) {
+        [self invokeCommandWithEndpointID:endpointID
+                                clusterID:clusterID
+                                commandID:commandID
+                            commandFields:commandFields
+                           expectedValues:expectedValues
+                    expectedValueInterval:expectedValueInterval
+                       timedInvokeTimeout:timeout
+                                    queue:queue
+                               completion:completion];
+        return;
+    }
+
+    auto completeWithError = ^(MTRErrorCode code) {
+        dispatch_async(queue, ^{
+            completion(nil, [NSError errorWithDomain:MTRErrorDomain code:code userInfo:nil]);
+        });
+    };
+
+    if (![commandFields isKindOfClass:NSDictionary.class] || ![MTRStructureValueType isEqual:commandFields[MTRTypeKey]]) {
         MTR_LOG_ERROR("%@ invokeCommandWithEndpointID passed a commandFields (%@) that is not a structure-typed data-value NSDictionary object",
             self, commandFields);
-        completion(nil, [MTRError errorForCHIPErrorCode:CHIP_ERROR_INVALID_ARGUMENT]);
+        completeWithError(MTRErrorCodeInvalidArgument);
+        return;
+    }
+
+    NSNumber * queueTimeout = userInvokeToken.timeoutMs;
+    if (queueTimeout != nil && !(isfinite(queueTimeout.doubleValue) && queueTimeout.doubleValue >= 1)) {
+        MTR_LOG_ERROR("%@ invokeCommandWithEndpointID passed a user invoke token with timeout %@", self, queueTimeout);
+        completeWithError(MTRErrorCodeInvalidArgument);
+        return;
+    }
+
+    if (![userInvokeToken claimForInvoke]) {
+        MTR_LOG_ERROR("%@ invokeCommandWithEndpointID passed a user invoke token that another invoke already used", self);
+        completeWithError(MTRErrorCodeInvalidArgument);
+        return;
+    }
+
+    if (userInvokeToken.cancelled) {
+        completeWithError(MTRErrorCodeCancelled);
         return;
     }
 
@@ -620,43 +655,17 @@ MTR_DIRECT_MEMBERS
                expectedValueInterval:(NSNumber * _Nullable)expectedValueInterval
                   timedInvokeTimeout:(NSNumber * _Nullable)timeout
          serverSideProcessingTimeout:(NSNumber * _Nullable)serverSideProcessingTimeout
-                               queue:(dispatch_queue_t)queue
-                          completion:(MTRDeviceResponseHandler)completion
-{
-    MTR_ABSTRACT_METHOD();
-}
-
-- (void)_invokeCommandWithEndpointID:(NSNumber *)endpointID
-                           clusterID:(NSNumber *)clusterID
-                           commandID:(NSNumber *)commandID
-                       commandFields:(MTRDeviceDataValueDictionary)commandFields
-                      expectedValues:(NSArray<NSDictionary<NSString *, id> *> * _Nullable)expectedValues
-               expectedValueInterval:(NSNumber * _Nullable)expectedValueInterval
-                  timedInvokeTimeout:(NSNumber * _Nullable)timeout
-         serverSideProcessingTimeout:(NSNumber * _Nullable)serverSideProcessingTimeout
                      userInvokeToken:(MTRUserInvokeToken * _Nullable)userInvokeToken
                                queue:(dispatch_queue_t)queue
                           completion:(MTRDeviceResponseHandler)completion
 {
-    // A device with no implementation of user commands (an XPC device) sends the command in order, with no queue
-    // to cancel it from.  The token is marked used, so its cancel returns NO from now on.  A token already
-    // cancelled returned YES ("never sent"), so its command is not sent.
-    if (userInvokeToken) {
-        switch ([userInvokeToken markUsedWithoutWorkItem]) {
-        case MTRUserInvokeTokenUseCancelledBeforeUse: {
-            MTR_LOG("%@ user command was cancelled before it was made; not sent", self);
-            dispatch_async(queue, ^{
-                completion(nil, [MTRError errorForCHIPErrorCode:CHIP_ERROR_CANCELLED]);
-            });
-            return;
-        }
-        case MTRUserInvokeTokenUseAlreadyUsed:
-            MTR_LOG_ERROR("%@ user command token was already used for another invoke", self);
-            break;
-        case MTRUserInvokeTokenUseTied:
-            break;
-        }
+    if (userInvokeToken != nil) {
+        dispatch_async(queue, ^{
+            completion(nil, [NSError errorWithDomain:MTRErrorDomain code:MTRErrorCodeInvalidState userInfo:nil]);
+        });
+        return;
     }
+
     [self _invokeCommandWithEndpointID:endpointID
                              clusterID:clusterID
                              commandID:commandID
@@ -667,6 +676,20 @@ MTR_DIRECT_MEMBERS
            serverSideProcessingTimeout:serverSideProcessingTimeout
                                  queue:queue
                             completion:completion];
+}
+
+- (void)_invokeCommandWithEndpointID:(NSNumber *)endpointID
+                           clusterID:(NSNumber *)clusterID
+                           commandID:(NSNumber *)commandID
+                       commandFields:(MTRDeviceDataValueDictionary)commandFields
+                      expectedValues:(NSArray<NSDictionary<NSString *, id> *> * _Nullable)expectedValues
+               expectedValueInterval:(NSNumber * _Nullable)expectedValueInterval
+                  timedInvokeTimeout:(NSNumber * _Nullable)timeout
+         serverSideProcessingTimeout:(NSNumber * _Nullable)serverSideProcessingTimeout
+                               queue:(dispatch_queue_t)queue
+                          completion:(MTRDeviceResponseHandler)completion
+{
+    MTR_ABSTRACT_METHOD();
 }
 
 - (void)_invokeKnownCommandWithEndpointID:(NSNumber *)endpointID
@@ -709,12 +732,6 @@ MTR_DIRECT_MEMBERS
         completion(response, error);
     };
 
-    // Generated command params carry the caller's MTRUserInvokeToken, if any.
-    MTRUserInvokeToken * userInvokeToken = nil;
-    if ([commandPayload respondsToSelector:@selector(userInvokeToken)]) {
-        userInvokeToken = MTR_SAFE_CAST([commandPayload valueForKey:@"userInvokeToken"], MTRUserInvokeToken);
-    }
-
     [self _invokeCommandWithEndpointID:endpointID
                              clusterID:clusterID
                              commandID:commandID
@@ -723,7 +740,6 @@ MTR_DIRECT_MEMBERS
                  expectedValueInterval:expectedValueInterval
                     timedInvokeTimeout:timeout
            serverSideProcessingTimeout:serverSideProcessingTimeout
-                       userInvokeToken:userInvokeToken
                                  queue:queue
                             completion:responseHandler];
 }

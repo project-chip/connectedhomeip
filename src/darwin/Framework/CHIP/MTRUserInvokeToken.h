@@ -20,13 +20,17 @@
 NS_ASSUME_NONNULL_BEGIN
 
 /**
- * Marks an MTRDevice command invoke as a user command, bounds how long it may wait in the device's work queue,
- * and lets its caller cancel it while it is still queued.
+ * Lets the caller of an MTRDevice command invoke limit how long the invoke may
+ * wait for its turn in the device's work queue, and cancel it while it is still
+ * waiting.
  *
- * A user command is queued ahead of reads that have not sent anything yet, but only those after the last other
- * command ahead of it: an earlier command that is not a read keeps its place, and so do the reads before it.  The
- * caller creates the token, passes it with the invoke, and keeps it to cancel the invoke later.  One token is for
- * one invoke.
+ * The caller creates the token, passes it to
+ * invokeCommandWithEndpointID:clusterID:commandID:commandFields:expectedValues:expectedValueInterval:timedInvokeTimeout:userInvokeToken:queue:completion:,
+ * and keeps it to cancel the invoke later.  A token is for one invoke only.
+ *
+ * The token bounds the wait before the command's turn, not session setup: once
+ * the command's turn has come, it runs as an invoke without a token does, and
+ * neither the timeout nor cancel affects it.
  */
 MTR_PROVISIONALLY_AVAILABLE
 @interface MTRUserInvokeToken : NSObject
@@ -35,27 +39,40 @@ MTR_PROVISIONALLY_AVAILABLE
 + (instancetype)new NS_UNAVAILABLE;
 
 /**
- * @param timeoutMs  how long, in milliseconds, the invoke may wait in the queue before it is sent.  An invoke still
- *                   unsent when it elapses completes with MTRErrorCodeTimeout and is never sent.  If nil, the wait
- *                   is not bounded.  A value shorter than one session attempt, or one that is not a finite
- *                   number of milliseconds, is refused when the invoke is made, with MTRErrorCodeInvalidArgument.
- *                   For an MTRDevice backed by an XPC connection the timeout is not applied, and nothing is
- *                   refused for it.
+ * @param timeoutMs  how long, in milliseconds, the invoke may wait for its turn.
+ *                   An invoke whose turn has not come when this elapses
+ *                   completes with MTRErrorCodeTimeout and is never sent.  If
+ *                   nil, the wait is not limited.
+ *
+ *                   A value less than 1, or one that is not a finite number,
+ *                   makes the invoke complete with MTRErrorCodeInvalidArgument
+ *                   without being sent.  A value greater than UINT32_MAX is
+ *                   clamped to UINT32_MAX.
+ *
+ *                   The time counts from the invoke call.  On a device reached
+ *                   over XPC, time the invoke spends held on this side counts
+ *                   against it, and the server gets what is left.
+ *
+ *                   On a device reached over XPC, an invoke is held until the
+ *                   server says whether it supports tokens, for at most the
+ *                   lesser of timeoutMs and 10 seconds.  If the server has not
+ *                   said so by then, or says it does not, the invoke completes
+ *                   with MTRErrorCodeInvalidState and is never sent.
  */
 - (instancetype)initWithTimeout:(NSNumber * _Nullable)timeoutMs;
 
 @property (nonatomic, readonly, copy, nullable) NSNumber * timeoutMs;
 
 /**
- * Cancels the invoke if it has not been sent yet.  A cancelled invoke completes with MTRErrorCodeCancelled and is
- * never sent.
+ * Cancels the invoke if its turn has not come yet.  A cancelled invoke
+ * completes with MTRErrorCodeCancelled and is never sent.
  *
- * Returns YES if the invoke was still queued and will never be sent, or if the token has not been passed to an
- * invoke yet: an invoke given a token cancelled that way completes with MTRErrorCodeCancelled and is never sent, on
- * any device.  Returns NO if the invoke was already sent or finished, and for an XPC device once the invoke was
- * made.  An invoke already sent completes as usual.
+ * Cancelling a token before passing it to an invoke makes that invoke complete
+ * with MTRErrorCodeCancelled without being sent.  Cancelling after the
+ * command's turn has come, or after the invoke has completed, does nothing,
+ * and the invoke's completion reports its outcome.
  */
-- (BOOL)cancel;
+- (void)cancel;
 
 @end
 

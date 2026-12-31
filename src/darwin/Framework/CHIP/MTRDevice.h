@@ -268,10 +268,7 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
  *                               attributes that had expected values provided will return the
  *                               expected values. If the value is less than 1, both this value and
  *                               expectedValues will be ignored. If this value is greater than
- *                               UINT32_MAX, it will be clamped to UINT32_MAX.  An invoke that
- *                               sets expected values and has no user command token, still unsent
- *                               after 10 seconds, fails with MTRErrorCodeTimeout, its expected
- *                               values are removed, and it is never sent.
+ *                               UINT32_MAX, it will be clamped to UINT32_MAX.
  *
  * @param completion  response handler will receive either values or error.  A
  *                    path-specific error status from the command invocation
@@ -305,11 +302,21 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
     MTR_AVAILABLE(ios(16.4), macos(13.3), watchos(9.4), tvos(16.4));
 
 /**
- * Like the above, for a user command: one a person is waiting on.
+ * Invoke a command as
+ * invokeCommandWithEndpointID:clusterID:commandID:commandFields:expectedValues:expectedValueInterval:timedInvokeTimeout:queue:completion:
+ * does, with a token that limits how long the invoke may wait for its turn in
+ * this device's work queue and lets the caller cancel it while it waits.  See
+ * MTRUserInvokeToken.
  *
- * With a userInvokeToken, the command is queued ahead of reads that have not sent anything yet, its wait in the
- * queue is bounded by the token's timeout, and the token can cancel it while it is still queued.  See
- * MTRUserInvokeToken.  With a nil userInvokeToken this is the same as the method above.
+ * @param userInvokeToken  if nil, this behaves exactly like the method without
+ *                         a token.  Otherwise the completion gets
+ *                         MTRErrorCodeCancelled if the token is cancelled, or
+ *                         MTRErrorCodeTimeout if its timeout elapses, before
+ *                         the command's turn has come, and the command is not
+ *                         sent.  A token that was already passed to another
+ *                         invoke, or whose timeout is not valid, makes the
+ *                         completion get MTRErrorCodeInvalidArgument without
+ *                         sending the command.
  */
 - (void)invokeCommandWithEndpointID:(NSNumber *)endpointID
                           clusterID:(NSNumber *)clusterID
