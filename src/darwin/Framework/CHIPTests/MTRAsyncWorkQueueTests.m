@@ -862,4 +862,147 @@
     dispatch_semaphore_signal(release);
 }
 
+#pragma mark - Ordering
+
+// Enqueues an item that records `name` in `order` when it runs, then completes.
+- (MTRAsyncWorkItem *)enqueueItemNamed:(NSString *)name
+                              ordering:(MTRAsyncWorkItemOrdering)ordering
+                                 order:(NSMutableArray<NSString *> *)order
+                               onQueue:(MTRAsyncWorkQueue *)queue
+{
+    MTRAsyncWorkItem * item = [[MTRAsyncWorkItem alloc] initWithQueue:self.backgroundQueue];
+    item.ordering = ordering;
+    item.readyHandler = ^(id context, NSInteger retryCount, MTRAsyncWorkCompletionBlock completion) {
+        @synchronized(order) {
+            [order addObject:name];
+        }
+        completion(MTRAsyncWorkComplete);
+    };
+    [queue enqueueWorkItem:item];
+    return item;
+}
+
+// Enqueues a running item with `ordering` that holds the queue until `release` is signalled, and records `name`.
+- (void)enqueueRunningItemNamed:(NSString *)name
+                       ordering:(MTRAsyncWorkItemOrdering)ordering
+                          order:(NSMutableArray<NSString *> *)order
+                        onQueue:(MTRAsyncWorkQueue *)queue
+                        release:(dispatch_semaphore_t)release
+{
+    XCTestExpectation * started = [self expectationWithDescription:[name stringByAppendingString:@" started"]];
+    MTRAsyncWorkItem * item = [[MTRAsyncWorkItem alloc] initWithQueue:self.backgroundQueue];
+    item.ordering = ordering;
+    item.readyHandler = ^(id context, NSInteger retryCount, MTRAsyncWorkCompletionBlock completion) {
+        @synchronized(order) {
+            [order addObject:name];
+        }
+        [started fulfill];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+            dispatch_semaphore_wait(release, DISPATCH_TIME_FOREVER);
+            completion(MTRAsyncWorkComplete);
+        });
+    };
+    [queue enqueueWorkItem:item];
+    [self waitForExpectations:@[ started ] timeout:5];
+}
+
+// Releases the queue and waits for `count` items to have run.
+- (NSArray<NSString *> *)releaseQueue:(dispatch_semaphore_t)release andWaitForOrder:(NSMutableArray<NSString *> *)order count:(NSUInteger)count
+{
+    dispatch_semaphore_signal(release);
+    NSDate * deadline = [NSDate dateWithTimeIntervalSinceNow:5];
+    while ([deadline timeIntervalSinceNow] > 0) {
+        @synchronized(order) {
+            if (order.count >= count) {
+                return [order copy];
+            }
+        }
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    }
+    @synchronized(order) {
+        return [order copy];
+    }
+}
+
+- (void)testUserCommandQueuedAfterQueuedSessionSetupAheadOfReads
+{
+    MTRAsyncWorkQueue * queue = [[MTRAsyncWorkQueue alloc] initWithContext:NSNull.null];
+    NSMutableArray<NSString *> * order = [NSMutableArray array];
+    dispatch_semaphore_t release = dispatch_semaphore_create(0);
+    [self enqueueRunningItemNamed:@"blocker" ordering:MTRAsyncWorkItemOrderingDefault order:order onQueue:queue release:release];
+    [self enqueueItemNamed:@"setup" ordering:MTRAsyncWorkItemOrderingSessionSetup order:order onQueue:queue];
+    [self enqueueItemNamed:@"read1" ordering:MTRAsyncWorkItemOrderingOvertakable order:order onQueue:queue];
+    [self enqueueItemNamed:@"read2" ordering:MTRAsyncWorkItemOrderingOvertakable order:order onQueue:queue];
+    [self enqueueItemNamed:@"command" ordering:MTRAsyncWorkItemOrderingUserCommand order:order onQueue:queue];
+
+    XCTAssertEqualObjects([self releaseQueue:release andWaitForOrder:order count:5], (@[ @"blocker", @"setup", @"command", @"read1", @"read2" ]));
+}
+
+- (void)testUserCommandQueuedAfterRunningSessionSetupAheadOfReads
+{
+    MTRAsyncWorkQueue * queue = [[MTRAsyncWorkQueue alloc] initWithContext:NSNull.null];
+    NSMutableArray<NSString *> * order = [NSMutableArray array];
+    dispatch_semaphore_t release = dispatch_semaphore_create(0);
+    [self enqueueRunningItemNamed:@"setup" ordering:MTRAsyncWorkItemOrderingSessionSetup order:order onQueue:queue release:release];
+    [self enqueueItemNamed:@"read1" ordering:MTRAsyncWorkItemOrderingOvertakable order:order onQueue:queue];
+    [self enqueueItemNamed:@"read2" ordering:MTRAsyncWorkItemOrderingOvertakable order:order onQueue:queue];
+    [self enqueueItemNamed:@"command" ordering:MTRAsyncWorkItemOrderingUserCommand order:order onQueue:queue];
+
+    XCTAssertEqualObjects([self releaseQueue:release andWaitForOrder:order count:4], (@[ @"setup", @"command", @"read1", @"read2" ]));
+}
+
+- (void)testSecondUserCommandQueuedAfterFirst
+{
+    MTRAsyncWorkQueue * queue = [[MTRAsyncWorkQueue alloc] initWithContext:NSNull.null];
+    NSMutableArray<NSString *> * order = [NSMutableArray array];
+    dispatch_semaphore_t release = dispatch_semaphore_create(0);
+    [self enqueueRunningItemNamed:@"setup" ordering:MTRAsyncWorkItemOrderingSessionSetup order:order onQueue:queue release:release];
+    [self enqueueItemNamed:@"read1" ordering:MTRAsyncWorkItemOrderingOvertakable order:order onQueue:queue];
+    [self enqueueItemNamed:@"command1" ordering:MTRAsyncWorkItemOrderingUserCommand order:order onQueue:queue];
+    [self enqueueItemNamed:@"read2" ordering:MTRAsyncWorkItemOrderingOvertakable order:order onQueue:queue];
+    [self enqueueItemNamed:@"command2" ordering:MTRAsyncWorkItemOrderingUserCommand order:order onQueue:queue];
+
+    XCTAssertEqualObjects([self releaseQueue:release andWaitForOrder:order count:5], (@[ @"setup", @"command1", @"command2", @"read1", @"read2" ]));
+}
+
+// Regression guards: these hold before and after user commands are reordered.
+
+- (void)testUserCommandStaysBehindNonOvertakableItem
+{
+    MTRAsyncWorkQueue * queue = [[MTRAsyncWorkQueue alloc] initWithContext:NSNull.null];
+    NSMutableArray<NSString *> * order = [NSMutableArray array];
+    dispatch_semaphore_t release = dispatch_semaphore_create(0);
+    [self enqueueRunningItemNamed:@"setup" ordering:MTRAsyncWorkItemOrderingSessionSetup order:order onQueue:queue release:release];
+    [self enqueueItemNamed:@"read1" ordering:MTRAsyncWorkItemOrderingOvertakable order:order onQueue:queue];
+    [self enqueueItemNamed:@"write" ordering:MTRAsyncWorkItemOrderingDefault order:order onQueue:queue];
+    [self enqueueItemNamed:@"read2" ordering:MTRAsyncWorkItemOrderingOvertakable order:order onQueue:queue];
+    [self enqueueItemNamed:@"command" ordering:MTRAsyncWorkItemOrderingUserCommand order:order onQueue:queue];
+
+    XCTAssertEqualObjects([self releaseQueue:release andWaitForOrder:order count:5], (@[ @"setup", @"read1", @"write", @"read2", @"command" ]));
+}
+
+- (void)testUserCommandWithoutSessionSetupQueuedLast
+{
+    MTRAsyncWorkQueue * queue = [[MTRAsyncWorkQueue alloc] initWithContext:NSNull.null];
+    NSMutableArray<NSString *> * order = [NSMutableArray array];
+    dispatch_semaphore_t release = dispatch_semaphore_create(0);
+    [self enqueueRunningItemNamed:@"blocker" ordering:MTRAsyncWorkItemOrderingDefault order:order onQueue:queue release:release];
+    [self enqueueItemNamed:@"read1" ordering:MTRAsyncWorkItemOrderingOvertakable order:order onQueue:queue];
+    [self enqueueItemNamed:@"command" ordering:MTRAsyncWorkItemOrderingUserCommand order:order onQueue:queue];
+
+    XCTAssertEqualObjects([self releaseQueue:release andWaitForOrder:order count:3], (@[ @"blocker", @"read1", @"command" ]));
+}
+
+- (void)testUserCommandDoesNotPassRunningRead
+{
+    MTRAsyncWorkQueue * queue = [[MTRAsyncWorkQueue alloc] initWithContext:NSNull.null];
+    NSMutableArray<NSString *> * order = [NSMutableArray array];
+    dispatch_semaphore_t release = dispatch_semaphore_create(0);
+    [self enqueueRunningItemNamed:@"read1" ordering:MTRAsyncWorkItemOrderingOvertakable order:order onQueue:queue release:release];
+    [self enqueueItemNamed:@"read2" ordering:MTRAsyncWorkItemOrderingOvertakable order:order onQueue:queue];
+    [self enqueueItemNamed:@"command" ordering:MTRAsyncWorkItemOrderingUserCommand order:order onQueue:queue];
+
+    XCTAssertEqualObjects([self releaseQueue:release andWaitForOrder:order count:3], (@[ @"read1", @"read2", @"command" ]));
+}
+
 @end

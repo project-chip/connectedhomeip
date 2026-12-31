@@ -87,6 +87,20 @@ typedef MTRBatchingOutcome (^MTRAsyncWorkBatchingHandler)(id opaqueDataCurrent, 
 /// @see MTRAsyncWorkItem
 typedef void (^MTRAsyncWorkDuplicateCheckHandler)(id opaqueItemData, BOOL * isDuplicate, BOOL * stop);
 
+/// Where a work item may go in the queue relative to others.
+typedef NS_ENUM(NSInteger, MTRAsyncWorkItemOrdering) {
+    /// Queued after everything already enqueued.
+    MTRAsyncWorkItemOrderingDefault = 0,
+    /// Sets up what the items behind it need (a CASE session) before they run.
+    MTRAsyncWorkItemOrderingSessionSetup,
+    /// A read: a user command may be queued ahead of it while it has not started.
+    MTRAsyncWorkItemOrderingOvertakable,
+    /// A user command: queued right after a queued or running session setup item, and after any user commands
+    /// already queued there, when every item between that point and the end of the queue is an overtakable item
+    /// that has not started. Otherwise queued after everything already enqueued.
+    MTRAsyncWorkItemOrderingUserCommand,
+};
+
 /// A unit of work that can be run on a `MTRAsyncWorkQueue`.
 ///
 /// A work item can be configured with a number of hander blocks called by the
@@ -165,6 +179,9 @@ MTR_TESTABLE
 /// @see MTRAsyncWorkDuplicateCheckHandler
 - (void)setDuplicateTypeID:(NSUInteger)opaqueDuplicateTypeID
                    handler:(MTRAsyncWorkDuplicateCheckHandler)duplicateCheckHandler;
+
+/// Where the item may go in the queue. Set before the item is enqueued.
+@property (nonatomic) MTRAsyncWorkItemOrdering ordering;
 
 @end
 

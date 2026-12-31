@@ -83,6 +83,12 @@ MTR_DIRECT_MEMBERS
     _duplicateCheckHandler = duplicateCheckHandler;
 }
 
+- (void)setOrdering:(MTRAsyncWorkItemOrdering)ordering
+{
+    [self assertMutable];
+    _ordering = ordering;
+}
+
 - (void)assertMutable
 {
     NSAssert(_state == MTRAsyncWorkItemMutable, @"work item is not mutable (%ld)", static_cast<long>(_state));
