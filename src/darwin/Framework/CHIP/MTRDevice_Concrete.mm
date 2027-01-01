@@ -470,6 +470,11 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     // The session setup work item queued and not yet finished, if any. Protected by _lock.
     MTRAsyncWorkItem * _pendingSessionSetupWorkItem;
 
+    // YES once a session setup work item fails, until the device is reachable, a subscription is established or the
+    // controller resumes: an unreachable device then costs one CASE attempt per item, not one more per setup item.
+    // Protected by _lock.
+    BOOL _sessionSetupFailed;
+
     // _deviceCachePrimed is true if we have the data that comes from an initial
     // subscription priming report (whether it came from storage or from our
     // subscription).
@@ -1363,16 +1368,15 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     return [self _subscriptionsAllowed];
 }
 
-// Notification that read-through was skipped for an attribute read.
 // Queues a work item that sets up a CASE session to the device before the work item about to be queued, unless the device
-// has a subscription, which needs that session, or such an item is already queued or running. A user command can then be
-// queued right after it, ahead of reads that will use the session.
+// has a subscription, which needs that session, such an item is already queued or running, or the last one failed. A
+// user command can then be queued right after it, ahead of reads that will use the session.
 - (void)_enqueueSessionSetupWorkItemIfNeeded
 {
     MTRAsyncWorkItem * workItem;
     {
         std::lock_guard lock(_lock);
-        if (HaveSubscriptionEstablishedRightNow(_internalDeviceState) || _pendingSessionSetupWorkItem != nil) {
+        if (HaveSubscriptionEstablishedRightNow(_internalDeviceState) || _pendingSessionSetupWorkItem != nil || _sessionSetupFailed) {
             return;
         }
         workItem = [[MTRAsyncWorkItem alloc] initWithQueue:self.queue];
@@ -1382,19 +1386,20 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 
     uint64_t workItemID = workItem.uniqueID;
     mtr_weakify(self);
-    auto clearPending = ^{
+    auto clearPending = ^(BOOL failed) {
         mtr_strongify(self);
         VerifyOrReturn(self);
         std::lock_guard lock(self->_lock);
         if (self->_pendingSessionSetupWorkItem.uniqueID == workItemID) {
             self->_pendingSessionSetupWorkItem = nil;
+            self->_sessionSetupFailed = failed;
         }
     };
     [workItem setReadyHandler:^(MTRDevice_Concrete * self, NSInteger retryCount, MTRAsyncWorkCompletionBlock workCompletion) {
         // Any result ends the item: an item behind it that still has no session gets one itself.
         MTRDeviceController_Concrete * controller = self._concreteController;
         if (controller == nil) {
-            clearPending();
+            clearPending(NO);
             workCompletion(MTRAsyncWorkComplete);
             return;
         }
@@ -1405,16 +1410,17 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
                                if (error != nil) {
                                    MTR_LOG("%@ session setup work item [%llu] got no session: %@", self, workItemID, error);
                                }
-                               clearPending();
+                               clearPending(error != nil);
                                workCompletion(MTRAsyncWorkComplete);
                            }];
     }];
     [workItem setCancelHandler:^{
-        clearPending();
+        clearPending(NO);
     }];
     [_asyncWorkQueue enqueueWorkItem:workItem description:@"set up CASE session"];
 }
 
+// Notification that read-through was skipped for an attribute read.
 - (void)_readThroughSkipped
 {
     std::lock_guard lock(_lock);
@@ -1484,6 +1490,9 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     os_unfair_lock_assert_owner(&self->_lock);
     MTRDeviceState lastState = _state;
     _state = state;
+    if (state == MTRDeviceStateReachable) {
+        _sessionSetupFailed = NO;
+    }
     if (lastState != state) {
         if (state != MTRDeviceStateReachable) {
             MTR_LOG("%@ reachability state change %lu => %lu, set estimated start time to nil", self, static_cast<unsigned long>(lastState),
@@ -1518,6 +1527,9 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     os_unfair_lock_assert_owner(&self->_lock);
     MTRInternalDeviceState lastState = _internalDeviceState;
     _internalDeviceState = state;
+    if (HaveSubscriptionEstablishedRightNow(state)) {
+        _sessionSetupFailed = NO;
+    }
     {
         std::lock_guard lock(_descriptionLock);
         _internalDeviceStateForDescription = _internalDeviceState;
@@ -5672,6 +5684,7 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
 
     std::lock_guard lock(self->_lock);
     self.suspended = NO;
+    _sessionSetupFailed = NO;
 
     if (![self _delegateExists]) {
         MTR_LOG("%@ ignoring controller resume: no delegates", self);
