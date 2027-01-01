@@ -85,7 +85,7 @@ protected:
     AvAnalysisCluster * GetServer() const { return mServer; }
 };
 
-class AvAnalysisCluster : public DefaultServerCluster
+class AvAnalysisCluster : public DefaultServerCluster, private FabricTable::Delegate
 {
 public:
     /**
@@ -93,6 +93,7 @@ public:
      * called by the interaction model at the appropriate times.
      * @param aEndpointId               The endpoint on which this cluster exists. This must match the zap configuration.
      * @param aFeatures                 The bitflags value that identifies which features are supported by this instance.
+     * @param aFabricTable              Used to remove the analysis streams of a removed fabric. Must outlive this instance.
      * @param aSupportedAmbientContexts The set of Ambient Contexts that this server is capable of detecting
      * @param aMaxZones                 The maximum number of zones present on the server. Shall be Null if PerZoneSensitivity is
      * not set.
@@ -101,12 +102,14 @@ public:
      *
      * Note: the caller must ensure that the delegate lives throughout the instance's lifetime.
      */
-    AvAnalysisCluster(EndpointId aEndpointId, BitFlags<AvAnalysis::Feature> aFeatures,
+    AvAnalysisCluster(EndpointId aEndpointId, BitFlags<AvAnalysis::Feature> aFeatures, FabricTable & aFabricTable,
                       const std::vector<Descriptor::Structs::SemanticTagStruct::Type> & aSupportedAmbientContexts,
                       DataModel::Nullable<uint8_t> aMaxZones, uint8_t aMaxAnalysisStreamCount = 0) :
-        DefaultServerCluster({ aEndpointId, AvAnalysis::Id }),
+        DefaultServerCluster({ aEndpointId, AvAnalysis::Id }), mFabricTable(aFabricTable),
         mLogic(aEndpointId, aFeatures, aSupportedAmbientContexts, aMaxZones, aMaxAnalysisStreamCount)
     {}
+
+    ~AvAnalysisCluster() override { mFabricTable.RemoveFabricDelegate(this); }
 
     AvAnalysisServerLogic & GetLogic() { return mLogic; }
 
@@ -137,6 +140,7 @@ public:
     // an app as part of its own shutdown sequence and prior to the destruction of the app/delegate.
     void Shutdown(ClusterShutdownType shutdownType) override
     {
+        mFabricTable.RemoveFabricDelegate(this);
         DefaultServerCluster::Shutdown(shutdownType);
         mLogic.Shutdown();
     }
@@ -239,6 +243,10 @@ public:
     CHIP_ERROR AnalysisSessionEnd(uint16_t aSessionId);
 
 private:
+    // FabricTable::Delegate
+    void OnFabricRemoved(const FabricTable & aFabricTable, FabricIndex aFabricIndex) override;
+
+    FabricTable & mFabricTable;
     AvAnalysisServerLogic mLogic;
 };
 

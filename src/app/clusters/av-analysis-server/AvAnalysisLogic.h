@@ -30,6 +30,7 @@
 #include <app/data-model-provider/MetadataTypes.h>
 #include <app/persistence/AttributePersistenceProvider.h>
 #include <app/server-cluster/DefaultServerCluster.h>
+#include <credentials/FabricTable.h>
 #include <lib/support/ReadOnlyBuffer.h>
 #include <protocols/interaction_model/StatusCode.h>
 
@@ -113,11 +114,17 @@ public:
 
     CHIP_ERROR Init() { return CHIP_NO_ERROR; }
 
-    CHIP_ERROR Startup(AttributePersistenceProvider & aAttributePersistenceProvider);
+    CHIP_ERROR Startup(AttributePersistenceProvider & aAttributePersistenceProvider, const FabricTable & aFabricTable);
 
     // Handle any dynamic cleanup required prior to the destructor being called on an app shutdown.  To be invoked by
     // an app as part of its own shutdown sequence and prior to the destruction of the app/delegate.
     void Shutdown();
+
+    /**
+     * Removes the analysis streams of the cameras on a removed fabric. The camera can no longer be reached, so
+     * RemoveAnalysisStream could never remove them.
+     */
+    void OnFabricRemoved(FabricIndex aFabricIndex);
 
     bool HasFeature(AvAnalysis::Feature aFeature) const;
 
@@ -204,6 +211,11 @@ private:
      */
     void SetStreamState(AvAnalysis::AnalysisStreamEntry & aEntry, AvAnalysis::AnalysisStreamStateEnum aState);
 
+    /**
+     * Removes the streams whose camera is on a fabric for which aIsRemoved returns true.
+     */
+    void RemoveStreamsOfFabrics(const std::function<bool(FabricIndex)> & aIsRemoved);
+
     MarkDirtyCallback mMarkDirtyCallback;
 
     /**
@@ -247,7 +259,7 @@ private:
     CHIP_ERROR LoadAnalysisStreams();
     CHIP_ERROR StoreTrackingEnabled();
     CHIP_ERROR LoadTrackingEnabled();
-    void LoadPersistentAttributes();
+    void LoadPersistentAttributes(const FabricTable & aFabricTable);
 };
 
 } // namespace Clusters
