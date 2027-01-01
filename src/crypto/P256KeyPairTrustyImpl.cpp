@@ -123,7 +123,7 @@ CHIP_ERROR P256Keypair::Serialize(P256SerializedKeypair & output) const
     CHIP_ERROR error = CHIP_NO_ERROR;
     int rc           = 0;
 
-    size_t len = output.Length() == 0 ? output.Capacity() : output.Length();
+    size_t len = output.Capacity();
     Encoding::BufferWriter bbuf(output.Bytes(), len);
     bbuf.Put(mPublicKey, mPublicKey.Length());
 

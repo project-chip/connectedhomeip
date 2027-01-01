@@ -114,6 +114,8 @@ CHIP_ERROR NXPWiFiDriver::ConnectWiFiStagedNetwork()
 
 void NXPWiFiDriver::Shutdown()
 {
+    // The cluster that owns a pending ConnectNetwork callback is going away, so a join outcome may not answer it.
+    mpConnectCallback      = nullptr;
     mpStatusChangeCallback = nullptr;
 }
 
@@ -130,6 +132,10 @@ CHIP_ERROR NXPWiFiDriver::CommitConfiguration()
 CHIP_ERROR NXPWiFiDriver::RevertConfiguration()
 {
     struct wlan_network searchedNetwork = { 0 };
+
+    // On fail-safe expiry the cluster releases the ConnectNetwork command after this returns, so a
+    // ConnectNetwork still waiting for its join's outcome is dropped here rather than answered later.
+    mpConnectCallback = nullptr;
 
     /* If network was added we have to remove it (only if device is not connected to a wifi network) from wifi driver to be able
     to connect to another network next commissioning.
