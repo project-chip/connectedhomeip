@@ -259,7 +259,7 @@ exit:
 
 CHIP_ERROR P256KeypairSE05x::Serialize(P256SerializedKeypair & output) const
 {
-    const size_t len = output.Length() == 0 ? output.Capacity() : output.Length();
+    const size_t len = output.Capacity();
     Encoding::BufferWriter bbuf(output.Bytes(), len);
 
     if (0 != memcmp(&mKeypair.mBytes[0], se05x_magic_no, sizeof(se05x_magic_no)))
@@ -326,7 +326,7 @@ CHIP_ERROR P256KeypairSE05x::ECDH_derive_secret(const P256PublicKey & remote_pub
 {
     VerifyOrReturnError(mInitialized, CHIP_ERROR_UNINITIALIZED);
 
-    size_t secret_length = (out_secret.Length() == 0) ? out_secret.Capacity() : out_secret.Length();
+    size_t secret_length = out_secret.Capacity();
     uint32_t keyid       = 0;
     CHIP_ERROR error     = CHIP_ERROR_INTERNAL;
     smStatus_t smstatus  = SM_NOT_OK;
