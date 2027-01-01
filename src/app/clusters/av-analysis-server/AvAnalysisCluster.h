@@ -105,8 +105,8 @@ public:
     AvAnalysisCluster(EndpointId aEndpointId, BitFlags<AvAnalysis::Feature> aFeatures, FabricTable & aFabricTable,
                       const std::vector<Descriptor::Structs::SemanticTagStruct::Type> & aSupportedAmbientContexts,
                       DataModel::Nullable<uint8_t> aMaxZones, uint8_t aMaxAnalysisStreamCount = 0) :
-        DefaultServerCluster({ aEndpointId, AvAnalysis::Id }), mFabricTable(aFabricTable),
-        mLogic(aEndpointId, aFeatures, aSupportedAmbientContexts, aMaxZones, aMaxAnalysisStreamCount)
+        DefaultServerCluster({ aEndpointId, AvAnalysis::Id }),
+        mFabricTable(aFabricTable), mLogic(aEndpointId, aFeatures, aSupportedAmbientContexts, aMaxZones, aMaxAnalysisStreamCount)
     {}
 
     ~AvAnalysisCluster() override { mFabricTable.RemoveFabricDelegate(this); }
