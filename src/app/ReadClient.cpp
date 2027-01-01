@@ -1112,8 +1112,10 @@ void ReadClient::OnLivenessTimeoutCallback(System::Layer * apSystemLayer, void *
     //
     VerifyOrDie(_this->mpImEngine->InActiveReadClientList(_this));
 
+#if CHIP_ERROR_LOGGING
     const System::Clock::Milliseconds64 sinceLivenessTimerStart =
         System::SystemClock().GetMonotonicTimestamp() - _this->mLivenessTimerStartedAt;
+#endif
     ChipLogError(DataManagement,
                  "Subscription Liveness timeout with SubscriptionID = 0x%08" PRIx32 ", Peer = %02x:" ChipLogFormatX64
                  ", MaxInterval = %u s, %" PRIu64 " ms since the liveness timer started",
