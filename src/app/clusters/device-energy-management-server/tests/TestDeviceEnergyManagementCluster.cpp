@@ -922,6 +922,96 @@ TEST_F(TestDeviceEnergyManagementCluster, TestRequestConstraintBasedForecast)
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
 
+// Each constraint of the list is checked, and not only the first one
+TEST_F(TestDeviceEnergyManagementCluster, TestRequestConstraintBasedForecastChecksEachConstraint)
+{
+    uint32_t now = 0;
+    if (chip::System::Clock::GetClock_MatterEpochS(now) != CHIP_NO_ERROR)
+    {
+        GTEST_SKIP() << "Real-time clock not available";
+    }
+
+    using Protocols::InteractionModel::Status;
+    constexpr uint32_t kHour          = 3600;
+    constexpr uint32_t kDay           = 24 * kHour;
+    constexpr int64_t kMaxPower       = DeviceEnergyManagementMockDelegate::kAbsMaxPower;
+    constexpr int64_t kMinPower       = DeviceEnergyManagementMockDelegate::kAbsMinPower;
+    using ConstraintsStruct           = Structs::ConstraintsStruct::Type;
+    const ConstraintsStruct kFirst    = { .startTime     = now + kHour,
+                                          .duration      = kHour,
+                                          .nominalPower  = MakeOptional<int64_t>(kMaxPower),
+                                          .maximumEnergy = MakeOptional<int64_t>(1000),
+                                          .loadControl   = MakeOptional<int8_t>(static_cast<int8_t>(0)) };
+    const ConstraintsStruct kSecond   = { .startTime     = now + 2 * kHour, // starts when the first one ends
+                                          .duration      = kDay,
+                                          .nominalPower  = MakeOptional<int64_t>(kMinPower),
+                                          .maximumEnergy = MakeOptional<int64_t>(1000),
+                                          .loadControl   = MakeOptional<int8_t>(static_cast<int8_t>(100)) };
+    const uint32_t originalForecastID = DeviceEnergyManagementMockDelegate().GetForecast().Value().forecastID;
+
+    auto invoke = [&](BitMask<Feature> features, const ConstraintsStruct & first, const ConstraintsStruct & second) {
+        features.Set(Feature::kConstraintBasedAdjustment);
+        TestServerClusterContext context;
+        DeviceEnergyManagementMockDelegate mockDelegate;
+        DeviceEnergyManagementCluster cluster(DeviceEnergyManagementCluster::Config(kTestEndpointId, features, mockDelegate));
+        EXPECT_EQ(cluster.Startup(context.Get()), CHIP_NO_ERROR);
+
+        const ConstraintsStruct constraints[] = { first, second };
+        Commands::RequestConstraintBasedForecast::Type command;
+        command.cause       = AdjustmentCauseEnum::kLocalOptimization;
+        command.constraints = constraints;
+
+        ClusterTester tester(cluster);
+        auto code = tester.Invoke(Commands::RequestConstraintBasedForecast::Id, command).GetStatusCode();
+        EXPECT_TRUE(code.has_value());
+        const Status status = code.has_value() ? code->GetStatus() : Status::Failure;
+        // A rejected request does not reach the delegate
+        EXPECT_EQ(mockDelegate.GetForecast().Value().forecastID != originalForecastID, status == Status::Success);
+        cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+        return status;
+    };
+
+    const BitMask<Feature> kPower(Feature::kPowerForecastReporting);
+    const BitMask<Feature> kState(Feature::kStateForecastReporting);
+
+    EXPECT_EQ(invoke(kPower, kFirst, kSecond), Status::Success);
+    EXPECT_EQ(invoke(kState, kFirst, kSecond), Status::Success);
+
+    ConstraintsStruct bad = kSecond;
+    bad.nominalPower      = MakeOptional<int64_t>(kMaxPower + 1);
+    EXPECT_EQ(invoke(kPower, kFirst, bad), Status::ConstraintError);
+    bad.nominalPower = MakeOptional<int64_t>(kMinPower - 1);
+    EXPECT_EQ(invoke(kPower, kFirst, bad), Status::ConstraintError);
+    bad.nominalPower = NullOptional;
+    EXPECT_EQ(invoke(kPower, kFirst, bad), Status::InvalidCommand);
+
+    bad               = kSecond;
+    bad.maximumEnergy = NullOptional;
+    EXPECT_EQ(invoke(kPower, kFirst, bad), Status::InvalidCommand);
+
+    bad             = kSecond;
+    bad.loadControl = MakeOptional<int8_t>(static_cast<int8_t>(101));
+    EXPECT_EQ(invoke(kState, kFirst, bad), Status::ConstraintError);
+    bad.loadControl = NullOptional;
+    EXPECT_EQ(invoke(kState, kFirst, bad), Status::InvalidCommand);
+
+    bad          = kSecond;
+    bad.duration = kDay + 1;
+    EXPECT_EQ(invoke(kPower, kFirst, bad), Status::ConstraintError);
+
+    // Overlaps the first one by a second
+    bad           = kSecond;
+    bad.startTime = now + 2 * kHour - 1;
+    EXPECT_EQ(invoke(kPower, kFirst, bad), Status::ConstraintError);
+
+    // The end time of the first one does not fit into 32 bits
+    ConstraintsStruct late = kFirst;
+    late.startTime         = UINT32_MAX - 1;
+    bad                    = kSecond;
+    bad.startTime          = UINT32_MAX;
+    EXPECT_EQ(invoke(kPower, late, bad), Status::ConstraintError);
+}
+
 // =============================================================================
 // CancelRequest Command Tests
 // =============================================================================

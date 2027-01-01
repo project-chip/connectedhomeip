@@ -701,6 +701,9 @@ DeviceEnergyManagementCluster::HandleRequestConstraintBasedForecast(const DataMo
 {
     using namespace Commands;
 
+    // The maximum of the Duration field of ConstraintsStruct
+    static constexpr uint32_t kMaxConstraintDurationS = 86400;
+
     RequestConstraintBasedForecast::DecodableType commandData;
     ReturnErrorOnFailure(DataModel::Decode(input_arguments, commandData));
 
@@ -714,16 +717,22 @@ DeviceEnergyManagementCluster::HandleRequestConstraintBasedForecast(const DataMo
         return Status::Failure;
     }
 
-    // Check for invalid power levels and whether the constraint time/duration is in the past
+    // Check every constraint for invalid power levels and whether its time/duration is valid
     {
         auto iterator = commandData.constraints.begin();
-        if (iterator.Next())
+        while (iterator.Next())
         {
             const Structs::ConstraintsStruct::DecodableType & constraint = iterator.GetValue();
 
             // Check to see if this constraint is in the past
             if (constraint.startTime < currentUtcTime)
             {
+                return Status::ConstraintError;
+            }
+
+            if (constraint.duration > kMaxConstraintDurationS)
+            {
+                ChipLogError(Zcl, "DEM: RequestConstraintBasedForecast bad duration %" PRIu32, constraint.duration);
                 return Status::ConstraintError;
             }
 
@@ -787,8 +796,10 @@ DeviceEnergyManagementCluster::HandleRequestConstraintBasedForecast(const DataMo
             while (iterator.Next())
             {
                 const Structs::ConstraintsStruct::DecodableType & constraint = iterator.GetValue();
-                if (constraint.startTime < prevConstraint.startTime ||
-                    prevConstraint.startTime + prevConstraint.duration >= constraint.startTime)
+
+                // A constraint may start when the previous one ends. The end time may not fit into 32 bits.
+                const uint64_t prevEndTime = static_cast<uint64_t>(prevConstraint.startTime) + prevConstraint.duration;
+                if (constraint.startTime < prevConstraint.startTime || prevEndTime > constraint.startTime)
                 {
                     ChipLogError(Zcl, "DEM: RequestConstraintBasedForecast overlapping constraint times");
                     return Status::ConstraintError;
