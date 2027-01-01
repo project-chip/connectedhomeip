@@ -756,7 +756,7 @@ CHIP_ERROR P256Keypair::ECDH_derive_secret(const P256PublicKey & remote_public_k
 {
 
     CHIP_ERROR error     = CHIP_NO_ERROR;
-    size_t secret_length = (out_secret.Length() == 0) ? out_secret.Capacity() : out_secret.Length();
+    size_t secret_length = out_secret.Capacity();
 
     sss_sscp_object_t * keypair = to_keypair(&mKeypair);
 
