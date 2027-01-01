@@ -441,6 +441,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 - (void)unitTestReportEndForDevice:(MTRDevice *)device;
 - (BOOL)unitTestShouldSetUpSubscriptionForDevice:(MTRDevice *)device;
 - (BOOL)unitTestShouldSkipExpectedValuesForWrite:(MTRDevice *)device;
+- (BOOL)unitTestSessionSetupShouldFail:(MTRDevice *)device;
 - (NSNumber *)unitTestMaxIntervalOverrideForSubscription:(MTRDevice *)device;
 - (BOOL)unitTestForceAttributeReportsIfMatchingCache:(MTRDevice *)device;
 - (BOOL)unitTestPretendThreadEnabled:(MTRDevice *)device;
@@ -1396,7 +1397,23 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
         }
     };
     [workItem setReadyHandler:^(MTRDevice_Concrete * self, NSInteger retryCount, MTRAsyncWorkCompletionBlock workCompletion) {
-        // Any result ends the item: an item behind it that still has no session gets one itself.
+    // Any result ends the item: an item behind it that still has no session gets one itself.
+#ifdef DEBUG
+        __block BOOL failForTest = NO;
+        {
+            std::lock_guard lock(self->_lock);
+            [self _callFirstDelegateSynchronouslyWithBlock:^(id testDelegate) {
+                if ([testDelegate respondsToSelector:@selector(unitTestSessionSetupShouldFail:)]) {
+                    failForTest = [testDelegate unitTestSessionSetupShouldFail:self];
+                }
+            }];
+        }
+        if (failForTest) {
+            clearPending(YES);
+            workCompletion(MTRAsyncWorkComplete);
+            return;
+        }
+#endif
         MTRDeviceController_Concrete * controller = self._concreteController;
         if (controller == nil) {
             clearPending(NO);

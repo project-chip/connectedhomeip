@@ -58,6 +58,8 @@ typedef void (^MTRDeviceTestDelegateHandler)(NSError * error);
 
 @interface MTRDeviceTestDelegateWithSubscriptionSetupOverride : MTRDeviceTestDelegate
 @property (atomic) BOOL skipSetupSubscription;
+// Makes the device's session setup work items fail without reaching the controller.
+@property (atomic) BOOL sessionSetupShouldFail;
 @end
 
 NS_ASSUME_NONNULL_END

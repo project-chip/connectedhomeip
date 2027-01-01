@@ -6913,6 +6913,37 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     [self waitForExpectations:@[ secondDone ] timeout:kTimeoutInSeconds];
 }
 
+- (void)test045t_SessionSetupFailureClearsOnceDeviceAnswers
+{
+    // No subscription, and every session setup item fails, but the device itself answers.
+    __auto_type * device = [MTRDevice deviceWithNodeID:kDeviceId1 deviceController:sController];
+    __auto_type * delegate = [[MTRDeviceTestDelegateWithSubscriptionSetupOverride alloc] init];
+    delegate.skipSetupSubscription = YES;
+    delegate.sessionSetupShouldFail = YES;
+    [device setDelegate:delegate queue:dispatch_get_main_queue()];
+    [self addTeardownBlock:^{
+        [device removeDelegate:delegate];
+    }];
+
+    XCTestExpectation * firstDone = [self expectationWithDescription:@"First invoke completed"];
+    [self invokeToggleOnDevice:device token:nil completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+        XCTAssertNil(error);
+        [firstDone fulfill];
+    }];
+    [self waitForExpectations:@[ firstDone ] timeout:kTimeoutInSeconds];
+
+    // The device answered after the setup item failed, so the next invoke queues a setup item again.
+    dispatch_block_t releaseQueue = [self holdWorkQueueOfDevice:device];
+    XCTestExpectation * secondDone = [self expectationWithDescription:@"Second invoke completed"];
+    [self invokeToggleOnDevice:device token:nil completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+        XCTAssertNil(error);
+        [secondDone fulfill];
+    }];
+    XCTAssertEqual(device.asyncWorkQueue.itemCount, 3);
+    releaseQueue();
+    [self waitForExpectations:@[ secondDone ] timeout:kTimeoutInSeconds];
+}
+
 - (void)test046_MTRCommandWithRequiredResponseEncoding
 {
     // Basic test with no command fields or required response.
