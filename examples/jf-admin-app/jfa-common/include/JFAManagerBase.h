@@ -242,8 +242,6 @@ protected:
     FabricId jfFabricIndex                       = kUndefinedFabricId;
     EndpointId peerAdminJFAdminClusterEndpointId = kInvalidEndpointId;
     Crypto::P256PublicKey peerAdminICACPubKey;
-    uint8_t mICACBuffer[Credentials::kMaxDERCertLength];
-    size_t mICACBufferLen         = 0;
     bool mCommissionerInitialized = false;
 
     // Fabric-A IPK (epoch key 0) fetched after commissioning; pushed to JFC-B.
