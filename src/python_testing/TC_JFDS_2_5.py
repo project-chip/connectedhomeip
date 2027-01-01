@@ -474,7 +474,7 @@ class TC_JFDS_2_5(MatterTestCommissioner):
 
         # Step 7: TH sends UpdateNode command with non-existent NodeId
         self.step(7, "TH sends UpdateNode command to DUT with NodeId=0x0000_0000_0000_000a (not found), FriendlyName: 'tc-jf-2.5-update'")
-        # Spec requires CONSTRAINT_ERROR when the target NodeID is absent from the datastore.
+        # Spec requires NOT_FOUND when the target NodeID is absent from the datastore.
         try:
             await self.send_single_cmd(
                 cmd=Clusters.JointFabricDatastore.Commands.UpdateNode(
@@ -485,9 +485,9 @@ class TC_JFDS_2_5(MatterTestCommissioner):
                 endpoint=1,
                 node_id=1
             )
-            asserts.fail("Expected CONSTRAINT_ERROR for non-existent node")
+            asserts.fail("Expected NOT_FOUND for non-existent node")
         except InteractionModelError as e:
-            asserts.assert_equal(e.status, Status.ConstraintError, "Non-existent node should return CONSTRAINT_ERROR")
+            asserts.assert_equal(e.status, Status.NotFound, "Non-existent node should return NOT_FOUND")
 
         # Step 8: TH sends RefreshNode command to DUT
         self.step(8, "TH sends RefreshNode command to DUT with NodeId=th_node_id")
@@ -747,7 +747,7 @@ class TC_JFDS_2_5(MatterTestCommissioner):
 
         # Step 15: TH sends AddACLToNode command with non-existent NodeId
         self.step(15, "TH sends AddACLToNode command to DUT with NodeId=0x0000_0000_0000_000a (not found)")
-        # Spec requires CONSTRAINT_ERROR when the target NodeID is absent from the datastore.
+        # Spec requires NOT_FOUND when the target NodeID is absent from the datastore.
 
         acl_struct = Clusters.AccessControl.Structs.AccessControlEntryStruct(
             privilege=Clusters.AccessControl.Enums.AccessControlEntryPrivilegeEnum.kManage,
@@ -770,10 +770,10 @@ class TC_JFDS_2_5(MatterTestCommissioner):
                 node_id=1,
                 endpoint=1,
             )
-            asserts.fail("Expected CONSTRAINT_ERROR for non-existent node")
+            asserts.fail("Expected NOT_FOUND for non-existent node")
         except InteractionModelError as e:
-            asserts.assert_equal(e.status, Status.ConstraintError,
-                                 "AddACLToNode with non-existent node should return CONSTRAINT_ERROR")
+            asserts.assert_equal(e.status, Status.NotFound,
+                                 "AddACLToNode with non-existent node should return NOT_FOUND")
 
         # Step 16: TH sends AddACLToNode command with valid NodeId
         self.step(
@@ -925,7 +925,7 @@ class TC_JFDS_2_5(MatterTestCommissioner):
 
         # Step 22: TH sends RemoveACLFromNode command with non-existent NodeId
         self.step(22, "TH sends RemoveACLFromNode command to DUT with NodeId=0x0000_0000_0000_000a (not found), ListID=th_acllist_id")
-        # Spec requires CONSTRAINT_ERROR when the target NodeID is absent from the datastore.
+        # Spec requires NOT_FOUND when the target NodeID is absent from the datastore.
 
         try:
             await self.send_single_cmd(
@@ -937,10 +937,10 @@ class TC_JFDS_2_5(MatterTestCommissioner):
                 node_id=1,
                 endpoint=1,
             )
-            asserts.fail("Expected CONSTRAINT_ERROR for non-existent node")
+            asserts.fail("Expected NOT_FOUND for non-existent node")
         except InteractionModelError as e:
-            asserts.assert_equal(e.status, Status.ConstraintError,
-                                 "RemoveACLFromNode with non-existent node should return CONSTRAINT_ERROR")
+            asserts.assert_equal(e.status, Status.NotFound,
+                                 "RemoveACLFromNode with non-existent node should return NOT_FOUND")
 
         # Step 23: TH sends RemoveACLFromNode command with valid NodeId
         self.step(23, "TH sends RemoveACLFromNode command to DUT with NodeId=th_node_id, ListID=th_acllist_id")
@@ -1018,7 +1018,7 @@ class TC_JFDS_2_5(MatterTestCommissioner):
 
         # Step 25: TH sends UpdateEndpointForNode command with non-existent NodeId
         self.step(25, "TH sends UpdateEndpointForNode command to DUT with NodeId=0x0000_0000_0000_000a, EndpointID=th_app_endpoint_id")
-        # Spec requires CONSTRAINT_ERROR when the target NodeID is absent from the datastore.
+        # Spec requires NOT_FOUND when the target NodeID is absent from the datastore.
 
         endpoint_struct = Clusters.JointFabricDatastore.Commands.UpdateEndpointForNode(
             nodeID=0x0000_0000_0000_000a,
@@ -1033,10 +1033,10 @@ class TC_JFDS_2_5(MatterTestCommissioner):
                 node_id=1,
                 endpoint=1,
             )
-            asserts.fail("Expected CONSTRAINT_ERROR for non-existent node")
+            asserts.fail("Expected NOT_FOUND for non-existent node")
         except InteractionModelError as e:
-            asserts.assert_equal(e.status, Status.ConstraintError,
-                                 "UpdateEndpointForNode with non-existent node should return CONSTRAINT_ERROR")
+            asserts.assert_equal(e.status, Status.NotFound,
+                                 "UpdateEndpointForNode with non-existent node should return NOT_FOUND")
 
         # Step 26: TH sends UpdateEndpointForNode command with valid NodeId
         self.step(26, "TH sends UpdateEndpointForNode command to DUT with NodeId=th_node_id, EndpointID=th_app_endpoint_id")
@@ -1073,7 +1073,7 @@ class TC_JFDS_2_5(MatterTestCommissioner):
 
         # Step 28: TH sends AddGroupIDToEndpointForNode command with non-existent NodeId
         self.step(28, "TH sends AddGroupIDToEndpointForNode command to DUT with NodeId=0x0000_0000_0000_000a (not found), EndpointID=th_app_endpoint_id, GroupID=th_group_id")
-        # Spec requires CONSTRAINT_ERROR when the target NodeID is absent from the datastore.
+        # Spec requires NOT_FOUND when the target NodeID is absent from the datastore.
 
         try:
             await self.send_single_cmd(
@@ -1086,10 +1086,10 @@ class TC_JFDS_2_5(MatterTestCommissioner):
                 node_id=1,
                 endpoint=1,
             )
-            asserts.fail("Expected CONSTRAINT_ERROR for non-existent node")
+            asserts.fail("Expected NOT_FOUND for non-existent node")
         except InteractionModelError as e:
-            asserts.assert_equal(e.status, Status.ConstraintError,
-                                 "AddGroupIDToEndpointForNode with non-existent node should return CONSTRAINT_ERROR")
+            asserts.assert_equal(e.status, Status.NotFound,
+                                 "AddGroupIDToEndpointForNode with non-existent node should return NOT_FOUND")
 
         # Step 29: TH sends AddGroupIDToEndpointForNode command with valid NodeId
         self.step(29, "TH sends AddGroupIDToEndpointForNode command to DUT with NodeId=th_node_id, EndpointID=th_app_endpoint_id, GroupID=th_group_id")
@@ -1221,7 +1221,7 @@ class TC_JFDS_2_5(MatterTestCommissioner):
 
         # Step 35: TH sends RemoveGroupIDFromEndpointForNode command with non-existent NodeId
         self.step(35, "TH sends RemoveGroupIDFromEndpointForNode command to DUT with NodeId=0x0000_0000_0000_000a, EndpointID=th_app_endpoint_id, GroupID=th_group_id")
-        # Spec requires CONSTRAINT_ERROR when the target NodeID is absent from the datastore.
+        # Spec requires NOT_FOUND when the target NodeID is absent from the datastore.
 
         try:
             await self.send_single_cmd(
@@ -1234,10 +1234,10 @@ class TC_JFDS_2_5(MatterTestCommissioner):
                 node_id=1,
                 endpoint=1,
             )
-            asserts.fail("Expected CONSTRAINT_ERROR for non-existent node")
+            asserts.fail("Expected NOT_FOUND for non-existent node")
         except InteractionModelError as e:
-            asserts.assert_equal(e.status, Status.ConstraintError,
-                                 "RemoveGroupIDFromEndpointForNode with non-existent node should return CONSTRAINT_ERROR")
+            asserts.assert_equal(e.status, Status.NotFound,
+                                 "RemoveGroupIDFromEndpointForNode with non-existent node should return NOT_FOUND")
 
         # Step 36: TH sends RemoveGroupIDFromEndpointForNode command with valid NodeId
         self.step(36, "TH sends RemoveGroupIDFromEndpointForNode command to DUT with NodeId=th_node_id, EndpointID=th_app_endpoint_id, GroupID=th_group_id")
@@ -1327,7 +1327,7 @@ class TC_JFDS_2_5(MatterTestCommissioner):
 
         # Step 40: TH sends AddBindingToEndpointForNode command with non-existent NodeId
         self.step(40, "TH sends AddBindingToEndpointForNode command to DUT with NodeId=0x0000_0000_0000_000a and EndpointID=th_app_endpoint_id")
-        # Spec requires CONSTRAINT_ERROR when the target NodeID is absent from the datastore.
+        # Spec requires NOT_FOUND when the target NodeID is absent from the datastore.
 
         binding_struct = Clusters.JointFabricDatastore.Structs.DatastoreBindingTargetStruct(
             node=self.th2_node_id,
@@ -1347,10 +1347,10 @@ class TC_JFDS_2_5(MatterTestCommissioner):
                 node_id=1,
                 endpoint=1,
             )
-            asserts.fail("Expected CONSTRAINT_ERROR for non-existent node")
+            asserts.fail("Expected NOT_FOUND for non-existent node")
         except InteractionModelError as e:
-            asserts.assert_equal(e.status, Status.ConstraintError,
-                                 "AddBindingToEndpointForNode with non-existent node should return CONSTRAINT_ERROR")
+            asserts.assert_equal(e.status, Status.NotFound,
+                                 "AddBindingToEndpointForNode with non-existent node should return NOT_FOUND")
 
         # Step 41: TH sends AddBindingToEndpointForNode command with valid NodeId
         self.step(41, "TH sends AddBindingToEndpointForNode command to DUT with NodeId=th_node_id and EndpointID=th_app_endpoint_id")
@@ -1451,7 +1451,7 @@ class TC_JFDS_2_5(MatterTestCommissioner):
 
         # Step 43: TH sends RemoveBindingFromEndpointForNode command with non-existent NodeId
         self.step(43, "TH sends RemoveBindingFromEndpointForNode command to DUT with NodeId=0x0000_0000_0000_000a and EndpointID=th_app_endpoint_id, ListID=th_binding_list_id")
-        # Spec requires CONSTRAINT_ERROR when the target NodeID is absent from the datastore.
+        # Spec requires NOT_FOUND when the target NodeID is absent from the datastore.
 
         try:
             await self.send_single_cmd(
@@ -1464,10 +1464,10 @@ class TC_JFDS_2_5(MatterTestCommissioner):
                 node_id=1,
                 endpoint=1,
             )
-            asserts.fail("Expected CONSTRAINT_ERROR for non-existent node")
+            asserts.fail("Expected NOT_FOUND for non-existent node")
         except InteractionModelError as e:
-            asserts.assert_equal(e.status, Status.ConstraintError,
-                                 "RemoveBindingFromEndpointForNode with non-existent node should return CONSTRAINT_ERROR")
+            asserts.assert_equal(e.status, Status.NotFound,
+                                 "RemoveBindingFromEndpointForNode with non-existent node should return NOT_FOUND")
 
         # Step 44: TH sends RemoveBindingFromEndpointForNode command with valid NodeId
         self.step(44, "TH sends RemoveBindingFromEndpointForNode command to DUT with NodeId=th_node_id and EndpointID=th_app_endpoint_id, ListID=th_binding_list_id")
@@ -1550,7 +1550,7 @@ class TC_JFDS_2_5(MatterTestCommissioner):
 
         # Step 46: TH sends RemoveNode command with non-existent NodeId
         self.step(46, "TH sends RemoveNode command to DUT with NodeId=0x0000_0000_0000_000a")
-        # Spec requires CONSTRAINT_ERROR when the target NodeID is absent from the datastore.
+        # Spec requires NOT_FOUND when the target NodeID is absent from the datastore.
 
         try:
             await self.send_single_cmd(
@@ -1559,10 +1559,10 @@ class TC_JFDS_2_5(MatterTestCommissioner):
                 node_id=1,
                 endpoint=1,
             )
-            asserts.fail("Expected CONSTRAINT_ERROR for non-existent node")
+            asserts.fail("Expected NOT_FOUND for non-existent node")
         except InteractionModelError as e:
-            asserts.assert_equal(e.status, Status.ConstraintError,
-                                 "RemoveNode with non-existent node should return CONSTRAINT_ERROR")
+            asserts.assert_equal(e.status, Status.NotFound,
+                                 "RemoveNode with non-existent node should return NOT_FOUND")
 
         # Step 47: TH sends RemoveNode command with valid NodeId
         self.step(47, "TH sends RemoveNode command to DUT with NodeId=th_node_id")
