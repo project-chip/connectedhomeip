@@ -225,6 +225,36 @@
     [self waitForExpectations:@[ expectation, cancelExpectation ] timeout:2];
 }
 
+- (void)testEnqueueAfterInvalidationWhileItemRunning
+{
+    XCTestExpectation * firstItemStarted = [self expectationWithDescription:@"First work item started"];
+    XCTestExpectation * secondItemCancelled = [self expectationWithDescription:@"Work item enqueued after invalidation canceled"];
+
+    MTRAsyncWorkQueue * workQueue = [[MTRAsyncWorkQueue alloc] initWithContext:NSNull.null];
+
+    // A work item that never calls its completion, still running when the queue is invalidated.
+    MTRAsyncWorkItem * workItem1 = [[MTRAsyncWorkItem alloc] initWithQueue:dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0)];
+    workItem1.readyHandler = ^(id context, NSInteger retryCount, MTRAsyncWorkCompletionBlock completion) {
+        [firstItemStarted fulfill];
+    };
+    [workQueue enqueueWorkItem:workItem1 description:@"never completes"];
+    [self waitForExpectations:@[ firstItemStarted ] timeout:2];
+
+    [workQueue invalidate];
+
+    MTRAsyncWorkItem * workItem2 = [[MTRAsyncWorkItem alloc] initWithQueue:dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0)];
+    workItem2.readyHandler = ^(id context, NSInteger retryCount, MTRAsyncWorkCompletionBlock completion) {
+        XCTFail("Should not have been called on an invalidated queue");
+        completion(MTRAsyncWorkComplete);
+    };
+    workItem2.cancelHandler = ^{
+        [secondItemCancelled fulfill];
+    };
+    [workQueue enqueueWorkItem:workItem2 description:@"enqueued after invalidation"];
+
+    [self waitForExpectations:@[ secondItemCancelled ] timeout:2];
+}
+
 - (void)testBatching
 {
     XCTestExpectation * workItem1ReadyExpectation = [self expectationWithDescription:@"Work item 1 called"];
