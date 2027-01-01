@@ -57,49 +57,6 @@ static CHIP_ERROR store_EVP_PKEY(const ScopedEvpPkey & evp_pkey, P256KeypairCont
     return CHIP_NO_ERROR;
 }
 
-// Builds an EVP_PKEY from the private scalar and public point, and stores it in context.
-static CHIP_ERROR create_EVP_PKEY(int nid, const BIGNUM * private_key, const P256PublicKey & public_key,
-                                  P256KeypairContext * context)
-{
-    // BoringSSL has no EVP_PKEY_fromdata, and OpenSSL 3.0 deprecates the EC_KEY functions.
-#if CHIP_CRYPTO_BORINGSSL || OPENSSL_VERSION_NUMBER < 0x30000000L
-    ScopedEvpPkey evp_pkey;
-    ReturnErrorOnFailure(CreateEvpPkeyFromP256PublicKey(public_key, evp_pkey));
-
-    EC_KEY * ec_key = EVP_PKEY_get0_EC_KEY(evp_pkey.get());
-    VerifyOrReturnError(ec_key != nullptr, CHIP_ERROR_INTERNAL);
-    VerifyOrReturnError(EC_KEY_set_private_key(ec_key, private_key) == 1, CHIP_ERROR_INTERNAL);
-#else
-    ScopedEvpPkeyCtx import_ctx(EVP_PKEY_CTX_new_from_name(nullptr, "EC", nullptr));
-    VerifyOrReturnError(import_ctx, CHIP_ERROR_INTERNAL);
-    VerifyOrReturnError(EVP_PKEY_fromdata_init(import_ctx.get()) == 1, CHIP_ERROR_INTERNAL);
-
-    // OSSL_PARAM integers are in native byte order.
-    uint8_t native_private_key[kP256_PrivateKey_Length];
-    auto wipePrivateKey = ScopeExit([&] { ClearSecretData(native_private_key); });
-    VerifyOrReturnError(BN_bn2nativepad(private_key, native_private_key, sizeof(native_private_key)) ==
-                            static_cast<int>(sizeof(native_private_key)),
-                        CHIP_ERROR_INTERNAL);
-
-    // OSSL_PARAM_construct_* take non-const pointers, but EVP_PKEY_fromdata only reads through them.
-    OSSL_PARAM params[] = {
-        OSSL_PARAM_construct_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME, const_cast<char *>(OBJ_nid2sn(nid)), 0),
-        OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY, const_cast<uint8_t *>(public_key.ConstBytes()),
-                                          public_key.Length()),
-        OSSL_PARAM_construct_BN(OSSL_PKEY_PARAM_PRIV_KEY, native_private_key, sizeof(native_private_key)),
-        OSSL_PARAM_construct_end(),
-    };
-
-    // OpenSSL before 3.0.2 leaves an allocated key in raw_pkey when the import fails.
-    EVP_PKEY * raw_pkey = nullptr;
-    const int result    = EVP_PKEY_fromdata(import_ctx.get(), &raw_pkey, EVP_PKEY_KEYPAIR, params);
-    ScopedEvpPkey evp_pkey(raw_pkey);
-    VerifyOrReturnError(result == 1, CHIP_ERROR_INTERNAL);
-#endif
-
-    return store_EVP_PKEY(evp_pkey, context);
-}
-
 // The context keeps ownership of the returned key.
 static inline EVP_PKEY * to_EVP_PKEY(const P256KeypairContext * context)
 {
@@ -496,7 +453,7 @@ CHIP_ERROR P256Keypair::ECDH_derive_secret(const P256PublicKey & remote_public_k
 
     VerifyOrExit(mInitialized, error = CHIP_ERROR_UNINITIALIZED);
 
-    error = CreateEvpPkeyFromP256PublicKey(remote_public_key, remote_key);
+    error = CreateEvpPkeyFromP256Key(remote_public_key, nullptr, remote_key);
     SuccessOrExit(error);
 
     context.reset(EVP_PKEY_CTX_new(to_EVP_PKEY(&mKeypair), nullptr));
@@ -586,10 +543,10 @@ CHIP_ERROR P256Keypair::Deserialize(P256SerializedKeypair & input)
     Clear();
 
     BIGNUM * pvt_key = nullptr;
+    ScopedEvpPkey evp_pkey;
 
     ERR_clear_error();
     CHIP_ERROR error = CHIP_NO_ERROR;
-    int nid          = NID_undef;
 
     const uint8_t * privkey = input.ConstBytes() + mPublicKey.Length();
 
@@ -597,13 +554,11 @@ CHIP_ERROR P256Keypair::Deserialize(P256SerializedKeypair & input)
     bbuf.Put(input.ConstBytes(), mPublicKey.Length());
     VerifyOrExit(bbuf.Fit(), error = CHIP_ERROR_NO_MEMORY);
 
-    nid = GetNidForCurve(MapECName(mPublicKey.Type()));
-    VerifyOrExit(nid != NID_undef, error = CHIP_ERROR_INVALID_ARGUMENT);
-
     pvt_key = BN_bin2bn(privkey, kP256_PrivateKey_Length, nullptr);
     VerifyOrExit(pvt_key != nullptr, error = CHIP_ERROR_INTERNAL);
 
-    SuccessOrExit(error = create_EVP_PKEY(nid, pvt_key, mPublicKey, &mKeypair));
+    SuccessOrExit(error = CreateEvpPkeyFromP256Key(mPublicKey, pvt_key, evp_pkey));
+    SuccessOrExit(error = store_EVP_PKEY(evp_pkey, &mKeypair));
     mInitialized = true;
 
 exit:
@@ -618,6 +573,7 @@ CHIP_ERROR P256Keypair::InitializeFromBitsOrReject(FixedByteSpan<kP256_PrivateKe
     Clear();
 
     BIGNUM * pvt_key = nullptr;
+    ScopedEvpPkey evp_pkey;
     ScopedEcGroup group;
     ScopedEcPoint pub_point;
 
@@ -650,7 +606,8 @@ CHIP_ERROR P256Keypair::InitializeFromBitsOrReject(FixedByteSpan<kP256_PrivateKe
                                   mPublicKey.Length(), nullptr);
     VerifyOrExit(pub_size == mPublicKey.Length(), error = CHIP_ERROR_INTERNAL);
 
-    SuccessOrExit(error = create_EVP_PKEY(nid, pvt_key, mPublicKey, &mKeypair));
+    SuccessOrExit(error = CreateEvpPkeyFromP256Key(mPublicKey, pvt_key, evp_pkey));
+    SuccessOrExit(error = store_EVP_PKEY(evp_pkey, &mKeypair));
     mInitialized = true;
 
 exit:
