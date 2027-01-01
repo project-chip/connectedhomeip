@@ -22,8 +22,10 @@
 #include <app/clusters/thermostat-server/ThermostatSuggestionStructWithOwnedMembers.h>
 #include <clusters/Thermostat/Metadata.h>
 #include <lib/support/Defer.h>
+#include <lib/support/tests/ExtraPwTestMacros.h>
 
 #include <algorithm>
+#include <initializer_list>
 #include <limits>
 
 using namespace chip;
@@ -44,6 +46,19 @@ constexpr uint64_t kValidRealTimeMicroseconds = 1700000000ULL * 1000000ULL; // P
 // Far enough in the future that OnPresetsCommitted()'s expiration cascade never removes a suggestion using this as
 // its ExpirationTime, regardless of the real wall-clock time the test happens to run at.
 constexpr Seconds32 kFarFutureExpirationTime = Seconds32(std::numeric_limits<uint32_t>::max());
+
+// Commits the open Presets atomic write. InvokeResult::IsSuccess() only covers command delivery, so this also checks the
+// status reported in the AtomicResponse.
+bool CommitPresetsWrite(ClusterTester & tester)
+{
+    const AttributeId attributeIds[] = { Attributes::Presets::Id };
+    Commands::AtomicRequest::Type request;
+    request.requestType       = AtomicRequestTypeEnum::kCommitWrite;
+    request.attributeRequests = DataModel::List<const AttributeId>(attributeIds);
+
+    auto result = tester.Invoke(request);
+    return result.IsSuccess() && result.response.has_value() && result.response->statusCode == to_underlying(Status::Success);
+}
 
 TEST(TestThermostatSuggestionStruct, TestStructOperations)
 {
@@ -320,10 +335,7 @@ TEST_F(ThermostatTestFixture, TestPresetRemovalCascadesToStaleSuggestion)
     auto listPayload                      = DataModel::List<const Structs::PresetStruct::Type>(newList, 1);
     ASSERT_EQ(tester.WriteAttribute(Attributes::Presets::Id, listPayload, ListWritingPattern::ReplaceAll), Status::Success);
 
-    Commands::AtomicRequest::Type commitReq;
-    commitReq.requestType       = AtomicRequestTypeEnum::kCommitWrite;
-    commitReq.attributeRequests = DataModel::List<const chip::AttributeId>(attrIds, 1);
-    ASSERT_TRUE(tester.Invoke(commitReq).IsSuccess());
+    ASSERT_TRUE(CommitPresetsWrite(tester));
 
     // The stale suggestion referencing the removed preset B is gone, and CurrentThermostatSuggestion is null
     // (there is nothing left to pick as a replacement), with both attributes reported dirty.
@@ -392,10 +404,7 @@ TEST_F(ThermostatTestFixture, TestPresetRemovalLeavesSurvivingPresetSuggestionAl
     auto listPayload                      = DataModel::List<const Structs::PresetStruct::Type>(newList, 1);
     ASSERT_EQ(tester.WriteAttribute(Attributes::Presets::Id, listPayload, ListWritingPattern::ReplaceAll), Status::Success);
 
-    Commands::AtomicRequest::Type commitReq;
-    commitReq.requestType       = AtomicRequestTypeEnum::kCommitWrite;
-    commitReq.attributeRequests = DataModel::List<const chip::AttributeId>(attrIds, 1);
-    ASSERT_TRUE(tester.Invoke(commitReq).IsSuccess());
+    ASSERT_TRUE(CommitPresetsWrite(tester));
 
     ASSERT_EQ(mSuggestionsDelegate.mSuggestions.size(), 1u);
     EXPECT_EQ(mSuggestionsDelegate.mSuggestions[0].GetUniqueID(), 9);
@@ -468,13 +477,11 @@ TEST_F(ThermostatTestFixture, TestPresetRemovalCascadeAbortsOnEnumerationFailure
     // rather than an unrelated failure earlier in PrecommitPresets' own enumeration.
     mPresetsDelegate.mFailGetPresetAtIndexOnCall = 4;
 
-    Commands::AtomicRequest::Type commitReq;
-    commitReq.requestType       = AtomicRequestTypeEnum::kCommitWrite;
-    commitReq.attributeRequests = DataModel::List<const chip::AttributeId>(attrIds, 1);
-    ASSERT_TRUE(tester.Invoke(commitReq).IsSuccess());
+    ASSERT_TRUE(CommitPresetsWrite(tester));
 
     // The Presets commit itself succeeded; the cascade aborted on the enumeration failure without treating it as
     // "preset not found": the stale entry stays, and the current suggestion stays because its preset is confirmed.
+    EXPECT_GE(mPresetsDelegate.mGetPresetAtIndexCallCount, 4u);
     ASSERT_EQ(mPresetsDelegate.mPresets.size(), 1u);
     EXPECT_EQ(mSuggestionsDelegate.mSuggestions.size(), 2u);
     ASSERT_FALSE(mSuggestionsDelegate.mCurrentSuggestion.IsNull());
@@ -541,10 +548,7 @@ TEST_F(ThermostatTestFixture, TestPresetRemovalCascadeAbortsOnSuggestionLookupFa
     // TestPresetRemovalCascadeAbortsOnEnumerationFailure, which exercises PresetHandleStillExists()'s).
     mSuggestionsDelegate.mFailGetThermostatSuggestionAtIndexOnCall = 1;
 
-    Commands::AtomicRequest::Type commitReq;
-    commitReq.requestType       = AtomicRequestTypeEnum::kCommitWrite;
-    commitReq.attributeRequests = DataModel::List<const chip::AttributeId>(attrIds, 1);
-    ASSERT_TRUE(tester.Invoke(commitReq).IsSuccess());
+    ASSERT_TRUE(CommitPresetsWrite(tester));
 
     // The Presets commit itself succeeded and the cascade aborted on the lookup failure without re-evaluating. The
     // current suggestion references the removed preset, so it is still removed and CurrentThermostatSuggestion
@@ -610,10 +614,7 @@ TEST_F(ThermostatTestFixture, TestPresetRemovalCascadeAbortsOnRemovalFailure)
     // higher-index one (the backward walk visits index 1 first, then index 0).
     mSuggestionsDelegate.mFailRemoveFromThermostatSuggestionsListOnCall = 2;
 
-    Commands::AtomicRequest::Type commitReq;
-    commitReq.requestType       = AtomicRequestTypeEnum::kCommitWrite;
-    commitReq.attributeRequests = DataModel::List<const chip::AttributeId>(attrIds, 1);
-    ASSERT_TRUE(tester.Invoke(commitReq).IsSuccess());
+    ASSERT_TRUE(CommitPresetsWrite(tester));
 
     // The higher-index entry was removed before the failure, but the lower-index one was not: the cascade is
     // partial, so it must report incomplete and OnPresetsCommitted() must skip re-evaluating the current
@@ -681,10 +682,7 @@ TEST_F(ThermostatTestFixture, TestPresetRemovalCascadeReportsCurrentSuggestionCh
     // removed the higher-index current suggestion (the backward walk visits index 1 first, then index 0).
     mSuggestionsDelegate.mFailRemoveFromThermostatSuggestionsListOnCall = 2;
 
-    Commands::AtomicRequest::Type commitReq;
-    commitReq.requestType       = AtomicRequestTypeEnum::kCommitWrite;
-    commitReq.attributeRequests = DataModel::List<const chip::AttributeId>(attrIds, 1);
-    ASSERT_TRUE(tester.Invoke(commitReq).IsSuccess());
+    ASSERT_TRUE(CommitPresetsWrite(tester));
 
     // The current suggestion was really removed (per RemoveFromThermostatSuggestionsList()'s API contract) before
     // the cascade aborted, so that transition is real and must be reported, even though the cascade as a whole is
@@ -702,6 +700,57 @@ TEST_F(ThermostatTestFixture, TestPresetRemovalCascadeReportsCurrentSuggestionCh
     auto currentSuggestionPath =
         ConcreteAttributePath(cluster.GetPaths()[0].mEndpointId, cluster.GetPaths()[0].mClusterId, CurrentThermostatSuggestion::Id);
     EXPECT_EQ(std::count(dirtyList.begin(), dirtyList.end(), currentSuggestionPath), 1);
+}
+
+TEST_F(ThermostatTestFixture, TestPresetRemovalCascadeRemovesCurrentSuggestionAfterOtherRemovalFails)
+{
+    BitFlags<Feature> features(Feature::kHeating, Feature::kCooling, Feature::kPresets, Feature::kThermostatSuggestions);
+
+    // No preset exists after the atomic write below, so both suggestions are stale. The current suggestion is at index 0,
+    // and the cascade visits index 1 first.
+    uint8_t handleB[4] = { 2, 2, 2, 2 };
+    for (uint8_t uniqueID : std::initializer_list<uint8_t>{ 61, 62 })
+    {
+        ThermostatSuggestionStructWithOwnedMembers suggestion;
+        suggestion.SetUniqueID(uniqueID);
+        ASSERT_SUCCESS(suggestion.SetPresetHandle(ByteSpan(handleB)));
+        suggestion.SetEffectiveTime(Seconds32(0));
+        suggestion.SetExpirationTime(kFarFutureExpirationTime);
+        mSuggestionsDelegate.mSuggestions.push_back(suggestion);
+    }
+    mSuggestionsDelegate.mCurrentSuggestion.SetNonNull(mSuggestionsDelegate.mSuggestions[0]);
+
+    System::Clock::Internal::RAIIMockClock mockClock;
+    ASSERT_SUCCESS(mockClock.SetClock_RealTime(Microseconds64(kValidRealTimeMicroseconds)));
+
+    ThermostatCluster cluster(kTestEndpointId, features, MakeConfig(), mThermostatDelegate, mHeatingDelegate, mCoolingDelegate,
+                              mPresetsDelegate, mSuggestionsDelegate);
+    ClusterTester tester(cluster);
+    SetupTesterSubject(tester);
+    ASSERT_SUCCESS(cluster.Startup(tester.GetServerClusterContext()));
+    auto shutdownCluster = MakeDefer([&cluster] { cluster.Shutdown(ClusterShutdownType::kClusterShutdown); });
+
+    Commands::AtomicRequest::Type beginReq;
+    beginReq.requestType        = AtomicRequestTypeEnum::kBeginWrite;
+    chip::AttributeId attrIds[] = { Attributes::Presets::Id };
+    beginReq.attributeRequests  = DataModel::List<const chip::AttributeId>(attrIds, 1);
+    beginReq.timeout            = MakeOptional<uint16_t>(static_cast<uint16_t>(5000));
+    ASSERT_TRUE(tester.Invoke(beginReq).IsSuccess());
+
+    DataModel::List<const Structs::PresetStruct::Type> emptyListPayload;
+    ASSERT_EQ(tester.WriteAttribute(Attributes::Presets::Id, emptyListPayload, ListWritingPattern::ReplaceAll), Status::Success);
+
+    // Fail the removal of the non-current suggestion at index 1.
+    mSuggestionsDelegate.mFailRemoveFromThermostatSuggestionsListOnCall = 1;
+    ASSERT_TRUE(CommitPresetsWrite(tester));
+
+    // CurrentThermostatSuggestion must not reference a removed preset, even though the other stale entry remains.
+    ASSERT_EQ(mSuggestionsDelegate.mSuggestions.size(), 1u);
+    EXPECT_EQ(mSuggestionsDelegate.mSuggestions[0].GetUniqueID(), 62);
+    EXPECT_TRUE(mSuggestionsDelegate.mCurrentSuggestion.IsNull());
+    EXPECT_FALSE(mSuggestionsDelegate.mReEvaluateCalled);
+    EXPECT_TRUE(tester.IsAttributeDirty(Attributes::ThermostatSuggestions::Id));
+    EXPECT_TRUE(tester.IsAttributeDirty(CurrentThermostatSuggestion::Id));
 }
 
 TEST_F(ThermostatTestFixture, TestPresetRemovalCascadeDoesNotDoubleNotifyCurrentSuggestion)
@@ -772,10 +821,7 @@ TEST_F(ThermostatTestFixture, TestPresetRemovalCascadeDoesNotDoubleNotifyCurrent
     auto listPayload                      = DataModel::List<const Structs::PresetStruct::Type>(newList, 1);
     ASSERT_EQ(tester.WriteAttribute(Attributes::Presets::Id, listPayload, ListWritingPattern::ReplaceAll), Status::Success);
 
-    Commands::AtomicRequest::Type commitReq;
-    commitReq.requestType       = AtomicRequestTypeEnum::kCommitWrite;
-    commitReq.attributeRequests = DataModel::List<const chip::AttributeId>(attrIds, 1);
-    ASSERT_TRUE(tester.Invoke(commitReq).IsSuccess());
+    ASSERT_TRUE(CommitPresetsWrite(tester));
 
     ASSERT_EQ(mSuggestionsDelegate.mSuggestions.size(), 1u);
     EXPECT_EQ(mSuggestionsDelegate.mSuggestions[0].GetUniqueID(), 21);
@@ -843,10 +889,7 @@ TEST_F(ThermostatTestFixture, TestPresetCommitRemovesExpiredSuggestionBeforeReev
     auto listPayload                      = DataModel::List<const Structs::PresetStruct::Type>(newList, 1);
     ASSERT_EQ(tester.WriteAttribute(Attributes::Presets::Id, listPayload, ListWritingPattern::ReplaceAll), Status::Success);
 
-    Commands::AtomicRequest::Type commitReq;
-    commitReq.requestType       = AtomicRequestTypeEnum::kCommitWrite;
-    commitReq.attributeRequests = DataModel::List<const chip::AttributeId>(attrIds, 1);
-    ASSERT_TRUE(tester.Invoke(commitReq).IsSuccess());
+    ASSERT_TRUE(CommitPresetsWrite(tester));
 
     EXPECT_EQ(mSuggestionsDelegate.mSuggestions.size(), 0u);
     EXPECT_TRUE(mSuggestionsDelegate.mCurrentSuggestion.IsNull());
@@ -919,10 +962,7 @@ TEST_F(ThermostatTestFixture, TestExpirationCascadeMarksListDirtyOnPartialRemova
     // higher-index one (RemoveExpiredSuggestions() walks backwards, visiting index 1 first, then index 0).
     mSuggestionsDelegate.mFailRemoveFromThermostatSuggestionsListOnCall = 2;
 
-    Commands::AtomicRequest::Type commitReq;
-    commitReq.requestType       = AtomicRequestTypeEnum::kCommitWrite;
-    commitReq.attributeRequests = DataModel::List<const chip::AttributeId>(attrIds, 1);
-    ASSERT_TRUE(tester.Invoke(commitReq).IsSuccess());
+    ASSERT_TRUE(CommitPresetsWrite(tester));
 
     // The higher-index entry was removed before the failure; the lower-index one was not. The partial removal
     // actually happened, so it must be reported even though the cascade as a whole is incomplete and must still
@@ -984,6 +1024,55 @@ TEST_F(ThermostatTestFixture, TestAddSuggestionReportsPartialExpirationCleanup)
     EXPECT_TRUE(mSuggestionsDelegate.mCurrentSuggestion.IsNull());
     EXPECT_TRUE(tester.IsAttributeDirty(Attributes::ThermostatSuggestions::Id));
     EXPECT_TRUE(tester.IsAttributeDirty(CurrentThermostatSuggestion::Id));
+}
+
+TEST_F(ThermostatTestFixture, TestAddSuggestionFailureReportsExpiredCurrentSuggestion)
+{
+    BitFlags<Feature> features(Feature::kHeating, Feature::kCooling, Feature::kPresets, Feature::kThermostatSuggestions);
+
+    PresetStructWithOwnedMembers presetA;
+    presetA.SetPresetScenario(PresetScenarioEnum::kOccupied);
+    uint8_t handleA[4] = { 1, 1, 1, 1 };
+    ASSERT_SUCCESS(presetA.SetPresetHandle(DataModel::MakeNullable(ByteSpan(handleA))));
+    mPresetsDelegate.mPresets.push_back(presetA);
+
+    ThermostatSuggestionStructWithOwnedMembers expiredSuggestion;
+    expiredSuggestion.SetUniqueID(71);
+    ASSERT_SUCCESS(expiredSuggestion.SetPresetHandle(ByteSpan(handleA)));
+    expiredSuggestion.SetEffectiveTime(Seconds32(0));
+    expiredSuggestion.SetExpirationTime(Seconds32(1));
+
+    System::Clock::Internal::RAIIMockClock mockClock;
+    ASSERT_SUCCESS(mockClock.SetClock_RealTime(Microseconds64(kValidRealTimeMicroseconds)));
+
+    ThermostatCluster cluster(kTestEndpointId, features, MakeConfig(), mThermostatDelegate, mHeatingDelegate, mCoolingDelegate,
+                              mPresetsDelegate, mSuggestionsDelegate);
+    ClusterTester tester(cluster);
+    SetupTesterSubject(tester);
+    ASSERT_SUCCESS(cluster.Startup(tester.GetServerClusterContext()));
+    auto shutdownCluster = MakeDefer([&cluster] { cluster.Shutdown(ClusterShutdownType::kClusterShutdown); });
+
+    Commands::AddThermostatSuggestion::Type addCmd;
+    addCmd.presetHandle        = ByteSpan(handleA);
+    addCmd.expirationInMinutes = 60;
+    addCmd.effectiveTime       = DataModel::NullNullable;
+
+    // The expired current suggestion is removed before either delegate call fails.
+    for (bool * failure : { &mSuggestionsDelegate.mFailGetUniqueID, &mSuggestionsDelegate.mFailAppend })
+    {
+        mSuggestionsDelegate.mSuggestions = { expiredSuggestion };
+        mSuggestionsDelegate.mCurrentSuggestion.SetNonNull(expiredSuggestion);
+        tester.GetDirtyList().clear();
+
+        *failure = true;
+        EXPECT_EQ(tester.Invoke(addCmd).GetStatusCode(), ClusterStatusCode(Status::Failure));
+        *failure = false;
+
+        EXPECT_TRUE(mSuggestionsDelegate.mSuggestions.empty());
+        EXPECT_TRUE(mSuggestionsDelegate.mCurrentSuggestion.IsNull());
+        EXPECT_TRUE(tester.IsAttributeDirty(Attributes::ThermostatSuggestions::Id));
+        EXPECT_TRUE(tester.IsAttributeDirty(CurrentThermostatSuggestion::Id));
+    }
 }
 
 } // namespace

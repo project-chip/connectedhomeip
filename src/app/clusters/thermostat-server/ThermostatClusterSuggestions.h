@@ -178,12 +178,12 @@ private:
      *
      * This is best-effort: if a delegate lookup fails partway through the first pass, the cascade logs the error and
      * leaves the other entries untouched rather than risk a partial cleanup, but still removes the current suggestion
-     * if its preset cannot be confirmed (see RemoveCurrentSuggestionIfPresetUnconfirmed()). If a delegate removal fails partway
-     * through the second pass, the entries already removed stay removed, but the cascade still reports that it did not complete,
-     * since one or more stale entries may remain.
+     * if its preset cannot be confirmed (see RemoveCurrentSuggestionIfPresetUnconfirmed()). If a delegate removal fails in
+     * the second pass, the cascade still attempts to remove the other stale entries, but reports that it did not complete,
+     * since one or more stale entries remain.
      *
-     * @return true if the cascade completed (whether or not anything was removed), false if it aborted early on a
-     *         delegate error, in which case stale entries may remain even though some entries may already have been
+     * @return true if the cascade completed (whether or not anything was removed), false if a delegate
+     *         error occurred, in which case stale entries may remain even though some entries may already have been
      *         removed.
      */
     bool RemoveThermostatSuggestionsForRemovedPresets();

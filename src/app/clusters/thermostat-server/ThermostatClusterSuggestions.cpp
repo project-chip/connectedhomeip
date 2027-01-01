@@ -277,6 +277,7 @@ ThermostatSuggestions::AddThermostatSuggestion(CommandHandler * commandObj, cons
     {
         ChipLogError(Zcl, "Failed to GetUniqueID at endpoint %u with error: %" CHIP_ERROR_FORMAT, commandPath.mEndpointId,
                      err.Format());
+        ReEvaluateAndNotifyCurrentSuggestionChange(currentBeforeExpirationCleanup);
         return Status::Failure;
     }
 
@@ -294,6 +295,7 @@ ThermostatSuggestions::AddThermostatSuggestion(CommandHandler * commandObj, cons
     {
         ChipLogError(Zcl, "Failed to AppendToThermostatSuggestionsList at endpoint %u with error: %" CHIP_ERROR_FORMAT,
                      commandPath.mEndpointId, err.Format());
+        ReEvaluateAndNotifyCurrentSuggestionChange(currentBeforeExpirationCleanup);
         return Status::Failure;
     }
 
@@ -449,11 +451,12 @@ bool ThermostatSuggestions::RemoveThermostatSuggestionsForRemovedPresets()
     }
 
     bool didRemoveAnEntry = false;
-    bool abortedEarly     = false;
+    bool removalFailed    = false;
 
     // Second pass: every preset check above succeeded and is cached, so it's now safe to actually remove the stale
     // entries using the cached results, without any further Presets delegate lookups that could themselves fail
-    // partway through. Walk backwards so removing an entry does not shift the indices of entries not yet visited.
+    // partway through. Walk backwards so removing an entry does not shift the indices of entries not yet visited. Keep
+    // going after a failed removal: the current suggestion may be among the entries not yet visited.
     for (int i = static_cast<int>(numSuggestions) - 1; i >= 0; i--)
     {
         if (presetStillExists[static_cast<uint8_t>(i)])
@@ -468,8 +471,8 @@ bool ThermostatSuggestions::RemoveThermostatSuggestionsForRemovedPresets()
                          "RemoveThermostatSuggestionsForRemovedPresets: RemoveFromThermostatSuggestionsList failed with error "
                          "%" CHIP_ERROR_FORMAT,
                          err.Format());
-            abortedEarly = true;
-            break;
+            removalFailed = true;
+            continue;
         }
         didRemoveAnEntry = true;
     }
@@ -481,7 +484,7 @@ bool ThermostatSuggestions::RemoveThermostatSuggestionsForRemovedPresets()
 
     // A removal-phase delegate error leaves stale entries still present, so this cascade did not complete per the
     // documented contract: report false even though some entries may already have been removed.
-    return !abortedEarly;
+    return !removalFailed;
 }
 
 bool ThermostatSuggestions::RemoveExpiredThermostatSuggestions()
@@ -561,7 +564,7 @@ void ThermostatSuggestions::OnPresetsCommitted()
     // expiration cascade must run before re-evaluating, in addition to the removed-preset cascade.
     if (!RemoveThermostatSuggestionsForRemovedPresets() || !RemoveExpiredThermostatSuggestions())
     {
-        // A cascade aborted on a delegate error, leaving potentially-stale suggestions in place. Skip
+        // A cascade did not complete because of a delegate error, leaving potentially-stale suggestions in place. Skip
         // re-evaluation: it could otherwise pick a suggestion whose preset no longer exists or that has expired.
         // The partial cleanup that ran before the failure may already have removed the current suggestion, though,
         // and that real transition must still be reported rather than silently dropped.
