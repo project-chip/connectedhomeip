@@ -89,12 +89,11 @@ functionality can still work fine.
 
     To build the default configuration (`sdkconfig.defaults`) skip this step.
 
-    To build a specific configuration (example `m5stack` or `esp32h2` or
-    `esp32c6`):
+    To build a specific configuration (example `rpc` or `esp32h2` or `esp32c6`):
 
     ```
     $ rm sdkconfig
-    $ idf.py -D 'SDKCONFIG_DEFAULTS=sdkconfig_m5stack.defaults' build
+    $ idf.py -D 'SDKCONFIG_DEFAULTS=sdkconfig_rpc.defaults' build
     ```
 
     Note: If using a specific device configuration, it is highly recommended to
