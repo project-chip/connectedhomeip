@@ -1111,7 +1111,8 @@ protected:
     public:
         Protocols::InteractionModel::Status DeallocatePushTransport(const uint16_t connectionID) override
         {
-            return mUploading ? Status::Busy : TestPushAVStreamTransportDelegateImpl::DeallocatePushTransport(connectionID);
+            VerifyOrReturnValue(!mUploading && mCanDeallocate, Status::Busy);
+            return TestPushAVStreamTransportDelegateImpl::DeallocatePushTransport(connectionID);
         }
 
         Protocols::InteractionModel::Status SetTransportStatus(const std::vector<uint16_t> connectionIDList,
@@ -1124,6 +1125,7 @@ protected:
 
         bool mUploading     = false;
         bool mCanStopUpload = true;
+        bool mCanDeallocate = true;
     };
 
     System::Clock::Internal::RAIIMockClock mClock;
@@ -1201,6 +1203,19 @@ TEST_F(TestPushAVStreamTransportExpiryTime, UploadingTransportExpires)
     AdvanceSeconds(kHour);
     EXPECT_EQ(ConnectionCount(), 1u);
     mDelegate.mCanStopUpload = true;
+    AdvanceSeconds(kHour);
+    EXPECT_EQ(ConnectionCount(), 0u);
+
+    // The upload is stopped, but the delegate cannot deallocate the transport yet.
+    Allocate(MakeOptional(kHour));
+    mServer.GetLogic().mCurrentConnections[0].transportStatus = TransportStatusEnum::kActive;
+
+    mDelegate.mUploading     = true;
+    mDelegate.mCanDeallocate = false;
+    AdvanceSeconds(kHour);
+    ASSERT_EQ(ConnectionCount(), 1u);
+    EXPECT_EQ(mServer.GetLogic().mCurrentConnections[0].transportStatus, TransportStatusEnum::kInactive);
+    mDelegate.mCanDeallocate = true;
     AdvanceSeconds(kHour);
     EXPECT_EQ(ConnectionCount(), 0u);
 }

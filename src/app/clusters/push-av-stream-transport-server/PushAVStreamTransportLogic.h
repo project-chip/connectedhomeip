@@ -277,6 +277,9 @@ private:
 
     Protocols::InteractionModel::Status CheckPrivacyModes(Globals::StreamUsageEnum streamUsage);
 
+    /// Stores that the delegate has set the transport inactive, and reports the change of CurrentConnections.
+    void StoreInactiveTransportStatus(uint16_t connectionID);
+
     /**
      * @brief Applies the ExpiryTime of a connection. Counts from this call, and replaces an earlier ExpiryTime.
      *
