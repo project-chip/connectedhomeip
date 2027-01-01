@@ -828,6 +828,11 @@ TEST_F(TestChipCryptoPAL, TestSensitiveDataFixedBuffer)
     EXPECT_EQ(buffer.ConstBytes(), buffer.Span().data());
     EXPECT_EQ(memcmp(buffer.ConstBytes(), testVector, kCapacity), 0);
 
+    EXPECT_SUCCESS(buffer.SetLength(kCapacity));
+    EXPECT_EQ(buffer.SetLength(0), CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(buffer.SetLength(kCapacity - 1), CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(buffer.SetLength(kCapacity + 1), CHIP_ERROR_INVALID_ARGUMENT);
+
     // Verify that the destructor clears sensitive data
     [[maybe_unused]] const void * bufferStorage = buffer.ConstBytes();
     buffer.~Buffer();
