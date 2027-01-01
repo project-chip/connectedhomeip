@@ -2111,7 +2111,9 @@ TEST_F(TestRemoteAvAnalysisCluster, FabricRemovalRemovesItsStreams)
     // The end of the session may be reported after the stream is gone
     mFakeWebRTCClient.mLastCallback->OnSessionFailed(ScopedNodeId(0x5678, removedFabric), 21);
 
-    // The removal is persisted
+    // The removal is persisted. A new fabric gets the same index, so that the cleanup at startup cannot hide a stream
+    // that is still in the storage.
+    ASSERT_EQ(mFabricHelper.AddAdditionalTestFabric(removedFabric), CHIP_NO_ERROR);
     mServer.Shutdown(ClusterShutdownType::kClusterShutdown);
     ASSERT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
     ASSERT_EQ(mClusterTester.ReadAttribute(Attributes::CurrentAnalysisStreamCount::Id, count), CHIP_NO_ERROR);
