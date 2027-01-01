@@ -28,6 +28,9 @@
 #include <lib/support/CHIPMem.h>
 #include <protocols/interaction_model/StatusCode.h>
 #include <pw_unit_test/framework.h>
+#include <system/RAIIMockClock.h>
+
+#include <string>
 
 // Not declared in any header included above -- forward-declared here the same way
 // TestChimeClusterBackwardsCompatibility.cpp does for its cluster's init callback.
@@ -342,6 +345,99 @@ TEST_F(TestAccountLoginCluster, LoginWithNoDelegateFails)
 
     ASSERT_TRUE(mockHandler.HasStatus());
     EXPECT_EQ(mockHandler.GetLastStatus().status.GetStatus(), Status::Failure);
+}
+
+// -----------------------------------------------------------------------------
+// Rate limit
+//
+// No more than 10 unique requests in a 10 minute period are allowed for GetSetupPIN and for Login.
+
+class TestAccountLoginRateLimit : public TestAccountLoginCluster
+{
+protected:
+    Status Login(const char * tempAccountIdentifier, const char * setupPin)
+    {
+        Commands::Login::DecodableType request;
+        request.tempAccountIdentifier = CharSpan::fromCharString(tempAccountIdentifier);
+        request.setupPIN              = CharSpan::fromCharString(setupPin);
+
+        chip::Testing::MockCommandHandler mockHandler;
+        emberAfAccountLoginClusterLoginCallback(&mockHandler, MakeCommandPath(Commands::Login::Id), request);
+        EXPECT_TRUE(mockHandler.HasStatus());
+        return mockHandler.GetLastStatus().status.GetStatus();
+    }
+
+    // Returns false if the request is rejected with FAILURE.
+    bool GetSetupPin(const char * tempAccountIdentifier)
+    {
+        Commands::GetSetupPIN::DecodableType request;
+        request.tempAccountIdentifier = CharSpan::fromCharString(tempAccountIdentifier);
+
+        chip::Testing::MockCommandHandler mockHandler;
+        emberAfAccountLoginClusterGetSetupPINCallback(&mockHandler, MakeCommandPath(Commands::GetSetupPIN::Id), request);
+        EXPECT_NE(mockHandler.HasResponse(), mockHandler.HasStatus());
+        EXPECT_TRUE(mockHandler.HasResponse() || mockHandler.GetLastStatus().status.GetStatus() == Status::Failure);
+        return mockHandler.HasResponse();
+    }
+
+    System::Clock::Internal::RAIIMockClock mClock;
+};
+
+TEST_F(TestAccountLoginRateLimit, LoginIsLimited)
+{
+    mDelegate.mLoginResult = false;
+
+    char setupPin[] = "0000000X";
+    for (char c = '0'; c <= '9'; c++)
+    {
+        setupPin[7] = c;
+        EXPECT_EQ(Login("account-1", setupPin), Status::UnsupportedAccess);
+        mClock.AdvanceMonotonic(System::Clock::Seconds16(30));
+    }
+
+    // Also a correct request is rejected now, but a repeated one is not.
+    mDelegate.mLoginResult = true;
+    EXPECT_EQ(Login("account-1", "12345678"), Status::Failure);
+    EXPECT_EQ(Login("account-2", "00000000"), Status::Failure);
+    EXPECT_EQ(Login("account-1", "00000000"), Status::Success);
+
+    // The first request was 10 minutes ago, the second one was not.
+    mClock.AdvanceMonotonic(System::Clock::Seconds16(5 * 60));
+    EXPECT_EQ(Login("account-1", "12345678"), Status::Success);
+    EXPECT_EQ(Login("account-1", "87654321"), Status::Failure);
+
+    mClock.AdvanceMonotonic(System::Clock::Seconds16(30));
+    EXPECT_EQ(Login("account-1", "87654321"), Status::Success);
+}
+
+TEST_F(TestAccountLoginRateLimit, GetSetupPinIsLimited)
+{
+    char tempAccountIdentifier[] = "account-X";
+    for (char c = '0'; c <= '9'; c++)
+    {
+        tempAccountIdentifier[8] = c;
+        EXPECT_TRUE(GetSetupPin(tempAccountIdentifier));
+    }
+
+    EXPECT_FALSE(GetSetupPin("account-A"));
+    EXPECT_TRUE(GetSetupPin("account-9"));
+
+    // Login has its own limit.
+    EXPECT_EQ(Login("account-A", "12345678"), Status::Success);
+
+    mClock.AdvanceMonotonic(System::Clock::Seconds16(10 * 60));
+    EXPECT_TRUE(GetSetupPin("account-A"));
+}
+
+// The identifier and the PIN are told apart, so that moving characters from one to the other is not a repeated request.
+TEST_F(TestAccountLoginRateLimit, IdentifierAndPinAreSeparate)
+{
+    const char * text = "aaaaaaaaaaa12345678";
+    for (size_t i = 1; i <= 10; i++)
+    {
+        EXPECT_EQ(Login(std::string(text, i).c_str(), text + i), Status::Success);
+    }
+    EXPECT_EQ(Login("aaaaaaaaaaa", "12345678"), Status::Failure);
 }
 
 // -----------------------------------------------------------------------------
