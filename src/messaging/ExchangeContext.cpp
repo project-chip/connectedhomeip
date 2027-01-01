@@ -42,6 +42,7 @@
 #include <platform/LockTracker.h>
 #include <protocols/Protocols.h>
 #include <protocols/secure_channel/Constants.h>
+#include <protocols/secure_channel/StatusReport.h>
 
 using namespace chip::Encoding;
 using namespace chip::Inet;
@@ -638,6 +639,42 @@ void ExchangeContext::MessageHandled()
     }
 
     Close();
+}
+
+CHIP_ERROR ExchangeContext::SendOrphanedSessionEstablishmentStatusReport(const PacketHeader & packetHeader,
+                                                                         const PayloadHeader & payloadHeader)
+{
+    VerifyOrReturnError(IsEphemeralExchange(), CHIP_ERROR_INCORRECT_STATE);
+
+    ExchangeHandle ref(*this);
+    auto closeExchange = ScopeExit([&]() { MessageHandled(); });
+
+    Protocols::SecureChannel::StatusReport statusReport(Protocols::SecureChannel::GeneralStatusCode::kFailure,
+                                                        Protocols::SecureChannel::Id,
+                                                        Protocols::SecureChannel::kProtocolCodeInvalidParam);
+
+    System::PacketBufferHandle handle = MessagePacketBuffer::New(statusReport.Size());
+    VerifyOrReturnError(!handle.IsNull(), CHIP_ERROR_NO_MEMORY);
+
+    Encoding::LittleEndian::PacketBufferWriter bbuf(std::move(handle));
+    statusReport.WriteToBuffer(bbuf);
+
+    System::PacketBufferHandle msg = bbuf.Finalize();
+    VerifyOrReturnError(!msg.IsNull(), CHIP_ERROR_NO_MEMORY);
+
+    if (mSession->AllowsMRP() && payloadHeader.NeedsAck())
+    {
+        SetPendingPeerAckMessageCounter(packetHeader.GetMessageCounter());
+    }
+
+    CHIP_ERROR err = SendMessage(Protocols::SecureChannel::MsgType::StatusReport, std::move(msg),
+                                 SendFlags(SendMessageFlags::kNoAutoRequestAck));
+    if (err != CHIP_NO_ERROR)
+    {
+        // Do not fall back to a StandaloneAck on StatusReport send failure; just close the ephemeral exchange.
+        SetAckPending(false);
+    }
+    return err;
 }
 
 ExchangeMessageDispatch & ExchangeContext::GetMessageDispatch(bool isEphemeralExchange, ExchangeDelegate * delegate)

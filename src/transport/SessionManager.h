@@ -171,6 +171,24 @@ public:
      */
     CHIP_ERROR SendPreparedMessage(const SessionHandle & session, const EncryptedPacketBufferHandle & preparedMessage);
 
+    /**
+     * @brief
+     *   Returns true if the packet and payload headers identify a Session Establishment Response
+     *   per the Matter specification ("Session Establishment Response"): an unencrypted Secure
+     *   Channel message carrying a Destination Node ID, with the initiator flag not set, whose
+     *   message type is neither StatusReport nor StandaloneAck.
+     */
+    static bool IsUnsecuredSessionEstablishmentResponse(const PacketHeader & packetHeader, const PayloadHeader & payloadHeader);
+
+    /**
+     * @brief
+     *   Returns true if a message received on @p session is a Session Establishment Response per
+     *   the Matter specification ("Session Establishment Response"): received on an initiator-role
+     *   unauthenticated session and matching IsUnsecuredSessionEstablishmentResponse().
+     */
+    static bool IsSessionEstablishmentResponse(const PacketHeader & packetHeader, const PayloadHeader & payloadHeader,
+                                               const SessionHandle & session);
+
     /// @brief Set the delegate for handling incoming messages. There can be only one message delegate (probably the
     /// ExchangeManager)
     void SetMessageDelegate(SessionMessageDelegate * cb) { mCB = cb; }
@@ -531,6 +549,10 @@ public:
     Crypto::SessionKeystore * GetSessionKeystore() const { return mSessionKeystore; }
 
     MessageStats GetMessageStats() const { return mMessageStats; }
+
+#if CONFIG_BUILD_FOR_HOST_UNIT_TEST
+    size_t GetAllocatedUnauthenticatedSessionCount() const { return mUnauthenticatedSessions.GetAllocatedSessionCount(); }
+#endif // CONFIG_BUILD_FOR_HOST_UNIT_TEST
 
 private:
     /**

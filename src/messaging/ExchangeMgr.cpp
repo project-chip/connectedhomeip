@@ -333,6 +333,34 @@ void ExchangeManager::OnMessageReceived(const PacketHeader & packetHeader, const
         return;
     }
 
+    // Per Matter spec ("Unsolicited Message Processing"), checking for a
+    // Session Establishment Response only happens for non-duplicate unsolicited
+    // messages when either the protocol ID is not registered or the I Flag is
+    // not set. Because IsSessionEstablishmentResponse() only returns true when
+    // the I Flag is not set, if it returns true the check applies.
+    if (!msgFlags.Has(MessageFlagValues::kDuplicateMessage) &&
+        SessionManager::IsSessionEstablishmentResponse(packetHeader, payloadHeader, session))
+    {
+        SendOrphanedSessionEstablishmentStatusReport(packetHeader, payloadHeader, session);
+
+        // Per Matter spec ("Orphaned Session Establishment Responses"), remove
+        // the unsecured session context if it now has no open exchanges.
+        bool hasOpenExchange = false;
+        mContextPool.ForEachActiveObject([&](const auto * ec) {
+            if (ec->mSession.Contains(session))
+            {
+                hasOpenExchange = true;
+                return Loop::Break;
+            }
+            return Loop::Continue;
+        });
+        if (!hasOpenExchange)
+        {
+            session->AsUnauthenticatedSession()->MarkForEviction();
+        }
+        return;
+    }
+
     // If it's not a duplicate message, search for an unsolicited message handler if it is marked as being sent by an initiator.
     // Since we didn't find an existing exchange that matches the message, it must be an unsolicited message. However all
     // unsolicited messages must be marked as being from an initiator.
@@ -472,6 +500,29 @@ void ExchangeManager::SendStandaloneAckIfNeeded(const PacketHeader & packetHeade
     }
 
     // The exchange should be closed inside HandleMessage function. So don't bother close it here.
+}
+
+void ExchangeManager::SendOrphanedSessionEstablishmentStatusReport(const PacketHeader & packetHeader,
+                                                                   const PayloadHeader & payloadHeader,
+                                                                   const SessionHandle & session)
+{
+    ExchangeContext * ec = mContextPool.CreateObject(this, payloadHeader.GetExchangeID(), session, !payloadHeader.IsInitiator(),
+                                                     nullptr, true /* IsEphemeralExchange */);
+    if (ec == nullptr)
+    {
+        // Using same error message for all errors to reduce code size.
+        ChipLogError(ExchangeManager, "OnMessageReceived failed, err = %" CHIP_ERROR_FORMAT, CHIP_ERROR_NO_MEMORY.Format());
+        return;
+    }
+
+    ChipLogDetail(ExchangeManager, "Sending orphan StatusReport via exchange: " ChipLogFormatExchange, ChipLogValueExchange(ec));
+
+    CHIP_ERROR err = ec->SendOrphanedSessionEstablishmentStatusReport(packetHeader, payloadHeader);
+    if (err != CHIP_NO_ERROR)
+    {
+        // Using same error message for all errors to reduce code size.
+        ChipLogError(ExchangeManager, "OnMessageReceived failed, err = %" CHIP_ERROR_FORMAT, err.Format());
+    }
 }
 
 void ExchangeManager::CloseAllContextsForDelegate(const ExchangeDelegate * delegate)

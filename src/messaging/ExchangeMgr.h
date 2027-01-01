@@ -269,6 +269,8 @@ private:
                            DuplicateMessage isDuplicate, System::PacketBufferHandle && msgBuf) override;
     void SendStandaloneAckIfNeeded(const PacketHeader & packetHeader, const PayloadHeader & payloadHeader,
                                    const SessionHandle & session, MessageFlags msgFlags, System::PacketBufferHandle && msgBuf);
+    void SendOrphanedSessionEstablishmentStatusReport(const PacketHeader & packetHeader, const PayloadHeader & payloadHeader,
+                                                      const SessionHandle & session);
 #if INET_CONFIG_ENABLE_TCP_ENDPOINT
     void OnTCPConnectionClosed(const Transport::ActiveTCPConnectionState & conn, const SessionHandle & session,
                                CHIP_ERROR conErr) override;

@@ -614,6 +614,22 @@ CHIP_ERROR SessionManager::SendPreparedMessage(const SessionHandle & sessionHand
     return CHIP_ERROR_INCORRECT_STATE;
 }
 
+bool SessionManager::IsUnsecuredSessionEstablishmentResponse(const PacketHeader & packetHeader, const PayloadHeader & payloadHeader)
+{
+    return !packetHeader.IsEncrypted() && packetHeader.GetDestinationNodeId().HasValue() &&
+        payloadHeader.HasProtocol(Protocols::SecureChannel::Id) && !payloadHeader.IsInitiator() &&
+        !payloadHeader.HasMessageType(Protocols::SecureChannel::MsgType::StatusReport,
+                                      Protocols::SecureChannel::MsgType::StandaloneAck);
+}
+
+bool SessionManager::IsSessionEstablishmentResponse(const PacketHeader & packetHeader, const PayloadHeader & payloadHeader,
+                                                    const SessionHandle & session)
+{
+    return session->IsUnauthenticatedSession() &&
+        session->AsUnauthenticatedSession()->GetSessionRole() == Transport::UnauthenticatedSession::SessionRole::kInitiator &&
+        IsUnsecuredSessionEstablishmentResponse(packetHeader, payloadHeader);
+}
+
 void SessionManager::ExpireAllSessions(const ScopedNodeId & node)
 {
     ChipLogDetail(Inet, "Expiring all sessions for node " ChipLogFormatScopedNodeId "!!", ChipLogValueScopedNodeId(node));
@@ -869,6 +885,7 @@ void SessionManager::UnauthenticatedMessageDispatch(const PacketHeader & partial
     }
 
     Optional<SessionHandle> optionalSession;
+    auto releaseSession = ScopeExit([&]() { mUnauthenticatedSessions.ReleaseHandleAndEvictIfMarked(optionalSession); });
     if (source.HasValue())
     {
         // Assume peer is the initiator, we are the responder.
@@ -887,7 +904,23 @@ void SessionManager::UnauthenticatedMessageDispatch(const PacketHeader & partial
         {
             ChipLogProgress(Inet, "Received unknown unsecure packet for initiator 0x" ChipLogFormatX64,
                             ChipLogValueX64(destination.Value()));
-            return;
+
+            // Per Matter spec ("Unsecured Session Context" and "Orphaned Session Establishment
+            // Responses"), allocate a temporary initiator Unsecured Session Context for a
+            // Session Establishment Response so ExchangeManager can send the failure StatusReport
+            // and immediately evict it.
+            PayloadHeader peekedPayloadHeader;
+            uint16_t headerSize = 0;
+            if (mCB != nullptr && peekedPayloadHeader.Decode(msg->Start(), msg->DataLength(), &headerSize) == CHIP_NO_ERROR &&
+                IsUnsecuredSessionEstablishmentResponse(packetHeader, peekedPayloadHeader))
+            {
+                optionalSession = mUnauthenticatedSessions.AllocInitiator(destination.Value(), peerAddress, GetDefaultMRPConfig());
+            }
+
+            if (!optionalSession.HasValue())
+            {
+                return;
+            }
         }
     }
 
