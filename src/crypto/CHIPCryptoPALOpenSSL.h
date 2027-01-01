@@ -142,10 +142,11 @@ ECName MapECName(SupportedECPKeyTypes keyType);
 CHIP_ERROR P256PublicKeyFromECKey(EC_KEY * ec_key, P256PublicKey & pubkey);
 
 /**
- * @brief Import a P256 key into an EVP_PKEY
+ * @brief Create an EVP_PKEY from a P256 public key and an optional private key
  *
- * private_key may be null, to import only the public key. Callers must not rely on the import to reject a
- * private key that is out of range or does not match the public key.
+ * Pass nullptr for private_key to create a public-only EVP_PKEY. Callers requiring a key pair must check
+ * that private_key is non-null before calling. private_key is copied; the caller still owns it. Callers must
+ * not rely on this function to reject a private key that is out of range or does not match the public key.
  *
  * Anything out_evp_pkey already held is released; on failure it is left empty. A public key that is not a
  * point on the P-256 curve is rejected. The library's separate public key validation routine is not
