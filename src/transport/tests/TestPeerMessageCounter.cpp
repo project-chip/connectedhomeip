@@ -63,8 +63,9 @@ TEST(TestPeerMessageCounter, GroupRollOverTest)
                 EXPECT_NE(counter.VerifyOrTrustFirstGroup(i), CHIP_NO_ERROR);
             }
 
-            // 4. A counter value of N + k - CHIP_CONFIG_MESSAGE_COUNTER_WINDOW_SIZE comes in, is treated as valid.
-            if (k != CHIP_CONFIG_MESSAGE_COUNTER_WINDOW_SIZE)
+            // 4. A counter value of N + k - CHIP_CONFIG_MESSAGE_COUNTER_WINDOW_SIZE comes in, is treated as valid if it is
+            //    greater than N, the counter the window was initialized with.
+            if (k > CHIP_CONFIG_MESSAGE_COUNTER_WINDOW_SIZE)
             {
                 EXPECT_EQ(counter.VerifyOrTrustFirstGroup(n + k - CHIP_CONFIG_MESSAGE_COUNTER_WINDOW_SIZE), CHIP_NO_ERROR);
             }
@@ -76,11 +77,57 @@ TEST(TestPeerMessageCounter, GroupRollOverTest)
     }
 }
 
-TEST(TestPeerMessageCounter, GroupBackTrackTest)
+// Spec 4.6.5.4: after initialization only messages with a greater counter are accepted
+TEST(TestPeerMessageCounter, GroupTrustFirstRejectsOlderCounters)
 {
     for (auto n : counterValuesArray)
     {
         chip::Transport::PeerMessageCounter counter;
+        EXPECT_EQ(counter.VerifyOrTrustFirstGroup(n), CHIP_NO_ERROR);
+        counter.CommitGroup(n);
+
+        for (uint32_t k = 0; k <= 2 * CHIP_CONFIG_MESSAGE_COUNTER_WINDOW_SIZE; k++)
+        {
+            EXPECT_EQ(counter.VerifyOrTrustFirstGroup(n - k), CHIP_ERROR_DUPLICATE_MESSAGE_RECEIVED);
+        }
+
+        // They stay rejected when newer messages move the window, and N + 1 can still arrive late
+        EXPECT_EQ(counter.VerifyOrTrustFirstGroup(n + 2), CHIP_NO_ERROR);
+        counter.CommitGroup(n + 2);
+        EXPECT_EQ(counter.VerifyOrTrustFirstGroup(n + 1), CHIP_NO_ERROR);
+        for (uint32_t k = 0; k <= 2 * CHIP_CONFIG_MESSAGE_COUNTER_WINDOW_SIZE; k++)
+        {
+            EXPECT_EQ(counter.VerifyOrTrustFirstGroup(n - k), CHIP_ERROR_DUPLICATE_MESSAGE_RECEIVED);
+        }
+    }
+}
+
+TEST(TestPeerMessageCounter, SynchronizationRejectsOlderCounters)
+{
+    const uint8_t challenge[chip::Transport::PeerMessageCounter::kChallengeSize] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+
+    for (auto n : counterValuesArray)
+    {
+        chip::Transport::PeerMessageCounter counter;
+        counter.SyncStarting(FixedByteSpan<sizeof(challenge)>(challenge));
+        EXPECT_EQ(counter.VerifyChallenge(n, FixedByteSpan<sizeof(challenge)>(challenge)), CHIP_NO_ERROR);
+
+        for (uint32_t k = 0; k <= 2 * CHIP_CONFIG_MESSAGE_COUNTER_WINDOW_SIZE; k++)
+        {
+            EXPECT_EQ(counter.VerifyGroup(n - k), CHIP_ERROR_DUPLICATE_MESSAGE_RECEIVED);
+        }
+        EXPECT_EQ(counter.VerifyGroup(n + 1), CHIP_NO_ERROR);
+    }
+}
+
+TEST(TestPeerMessageCounter, GroupBackTrackTest)
+{
+    for (auto n : counterValuesArray)
+    {
+        // Get to N by a jump that is larger than the window, so that there is nothing in the window.
+        chip::Transport::PeerMessageCounter counter;
+        EXPECT_EQ(counter.VerifyOrTrustFirstGroup(n - CHIP_CONFIG_MESSAGE_COUNTER_WINDOW_SIZE - 1), CHIP_NO_ERROR);
+        counter.CommitGroup(n - CHIP_CONFIG_MESSAGE_COUNTER_WINDOW_SIZE - 1);
         EXPECT_EQ(counter.VerifyOrTrustFirstGroup(n), CHIP_NO_ERROR);
 
         counter.CommitGroup(n);
