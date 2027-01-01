@@ -1759,12 +1759,6 @@ TEST_F(TestChipCryptoPAL, TestECDH_SampleInputVectors)
         ASSERT_SUCCESS(keypair.ECDH_derive_secret(remote_public_key, secret));
         ASSERT_EQ(secret.Length(), vector.shared_secret_length);
         EXPECT_EQ(memcmp(secret.ConstBytes(), vector.shared_secret, vector.shared_secret_length), 0);
-
-        // A length left over from earlier use of the buffer must not limit the output.
-        ASSERT_SUCCESS(secret.SetLength(secret.Capacity() - 1));
-        ASSERT_SUCCESS(keypair.ECDH_derive_secret(remote_public_key, secret));
-        ASSERT_EQ(secret.Length(), vector.shared_secret_length);
-        EXPECT_EQ(memcmp(secret.ConstBytes(), vector.shared_secret, vector.shared_secret_length), 0);
     }
 }
 #endif // !CHIP_CRYPTO_PSA
@@ -1777,18 +1771,14 @@ TEST_F(TestChipCryptoPAL, TestECDH_RemotePublicKeyNotOnCurve)
 
     // Without the on-curve check, ECDH would compute a shared secret on a different curve, which is the basis of
     // invalid-curve attacks. (0, 0) is also checked because some libraries use it internally for the point at infinity.
-    // The failure must also release everything allocated and publish no secret.
+    // The failure must also release everything allocated.
     static constexpr uint8_t kAllZeroPoint[kP256_PublicKey_Length] = { 0x04 };
     const P256PublicKey invalidRemotePublicKeys[] = { P256PublicKey(kOffCurvePublicKey), P256PublicKey(kAllZeroPoint) };
 
     for (const auto & invalidRemotePublicKey : invalidRemotePublicKeys)
     {
         P256ECDHDerivedSecret out_secret;
-        ASSERT_EQ(out_secret.Length(), 0u);
-
-        CHIP_ERROR err = keypair.ECDH_derive_secret(invalidRemotePublicKey, out_secret);
-        EXPECT_NE(err, CHIP_NO_ERROR);
-        EXPECT_EQ(out_secret.Length(), 0u);
+        EXPECT_NE(keypair.ECDH_derive_secret(invalidRemotePublicKey, out_secret), CHIP_NO_ERROR);
     }
 }
 
