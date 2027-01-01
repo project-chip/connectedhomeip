@@ -69,7 +69,9 @@ def create_author_certificate(alias: str, password: str,
 
     keystore_dir = os.path.join(tizen_sdk_data_dir, "keystore", "author")
     os.makedirs(keystore_dir, exist_ok=True)
-    p12 = os.path.join(keystore_dir, "author.p12")
+    # Not author.p12, which is the Tizen Studio default and may hold a
+    # developer's own author certificate.
+    p12 = os.path.join(keystore_dir, alias + ".p12")
     subject = "/CN=" + (name or alias)
     if email:
         subject += "/emailAddress=" + email
