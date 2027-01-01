@@ -6885,6 +6885,34 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     [self waitForExpectations:@[ restoreDone ] timeout:kTimeoutInSeconds];
 }
 
+- (void)test045s_FailedSessionSetupIsNotRepeated
+{
+    __auto_type * device = [MTRDevice deviceWithNodeID:kDeviceId1 deviceController:sController];
+
+    // A suspended controller fails the session setup item at once.
+    [sController suspend];
+    [self addTeardownBlock:^{
+        [sController resume];
+    }];
+
+    XCTestExpectation * firstDone = [self expectationWithDescription:@"First invoke completed"];
+    [self invokeToggleOnDevice:device token:nil completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+        XCTAssertNotNil(error);
+        [firstDone fulfill];
+    }];
+    [self waitForExpectations:@[ firstDone ] timeout:kTimeoutInSeconds];
+
+    // After a failed setup, the next invoke queues no setup item of its own.
+    dispatch_block_t releaseQueue = [self holdWorkQueueOfDevice:device];
+    XCTestExpectation * secondDone = [self expectationWithDescription:@"Second invoke completed"];
+    [self invokeToggleOnDevice:device token:nil completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+        [secondDone fulfill];
+    }];
+    XCTAssertEqual(device.asyncWorkQueue.itemCount, 2);
+    releaseQueue();
+    [self waitForExpectations:@[ secondDone ] timeout:kTimeoutInSeconds];
+}
+
 - (void)test046_MTRCommandWithRequiredResponseEncoding
 {
     // Basic test with no command fields or required response.
