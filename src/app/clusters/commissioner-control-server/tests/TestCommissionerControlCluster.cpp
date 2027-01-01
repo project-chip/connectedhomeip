@@ -36,13 +36,30 @@ using namespace chip::Testing;
 class CommissionerControlDelegate : public Delegate
 {
 public:
-    CHIP_ERROR HandleCommissioningApprovalRequest(const CommissioningApprovalRequest & request) override { return CHIP_NO_ERROR; }
+    CHIP_ERROR HandleCommissioningApprovalRequest(const CommissioningApprovalRequest & request) override
+    {
+        mClient    = ScopedNodeId(request.clientNodeId, request.fabricIndex);
+        mRequestId = request.requestId;
+        return CHIP_NO_ERROR;
+    }
 
-    CHIP_ERROR ValidateCommissionNodeCommand(NodeId clientNodeId, uint64_t requestId) override { return CHIP_NO_ERROR; }
+    CHIP_ERROR ValidateCommissionNodeCommand(const ScopedNodeId & client, uint64_t requestId) override
+    {
+        return (client == mClient && requestId == mRequestId) ? CHIP_NO_ERROR : CHIP_ERROR_WRONG_NODE_ID;
+    }
 
-    CHIP_ERROR GetCommissioningWindowParams(CommissioningWindowParams & outParams) override { return CHIP_NO_ERROR; }
+    // Called only for a valid command. Fails, so that no commissioning is scheduled.
+    CHIP_ERROR GetCommissioningWindowParams(CommissioningWindowParams & outParams) override
+    {
+        mValidCommands++;
+        return CHIP_ERROR_INTERNAL;
+    }
 
     CHIP_ERROR HandleCommissionNode(const CommissioningWindowParams & params) override { return CHIP_NO_ERROR; }
+
+    ScopedNodeId mClient;
+    uint64_t mRequestId = 0;
+    int mValidCommands  = 0;
 };
 
 struct TestCommissionerControlCluster : public ::testing::Test
@@ -99,6 +116,47 @@ TEST_F(TestCommissionerControlCluster, SupportedDeviceCategories)
     };
     cluster.SetSupportedDeviceCategories(supportedDeviceCategories);
     EXPECT_EQ(cluster.GetSupportedDeviceCategories(), supportedDeviceCategories);
+
+    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
+// The client that got the approval is a node on a fabric. The same NodeId on another fabric is another client.
+TEST_F(TestCommissionerControlCluster, CommissionNodeFromAnotherFabricIsRejected)
+{
+    constexpr NodeId kClient = 0x1234;
+
+    CommissionerControlCluster cluster(kRootEndpointId, testDelegate);
+    ASSERT_EQ(cluster.Startup(testContext.Get()), CHIP_NO_ERROR);
+
+    ClusterTester tester(cluster);
+    auto useClient = [&tester](FabricIndex fabricIndex, NodeId nodeId) {
+        Access::SubjectDescriptor descriptor;
+        descriptor.authMode    = Access::AuthMode::kCase;
+        descriptor.fabricIndex = fabricIndex;
+        descriptor.subject     = nodeId;
+        tester.SetSubjectDescriptor(descriptor);
+    };
+
+    Commands::RequestCommissioningApproval::Type request;
+    request.requestID = 1;
+    useClient(1, kClient);
+    EXPECT_TRUE(tester.Invoke(request).IsSuccess());
+
+    Commands::CommissionNode::Type commissionNode;
+    commissionNode.requestID              = 1;
+    commissionNode.responseTimeoutSeconds = 30;
+
+    useClient(2, kClient);
+    EXPECT_FALSE(tester.Invoke(commissionNode).IsSuccess());
+    EXPECT_EQ(testDelegate.mValidCommands, 0);
+
+    useClient(1, kClient + 1);
+    EXPECT_FALSE(tester.Invoke(commissionNode).IsSuccess());
+    EXPECT_EQ(testDelegate.mValidCommands, 0);
+
+    useClient(1, kClient);
+    EXPECT_FALSE(tester.Invoke(commissionNode).IsSuccess());
+    EXPECT_EQ(testDelegate.mValidCommands, 1);
 
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
