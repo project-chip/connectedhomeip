@@ -99,8 +99,9 @@ protected:
      * for example, a flag used only for logging).
      *
      * While this returns false, PollForOutput only checks for a timeout and leaves all other TransferSession output pending.
-     * Nothing is lost: a StatusReport or Block received in the meantime stays queued in the TransferSession and is handled on
-     * the first poll after this returns true.
+     * Output already pending in the TransferSession, such as a received StatusReport or Block, stays pending and is handled on
+     * the first poll after this returns true. The TransferSession holds one pending output and rejects a message that arrives
+     * while one is pending.
      *
      * The transfer times out when the TransferSession reports a timeout, or when output has been held back for the transfer
      * timeout given to PrepareForTransfer or InitiateTransfer, even if the pending output is a StatusReport, which the
