@@ -244,7 +244,7 @@ CHIP_ERROR Serialize_H(const P256KeypairContext mKeypair, const P256PublicKey mP
 {
     const PsaP256KeyContext * ctx = to_const_psa_context(&mKeypair);
 
-    size_t len = output.Length() == 0 ? output.Capacity() : output.Length();
+    size_t len = output.Capacity();
     Encoding::BufferWriter bbuf(output.Bytes(), len);
     uint8_t privkey[kP256_PrivateKey_Length];
     CHIP_ERROR error    = CHIP_NO_ERROR;

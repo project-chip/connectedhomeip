@@ -52,9 +52,6 @@ if(EXISTS "${_esp_tee_secstg}")
 endif()
 
 
-# This app is headless; keep the display component out of the auto-required set.
-set(EXCLUDE_COMPONENTS screen-framework)
-
 project(chip-lighting-app)
 
 # WARNING: This is just an example for using key for decrypting the encrypted OTA image
