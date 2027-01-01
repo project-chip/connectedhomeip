@@ -5,7 +5,7 @@
 You can use the rpc default config to setup everything correctly for RPCs:
 
 ```
-$ export SDKCONFIG_DEFAULTS=$PROJECT_ROOT/examples/all-clusters-app/esp32/sdkconfig_m5stack_rpc.defaults
+$ export SDKCONFIG_DEFAULTS=$PROJECT_ROOT/examples/all-clusters-app/esp32/sdkconfig_rpc.defaults
 $ rm sdkconfig
 $ idf.py fullclean
 ```
