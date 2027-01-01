@@ -143,6 +143,20 @@ public:
     {
         commissioningCompletes.push_back({ deviceId, error });
     }
+    void OnCommissioningStageStart(PeerId, CommissioningStage stageStarting) override
+    {
+        if (onStageStart)
+        {
+            onStageStart(stageStarting);
+        }
+    }
+    void OnCommissioningStatusUpdate(PeerId, CommissioningStage, CHIP_ERROR) override
+    {
+        if (onStatusUpdate)
+        {
+            onStatusUpdate();
+        }
+    }
 
     struct Release
     {
@@ -166,6 +180,9 @@ public:
     std::vector<Completion> commissioningCompletes;
     // Runs inside OnCommissioneeReleased, for checks that must hold at the time of the call.
     std::function<void(NodeId, CHIP_ERROR)> onReleased;
+    // Run inside OnCommissioningStageStart and OnCommissioningStatusUpdate.
+    std::function<void(CommissioningStage)> onStageStart;
+    std::function<void()> onStatusUpdate;
 };
 
 class TestCommissioneeSessionLoss : public ::testing::Test
@@ -207,6 +224,10 @@ public:
         setup.deviceAttestationVerifier      = Credentials::GetDefaultDACVerifier(nullptr);
         ASSERT_EQ(DeviceControllerFactory::GetInstance().SetupCommissioner(setup, state->commissioner), CHIP_NO_ERROR);
         state->commissioner.RegisterPairingDelegate(&state->pairingDelegate);
+        if (ReleasesIdleCommissioneeOnSessionRelease())
+        {
+            state->commissioner.SetReleaseIdleCommissioneeOnSessionRelease(true);
+        }
     }
 
     void TearDown() override
@@ -285,6 +306,9 @@ public:
     }
 
     RecordingPairingDelegate & Delegate() { return state->pairingDelegate; }
+
+    // False leaves the commissioner's default for releasing an idle commissionee on session loss.
+    virtual bool ReleasesIdleCommissioneeOnSessionRelease() const { return true; }
 
     std::unique_ptr<State> state;
 };
@@ -715,6 +739,97 @@ TEST_F(TestCommissioneeSessionLoss, EstablishPASEReplaceIsRejectedWhenReleaseCal
     ASSERT_EQ(Delegate().released.size(), 1u);
     EXPECT_EQ(Delegate().released[0].deviceId, kNodeA);
     EXPECT_EQ(Delegate().released[0].reason, CHIP_ERROR_CONNECTION_ABORTED);
+}
+
+// A commissioner that has not asked for idle commissionees to be released on session loss keeps the commissionee, as the
+// Python and Java controller bindings expect: they hold the commissionee's proxy across calls.
+class TestCommissioneeSessionLossByDefault : public TestCommissioneeSessionLoss
+{
+    bool ReleasesIdleCommissioneeOnSessionRelease() const override { return false; }
+};
+
+TEST_F(TestCommissioneeSessionLossByDefault, IdleCommissioneeIsKeptWhenPASESessionIsReleased)
+{
+    Testing::DeviceCommissionerTestAccess access(&state->commissioner);
+    auto * device = PairIdle(kNodeA, kPortA, 0x1001);
+    ASSERT_NE(device, nullptr);
+
+    access.GetSessionManager()->ExpireAllPASESessions();
+
+    EXPECT_EQ(access.FindCommissioneeDevice(kNodeA), device);
+    EXPECT_TRUE(Delegate().released.empty());
+
+    EXPECT_EQ(state->commissioner.StopPairing(kNodeA), CHIP_NO_ERROR);
+}
+
+// CommissioningStageComplete clears the stage's proxy before OnCommissioningStatusUpdate, and the next stage records its
+// proxy only after OnCommissioningStageStart. A PASE session released between the two stages must not release the
+// commissionee being commissioned.
+TEST_F(TestCommissioneeSessionLoss, CommissioneeIsKeptWhenSessionIsReleasedBetweenStages)
+{
+    Testing::DeviceCommissionerTestAccess access(&state->commissioner);
+    auto * device = PairIdle(kNodeA, kPortA, 0x1001);
+    ASSERT_NE(device, nullptr);
+    ASSERT_EQ(state->commissioner.Commission(kNodeA), CHIP_NO_ERROR);
+    // The first stage's read goes to a peer that never answers; end the stage here instead.
+    access.CancelCommissioningInteractions();
+
+    bool sessionReleased      = false;
+    bool keptAfterRelease     = false;
+    Delegate().onStatusUpdate = [&] {
+        if (sessionReleased)
+        {
+            return;
+        }
+        sessionReleased = true;
+        access.GetSessionManager()->ExpireAllPASESessions();
+        keptAfterRelease = access.FindCommissioneeDevice(kNodeA) == device;
+    };
+
+    access.CommissioningStageComplete(CHIP_ERROR_TIMEOUT);
+
+    ASSERT_TRUE(sessionReleased);
+    EXPECT_TRUE(keptAfterRelease);
+    EXPECT_EQ(Delegate().ReleasedCount(kNodeA), 0u);
+    // Cleanup has no session to disarm the failsafe over; commissioning ends with its own completion.
+    ASSERT_EQ(Delegate().commissioningCompletes.size(), 1u);
+    EXPECT_EQ(Delegate().commissioningCompletes[0].error, CHIP_ERROR_TIMEOUT);
+    EXPECT_EQ(access.FindCommissioneeDevice(kNodeA), nullptr);
+}
+
+// OnCommissioningStageStart runs before the commissioner records the stage's proxy. A PASE session released from inside
+// it must not release the commissionee that the commissioning delegate is about to use. The release happens at the start
+// of kCleanup, which needs no session to run.
+TEST_F(TestCommissioneeSessionLoss, CommissioneeIsKeptWhenSessionIsReleasedFromStageStart)
+{
+    Testing::DeviceCommissionerTestAccess access(&state->commissioner);
+    auto * device = PairIdle(kNodeA, kPortA, 0x1001);
+    ASSERT_NE(device, nullptr);
+    ASSERT_EQ(state->commissioner.Commission(kNodeA), CHIP_NO_ERROR);
+    // The first stage's read goes to a peer that never answers; end the stage here instead.
+    access.CancelCommissioningInteractions();
+
+    bool sessionReleased    = false;
+    bool keptAfterRelease   = false;
+    Delegate().onStageStart = [&](CommissioningStage stage) {
+        if (stage != CommissioningStage::kCleanup || sessionReleased)
+        {
+            return;
+        }
+        sessionReleased = true;
+        access.GetSessionManager()->ExpireAllPASESessions();
+        keptAfterRelease = access.FindCommissioneeDevice(kNodeA) == device;
+    };
+
+    access.CommissioningStageComplete(CHIP_ERROR_TIMEOUT);
+
+    ASSERT_TRUE(sessionReleased);
+    EXPECT_TRUE(keptAfterRelease);
+    EXPECT_EQ(Delegate().ReleasedCount(kNodeA), 0u);
+    // Commissioning ends with its own completion, and the commissionee goes with it.
+    ASSERT_EQ(Delegate().commissioningCompletes.size(), 1u);
+    EXPECT_EQ(Delegate().commissioningCompletes[0].error, CHIP_ERROR_TIMEOUT);
+    EXPECT_EQ(access.FindCommissioneeDevice(kNodeA), nullptr);
 }
 
 // CloseSession's MarkForEviction reaches OnCommissioneeSessionReleased, which destroys the idle proxy, so

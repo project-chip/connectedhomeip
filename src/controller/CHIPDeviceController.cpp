@@ -719,11 +719,12 @@ bool DeviceCommissioner::IsBeingCommissioned(const CommissioneeDeviceProxy & dev
 
 bool DeviceCommissioner::IsIdleCommissionee(const CommissioneeDeviceProxy & device) const
 {
-    return &device != mDeviceInPASEEstablishment && !IsBeingCommissioned(device);
+    return &device != mDeviceInPASEEstablishment && !IsBeingCommissioned(device) && mCommissioningNodeId != device.GetDeviceId();
 }
 
 void DeviceCommissioner::OnCommissioneeSessionReleased(CommissioneeDeviceProxy & device)
 {
+    VerifyOrReturn(mReleaseIdleCommissioneeOnSessionRelease);
     // A commissionee in PASE establishment or being commissioned has its own failure path.
     VerifyOrReturn(IsIdleCommissionee(device));
 
@@ -1162,13 +1163,24 @@ CHIP_ERROR DeviceCommissioner::Commission(NodeId remoteDeviceId)
     if (device->IsSecureConnected())
     {
         MATTER_LOG_METRIC_BEGIN(kMetricDeviceCommissionerCommission);
-        ReturnErrorOnFailure(mDefaultCommissioner->StartCommissioning(this, device));
+        ReturnErrorOnFailure(StartCommissioning(remoteDeviceId, device));
     }
     else
     {
         mRunCommissioningAfterConnection = true;
     }
     return CHIP_NO_ERROR;
+}
+
+CHIP_ERROR DeviceCommissioner::StartCommissioning(NodeId nodeId, CommissioneeDeviceProxy * device)
+{
+    mCommissioningNodeId = nodeId;
+    CHIP_ERROR err       = mDefaultCommissioner->StartCommissioning(this, device);
+    if (err != CHIP_NO_ERROR)
+    {
+        mCommissioningNodeId.reset();
+    }
+    return err;
 }
 
 CHIP_ERROR
@@ -1249,7 +1261,7 @@ CHIP_ERROR DeviceCommissioner::ContinueCommissioningAfterConnectNetworkRequest(N
                     ChipLogValueX64(remoteDeviceId));
 
     MATTER_LOG_METRIC_BEGIN(kMetricDeviceCommissioningOperationalSetup);
-    CHIP_ERROR err = mDefaultCommissioner->StartCommissioning(this, device);
+    CHIP_ERROR err = StartCommissioning(remoteDeviceId, device);
     if (err != CHIP_NO_ERROR)
     {
         MATTER_LOG_METRIC_END(kMetricDeviceCommissioningOperationalSetup, err);
@@ -1452,7 +1464,7 @@ void DeviceCommissioner::OnSessionEstablished(const SessionHandle & session)
     {
         mRunCommissioningAfterConnection = false;
         MATTER_LOG_METRIC_BEGIN(kMetricDeviceCommissionerCommission);
-        ReturnAndLogOnFailure(mDefaultCommissioner->StartCommissioning(this, device), Controller, "Failed to start commissioning");
+        ReturnAndLogOnFailure(StartCommissioning(device->GetDeviceId(), device), Controller, "Failed to start commissioning");
     }
 }
 
@@ -2408,6 +2420,12 @@ void DeviceCommissioner::CleanupCommissioning(DeviceProxy * proxy, NodeId nodeId
         }
         HandleCommissioningFailureAtOrAfterNetworkSetup(nodeId);
     }
+    else if (!proxy->GetSecureSession().HasValue())
+    {
+        // The PASE session was lost during commissioning, so there is no session to disarm the failsafe over.
+        ChipLogProgress(Controller, "No session left to disarm the failsafe on device %p", proxy);
+        CleanupDoneAfterError();
+    }
     else
     {
         // If we've failed somewhere in the early stages (or we don't have a failedStage specified), we need to start from the
@@ -2494,6 +2512,7 @@ void DeviceCommissioner::SendCommissioningCompleteCallbacks(NodeId nodeId, const
     ChipLogProgress(Controller, "Commissioning complete for node ID 0x" ChipLogFormatX64 ": %s", ChipLogValueX64(nodeId),
                     (completionStatus.err == CHIP_NO_ERROR ? "success" : completionStatus.err.AsString()));
     mCommissioningStage = CommissioningStage::kSecurePairing;
+    mCommissioningNodeId.reset();
 
     if (mPairingDelegate == nullptr)
     {

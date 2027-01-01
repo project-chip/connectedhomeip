@@ -124,7 +124,8 @@ public:
      *                 the commissioning ID until an operational identity has been applied to the commissionee.
      *
      * @param reason CHIP_ERROR_CANCELLED if StopPairing() was called for the commissionee; otherwise the reason the PASE
-     *               session was released (CHIP_ERROR_CONNECTION_CLOSED_UNEXPECTEDLY) or replaced
+     *               session was released (CHIP_ERROR_CONNECTION_CLOSED_UNEXPECTEDLY, only after
+     *               DeviceCommissioner::SetReleaseIdleCommissioneeOnSessionRelease(true)) or replaced
      *               (CHIP_ERROR_CONNECTION_ABORTED).
      */
     virtual void OnCommissioneeReleased(NodeId deviceId, CHIP_ERROR reason) {}

@@ -837,6 +837,14 @@ public:
     void RegisterPairingDelegate(DevicePairingDelegate * pairingDelegate) { mPairingDelegate = pairingDelegate; }
     DevicePairingDelegate * GetPairingDelegate() const { return mPairingDelegate; }
 
+    /**
+     * Sets whether a commissionee in the "Idle" state (see DevicePairingDelegate) is released as soon as its PASE session
+     * is released, which is reported with OnCommissioneeReleased(CHIP_ERROR_CONNECTION_CLOSED_UNEXPECTEDLY). Off by
+     * default, because callers such as the Python and Java controller bindings keep a CommissioneeDeviceProxy pointer
+     * between calls and need the proxy to stay allocated until StopPairing() or Shutdown().
+     */
+    void SetReleaseIdleCommissioneeOnSessionRelease(bool release) { mReleaseIdleCommissioneeOnSessionRelease = release; }
+
 #if CHIP_CONFIG_ENABLE_READ_CLIENT
     // ClusterStateCache::Callback impl
     void OnError(CHIP_ERROR error) override;
@@ -911,12 +919,21 @@ private:
     DeviceProxy * mDeviceBeingCommissioned               = nullptr;
     CommissioneeDeviceProxy * mDeviceInPASEEstablishment = nullptr;
 
+    // The commissionee of the running commissioning, from the start of commissioning until its completion callbacks.
+    // mDeviceBeingCommissioned is null between stages, so it cannot answer this on its own.
+    std::optional<NodeId> mCommissioningNodeId;
+
+    bool mReleaseIdleCommissioneeOnSessionRelease = false;
+
     // True while commissioning is running for this commissionee, whichever proxy the commissioning stage is using.
     bool IsBeingCommissioned(const CommissioneeDeviceProxy & device) const;
 
     // True for a commissionee that has finished PASE establishment and is not being commissioned (the Idle state described
     // in DevicePairingDelegate.h).
     bool IsIdleCommissionee(const CommissioneeDeviceProxy & device) const;
+
+    // Starts mDefaultCommissioner on the commissionee and records nodeId in mCommissioningNodeId.
+    CHIP_ERROR StartCommissioning(NodeId nodeId, CommissioneeDeviceProxy * device);
 
     // Ends a commissioning that failed at or after network setup: keeps the commissionee and its PASE session for a retry,
     // or, when the session is gone, releases the commissionee. Either way, sends the completion callbacks.

@@ -782,6 +782,8 @@ static void SetStartupError(NSError * __autoreleasing * error, CHIP_ERROR errorC
             return;
         }
 
+        _cppCommissioner->SetReleaseIdleCommissioneeOnSessionRelease(true);
+
         chip::FabricIndex fabricIdx = _cppCommissioner->GetFabricIndex();
 
         uint8_t compressedIdBuffer[sizeof(uint64_t)];

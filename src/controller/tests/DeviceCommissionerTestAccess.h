@@ -108,6 +108,8 @@ public:
         mCommissioner->CleanupCommissioning(proxy, nodeId, completionStatus);
     }
 
+    void CommissioningStageComplete(CHIP_ERROR error) { mCommissioner->CommissioningStageComplete(error); }
+
 #if CONFIG_NETWORK_LAYER_BLE
     BLE_CONNECTION_OBJECT GetPASEConnectionObject() const
     {
