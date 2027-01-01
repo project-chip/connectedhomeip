@@ -23,8 +23,10 @@
 #include <device/types/ambient-context-sensor/NamedPipeTranslators.h>
 #include <device/types/boolean-state-sensor/NamedPipeTranslators.h>
 #include <device/types/closure-controller/NamedPipeTranslators.h>
+#include <device/types/control-bridge/NamedPipeTranslators.h>
 #include <device/types/dimmable-light/NamedPipeTranslators.h>
 #include <device/types/dimmable-plug-in-unit/NamedPipeTranslators.h>
+#include <device/types/door-lock-controller/NamedPipeTranslators.h>
 #include <device/types/doorbell/NamedPipeTranslators.h>
 #include <device/types/electrical-sensor/NamedPipeTranslators.h>
 #include <device/types/heat-pump/impl/NamedPipeTranslators.h>
@@ -38,6 +40,7 @@
 #include <device/types/on-off-plug-in-unit/impl/NamedPipeTranslators.h>
 #include <device/types/on-off-sensor/NamedPipeTranslators.h>
 #include <device/types/proximity-ranger/NamedPipeTranslators.h>
+#include <device/types/pump-controller/NamedPipeTranslators.h>
 #include <device/types/robotic-vacuum-cleaner/impl/NamedPipeTranslators.h>
 #include <device/types/root-node/NamedPipeTranslators.h>
 #include <device/types/thermostat-controller/NamedPipeTranslators.h>
