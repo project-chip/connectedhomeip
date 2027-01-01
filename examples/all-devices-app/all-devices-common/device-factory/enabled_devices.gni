@@ -107,6 +107,10 @@ _available_devices = [
     "CONTACT_SENSOR",
   ],
   [
+    "control-bridge",
+    "CONTROL_BRIDGE",
+  ],
+  [
     "cooktop",
     "COOKTOP",
   ],
@@ -129,6 +133,10 @@ _available_devices = [
   [
     "dishwasher",
     "DISHWASHER",
+  ],
+  [
+    "door-lock-controller",
+    "DOOR_LOCK_CONTROLLER",
   ],
   [
     "doorbell",
@@ -249,6 +257,10 @@ _available_devices = [
   [
     "proximity-ranger",
     "PROXIMITY_RANGER",
+  ],
+  [
+    "pump-controller",
+    "PUMP_CONTROLLER",
   ],
   [
     "rain-sensor",
