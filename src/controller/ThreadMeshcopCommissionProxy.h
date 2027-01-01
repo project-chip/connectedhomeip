@@ -116,6 +116,7 @@ private:
     std::atomic<State> mState;
     chip::SetupDiscriminator mExpectedDiscriminator;
 
+    // The joiner whose announcement was accepted, or 0 while discovery accepts announcements from any joiner.
     uint64_t mJoinerId = 0;
 
     bool mCurrentPacketIsResponse          = false;

@@ -29,7 +29,8 @@ namespace chip {
 namespace Controller {
 namespace {
 
-constexpr uint8_t kJoinerId[] = { 0x1a, 0x6f, 0x7e, 0xf3, 0x12, 0x66, 0xa6, 0x30 };
+constexpr uint8_t kJoinerId[]      = { 0x1a, 0x6f, 0x7e, 0xf3, 0x12, 0x66, 0xa6, 0x30 };
+constexpr uint8_t kOtherJoinerId[] = { 0x1a, 0x6f, 0x7e, 0xf3, 0x12, 0x66, 0xa6, 0x31 };
 
 constexpr uint8_t kMattercSrvQuery[] = {
     0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // DNS header
@@ -90,9 +91,9 @@ std::vector<uint8_t> MakeMattercResponseWithDiscriminator(std::string_view discr
 }
 
 template <typename Packet>
-void SendJoinerPacket(ThreadMeshcopCommissionProxy & proxy, const Packet & packet)
+void SendJoinerPacket(ThreadMeshcopCommissionProxy & proxy, const Packet & packet, ByteSpan joinerId = ByteSpan(kJoinerId))
 {
-    proxy.OnJoinerMessage(std::vector<uint8_t>(std::begin(kJoinerId), std::end(kJoinerId)), 49154,
+    proxy.OnJoinerMessage(std::vector<uint8_t>(joinerId.begin(), joinerId.end()), 49154,
                           std::vector<uint8_t>(std::begin(packet), std::end(packet)));
 }
 
@@ -169,6 +170,17 @@ TEST(TestThreadMeshcopCommissionProxy, IgnoresMismatchWithShortDiscriminator)
 
     SendJoinerPacket(proxy, kCompleteMattercResponse);
     EXPECT_FALSE(LastDiscoveryIsValid(proxy));
+}
+
+TEST(TestThreadMeshcopCommissionProxy, AcceptsExpectedJoinerAfterMismatchedJoiner)
+{
+    ThreadMeshcopCommissionProxy proxy;
+
+    SendJoinerPacket(proxy, MakeMattercResponseWithDiscriminator("1"), ByteSpan(kOtherJoinerId));
+    EXPECT_FALSE(LastDiscoveryIsValid(proxy));
+
+    SendJoinerPacket(proxy, kCompleteMattercResponse);
+    EXPECT_TRUE(LastDiscoveryIsValid(proxy));
 }
 
 TEST(TestThreadMeshcopCommissionProxy, AcceptsCompleteResponse)

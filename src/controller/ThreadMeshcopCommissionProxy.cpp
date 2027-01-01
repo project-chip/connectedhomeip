@@ -397,9 +397,10 @@ void ThreadMeshcopCommissionProxy::ProcessAnnouncement(const std::vector<uint8_t
 
     mDiscoveredNodePromise.set_value(mNodeData);
     mPromiseFulfilled = true;
+    mJoinerId         = JoinerIdFromBytes(joinerIdBytes);
 
     mLastDiscoveryDiagnostic.valid          = true;
-    mLastDiscoveryDiagnostic.joinerId       = JoinerIdFromBytes(joinerIdBytes);
+    mLastDiscoveryDiagnostic.joinerId       = mJoinerId;
     mLastDiscoveryDiagnostic.joinerUdpPort  = joinerPort;
     mLastDiscoveryDiagnostic.matterUdpPort  = mServicePort;
     mLastDiscoveryDiagnostic.commissionData = mNodeData.Get<Dnssd::CommissionNodeData>();
@@ -467,11 +468,7 @@ void ThreadMeshcopCommissionProxy::OnJoinerMessage(const std::vector<uint8_t> & 
     uint64_t joinerId = JoinerIdFromBytes(joinerIdBytes);
     ChipLogDetail(Controller, "Message from joiner 0x%" PRIx64 " on port %u", joinerId, joinerPort);
 
-    if (mJoinerId == 0)
-    {
-        mJoinerId = joinerId;
-    }
-    else if (mJoinerId != joinerId)
+    if (mJoinerId != 0 && mJoinerId != joinerId)
     {
         ChipLogProgress(Controller, "Ignoring message from unexpected joiner 0x%" PRIx64, joinerId);
         return;
