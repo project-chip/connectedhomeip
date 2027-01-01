@@ -50,6 +50,11 @@ def read_tizen_sdk_data_dir():
     return None
 
 
+def escape_subject_value(value: str) -> str:
+    """Escape a value for `openssl req -subj`, which splits on "/" and "+"."""
+    return value.replace("\\", "\\\\").replace("/", "\\/").replace("+", "\\+")
+
+
 def create_author_certificate(alias: str, password: str,
                               name: str = "", email: str = ""):
     # Not `tizen certificate`: the SDK certificate generator gives every author
@@ -72,9 +77,9 @@ def create_author_certificate(alias: str, password: str,
     # Not author.p12, which is the Tizen Studio default and may hold a
     # developer's own author certificate.
     p12 = os.path.join(keystore_dir, alias + ".p12")
-    subject = "/CN=" + (name or alias)
+    subject = "/CN=" + escape_subject_value(name or alias)
     if email:
-        subject += "/emailAddress=" + email
+        subject += "/emailAddress=" + escape_subject_value(email)
 
     with tempfile.TemporaryDirectory() as tmp:
         ca_key = os.path.join(tmp, "ca.key")
