@@ -143,6 +143,16 @@ public:
             return std::nullopt;
         }
         DeviceLayer::SystemLayer().CancelTimer(next, this);
+        // The emulated clock moves forward by `due`, so the other timers have that much less to run.
+        for (auto timer : timers)
+        {
+            if (DeviceLayer::SystemLayer().IsTimerActive(timer, this))
+            {
+                System::Clock::Timeout remaining = DeviceLayer::SystemLayer().GetRemainingTime(timer, this);
+                DeviceLayer::SystemLayer().CancelTimer(timer, this);
+                EXPECT_SUCCESS(DeviceLayer::SystemLayer().StartTimer(remaining - due, timer, this));
+            }
+        }
         mWatchdogFired += (next == WatchdogTimerHandler) ? 1 : 0;
         mPeriodicFired += (next == PeriodicQueryTimerHandler) ? 1 : 0;
         next(&DeviceLayer::SystemLayer(), this);
@@ -154,6 +164,8 @@ public:
         StopWatchdogTimer();
         StopPeriodicQueryTimer();
     }
+    bool RetryPending() { return DeviceLayer::SystemLayer().IsTimerActive(DeviceLayer::StartDelayTimerHandler, this); }
+    bool PeriodicQueryArmed() { return DeviceLayer::SystemLayer().IsTimerActive(PeriodicQueryTimerHandler, this); }
 
     uint32_t mWatchdogFired = 0;
     uint32_t mPeriodicFired = 0;
@@ -316,6 +328,142 @@ TEST_F(TestDefaultOTARequestor, AnnounceWhileBusyRetryIsPendingReplacesTheRetry)
     gBusyRequestor.GetProviderLocation(provider);
     ASSERT_TRUE(provider.HasValue());
     EXPECT_EQ(provider.Value().providerNodeID, 0x5678u);
+    gTimedDriver.CancelTimers();
+}
+
+constexpr OTARequestorInterface::ProviderLocationType kProviderA{ .providerNodeID = 0x1234, .endpoint = 0, .fabricIndex = 1 };
+constexpr OTARequestorInterface::ProviderLocationType kProviderB{ .providerNodeID = 0x5678, .endpoint = 0, .fabricIndex = 1 };
+constexpr uint32_t kNoPeriodicQuerySec     = 24 * 60 * 60;
+constexpr uint32_t kQueriesPerBusyProvider = 4; // the first query and three busy retries
+
+void SetDefaultProviderA(bool present)
+{
+    DeviceLayer::PlatformMgr().LockChipStack();
+    EXPECT_SUCCESS(gBusyRequestor.ClearDefaultOtaProviderList(kProviderA.fabricIndex));
+    if (present)
+    {
+        EXPECT_SUCCESS(gBusyRequestor.AddDefaultOtaProvider(kProviderA));
+    }
+    DeviceLayer::PlatformMgr().UnlockChipStack();
+}
+
+// Sends provider A a first query, which its download answers with RESPONDER_BUSY.
+void StartBusyDownloadFromProviderA(uint32_t periodicQuerySec)
+{
+    gBusyAttributes.SetUpdateState(OTAUpdateStateEnum::kIdle, OTAChangeReasonEnum::kSuccess, app::DataModel::NullNullable);
+    gBusyRequestor.SetCurrentProviderLocation(kProviderA);
+    gTimedDriver.SetPeriodicQueryTimeout(periodicQuerySec);
+    gTimedDriver.Init(&gBusyProvider, &gProcessor);
+    gBusyProvider.mQueries      = 0;
+    gTimedDriver.mPeriodicFired = 0;
+    gTimedDriver.mWatchdogFired = 0;
+    gTimedDriver.SendQueryImage();
+    RunScheduledWork();
+}
+
+// Fires timers until no busy retry is pending. Returns the number of queries sent meanwhile.
+uint32_t RunUntilNoRetryPending()
+{
+    uint32_t start = gBusyProvider.mQueries;
+    for (int i = 0; i < 40 && gTimedDriver.RetryPending(); i++)
+    {
+        EXPECT_TRUE(gTimedDriver.FireNextTimer().has_value());
+        RunScheduledWork();
+    }
+    return gBusyProvider.mQueries - start;
+}
+
+TEST_F(TestDefaultOTARequestor, PeriodicQueryWaitsForAPendingBusyRetry)
+{
+    SetDefaultProviderA(true);
+    StartBusyDownloadFromProviderA(60);
+    ASSERT_EQ(gBusyProvider.mQueries, 1u);
+    ASSERT_TRUE(gTimedDriver.RetryPending());
+    ASSERT_TRUE(gTimedDriver.PeriodicQueryArmed());
+
+    EXPECT_TRUE(gTimedDriver.FireNextTimer().has_value());
+    EXPECT_EQ(gTimedDriver.mPeriodicFired, 1u);
+    RunScheduledWork();
+
+    EXPECT_EQ(gBusyProvider.mQueries, 1u);
+    EXPECT_TRUE(gTimedDriver.RetryPending());
+    EXPECT_TRUE(gTimedDriver.PeriodicQueryArmed());
+    gTimedDriver.CancelTimers();
+    SetDefaultProviderA(false);
+}
+
+TEST_F(TestDefaultOTARequestor, AnnouncedOtherProviderGetsAFullBusyRetryBudget)
+{
+    StartBusyDownloadFromProviderA(kNoPeriodicQuerySec);
+    for (uint32_t i = 1; i < kQueriesPerBusyProvider - 1; i++)
+    {
+        EXPECT_TRUE(gTimedDriver.FireNextTimer().has_value());
+        RunScheduledWork();
+    }
+    ASSERT_EQ(gBusyProvider.mQueries, kQueriesPerBusyProvider - 1);
+    ASSERT_TRUE(gTimedDriver.RetryPending());
+
+    gTimedDriver.ProcessAnnounceOTAProviders(kProviderB, AnnouncementReasonEnum::kUrgentUpdateAvailable);
+
+    EXPECT_EQ(RunUntilNoRetryPending(), kQueriesPerBusyProvider);
+    Optional<OTARequestorInterface::ProviderLocationType> provider;
+    gBusyRequestor.GetProviderLocation(provider);
+    ASSERT_TRUE(provider.HasValue());
+    EXPECT_EQ(provider.Value().providerNodeID, kProviderB.providerNodeID);
+    gTimedDriver.CancelTimers();
+}
+
+TEST_F(TestDefaultOTARequestor, AnnouncedSameProviderKeepsItsBusyRetryCount)
+{
+    StartBusyDownloadFromProviderA(kNoPeriodicQuerySec);
+    for (uint32_t i = 1; i < kQueriesPerBusyProvider - 1; i++)
+    {
+        EXPECT_TRUE(gTimedDriver.FireNextTimer().has_value());
+        RunScheduledWork();
+    }
+    ASSERT_EQ(gBusyProvider.mQueries, kQueriesPerBusyProvider - 1);
+
+    gTimedDriver.ProcessAnnounceOTAProviders(kProviderA, AnnouncementReasonEnum::kUrgentUpdateAvailable);
+
+    EXPECT_EQ(RunUntilNoRetryPending(), 1u);
+    gTimedDriver.CancelTimers();
+}
+
+TEST_F(TestDefaultOTARequestor, ContinuallyBusyProviderStopsAtTheRetryLimitDespiteAShortPeriodicQuery)
+{
+    SetDefaultProviderA(true);
+    StartBusyDownloadFromProviderA(60);
+
+    RunUntilNoRetryPending();
+
+    EXPECT_EQ(gBusyProvider.mQueries, kQueriesPerBusyProvider);
+    EXPECT_FALSE(gTimedDriver.RetryPending());
+    gTimedDriver.CancelTimers();
+    SetDefaultProviderA(false);
+}
+
+TEST_F(TestDefaultOTARequestor, PeriodicQueryIsArmedAfterBusyRetriesRunOut)
+{
+    StartBusyDownloadFromProviderA(kNoPeriodicQuerySec);
+
+    RunUntilNoRetryPending();
+
+    EXPECT_EQ(gBusyProvider.mQueries, kQueriesPerBusyProvider);
+    EXPECT_FALSE(gTimedDriver.RetryPending());
+    EXPECT_TRUE(gTimedDriver.PeriodicQueryArmed());
+    gTimedDriver.CancelTimers();
+}
+
+TEST_F(TestDefaultOTARequestor, AnnounceReplacingABusyRetryEndsWithThePeriodicQueryArmed)
+{
+    StartBusyDownloadFromProviderA(kNoPeriodicQuerySec);
+    ASSERT_TRUE(gTimedDriver.RetryPending());
+
+    gTimedDriver.ProcessAnnounceOTAProviders(kProviderB, AnnouncementReasonEnum::kUrgentUpdateAvailable);
+    RunUntilNoRetryPending();
+
+    EXPECT_FALSE(gTimedDriver.RetryPending());
+    EXPECT_TRUE(gTimedDriver.PeriodicQueryArmed());
     gTimedDriver.CancelTimers();
 }
 

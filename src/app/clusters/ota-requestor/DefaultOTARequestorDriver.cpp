@@ -332,6 +332,13 @@ void DefaultOTARequestorDriver::ProcessAnnounceOTAProviders(
     }
 
     // Point to the announced provider
+    Optional<ProviderLocationType> currentProvider;
+    mRequestor->GetProviderLocation(currentProvider);
+    if (!currentProvider.HasValue() || !ProviderLocationsEqual(currentProvider.Value(), providerLocation))
+    {
+        // A different provider gets its own busy retry budget.
+        mProviderRetryCount = 0;
+    }
     TEMPORARY_RETURN_IGNORED mRequestor->SetCurrentProviderLocation(providerLocation);
 
     ScheduleDelayedAction(System::Clock::Seconds32(secToStart), StartDelayTimerHandler, this);
@@ -374,6 +381,16 @@ void DefaultOTARequestorDriver::PeriodicQueryTimerHandler(System::Layer * system
     ChipLogProgress(SoftwareUpdate, "Default Provider timer handler is invoked");
 
     DefaultOTARequestorDriver * driver = ToDriver(appState);
+
+    // A query is already scheduled, such as a busy retry. Querying now would send a second query and reset the busy retry count,
+    // so the periodic query runs one interval after the scheduled one.
+    if (DeviceLayer::SystemLayer().IsTimerActive(StartDelayTimerHandler, driver))
+    {
+        System::Clock::Timeout scheduled = DeviceLayer::SystemLayer().GetRemainingTime(StartDelayTimerHandler, driver);
+        VerifyOrDie(DeviceLayer::SystemLayer().StartTimer(scheduled + System::Clock::Seconds32(driver->mPeriodicQueryTimeInterval),
+                                                          PeriodicQueryTimerHandler, driver) == CHIP_NO_ERROR);
+        return;
+    }
 
     // Determine which provider to query next
     ProviderLocationType providerLocation;
