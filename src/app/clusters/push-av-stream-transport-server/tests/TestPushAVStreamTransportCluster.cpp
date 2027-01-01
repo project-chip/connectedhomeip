@@ -50,6 +50,8 @@
 #include <lib/support/TestPersistentStorageDelegate.h>
 #include <lib/support/tests/ExtraPwTestMacros.h>
 #include <messaging/ExchangeContext.h>
+#include <platform/CHIPDeviceLayer.h>
+#include <system/RAIIMockClock.h>
 
 namespace chip {
 namespace app {
@@ -1043,6 +1045,176 @@ TEST_F(TestPushAVStreamTransportServerLogic, ExpiredTransportReleasesTLSEndpoint
 
     EXPECT_EQ(mServer.GetLogic().mCurrentConnections.size(), (size_t) 0);
     EXPECT_EQ(tlsClientManagementDelegate.referenceCounts[1], 0);
+}
+
+// Runs the expiry timer with a mock clock.
+class TestPushAVStreamTransportExpiryTime : public MockEventLogging
+{
+public:
+    void SetUp() override
+    {
+        MockEventLogging::SetUp();
+        DeviceLayer::SetSystemLayerForTesting(&GetSystemLayer());
+        ASSERT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
+        mServer.GetLogic().SetDelegate(&mDelegate);
+        mServer.GetLogic().SetTLSClientManagementDelegate(&mTLSClientManagementDelegate);
+    }
+
+    void TearDown() override
+    {
+        MockEventLogging::TearDown();
+        DeviceLayer::SetSystemLayerForTesting(nullptr);
+    }
+
+protected:
+    static constexpr uint32_t kHour = 60 * 60;
+
+    uint16_t Allocate(const Optional<uint32_t> & expiryTime)
+    {
+        Commands::AllocatePushTransport::DecodableType commandData;
+        commandData.transportOptions            = MakeContinuousTransportOptions(1);
+        commandData.transportOptions.expiryTime = expiryTime;
+
+        Testing::MockCommandHandler handler;
+        handler.SetFabricIndex(1);
+        ConcreteCommandPath path{ 1, Clusters::PushAvStreamTransport::Id, Commands::AllocatePushTransport::Id };
+        EXPECT_EQ(mServer.GetLogic().HandleAllocatePushTransport(handler, path, commandData), std::nullopt);
+        EXPECT_TRUE(handler.HasResponse());
+        return mServer.GetLogic().mCurrentConnections.back().connectionID;
+    }
+
+    void Modify(uint16_t connectionID, const Optional<uint32_t> & expiryTime)
+    {
+        Commands::ModifyPushTransport::DecodableType commandData;
+        commandData.connectionID                = connectionID;
+        commandData.transportOptions            = MakeContinuousTransportOptions(1);
+        commandData.transportOptions.expiryTime = expiryTime;
+
+        Testing::MockCommandHandler handler;
+        handler.SetFabricIndex(1);
+        ConcreteCommandPath path{ 1, Clusters::PushAvStreamTransport::Id, Commands::ModifyPushTransport::Id };
+        EXPECT_EQ(mServer.GetLogic().HandleModifyPushTransport(handler, path, commandData), std::nullopt);
+        EXPECT_TRUE(handler.GetLastStatus().status.IsSuccess());
+    }
+
+    void AdvanceSeconds(uint32_t seconds)
+    {
+        mClock.AdvanceMonotonic(System::Clock::Seconds32(seconds));
+        GetIOContext().DriveIO();
+    }
+
+    size_t ConnectionCount() { return mServer.GetLogic().mCurrentConnections.size(); }
+
+    // Refuses to deallocate an active transport, as a delegate does while the transport is uploading.
+    class UploadingDelegate : public TestPushAVStreamTransportDelegateImpl
+    {
+    public:
+        Protocols::InteractionModel::Status DeallocatePushTransport(const uint16_t connectionID) override
+        {
+            return mUploading ? Status::Busy : TestPushAVStreamTransportDelegateImpl::DeallocatePushTransport(connectionID);
+        }
+
+        Protocols::InteractionModel::Status SetTransportStatus(const std::vector<uint16_t> connectionIDList,
+                                                               TransportStatusEnum transportStatus) override
+        {
+            VerifyOrReturnValue(mCanStopUpload, Status::Failure);
+            mUploading = (transportStatus == TransportStatusEnum::kActive);
+            return TestPushAVStreamTransportDelegateImpl::SetTransportStatus(connectionIDList, transportStatus);
+        }
+
+        bool mUploading     = false;
+        bool mCanStopUpload = true;
+    };
+
+    System::Clock::Internal::RAIIMockClock mClock;
+    UploadingDelegate mDelegate;
+    TestTLSClientManagementDelegate mTLSClientManagementDelegate;
+};
+
+TEST_F(TestPushAVStreamTransportExpiryTime, TransportExpires)
+{
+    Allocate(MakeOptional(kHour));
+    Allocate(NullOptional);
+    AdvanceSeconds(kHour - 1);
+    EXPECT_EQ(ConnectionCount(), 2u);
+    AdvanceSeconds(1);
+    EXPECT_EQ(ConnectionCount(), 1u);
+    AdvanceSeconds(kHour);
+    EXPECT_EQ(ConnectionCount(), 1u);
+}
+
+// An ExpiryTime above 2^32 milliseconds (about 49.7 days) must not wrap around.
+TEST_F(TestPushAVStreamTransportExpiryTime, LongExpiryTime)
+{
+    constexpr uint32_t kDay = 24 * kHour;
+    Allocate(MakeOptional(60 * kDay));
+    for (uint32_t day = 1; day < 60; day++)
+    {
+        AdvanceSeconds(kDay);
+        ASSERT_EQ(ConnectionCount(), 1u) << "day " << day;
+    }
+    AdvanceSeconds(kDay);
+    EXPECT_EQ(ConnectionCount(), 0u);
+}
+
+TEST_F(TestPushAVStreamTransportExpiryTime, ModifyReplacesExpiryTime)
+{
+    // Shorter
+    uint16_t connectionID = Allocate(MakeOptional(2 * kHour));
+    Modify(connectionID, MakeOptional(kHour));
+    AdvanceSeconds(kHour);
+    EXPECT_EQ(ConnectionCount(), 0u);
+
+    // Longer
+    connectionID = Allocate(MakeOptional(kHour));
+    Modify(connectionID, MakeOptional(2 * kHour));
+    AdvanceSeconds(kHour);
+    EXPECT_EQ(ConnectionCount(), 1u);
+    AdvanceSeconds(kHour);
+    EXPECT_EQ(ConnectionCount(), 0u);
+
+    // Added
+    connectionID = Allocate(NullOptional);
+    Modify(connectionID, MakeOptional(kHour));
+    AdvanceSeconds(kHour);
+    EXPECT_EQ(ConnectionCount(), 0u);
+
+    // Removed
+    connectionID = Allocate(MakeOptional(kHour));
+    Modify(connectionID, NullOptional);
+    AdvanceSeconds(2 * kHour);
+    EXPECT_EQ(ConnectionCount(), 1u);
+}
+
+TEST_F(TestPushAVStreamTransportExpiryTime, UploadingTransportExpires)
+{
+    Allocate(MakeOptional(kHour));
+    mDelegate.mUploading = true;
+    AdvanceSeconds(kHour);
+    EXPECT_FALSE(mDelegate.mUploading);
+    EXPECT_EQ(ConnectionCount(), 0u);
+
+    // The delegate cannot stop the upload yet.
+    Allocate(MakeOptional(kHour));
+    mDelegate.mUploading     = true;
+    mDelegate.mCanStopUpload = false;
+    AdvanceSeconds(kHour);
+    EXPECT_EQ(ConnectionCount(), 1u);
+    mDelegate.mCanStopUpload = true;
+    AdvanceSeconds(kHour);
+    EXPECT_EQ(ConnectionCount(), 0u);
+}
+
+TEST_F(TestPushAVStreamTransportExpiryTime, RestoredTransportExpires)
+{
+    Allocate(MakeOptional(kHour));
+
+    mServer.Shutdown(ClusterShutdownType::kClusterShutdown);
+    AdvanceSeconds(kHour);
+    ASSERT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
+    EXPECT_EQ(ConnectionCount(), 1u);
+    AdvanceSeconds(kHour);
+    EXPECT_EQ(ConnectionCount(), 0u);
 }
 
 // A transport whose connection cannot be stored is not allocated, so it must not keep its reference, and the delegate
