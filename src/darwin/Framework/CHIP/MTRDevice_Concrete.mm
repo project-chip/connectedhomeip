@@ -471,8 +471,9 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     // The session setup work item queued and not yet finished, if any. Protected by _lock.
     MTRAsyncWorkItem * _pendingSessionSetupWorkItem;
 
-    // YES once a session setup work item fails, until the device is reachable, a subscription is established or the
-    // controller resumes: an unreachable device then costs one CASE attempt per item, not one more per setup item.
+    // YES once a session setup work item fails, until a read, write or invoke gets an answer, the device is reachable, a
+    // subscription is established or the controller resumes: an unreachable device then costs one CASE attempt per
+    // item, not one more per setup item.
     // Protected by _lock.
     BOOL _sessionSetupFailed;
 
@@ -1397,7 +1398,6 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
         }
     };
     [workItem setReadyHandler:^(MTRDevice_Concrete * self, NSInteger retryCount, MTRAsyncWorkCompletionBlock workCompletion) {
-    // Any result ends the item: an item behind it that still has no session gets one itself.
 #ifdef DEBUG
         __block BOOL failForTest = NO;
         {
@@ -1414,6 +1414,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
             return;
         }
 #endif
+        // Any result ends the item: an item behind it that still has no session gets one itself.
         MTRDeviceController_Concrete * controller = self._concreteController;
         if (controller == nil) {
             clearPending(NO);
@@ -1435,6 +1436,13 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
         clearPending(NO);
     }];
     [_asyncWorkQueue enqueueWorkItem:workItem description:@"set up CASE session"];
+}
+
+// A read, write or invoke got an answer from the device, so a later session setup item can reach it again.
+- (void)_deviceAnsweredWithoutSubscription
+{
+    std::lock_guard lock(_lock);
+    _sessionSetupFailed = NO;
 }
 
 // Notification that read-through was skipped for an attribute read.
@@ -3867,6 +3875,8 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
                             } else {
                                 if (error) {
                                     MTR_LOG("Read attribute work item [%llu] failed (giving up): %@   [0x%016llX:%@:0x%llx:0x%llx]", workItemID, error, nodeID.unsignedLongLongValue, endpointID, clusterID.unsignedLongLongValue, attributeID.unsignedLongLongValue);
+                                } else {
+                                    [self _deviceAnsweredWithoutSubscription];
                                 }
                                 completion(MTRAsyncWorkComplete);
                             }
@@ -4005,6 +4015,8 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
                                            NSNumber * expectedValueID = request[MTRDeviceWriteRequestFieldExpectedValueIDIndex];
                                            [self removeExpectedValueForAttributePath:attributePath expectedValueID:expectedValueID.unsignedLongLongValue];
                                        }
+                                   } else {
+                                       [self _deviceAnsweredWithoutSubscription];
                                    }
                                    completion(MTRAsyncWorkComplete);
                                }];
@@ -4203,6 +4215,9 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
             // Remove a failed invoke's expected values first, so its completion sees the cached value.
             if (error && expectedValues) {
                 [self removeExpectedValuesForAttributePaths:attributePaths expectedValueID:expectedValueID];
+            }
+            if (!error) {
+                [self _deviceAnsweredWithoutSubscription];
             }
             dispatch_async(queue, ^{
                 completion(values, error);
