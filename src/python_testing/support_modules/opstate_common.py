@@ -368,12 +368,12 @@ class TC_OPSTATE_BASE:
 
         # STEP 5: TH reads from the DUT the OperationalStateList attribute
         self.step(5)
+        defined_states = [state.value for state in cluster.Enums.OperationalStateEnum
+                          if state != cluster.Enums.OperationalStateEnum.kUnknownEnumValue]
         if await self.attribute_guard(endpoint=endpoint, attribute=attributes.OperationalStateList):
             operational_state_list = await self.read_expect_success(endpoint=endpoint,
                                                                     attribute=attributes.OperationalStateList)
-            defined_states = [state.value for state in cluster.Enums.OperationalStateEnum
-                              if state != cluster.Enums.OperationalStateEnum.kUnknownEnumValue]
-
+            error_state_present = False
             for state in operational_state_list:
                 in_range = (0x80 <= state.operationalStateID <= 0xBF)
                 asserts.assert_true(state.operationalStateID in defined_states or in_range,
