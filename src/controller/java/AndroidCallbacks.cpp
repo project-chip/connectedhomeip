@@ -89,7 +89,7 @@ void GetConnectedDeviceCallback::OnDeviceConnectedFn(void * context, Messaging::
     OperationalDeviceProxy * device = new OperationalDeviceProxy(&exchangeMgr, sessionHandle);
     DeviceLayer::StackUnlock unlock;
     env->CallVoidMethod(javaCallback, successMethod, reinterpret_cast<jlong>(device));
-    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe());
+    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
 }
 
 void GetConnectedDeviceCallback::OnDeviceConnectionFailureFn(void * context,
@@ -126,7 +126,7 @@ void GetConnectedDeviceCallback::OnDeviceConnectionFailureFn(void * context,
                                 err.Format()));
     DeviceLayer::StackUnlock unlock;
     env->CallVoidMethod(javaCallback, failureMethod, failureInfo.peerId.GetNodeId(), exception);
-    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe());
+    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
 }
 
 CHIP_ERROR CreateOptional(chip::Optional<uint8_t> value, jobject & outObj)
@@ -142,7 +142,7 @@ jobject GetNodeStateObj(JNIEnv * env, const char * nodeStateClassSignature, jobj
     VerifyOrReturnValue(err == CHIP_NO_ERROR, nullptr, ChipLogError(Controller, "Could not find getNodeState method"));
 
     jobject ret = env->CallObjectMethod(wrapperCallback, getNodeStateMethod);
-    VerifyOrReturnValue(!env->ExceptionCheck(), nullptr, env->ExceptionDescribe());
+    VerifyOrReturnValue(!env->ExceptionCheck(), nullptr, env->ExceptionDescribe(); env->ExceptionClear());
 
     return ret;
 }
@@ -194,7 +194,7 @@ void ReportCallback::OnReportBegin()
 
     DeviceLayer::StackUnlock unlock;
     env->CallVoidMethod(wrapperCallback, onReportBeginMethod);
-    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe());
+    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
 }
 
 void ReportCallback::OnDeallocatePaths(app::ReadPrepareParams && aReadPrepareParams)
@@ -240,7 +240,7 @@ void ReportCallback::OnReportEnd()
 
     DeviceLayer::StackUnlock unlock;
     env->CallVoidMethod(wrapperCallback, onReportEndMethod);
-    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe());
+    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
 }
 
 // Convert TLV blob to Json with structure, the element's tag is replaced with the actual attributeId.
@@ -306,7 +306,7 @@ void ReportCallback::OnAttributeData(const app::ConcreteDataAttributePath & aPat
         env->CallVoidMethod(nodeState, addAttributeStatusMethod, static_cast<jint>(aPath.mEndpointId),
                             static_cast<jlong>(aPath.mClusterId), static_cast<jlong>(aPath.mAttributeId),
                             static_cast<jint>(aStatus.mStatus), jClusterState);
-        VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe());
+        VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
     }
 
     VerifyOrReturn(aStatus.IsSuccess(),
@@ -334,10 +334,10 @@ void ReportCallback::OnAttributeData(const app::ConcreteDataAttributePath & aPat
     VerifyOrReturn(err == CHIP_NO_ERROR,
                    ChipLogError(Controller, "Fail to decode attribute with error %" CHIP_ERROR_FORMAT, err.Format());
                    aPath.LogPath());
-    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe());
 #else
     value = DecodeGeneralTLVValue(env, readerForJavaObject, err);
 #endif
+    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
     // Create TLV byte array to pass to Java layer
     size_t bufferLen                  = readerForJavaTLV.GetRemainingLength() + readerForJavaTLV.GetLengthRead();
     std::unique_ptr<uint8_t[]> buffer = std::unique_ptr<uint8_t[]>(new uint8_t[bufferLen]);
@@ -371,7 +371,7 @@ void ReportCallback::OnAttributeData(const app::ConcreteDataAttributePath & aPat
                    ChipLogError(Controller, "Could not find addAttribute method with error %" CHIP_ERROR_FORMAT, err.Format()));
     env->CallVoidMethod(nodeState, addAttributeMethod, static_cast<jint>(aPath.mEndpointId), static_cast<jlong>(aPath.mClusterId),
                         static_cast<jlong>(aPath.mAttributeId), value, jniByteArray.jniValue(), jsonString.jniValue());
-    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe());
+    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
 
     UpdateClusterDataVersion();
 }
@@ -413,7 +413,7 @@ void ReportCallback::UpdateClusterDataVersion()
     VerifyOrReturn(err == CHIP_NO_ERROR, ChipLogError(Controller, "Could not find setDataVersion method"));
     env->CallVoidMethod(nodeState, setDataVersionMethod, static_cast<jint>(lastConcreteClusterPath.mEndpointId),
                         static_cast<jlong>(lastConcreteClusterPath.mClusterId), static_cast<jlong>(committedDataVersion.Value()));
-    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe());
+    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
 }
 
 void ReportCallback::OnEventData(const app::EventHeader & aEventHeader, TLV::TLVReader * apData, const app::StatusIB * apStatus)
@@ -449,7 +449,7 @@ void ReportCallback::OnEventData(const app::EventHeader & aEventHeader, TLV::TLV
         env->CallVoidMethod(nodeState, addEventStatusMethod, static_cast<jint>(aEventHeader.mPath.mEndpointId),
                             static_cast<jlong>(aEventHeader.mPath.mClusterId), static_cast<jlong>(aEventHeader.mPath.mEventId),
                             static_cast<jint>(apStatus->mStatus), jClusterState);
-        VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe());
+        VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
         return;
     }
     VerifyOrReturn(apData != nullptr, ChipLogError(Controller, "Receive empty apData"); aEventHeader.LogPath());
@@ -493,10 +493,10 @@ void ReportCallback::OnEventData(const app::EventHeader & aEventHeader, TLV::TLV
     VerifyOrReturn(err == CHIP_NO_ERROR,
                    ChipLogError(Controller, "Fail to decode event with error %" CHIP_ERROR_FORMAT, err.Format());
                    aEventHeader.LogPath());
-    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe());
 #else
     value = DecodeGeneralTLVValue(env, readerForJavaObject, err);
 #endif
+    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
 
     // Create TLV byte array to pass to Java layer
     size_t bufferLen                  = readerForJavaTLV.GetRemainingLength() + readerForJavaTLV.GetLengthRead();
@@ -533,7 +533,7 @@ void ReportCallback::OnEventData(const app::EventHeader & aEventHeader, TLV::TLV
                         static_cast<jlong>(aEventHeader.mPath.mClusterId), static_cast<jlong>(aEventHeader.mPath.mEventId),
                         eventNumber, priorityLevel, timestampType, timestampValue, value, jniByteArray.jniValue(),
                         jsonString.jniValue());
-    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); aEventHeader.LogPath());
+    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear(); aEventHeader.LogPath());
 }
 
 void ReportCallback::OnError(CHIP_ERROR aError)
@@ -564,7 +564,7 @@ void ReportCallback::OnDone(app::ReadClient *)
 
     DeviceLayer::StackUnlock unlock;
     env->CallVoidMethod(wrapperCallback, onDoneMethod);
-    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe());
+    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
 }
 
 void ReportCallback::OnSubscriptionEstablished(SubscriptionId aSubscriptionId)
@@ -597,7 +597,7 @@ CHIP_ERROR ReportCallback::OnResubscriptionNeeded(app::ReadClient * apReadClient
     env->CallVoidMethod(resubscriptionAttemptCallbackRef, onResubscriptionAttemptMethod,
                         static_cast<jlong>(aTerminationCause.AsInteger()),
                         static_cast<jlong>(apReadClient->ComputeTimeTillNextSubscription()));
-    VerifyOrReturnError(!env->ExceptionCheck(), CHIP_JNI_ERROR_EXCEPTION_THROWN);
+    VerifyOrReturnError(!env->ExceptionCheck(), CHIP_JNI_ERROR_EXCEPTION_THROWN, env->ExceptionDescribe(); env->ExceptionClear());
     return CHIP_NO_ERROR;
 }
 
@@ -665,7 +665,7 @@ void ReportCallback::ReportError(const app::ConcreteAttributePath * attributePat
     }
     env->CallVoidMethod(wrapperCallback, onErrorMethod, isAttributePath, attributeEndpointId, attributeClusterId, attributeId,
                         isEventPath, eventEndpointId, eventClusterId, eventId, exception);
-    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe());
+    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
 }
 
 WriteAttributesCallback::WriteAttributesCallback(jobject wrapperCallback) : mChunkedWriteCallback(this)
@@ -711,7 +711,7 @@ void WriteAttributesCallback::OnResponse(const app::WriteClient * apWriteClient,
     env->CallVoidMethod(wrapperCallback, onResponseMethod, static_cast<jint>(aPath.mEndpointId),
                         static_cast<jlong>(aPath.mClusterId), static_cast<jlong>(aPath.mAttributeId), aStatus.mStatus,
                         jClusterState);
-    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe());
+    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
 }
 
 void WriteAttributesCallback::OnError(const app::WriteClient * apWriteClient, CHIP_ERROR aError)
@@ -736,7 +736,7 @@ void WriteAttributesCallback::OnDone(app::WriteClient *)
 
     DeviceLayer::StackUnlock unlock;
     env->CallVoidMethod(wrapperCallback, onDoneMethod);
-    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe());
+    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
 }
 
 void WriteAttributesCallback::ReportError(const app::ConcreteAttributePath * attributePath, CHIP_ERROR err)
@@ -789,7 +789,7 @@ void WriteAttributesCallback::ReportError(const app::ConcreteAttributePath * att
     DeviceLayer::StackUnlock unlock;
     env->CallVoidMethod(wrapperCallback, onErrorMethod, isAttributePath, attributeEndpointId, attributeClusterId, attributeId,
                         exception);
-    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe());
+    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
 }
 
 InvokeCallback::InvokeCallback(jobject wrapperCallback)
@@ -869,7 +869,7 @@ void InvokeCallback::OnResponse(app::CommandSender * apCommandSender, const app:
                                 : static_cast<jlong>(Protocols::InteractionModel::Status::Success));
     }
 
-    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe());
+    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
 }
 
 void InvokeCallback::OnError(const app::CommandSender * apCommandSender, CHIP_ERROR aError)
@@ -894,7 +894,7 @@ void InvokeCallback::OnDone(app::CommandSender * apCommandSender)
 
     DeviceLayer::StackUnlock unlock;
     env->CallVoidMethod(wrapperCallback, onDoneMethod);
-    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe());
+    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
 }
 
 void InvokeCallback::ReportError(CHIP_ERROR err)
@@ -931,7 +931,7 @@ void InvokeCallback::ReportError(const char * message, ChipError::StorageType er
 
     DeviceLayer::StackUnlock unlock;
     env->CallVoidMethod(wrapperCallback, onErrorMethod, exception);
-    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe());
+    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
 }
 
 constexpr size_t kMaxTlvNestingDepth = 32;
@@ -1169,7 +1169,7 @@ void ExtendableInvokeCallback::OnResponse(app::CommandSender * apCommandSender,
                             jCommandRef, aResponseData.statusIB.mStatus, jClusterState);
     }
 
-    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe());
+    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
 }
 
 void ExtendableInvokeCallback::OnNoResponse(app::CommandSender * commandSender,
@@ -1189,7 +1189,7 @@ void ExtendableInvokeCallback::OnNoResponse(app::CommandSender * commandSender,
     VerifyOrReturn(err == CHIP_NO_ERROR,
                    ChipLogError(Controller, "Unable to find onNoResponse method: %" CHIP_ERROR_FORMAT, err.Format()));
     env->CallVoidMethod(wrapperCallbackRef, onNoResponseMethod, static_cast<jint>(aNoResponseData.commandRef));
-    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe());
+    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
 }
 
 void ExtendableInvokeCallback::OnError(const app::CommandSender * apCommandSender, const app::CommandSender::ErrorData & aErrorData)
@@ -1216,7 +1216,7 @@ void ExtendableInvokeCallback::OnError(const app::CommandSender * apCommandSende
 
     DeviceLayer::StackUnlock unlock;
     env->CallVoidMethod(wrapperCallback, onErrorMethod, exception);
-    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe());
+    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
 }
 
 void ExtendableInvokeCallback::OnDone(app::CommandSender * apCommandSender)
@@ -1236,7 +1236,7 @@ void ExtendableInvokeCallback::OnDone(app::CommandSender * apCommandSender)
 
     DeviceLayer::StackUnlock unlock;
     env->CallVoidMethod(wrapperCallback, onDoneMethod);
-    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe());
+    VerifyOrReturn(!env->ExceptionCheck(), env->ExceptionDescribe(); env->ExceptionClear());
 }
 
 jlong newConnectedDeviceCallback(JNIEnv * env, jobject self, jobject callback)

@@ -150,8 +150,10 @@ CHIP_ERROR BLEManagerImpl::_Init()
     jint ret = env->CallIntMethod(mBLEManagerObject.ObjectRef(), mInitMethod);
     if (env->ExceptionCheck())
     {
-        ChipLogError(DeviceLayer, "Java exception in BLEManager::init");
+        // Clear before logging because a registered log redirect callback may invoke JNI.
         env->ExceptionDescribe();
+        env->ExceptionClear();
+        ChipLogError(DeviceLayer, "Java exception in BLEManager::init");
         return CHIP_JNI_ERROR_EXCEPTION_THROWN;
     }
     VerifyOrReturnLogError(ret == 0, CHIP_JNI_ERROR_JAVA_ERROR);
@@ -358,13 +360,13 @@ CHIP_ERROR BLEManagerImpl::CloseConnection(BLE_CONNECTION_OBJECT conId)
     chip::DeviceLayer::StackUnlock unlock;
     CHIP_ERROR err = CHIP_NO_ERROR;
     JNIEnv * env   = JniReferences::GetInstance().GetEnvForCurrentThread();
+    VerifyOrReturnLogError(env != nullptr, CHIP_JNI_ERROR_NO_ENV);
     intptr_t tmpConnObj;
 
     ChipLogProgress(DeviceLayer, "Received CloseConnection");
 
     VerifyOrExit(mBLEManagerObject.HasValidObjectRef(), err = CHIP_ERROR_INCORRECT_STATE);
     VerifyOrExit(mOnCloseConnectionMethod != nullptr, err = CHIP_ERROR_INCORRECT_STATE);
-    VerifyOrExit(env != NULL, err = CHIP_JNI_ERROR_NO_ENV);
 
     env->ExceptionClear();
     tmpConnObj = reinterpret_cast<intptr_t>(conId);
@@ -472,12 +474,12 @@ void BLEManagerImpl::NotifyChipConnectionClosed(BLE_CONNECTION_OBJECT conId)
     chip::DeviceLayer::StackUnlock unlock;
     CHIP_ERROR err = CHIP_NO_ERROR;
     JNIEnv * env   = JniReferences::GetInstance().GetEnvForCurrentThread();
+    VerifyOrReturn(env != nullptr, ChipLogError(DeviceLayer, "NotifyChipConnectionClosed: Failed to get JNIEnv"));
     intptr_t tmpConnObj;
 
     ChipLogProgress(DeviceLayer, "Received NotifyChipConnectionClosed");
     VerifyOrExit(mBLEManagerObject.HasValidObjectRef(), err = CHIP_ERROR_INCORRECT_STATE);
     VerifyOrExit(mOnNotifyChipConnectionClosedMethod != nullptr, err = CHIP_ERROR_INCORRECT_STATE);
-    VerifyOrExit(env != NULL, err = CHIP_JNI_ERROR_NO_ENV);
 
     env->ExceptionClear();
     tmpConnObj = reinterpret_cast<intptr_t>(conId);
@@ -517,11 +519,11 @@ void BLEManagerImpl::NewConnection(BleLayer * bleLayer, void * appState, const S
     chip::DeviceLayer::StackUnlock unlock;
     CHIP_ERROR err = CHIP_NO_ERROR;
     JNIEnv * env   = JniReferences::GetInstance().GetEnvForCurrentThread();
+    VerifyOrReturn(env != nullptr, ChipLogError(Controller, "NewConnection: Failed to get JNIEnv"));
 
     ChipLogProgress(Controller, "Received New Connection");
     VerifyOrExit(mBLEManagerObject.HasValidObjectRef(), err = CHIP_ERROR_INCORRECT_STATE);
     VerifyOrExit(mOnNewConnectionMethod != nullptr, err = CHIP_ERROR_INCORRECT_STATE);
-    VerifyOrExit(env != NULL, err = CHIP_JNI_ERROR_NO_ENV);
 
     env->ExceptionClear();
     // TODO: The API we have here does not handle short discriminators in any
@@ -574,8 +576,10 @@ CHIP_ERROR BLEManagerImpl::HasFlag(BLEManagerImpl::Flags flag, bool & has)
     jboolean jret = env->CallBooleanMethod(mBLEManagerObject.ObjectRef(), mHasFlagMethod, f);
     if (env->ExceptionCheck())
     {
-        ChipLogError(DeviceLayer, "Java exception in BLEManager::hasFlag");
+        // Clear before logging because a registered log redirect callback may invoke JNI.
         env->ExceptionDescribe();
+        env->ExceptionClear();
+        ChipLogError(DeviceLayer, "Java exception in BLEManager::hasFlag");
         return CHIP_JNI_ERROR_EXCEPTION_THROWN;
     }
 
@@ -598,8 +602,10 @@ CHIP_ERROR BLEManagerImpl::SetFlag(BLEManagerImpl::Flags flag, bool isSet)
     env->CallLongMethod(mBLEManagerObject.ObjectRef(), mSetFlagMethod, jFlag, jIsSet);
     if (env->ExceptionCheck())
     {
-        ChipLogError(DeviceLayer, "Java exception in BLEManager::satFlag");
+        // Clear before logging because a registered log redirect callback may invoke JNI.
         env->ExceptionDescribe();
+        env->ExceptionClear();
+        ChipLogError(DeviceLayer, "Java exception in BLEManager::satFlag");
         return CHIP_JNI_ERROR_EXCEPTION_THROWN;
     }
 

@@ -17,6 +17,8 @@ import("//build_overrides/chip.gni")
 import("//build_overrides/pigweed.gni")
 
 import("${chip_root}/build/chip/chip_test_suite.gni")
+import("${chip_root}/build/chip/java/config.gni")
+import("${chip_root}/build/chip/tests.gni")
 
 pw_source_set("pw-test-macros") {
   output_dir = "${root_out_dir}/lib"
@@ -25,6 +27,12 @@ pw_source_set("pw-test-macros") {
     "$dir_pw_unit_test",
   ]
   sources = [ "ExtraPwTestMacros.h" ]
+}
+
+if (matter_enable_java_compilation && !chip_monolithic_tests) {
+  config("jni_includes") {
+    include_dirs = java_matter_controller_dependent_paths
+  }
 }
 
 chip_test_suite("tests") {
@@ -81,6 +89,11 @@ chip_test_suite("tests") {
     "TestVariant.cpp",
     "TestZclString.cpp",
   ]
+
+  if (matter_enable_java_compilation && !chip_monolithic_tests) {
+    public_configs = [ ":jni_includes" ]
+    test_sources += [ "TestJniReferences.cpp" ]
+  }
 
   sources = []
 

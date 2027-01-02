@@ -136,6 +136,10 @@ public:
 
     CHIP_ERROR N2J_ByteArray(JNIEnv * env, const uint8_t * inArray, jsize inArrayLen, jbyteArray & outArray);
 
+    /**
+     * Logs a JNI error. When cbErr is CHIP_JNI_ERROR_EXCEPTION_THROWN and env is non-null,
+     * describes and clears the pending JNI exception before logging.
+     */
     void ReportError(JNIEnv * env, CHIP_ERROR cbErr, const char * functName);
 
     void ThrowError(JNIEnv * env, jclass exceptionCls, CHIP_ERROR errToThrow);
@@ -198,6 +202,7 @@ public:
 
     /**
      * Call a void method with subscriptionId named "OnSubscriptionEstablished" on the provided jobject.
+     * If the Java method throws, describes and clears the pending exception and returns CHIP_JNI_ERROR_EXCEPTION_THROWN.
      */
     CHIP_ERROR CallSubscriptionEstablished(jobject javaCallback, long subscriptionId);
 
