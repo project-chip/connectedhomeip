@@ -68,6 +68,8 @@ protected:
     CHIP_ERROR OnMessageReceived(Messaging::ExchangeContext * ec, const PayloadHeader & payloadHeader,
                                  System::PacketBufferHandle && payload) override;
 
+    bool CanHandleOutput() const override;
+
 private:
     /**
      * Called to send a BDX MsgToSend message over the exchange
@@ -110,6 +112,10 @@ private:
 
     BDXTransferProxyDiagnosticLog mTransferProxy;
     bool mIsExchangeClosing = false;
+    // Set after sending a message that expects a response, cleared when the peer's next message arrives.
+    bool mAwaitingPeerMessage = false;
+    // Whether the deferral of output has been logged for the current wait. Only used to log once per wait.
+    mutable bool mLoggedDeferral = false;
 
     System::Layer * mSystemLayer;
 
