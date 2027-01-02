@@ -828,11 +828,11 @@ ECName MapECName(SupportedECPKeyTypes keyType)
     }
 }
 
-CHIP_ERROR CreateEvpPkeyFromP256PublicKey(const P256PublicKey & key, ScopedEvpPkey & out_evp_pkey)
+CHIP_ERROR CreateEvpPkeyFromP256Key(const P256PublicKey & public_key, const BIGNUM * private_key, ScopedEvpPkey & out_evp_pkey)
 {
     out_evp_pkey.reset();
 
-    int nid = GetNidForCurve(MapECName(key.Type()));
+    int nid = GetNidForCurve(MapECName(public_key.Type()));
     VerifyOrReturnError(nid != NID_undef, CHIP_ERROR_INTERNAL);
 
     // BoringSSL has no EVP_PKEY_fromdata, and OpenSSL 3.0 deprecates the EC_KEY functions.
@@ -847,9 +847,14 @@ CHIP_ERROR CreateEvpPkeyFromP256PublicKey(const P256PublicKey & key, ScopedEvpPk
     ScopedEcPoint point(EC_POINT_new(group.get()));
     VerifyOrReturnError(point, CHIP_ERROR_INTERNAL);
 
-    VerifyOrReturnError(EC_POINT_oct2point(group.get(), point.get(), Uint8::to_const_uchar(key), key.Length(), nullptr) == 1,
-                        CHIP_ERROR_INTERNAL);
+    VerifyOrReturnError(
+        EC_POINT_oct2point(group.get(), point.get(), Uint8::to_const_uchar(public_key), public_key.Length(), nullptr) == 1,
+        CHIP_ERROR_INTERNAL);
     VerifyOrReturnError(EC_KEY_set_public_key(ec_key.get(), point.get()) == 1, CHIP_ERROR_INTERNAL);
+    if (private_key != nullptr)
+    {
+        VerifyOrReturnError(EC_KEY_set_private_key(ec_key.get(), private_key) == 1, CHIP_ERROR_INTERNAL);
+    }
 
     ScopedEvpPkey evp_pkey(EVP_PKEY_new());
     VerifyOrReturnError(evp_pkey, CHIP_ERROR_INTERNAL);
@@ -862,14 +867,29 @@ CHIP_ERROR CreateEvpPkeyFromP256PublicKey(const P256PublicKey & key, ScopedEvpPk
     // OSSL_PARAM_construct_* take non-const pointers, but EVP_PKEY_fromdata only reads through them.
     OSSL_PARAM params[] = {
         OSSL_PARAM_construct_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME, const_cast<char *>(OBJ_nid2sn(nid)), 0),
-        OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY, const_cast<uint8_t *>(key.ConstBytes()), key.Length()),
+        OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY, const_cast<uint8_t *>(public_key.ConstBytes()),
+                                          public_key.Length()),
+        OSSL_PARAM_construct_end(), // replaced by the private key, if there is one
         OSSL_PARAM_construct_end(),
     };
+    int selection = EVP_PKEY_PUBLIC_KEY;
+
+    // OSSL_PARAM integers are in native byte order.
+    uint8_t native_private_key[kP256_PrivateKey_Length];
+    auto wipePrivateKey = ScopeExit([&] { ClearSecretData(native_private_key); });
+    if (private_key != nullptr)
+    {
+        VerifyOrReturnError(BN_bn2nativepad(private_key, native_private_key, sizeof(native_private_key)) ==
+                                static_cast<int>(sizeof(native_private_key)),
+                            CHIP_ERROR_INTERNAL);
+        params[2] = OSSL_PARAM_construct_BN(OSSL_PKEY_PARAM_PRIV_KEY, native_private_key, sizeof(native_private_key));
+        selection = EVP_PKEY_KEYPAIR;
+    }
 
     EVP_PKEY * imported_key = nullptr;
     VerifyOrReturnError(EVP_PKEY_fromdata_init(import_ctx.get()) == 1, CHIP_ERROR_INTERNAL);
     // OpenSSL before 3.0.2 leaves an allocated key in imported_key when the import fails.
-    const int import_result = EVP_PKEY_fromdata(import_ctx.get(), &imported_key, EVP_PKEY_PUBLIC_KEY, params);
+    const int import_result = EVP_PKEY_fromdata(import_ctx.get(), &imported_key, selection, params);
     ScopedEvpPkey evp_pkey(imported_key);
     VerifyOrReturnError(import_result == 1, CHIP_ERROR_INTERNAL);
 #endif
@@ -921,7 +941,7 @@ CHIP_ERROR P256PublicKey::ECDSA_validate_hash_signature(const uint8_t * hash, co
     auto logErrorsOnExit = ScopeExit([] { SSLErrorLog(); });
 
     ScopedEvpPkey pkey;
-    ReturnErrorOnFailure(CreateEvpPkeyFromP256PublicKey(*this, pkey));
+    ReturnErrorOnFailure(CreateEvpPkeyFromP256Key(*this, nullptr, pkey));
     ReturnErrorOnFailure(CheckP256PublicKey(pkey.get()));
 
     uint8_t der_signature[kMax_ECDSA_Signature_Length_Der];
