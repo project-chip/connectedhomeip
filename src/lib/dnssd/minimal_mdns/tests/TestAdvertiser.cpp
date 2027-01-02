@@ -392,7 +392,7 @@ TEST_F(TestAdvertiser, OperationalAdverts)
     EXPECT_EQ(mdnsAdvertiser->Advertise(operationalParams5), CHIP_NO_ERROR);
 }
 
-TEST_F(TestAdvertiser, AnnouncesOnAnEndpointAddedLater)
+TEST_F(TestAdvertiser, AnnouncesOnAnEndpointAddedOrKeptAfterABroadcastFailure)
 {
     EXPECT_EQ(mdnsAdvertiser->RemoveServices(), CHIP_NO_ERROR);
     EXPECT_EQ(mdnsAdvertiser->Advertise(operationalParams1), CHIP_NO_ERROR);
@@ -408,6 +408,13 @@ TEST_F(TestAdvertiser, AnnouncesOnAnEndpointAddedLater)
     ASSERT_NE(GlobalMinimalMdnsServer::Instance().GetListenDelegate(), nullptr);
     GlobalMinimalMdnsServer::Instance().GetListenDelegate()->OnEndpointAdded(added, chip::Inet::IPAddressType::kIPv6);
 
+    EXPECT_GT(server.GetBroadcastCount(), 0u);
+    EXPECT_TRUE(server.GetLastBroadcastInterface() == added);
+
+    server.Reset();
+    EXPECT_EQ(GlobalMinimalMdnsServer::Instance().GetListenDelegate()->OnEndpointKeptAfterBroadcastFailure(
+                  added, chip::Inet::IPAddressType::kIPv6),
+              CHIP_NO_ERROR);
     EXPECT_GT(server.GetBroadcastCount(), 0u);
     EXPECT_TRUE(server.GetLastBroadcastInterface() == added);
 }
