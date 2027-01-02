@@ -42,6 +42,7 @@
 #import "MTRMetricsCollector.h"
 #import "MTRTimeUtils.h"
 #import "MTRUnfairLock.h"
+#import "MTRUserInvokeToken_Internal.h"
 #import "MTRUtilities.h"
 #import "zap-generated/MTRCommandPayloads_Internal.h"
 #import "zap-generated/MTRCommandPayloads_Private.h"
@@ -440,6 +441,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 - (void)unitTestReportEndForDevice:(MTRDevice *)device;
 - (BOOL)unitTestShouldSetUpSubscriptionForDevice:(MTRDevice *)device;
 - (BOOL)unitTestShouldSkipExpectedValuesForWrite:(MTRDevice *)device;
+- (BOOL)unitTestSessionSetupShouldFail:(MTRDevice *)device;
 - (NSNumber *)unitTestMaxIntervalOverrideForSubscription:(MTRDevice *)device;
 - (BOOL)unitTestForceAttributeReportsIfMatchingCache:(MTRDevice *)device;
 - (BOOL)unitTestPretendThreadEnabled:(MTRDevice *)device;
@@ -465,6 +467,15 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     NSUInteger _unitTestAttributesReportedSinceLastCheck;
     NSUInteger _unitTestEventsReportedSinceLastCheck;
 #endif
+
+    // The session setup work item queued and not yet finished, if any. Protected by _lock.
+    MTRAsyncWorkItem * _pendingSessionSetupWorkItem;
+
+    // YES once a session setup work item fails, until a read, write or invoke gets an answer, the device is reachable, a
+    // subscription is established or the controller resumes: an unreachable device then costs one CASE attempt per
+    // item, not one more per setup item.
+    // Protected by _lock.
+    BOOL _sessionSetupFailed;
 
     // _deviceCachePrimed is true if we have the data that comes from an initial
     // subscription priming report (whether it came from storage or from our
@@ -1359,6 +1370,81 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     return [self _subscriptionsAllowed];
 }
 
+// Queues a work item that sets up a CASE session to the device before the work item about to be queued, unless the device
+// has a subscription, which needs that session, such an item is already queued or running, or the last one failed. A
+// user command can then be queued right after it, ahead of reads that will use the session.
+- (void)_enqueueSessionSetupWorkItemIfNeeded
+{
+    MTRAsyncWorkItem * workItem;
+    {
+        std::lock_guard lock(_lock);
+        if (HaveSubscriptionEstablishedRightNow(_internalDeviceState) || _pendingSessionSetupWorkItem != nil || _sessionSetupFailed) {
+            return;
+        }
+        workItem = [[MTRAsyncWorkItem alloc] initWithQueue:self.queue];
+        workItem.ordering = MTRAsyncWorkItemOrderingSessionSetup;
+        _pendingSessionSetupWorkItem = workItem;
+    }
+
+    uint64_t workItemID = workItem.uniqueID;
+    mtr_weakify(self);
+    auto clearPending = ^(BOOL failed) {
+        mtr_strongify(self);
+        VerifyOrReturn(self);
+        std::lock_guard lock(self->_lock);
+        if (self->_pendingSessionSetupWorkItem.uniqueID == workItemID) {
+            self->_pendingSessionSetupWorkItem = nil;
+            self->_sessionSetupFailed = failed;
+        }
+    };
+    [workItem setReadyHandler:^(MTRDevice_Concrete * self, NSInteger retryCount, MTRAsyncWorkCompletionBlock workCompletion) {
+#ifdef DEBUG
+        __block BOOL failForTest = NO;
+        {
+            std::lock_guard lock(self->_lock);
+            [self _callFirstDelegateSynchronouslyWithBlock:^(id testDelegate) {
+                if ([testDelegate respondsToSelector:@selector(unitTestSessionSetupShouldFail:)]) {
+                    failForTest = [testDelegate unitTestSessionSetupShouldFail:self];
+                }
+            }];
+        }
+        if (failForTest) {
+            clearPending(YES);
+            workCompletion(MTRAsyncWorkComplete);
+            return;
+        }
+#endif
+        // Any result ends the item: an item behind it that still has no session gets one itself.
+        MTRDeviceController_Concrete * controller = self._concreteController;
+        if (controller == nil) {
+            clearPending(NO);
+            workCompletion(MTRAsyncWorkComplete);
+            return;
+        }
+        [controller getSessionForNode:self.nodeID.unsignedLongLongValue
+                           completion:^(chip::Messaging::ExchangeManager * _Nullable exchangeManager,
+                               const chip::Optional<chip::SessionHandle> & session, NSError * _Nullable error,
+                               NSNumber * _Nullable retryDelay) {
+                               if (error != nil) {
+                                   MTR_LOG("%@ session setup work item [%llu] got no session: %@", self, workItemID, error);
+                               }
+                               clearPending(error != nil);
+                               workCompletion(MTRAsyncWorkComplete);
+                           }];
+    }];
+    [workItem setCancelHandler:^{
+        clearPending(NO);
+    }];
+    [_asyncWorkQueue enqueueWorkItem:workItem description:@"set up CASE session"];
+}
+
+// A read, write or invoke got an answer from the device, so a later session setup item can reach it again.
+- (void)_deviceAnsweredWithoutSubscription
+{
+    std::lock_guard lock(_lock);
+    _sessionSetupFailed = NO;
+}
+
 // Notification that read-through was skipped for an attribute read.
 - (void)_readThroughSkipped
 {
@@ -1429,6 +1515,9 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     os_unfair_lock_assert_owner(&self->_lock);
     MTRDeviceState lastState = _state;
     _state = state;
+    if (state == MTRDeviceStateReachable) {
+        _sessionSetupFailed = NO;
+    }
     if (lastState != state) {
         if (state != MTRDeviceStateReachable) {
             MTR_LOG("%@ reachability state change %lu => %lu, set estimated start time to nil", self, static_cast<unsigned long>(lastState),
@@ -1463,6 +1552,9 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     os_unfair_lock_assert_owner(&self->_lock);
     MTRInternalDeviceState lastState = _internalDeviceState;
     _internalDeviceState = state;
+    if (HaveSubscriptionEstablishedRightNow(state)) {
+        _sessionSetupFailed = NO;
+    }
     {
         std::lock_guard lock(_descriptionLock);
         _internalDeviceStateForDescription = _internalDeviceState;
@@ -3704,6 +3796,7 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
 
         // Create work item, set ready handler to perform task, then enqueue the work
         MTRAsyncWorkItem * workItem = [[MTRAsyncWorkItem alloc] initWithQueue:self.queue];
+        workItem.ordering = MTRAsyncWorkItemOrderingOvertakable;
         uint64_t workItemID = workItem.uniqueID; // capture only the ID, not the work item
         NSNumber * nodeID = [self nodeID];
 
@@ -3782,11 +3875,14 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
                             } else {
                                 if (error) {
                                     MTR_LOG("Read attribute work item [%llu] failed (giving up): %@   [0x%016llX:%@:0x%llx:0x%llx]", workItemID, error, nodeID.unsignedLongLongValue, endpointID, clusterID.unsignedLongLongValue, attributeID.unsignedLongLongValue);
+                                } else {
+                                    [self _deviceAnsweredWithoutSubscription];
                                 }
                                 completion(MTRAsyncWorkComplete);
                             }
                         }];
         }];
+        [self _enqueueSessionSetupWorkItemIfNeeded];
         [_asyncWorkQueue enqueueWorkItem:workItem descriptionWithFormat:@"read %@ 0x%llx (%@) 0x%llx (%@)",
                                                   endpointID,
                                                   clusterID.unsignedLongLongValue, MTRClusterNameForID(static_cast<MTRClusterIDType>(clusterID.unsignedLongLongValue)),
@@ -3919,10 +4015,13 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
                                            NSNumber * expectedValueID = request[MTRDeviceWriteRequestFieldExpectedValueIDIndex];
                                            [self removeExpectedValueForAttributePath:attributePath expectedValueID:expectedValueID.unsignedLongLongValue];
                                        }
+                                   } else {
+                                       [self _deviceAnsweredWithoutSubscription];
                                    }
                                    completion(MTRAsyncWorkComplete);
                                }];
     }];
+    [self _enqueueSessionSetupWorkItemIfNeeded];
     [_asyncWorkQueue enqueueWorkItem:workItem descriptionWithFormat:@"write %@ 0x%llx (%@) 0x%llx (%@): %@",
                                               endpointID,
                                               clusterID.unsignedLongLongValue, MTRClusterNameForID(static_cast<MTRClusterIDType>(clusterID.unsignedLongLongValue)),
@@ -4028,6 +4127,34 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
                                queue:(dispatch_queue_t)queue
                           completion:(MTRDeviceResponseHandler)completion
 {
+    [self _invokeCommandWithEndpointID:endpointID
+                             clusterID:clusterID
+                             commandID:commandID
+                         commandFields:commandFields
+                        expectedValues:expectedValues
+                 expectedValueInterval:expectedValueInterval
+                    timedInvokeTimeout:timeout
+           serverSideProcessingTimeout:serverSideProcessingTimeout
+                       userInvokeToken:nil
+                                 queue:queue
+                            completion:completion];
+}
+
+- (void)_invokeCommandWithEndpointID:(NSNumber *)endpointID
+                           clusterID:(NSNumber *)clusterID
+                           commandID:(NSNumber *)commandID
+                       commandFields:(MTRDeviceDataValueDictionary)commandFields
+                      expectedValues:(NSArray<NSDictionary<NSString *, id> *> * _Nullable)expectedValues
+               expectedValueInterval:(NSNumber * _Nullable)expectedValueInterval
+                  timedInvokeTimeout:(NSNumber * _Nullable)timeout
+         serverSideProcessingTimeout:(NSNumber * _Nullable)serverSideProcessingTimeout
+                     userInvokeToken:(MTRUserInvokeToken * _Nullable)userInvokeToken
+                               queue:(dispatch_queue_t)queue
+                          completion:(MTRDeviceResponseHandler)completion
+{
+    // A token's timeout counts from the invoke call, so it starts before the expected-value setup below.
+    uint64_t invokeTimeNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+
     if (!expectedValueInterval || ([expectedValueInterval compare:@(0)] == NSOrderedAscending)) {
         expectedValues = nil;
     } else {
@@ -4057,6 +4184,9 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
         }
     }
     MTRAsyncWorkItem * workItem = [[MTRAsyncWorkItem alloc] initWithQueue:self.queue];
+    if (userInvokeToken != nil) {
+        workItem.ordering = MTRAsyncWorkItemOrderingUserCommand;
+    }
     uint64_t workItemID = workItem.uniqueID; // capture only the ID, not the work item
     // The command operation will install a duplicate check handler, to return NO for "isDuplicate". Since a command operation may
     // change values, only read requests after this should be considered for duplicate requests.
@@ -4064,17 +4194,43 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
         *isDuplicate = NO;
         *stop = YES;
     }];
+    // Stops the token's queue timeout; nil when the invoke has no token timeout.
+    dispatch_source_t queueTimer = nil;
+    // One deadline on the uptime clock the timer also uses, so a wall-clock change moves neither.
+    dispatch_time_t queueDeadline = DISPATCH_TIME_FOREVER;
+    uint64_t queueDeadlineNs = 0;
+    if (userInvokeToken.timeoutMs != nil) {
+        queueTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, self.queue);
+        uint64_t queueTimeoutNs = MTRClampedNumber(userInvokeToken.timeoutMs, @(1), @(UINT32_MAX)).unsignedLongLongValue * NSEC_PER_MSEC;
+        queueDeadlineNs = invokeTimeNs + queueTimeoutNs;
+        uint64_t nowNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+        queueDeadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t) (queueDeadlineNs > nowNs ? queueDeadlineNs - nowNs : 0));
+    }
     [workItem setReadyHandler:^(MTRDevice_Concrete * self, NSInteger retryCount, MTRAsyncWorkCompletionBlock workCompletion) {
         auto workDone = ^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+            if (queueTimer) {
+                dispatch_source_cancel(queueTimer);
+            }
+            [userInvokeToken invokeCompleted];
             // Remove a failed invoke's expected values first, so its completion sees the cached value.
             if (error && expectedValues) {
                 [self removeExpectedValuesForAttributePaths:attributePaths expectedValueID:expectedValueID];
+            }
+            if (!error) {
+                [self _deviceAnsweredWithoutSubscription];
             }
             dispatch_async(queue, ^{
                 completion(values, error);
             });
             workCompletion(MTRAsyncWorkComplete);
         };
+
+        // The queue can start the invoke after its token's deadline but before the timer runs; it is not sent then either.
+        if (queueDeadlineNs && retryCount == 0 && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) >= queueDeadlineNs) {
+            MTR_LOG("Invoke work item [%llu] reached its turn after its user invoke token timed out", workItemID);
+            workDone(nil, [NSError errorWithDomain:MTRErrorDomain code:MTRErrorCodeTimeout userInfo:nil]);
+            return;
+        }
 
         NSNumber * timedInvokeTimeout = nil;
         if (timeout) {
@@ -4118,6 +4274,42 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
                                   workDone(values, error);
                               }];
     }];
+    if (userInvokeToken) {
+        mtr_weakify(self);
+        __weak MTRAsyncWorkItem * weakWorkItem = workItem;
+        __weak MTRUserInvokeToken * weakToken = userInvokeToken;
+        // The queue gives YES for one caller only, and then never runs the ready handler, so this completes the invoke at most once.
+        auto completeIfUnsent = ^(MTRErrorCode code) {
+            mtr_strongify(self);
+            MTRAsyncWorkItem * strongWorkItem = weakWorkItem;
+            VerifyOrReturn(self && strongWorkItem);
+            VerifyOrReturn([self->_asyncWorkQueue cancelWorkItemIfUnsent:strongWorkItem]);
+            MTR_LOG("Invoke work item [%llu] %s before it was sent", workItemID, (code == MTRErrorCodeTimeout) ? "timed out" : "cancelled");
+            if (queueTimer) {
+                dispatch_source_cancel(queueTimer);
+            }
+            if (expectedValues) {
+                [self removeExpectedValuesForAttributePaths:attributePaths expectedValueID:expectedValueID];
+            }
+            [weakToken invokeCompleted];
+            dispatch_async(queue, ^{
+                completion(nil, [NSError errorWithDomain:MTRErrorDomain code:code userInfo:nil]);
+            });
+        };
+
+        if (queueTimer) {
+            dispatch_source_set_timer(queueTimer, queueDeadline, DISPATCH_TIME_FOREVER, 10 * NSEC_PER_MSEC);
+            dispatch_source_set_event_handler(queueTimer, ^{
+                completeIfUnsent(MTRErrorCodeTimeout);
+                dispatch_source_cancel(queueTimer);
+            });
+            dispatch_resume(queueTimer);
+        }
+        [userInvokeToken setCancelAction:^{
+            completeIfUnsent(MTRErrorCodeCancelled);
+        }];
+    }
+    [self _enqueueSessionSetupWorkItemIfNeeded];
     [_asyncWorkQueue enqueueWorkItem:workItem descriptionWithFormat:@"invoke %@ 0x%llx (%@) 0x%llx (%@): %@",
                                               endpointID,
                                               clusterID.unsignedLongLongValue, MTRClusterNameForID(static_cast<MTRClusterIDType>(clusterID.unsignedLongLongValue)),
@@ -4232,6 +4424,7 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
                                                                     completion:workDone];
                                               }];
     }];
+    [self _enqueueSessionSetupWorkItemIfNeeded];
     [_asyncWorkQueue enqueueWorkItem:workItem descriptionWithFormat:@"invokeCommands (%llu groups)", static_cast<unsigned long long>(commands.count)];
 }
 
@@ -5523,6 +5716,7 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
 
     std::lock_guard lock(self->_lock);
     self.suspended = NO;
+    _sessionSetupFailed = NO;
 
     if (![self _delegateExists]) {
         MTR_LOG("%@ ignoring controller resume: no delegates", self);

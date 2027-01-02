@@ -212,4 +212,9 @@
     return !_skipSetupSubscription;
 }
 
+- (BOOL)unitTestSessionSetupShouldFail:(MTRDevice *)device
+{
+    return _sessionSetupShouldFail;
+}
+
 @end

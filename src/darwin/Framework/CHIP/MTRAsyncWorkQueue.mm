@@ -37,6 +37,7 @@ MTR_DIRECT_MEMBERS
 @implementation MTRAsyncWorkItem {
     dispatch_queue_t _queue;
     MTRAsyncWorkItemState _state; // protected by queue lock once enqueued
+    BOOL _cancelledBeforeEnqueue; // protected by the lock of the queue that cancelled it
 }
 
 #pragma mark Configuration by the client
@@ -82,6 +83,12 @@ MTR_DIRECT_MEMBERS
     _duplicateCheckHandler = duplicateCheckHandler;
 }
 
+- (void)setOrdering:(MTRAsyncWorkItemOrdering)ordering
+{
+    [self assertMutable];
+    _ordering = ordering;
+}
+
 - (void)assertMutable
 {
     NSAssert(_state == MTRAsyncWorkItemMutable, @"work item is not mutable (%ld)", static_cast<long>(_state));
@@ -93,6 +100,21 @@ MTR_DIRECT_MEMBERS
 {
     [self assertMutable];
     _state = MTRAsyncWorkItemEnqueued;
+}
+
+// Returns YES if the item has not been enqueued or cancelled before, and records that enqueueing it must cancel it.
+- (BOOL)markCancelledBeforeEnqueue
+{
+    if (_state != MTRAsyncWorkItemMutable || _cancelledBeforeEnqueue) {
+        return NO;
+    }
+    _cancelledBeforeEnqueue = YES;
+    return YES;
+}
+
+- (BOOL)isCancelledBeforeEnqueue
+{
+    return _cancelledBeforeEnqueue;
 }
 
 - (NSInteger)retryCount
@@ -262,7 +284,16 @@ struct ContextSnapshot {
 
     std::lock_guard lock(_lock);
     [item markEnqueued];
-    [_items addObject:item];
+    if (item.isCancelledBeforeEnqueue) {
+        MTR_LOG("MTRAsyncWorkQueue<%@> work item [%llu] was cancelled before it was enqueued", context.description, item.uniqueID);
+        [item cancel];
+        return;
+    }
+    NSUInteger index = [self _enqueueIndexForWorkItem:item];
+    [_items insertObject:item atIndex:index];
+    if (index < _items.count - 1) {
+        MTR_LOG("MTRAsyncWorkQueue<%@> user command work item [%llu] queued at index %lu, ahead of %lu unstarted reads", context.description, item.uniqueID, static_cast<unsigned long>(index), static_cast<unsigned long>(_items.count - 1 - index));
+    }
 
     if (description) {
         // Logging the description once is enough because other log messages
@@ -276,6 +307,35 @@ struct ContextSnapshot {
     [self _callNextReadyWorkItemWithContext:context];
 }
 
+// Where a newly enqueued item goes (queue lock held): the end of the queue, except that a user command goes right after
+// a queued or running session setup item, and after user commands already placed there, when everything behind that
+// point is a read that has not started.
+- (NSUInteger)_enqueueIndexForWorkItem:(MTRAsyncWorkItem *)item
+{
+    NSUInteger count = _items.count;
+    if (item.ordering != MTRAsyncWorkItemOrderingUserCommand) {
+        return count;
+    }
+
+    // Items at indexes below _runningWorkItemCount have started; a user command never goes ahead of one.
+    NSUInteger index = count;
+    while (index > _runningWorkItemCount && _items[index - 1].ordering == MTRAsyncWorkItemOrderingOvertakable) {
+        index--;
+    }
+    if (index == count) {
+        return count;
+    }
+
+    NSUInteger anchor = index;
+    while (anchor > 0 && _items[anchor - 1].ordering == MTRAsyncWorkItemOrderingUserCommand) {
+        anchor--;
+    }
+    if (anchor == 0 || _items[anchor - 1].ordering != MTRAsyncWorkItemOrderingSessionSetup) {
+        return count;
+    }
+    return index;
+}
+
 - (void)invalidate
 {
     ContextSnapshot context(self); // outside of lock
@@ -285,6 +345,26 @@ struct ContextSnapshot {
         [item cancel];
     }
     [_items removeAllObjects];
+}
+
+- (BOOL)cancelWorkItemIfUnsent:(MTRAsyncWorkItem *)workItem
+{
+    ContextSnapshot context(self); // outside of lock
+    std::lock_guard lock(_lock);
+    if ([workItem markCancelledBeforeEnqueue]) {
+        MTR_LOG("MTRAsyncWorkQueue<%@> cancelled work item [%llu] before it was enqueued", context.description, workItem.uniqueID);
+        return YES;
+    }
+
+    // Items at indexes below _runningWorkItemCount have started.
+    NSUInteger index = [_items indexOfObjectIdenticalTo:workItem];
+    if (index == NSNotFound || index < _runningWorkItemCount) {
+        return NO;
+    }
+    [workItem cancel];
+    [_items removeObjectAtIndex:index];
+    MTR_LOG("MTRAsyncWorkQueue<%@, items count: %lu> cancelled queued work item [%llu]", context.description, static_cast<unsigned long>(_items.count), workItem.uniqueID);
+    return YES;
 }
 
 - (void)_postProcessWorkItem:(MTRAsyncWorkItem *)workItem
