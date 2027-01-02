@@ -421,7 +421,7 @@ CHIP_ERROR P256Keypair::ECDH_derive_secret(const P256PublicKey & remote_public_k
     result = EVP_PKEY_derive_set_peer(context.get(), remote_key.get());
     VerifyOrExit(result == 1, error = CHIP_ERROR_INTERNAL);
 
-    out_buf_length = (out_secret.Length() == 0) ? out_secret.Capacity() : out_secret.Length();
+    out_buf_length = out_secret.Capacity();
     result         = EVP_PKEY_derive(context.get(), out_secret.Bytes(), &out_buf_length);
     VerifyOrExit(result == 1, error = CHIP_ERROR_INTERNAL);
     SuccessOrExit(error = out_secret.SetLength(out_buf_length));
@@ -488,7 +488,7 @@ CHIP_ERROR P256Keypair::Serialize(P256SerializedKeypair & output) const
     VerifyOrExit((size_t) privkey_size == sizeof(privkey), error = CHIP_ERROR_INTERNAL);
 
     {
-        size_t len = output.Length() == 0 ? output.Capacity() : output.Length();
+        size_t len = output.Capacity();
         Encoding::BufferWriter bbuf(output.Bytes(), len);
         bbuf.Put(mPublicKey, mPublicKey.Length());
         bbuf.Put(privkey, sizeof(privkey));
