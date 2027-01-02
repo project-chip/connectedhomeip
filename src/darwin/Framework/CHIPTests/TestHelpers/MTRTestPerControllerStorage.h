@@ -41,6 +41,25 @@ NS_ASSUME_NONNULL_BEGIN
 
 // For testing - direct access to the current count of keys in storage
 @property (nonatomic, readonly) NSUInteger count;
+
+// Keys passed to each delegate call, in call order, since the last resetRecordedCalls.
+@property (nonatomic, readonly) NSArray<NSString *> * singleStoreKeys;
+@property (nonatomic, readonly) NSArray<NSSet<NSString *> *> * bulkStoreKeys;
+@property (nonatomic, readonly) NSArray<NSString *> * removedKeys;
+- (void)resetRecordedCalls;
+
+// Returning YES fails the store or bulk store of those keys without storing anything.
+@property (atomic, copy, nullable) BOOL (^shouldFailStore)(NSSet<NSString *> * keys);
+
+// Returning YES fails the remove of that key without removing it.
+@property (atomic, copy, nullable) BOOL (^shouldFailRemove)(NSString * key);
+
+// When shouldFailStore fails a bulk store, the keys this returns are stored anyway, as a delegate whose bulk store is not atomic may do.
+@property (atomic, copy, nullable) NSSet<NSString *> * (^keysStoredByFailedBulkStore)(NSSet<NSString *> * keys);
+
+// Simulates the process ending after writeCount more stores, bulk stores or removes: later ones change nothing.
+- (void)terminateAfterWrites:(NSUInteger)writeCount;
+- (void)resumeAfterTermination;
 @end
 
 @interface MTRTestPerControllerStorageWithBulkReadWrite : MTRTestPerControllerStorage
