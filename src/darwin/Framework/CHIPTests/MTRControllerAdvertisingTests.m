@@ -20,8 +20,8 @@
 #import <XCTest/XCTest.h>
 #import <dns_sd.h>
 
+#import "MTRDeviceControllerFactory_Test.h"
 #import "MTRFabricInfoChecker.h"
-#import "MTRTestDeclarations.h"
 #import "MTRTestKeys.h"
 #import "MTRTestPerControllerStorage.h"
 
