@@ -22,6 +22,7 @@
 #include <lib/core/Global.h>
 #include <lib/dnssd/platform/Dnssd.h>
 #include <platform/CHIPDeviceLayer.h>
+#include <strings.h>
 
 #include "DnssdHostNameRegistrar.h"
 
@@ -244,17 +245,19 @@ struct InterfaceKey
 {
     InterfaceKey()  = default;
     ~InterfaceKey() = default;
+    // Host names compare without regard to case (RFC 4343): an address lookup can answer for the
+    // SRV target host in a different case.
     inline bool operator<(const InterfaceKey & other) const
     {
-        return (this->interfaceId < other.interfaceId) ||
-            ((this->interfaceId == other.interfaceId) && (this->hostname < other.hostname)) ||
-            ((this->interfaceId == other.interfaceId) && (this->hostname == other.hostname) &&
-             (this->isSRPResult < other.isSRPResult));
+        int hostnameOrder = strcasecmp(this->hostname.c_str(), other.hostname.c_str());
+        return (this->interfaceId < other.interfaceId) || ((this->interfaceId == other.interfaceId) && (hostnameOrder < 0)) ||
+            ((this->interfaceId == other.interfaceId) && (hostnameOrder == 0) && (this->isSRPResult < other.isSRPResult));
     }
 
     inline bool operator==(const InterfaceKey & other) const
     {
-        return this->interfaceId == other.interfaceId && this->hostname == other.hostname && this->isSRPResult == other.isSRPResult;
+        return this->interfaceId == other.interfaceId && strcasecmp(this->hostname.c_str(), other.hostname.c_str()) == 0 &&
+            this->isSRPResult == other.isSRPResult;
     }
 
     uint32_t interfaceId;
