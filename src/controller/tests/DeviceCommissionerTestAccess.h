@@ -93,8 +93,6 @@ public:
 
     Controller::SetUpCodePairer & GetSetUpCodePairer() { return mCommissioner->mSetUpCodePairer; }
 
-    void FailPASE(CHIP_ERROR error) { mCommissioner->OnSessionEstablishmentError(error); }
-
 #if CONFIG_NETWORK_LAYER_BLE
     BLE_CONNECTION_OBJECT GetPASEConnectionObject() const
     {

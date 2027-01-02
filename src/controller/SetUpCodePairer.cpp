@@ -598,6 +598,16 @@ void SetUpCodePairer::OnDiscoveredDeviceOverBle(BLE_CONNECTION_OBJECT connObj, s
         {
             LogErrorOnFailure(mBleLayer->CloseUnclaimedConnection(connObj));
         }
+
+        // A PASE attempt over UDP (the only kind that sets mCurrentPASEParameters) can wait
+        // out its whole retransmission budget when the address it was sent to does not
+        // answer, for example a stale DNS-SD record. BLE reaches the device directly, so
+        // cancel that attempt; its completion moves on to the BLE parameters queued above.
+        if (mCurrentPASEParameters.HasValue())
+        {
+            ChipLogProgress(Controller, "Discovered over BLE during an on-network PASE attempt; cancelling it to try BLE");
+            mCommissioner->OnSessionEstablishmentError(CHIP_ERROR_CANCELLED);
+        }
     }
     else
     {

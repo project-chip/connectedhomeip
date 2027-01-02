@@ -772,18 +772,6 @@ public:
         ASSERT_EQ(commissioner.EstablishPASEConnection(1, parameters), CHIP_NO_ERROR);
     }
 
-    void Defer(DeviceCommissioner & commissioner)
-    {
-        BeginUdp(commissioner);
-        auto & pairer = Testing::DeviceCommissionerTestAccess(&commissioner).GetSetUpCodePairer();
-        Testing::SetUpCodePairerTestAccess access(&pairer);
-        access.CallOnDiscoveredDeviceOverBle(state->discarded.Object(), kDiscriminator);
-        EXPECT_EQ(state->discarded.closes, 1u);
-        EXPECT_EQ(state->discarded.writes, 0u);
-        EXPECT_TRUE(state->discarded.retired);
-        EXPECT_EQ(state->ble.requests, 0u);
-    }
-
     CHIP_ERROR StartRequest(DeviceCommissioner & commissioner, NodeId node)
     {
         auto params = Parameters();
@@ -792,8 +780,13 @@ public:
 
     void StartFallback(DeviceCommissioner & commissioner)
     {
-        Defer(commissioner);
-        Testing::DeviceCommissionerTestAccess(&commissioner).FailPASE(CHIP_ERROR_TIMEOUT);
+        BeginUdp(commissioner);
+        auto & pairer = Testing::DeviceCommissionerTestAccess(&commissioner).GetSetUpCodePairer();
+        Testing::SetUpCodePairerTestAccess access(&pairer);
+        access.CallOnDiscoveredDeviceOverBle(state->discarded.Object(), kDiscriminator);
+        EXPECT_EQ(state->discarded.closes, 1u);
+        EXPECT_EQ(state->discarded.writes, 0u);
+        EXPECT_TRUE(state->discarded.retired);
         EXPECT_EQ(state->ble.requests, 1u);
         EXPECT_TRUE(state->ble.active);
         EXPECT_FALSE(state->ble.discriminator.IsShortDiscriminator());
@@ -819,6 +812,23 @@ TEST_F(TestBleFallback, CompleteUdpToFreshBleFallback)
     state->ble.Complete(state->fresh);
     ExpectPASE(state->commissioner, state->fresh);
     EXPECT_EQ(state->fresh.closes, 0u);
+}
+
+// A commissionee found over BLE while a PASE attempt to an on-network address is still waiting on
+// its retransmissions is tried over BLE right away, not after that attempt times out.
+TEST_F(TestBleFallback, BleDiscoveredDuringUdpPaseStartsBleWithoutWaitingForUdp)
+{
+    BeginUdp(state->commissioner);
+    auto & pairer = Testing::DeviceCommissionerTestAccess(&state->commissioner).GetSetUpCodePairer();
+    Testing::SetUpCodePairerTestAccess access(&pairer);
+
+    access.CallOnDiscoveredDeviceOverBle(state->discarded.Object(), kDiscriminator);
+
+    EXPECT_EQ(state->ble.requests, 1u);
+    EXPECT_TRUE(state->ble.active);
+    EXPECT_FALSE(access.HasCurrentPASEParameters());
+    state->ble.Complete(state->fresh);
+    ExpectPASE(state->commissioner, state->fresh);
 }
 
 TEST_F(TestBleFallback, DeferredDisconnectDoesNotBlockControllerProgress)
@@ -905,17 +915,6 @@ TEST_F(TestBleFallback, ImmediateBleConnectionReachesPASE)
     EXPECT_GT(state->fresh.writes, 0u);
     EXPECT_EQ(state->ble.requests, 0u);
     EXPECT_EQ(state->fresh.closes, 0u);
-}
-
-TEST_F(TestBleFallback, StopBeforeFallbackDiscardsCandidate)
-{
-    Defer(state->commissioner);
-    ASSERT_EQ(state->commissioner.StopPairing(1), CHIP_NO_ERROR);
-    Testing::SetUpCodePairerTestAccess access(&Testing::DeviceCommissionerTestAccess(&state->commissioner).GetSetUpCodePairer());
-    EXPECT_EQ(access.GetDiscoveredParametersCount(), 0u);
-    EXPECT_EQ(access.GetRemoteId(), kUndefinedNodeId);
-    EXPECT_FALSE(access.GetWaitingForPASE());
-    EXPECT_EQ(state->ble.requests, 0u);
 }
 
 TEST_F(TestBleFallback, StopDuringFallbackCancelsBackend)
