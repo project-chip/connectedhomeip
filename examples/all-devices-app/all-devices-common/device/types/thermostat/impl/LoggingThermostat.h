@@ -156,6 +156,7 @@ protected:
 
 private:
     void UpdateSimulatedRunningState();
+    CHIP_ERROR AssignPresetHandle(Clusters::Thermostat::PresetStructWithOwnedMembers & preset);
 
     FabricTable & mFabricTable;
     Credentials::GroupDataProvider & mGroupDataProvider;
@@ -179,7 +180,9 @@ private:
     std::array<Clusters::Thermostat::PresetStructWithOwnedMembers, kPresetCapacity> mPendingPresets;
     uint8_t mPresetCount        = 0;
     uint8_t mPendingPresetCount = 0;
-    DataModel::Nullable<uint8_t> mActivePresetHandle;
+    // The spec forbids reusing the handle of a deleted preset.
+    uint32_t mNextPresetHandle = 0;
+    DataModel::Nullable<uint32_t> mActivePresetHandle;
 
     // One schedule per type, with bounded storage for committed and pending lists.
     static constexpr uint8_t kScheduleCapacity             = 2;

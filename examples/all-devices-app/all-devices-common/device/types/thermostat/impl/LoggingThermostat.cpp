@@ -18,6 +18,7 @@
 
 #include <app/MessageDef/StatusIB.h>
 #include <app/persistence/AttributePersistence.h>
+#include <lib/core/CHIPEncoding.h>
 #include <lib/support/logging/CHIPLogging.h>
 
 namespace chip::app {
@@ -82,9 +83,8 @@ LoggingThermostat::LoggingThermostat(const Context & context) :
     // Start with two built-in presets, leaving room for a user-defined preset.
     for (uint8_t index = 0; index < 2; ++index)
     {
-        auto & preset          = mPresets[index];
-        const uint8_t handle[] = { to_underlying(kPresetScenarios[index]) };
-        VerifyOrDie(preset.SetPresetHandle(DataModel::MakeNullable(ByteSpan(handle))) == CHIP_NO_ERROR);
+        auto & preset = mPresets[index];
+        VerifyOrDie(AssignPresetHandle(preset) == CHIP_NO_ERROR);
         preset.SetPresetScenario(kPresetScenarios[index]);
         preset.SetBuiltIn(DataModel::MakeNullable(true));
         preset.SetHeatingSetpoint(MakeOptional(thermostat::kDefaultHeatingSetpoint));
@@ -233,7 +233,8 @@ CHIP_ERROR LoggingThermostat::GetActivePresetHandle(DataModel::Nullable<MutableB
         return CHIP_NO_ERROR;
     }
     VerifyOrReturnError(!value.IsNull(), CHIP_ERROR_INVALID_ARGUMENT);
-    const uint8_t handle[] = { mActivePresetHandle.Value() };
+    uint8_t handle[sizeof(uint32_t)];
+    Encoding::BigEndian::Put32(handle, mActivePresetHandle.Value());
     return CopySpanToMutableSpan(ByteSpan(handle), value.Value());
 }
 
@@ -245,8 +246,8 @@ CHIP_ERROR LoggingThermostat::SetActivePresetHandle(const DataModel::Nullable<By
     }
     else
     {
-        VerifyOrReturnError(value.Value().size() == 1, CHIP_ERROR_INVALID_ARGUMENT);
-        mActivePresetHandle.SetNonNull(value.Value()[0]);
+        VerifyOrReturnError(value.Value().size() == sizeof(uint32_t), CHIP_ERROR_INVALID_ARGUMENT);
+        mActivePresetHandle.SetNonNull(Encoding::BigEndian::Get32(value.Value().data()));
     }
     return CHIP_NO_ERROR;
 }
@@ -264,32 +265,18 @@ CHIP_ERROR LoggingThermostat::AppendToPendingPresetList(const thermostat::Preset
     pending        = value;
     if (pending.GetPresetHandle().IsNull())
     {
-        // Do not derive new handles from the scenario: an existing preset can change scenarios.
-        // At most kPresetCapacity handles in each list are in use, so this search always has a free slot.
-        static_assert(2 * kPresetCapacity + 1 <= UINT8_MAX);
-        for (int handle = 1; handle <= 2 * kPresetCapacity + 1; ++handle)
-        {
-            const uint8_t handleByte = static_cast<uint8_t>(handle);
-            const ByteSpan candidate(&handleByte, 1);
-            const auto containsHandle = [&](const auto & presets, uint8_t count) {
-                for (uint8_t index = 0; index < count; ++index)
-                {
-                    const auto existing = presets[index].GetPresetHandle();
-                    if (!existing.IsNull() && existing.Value().data_equal(candidate))
-                    {
-                        return true;
-                    }
-                }
-                return false;
-            };
-            if (!containsHandle(mPresets, mPresetCount) && !containsHandle(mPendingPresets, mPendingPresetCount))
-            {
-                ReturnErrorOnFailure(pending.SetPresetHandle(DataModel::MakeNullable(candidate)));
-                break;
-            }
-        }
+        ReturnErrorOnFailure(AssignPresetHandle(pending));
     }
     ++mPendingPresetCount;
+    return CHIP_NO_ERROR;
+}
+
+CHIP_ERROR LoggingThermostat::AssignPresetHandle(thermostat::PresetStructWithOwnedMembers & preset)
+{
+    uint8_t handle[sizeof(mNextPresetHandle)];
+    Encoding::BigEndian::Put32(handle, mNextPresetHandle);
+    ReturnErrorOnFailure(preset.SetPresetHandle(DataModel::MakeNullable(ByteSpan(handle))));
+    ++mNextPresetHandle;
     return CHIP_NO_ERROR;
 }
 
