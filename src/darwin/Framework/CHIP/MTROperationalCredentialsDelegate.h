@@ -121,7 +121,7 @@ private:
     // Called from the issuer's completion on any queue. Reads no member of a delegate until it is on the Matter queue,
     // where the controller hands out its current delegate only while it is running.
     static void ExternalNOCChainGenerated(MTRDeviceController_Concrete * _Nullable controller,
-        MTROperationalCertificateChain * _Nullable chain, NSError * _Nullable error, uint64_t requestID, bool releasedUncalled);
+        MTROperationalCertificateChain * _Nullable chain, NSError * _Nullable error, uint64_t requestID, bool releasedUncalled, NSUUID * flowID);
     void HandleExternalNOCChain(chip::Controller::DeviceCommissioner * commissioner, MTROperationalCertificateChain * _Nullable chain,
         NSError * _Nullable error, uint64_t requestID);
 

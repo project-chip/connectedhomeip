@@ -26,6 +26,7 @@
 #import "MTRConversion.h"
 #import "MTRDeviceController_Internal.h"
 #import "MTRLogging_Internal.h"
+#import "MTRMetricsScope_Internal.h"
 #import "NSDataSpanConversion.h"
 
 #include <controller/CommissioningDelegate.h>
@@ -201,13 +202,17 @@ CHIP_ERROR MTROperationalCredentialsDelegate::ExternalGenerateNOCChain(const chi
                                      firmwareInfo:firmwareInfo];
 
     MTRDeviceController_Concrete * __weak weakController = mWeakController;
+    // The issuer callback and the handling of its result run in one flow, even if the issuer calls the completion
+    // later on another queue.
+    NSUUID * flowID = [MTRMetrics _currentOrNewFlowID];
     auto * sentinel = [[MTRIssuerCompletionSentinel alloc] initWithReleasedUncalledHandler:^{
         ExternalNOCChainGenerated(weakController, nil, [MTRError errorForCHIPErrorCode:CHIP_ERROR_INTERNAL], requestID,
-            /* releasedUncalled = */ true);
+            /* releasedUncalled = */ true, flowID);
     }];
     // The block runs on the issuer queue after this returns, so it must not read members of this delegate.
     id<MTROperationalCertificateIssuer> issuer = mOperationalCertificateIssuer;
     dispatch_async(mOperationalCertificateIssuerQueue, ^{
+        MTRMetricsScope issuerScope(flowID);
         [issuer
             issueOperationalCertificateForRequest:csrInfo
                                   attestationInfo:attestationInfo
@@ -215,7 +220,7 @@ CHIP_ERROR MTROperationalCredentialsDelegate::ExternalGenerateNOCChain(const chi
                                        completion:^(MTROperationalCertificateChain * _Nullable chain, NSError * _Nullable error) {
                                            [sentinel markCalled];
                                            ExternalNOCChainGenerated(weakController, chain, error, requestID,
-                                               /* releasedUncalled = */ false);
+                                               /* releasedUncalled = */ false, flowID);
                                        }];
     });
 
@@ -223,10 +228,12 @@ CHIP_ERROR MTROperationalCredentialsDelegate::ExternalGenerateNOCChain(const chi
 }
 
 void MTROperationalCredentialsDelegate::ExternalNOCChainGenerated(MTRDeviceController_Concrete * _Nullable controller,
-    MTROperationalCertificateChain * _Nullable chain, NSError * _Nullable error, uint64_t requestID, bool releasedUncalled)
+    MTROperationalCertificateChain * _Nullable chain, NSError * _Nullable error, uint64_t requestID, bool releasedUncalled,
+    NSUUID * flowID)
 {
     [controller asyncGetOperationalCredentialsDelegateOnMatterQueue:^(
         MTROperationalCredentialsDelegate * delegate, Controller::DeviceCommissioner * commissioner) {
+        MTRMetricsScope flowScope(flowID);
         if (releasedUncalled) {
             MTR_LOG_ERROR("%@ operational certificate issuer released its completion without calling it", controller);
         }
