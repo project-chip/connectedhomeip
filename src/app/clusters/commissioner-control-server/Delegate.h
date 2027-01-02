@@ -20,6 +20,7 @@
 #include <app-common/zap-generated/cluster-objects.h>
 #include <lib/core/DataModelTypes.h>
 #include <lib/core/Optional.h>
+#include <lib/core/ScopedNodeId.h>
 #include <lib/support/Span.h>
 
 namespace chip::app::Clusters::CommissionerControl {
@@ -65,17 +66,17 @@ public:
      * @brief Validate a commission node command.
      *
      * The server SHALL return FAILURE if the CommissionNode command is not sent from the same
-     * NodeId as the RequestCommissioningApproval or if the provided RequestId to CommissionNode
-     * does not match the value provided to RequestCommissioningApproval.
+     * NodeId and on the same fabric as the RequestCommissioningApproval or if the provided RequestId
+     * to CommissionNode does not match the value provided to RequestCommissioningApproval.
      *
      * The validation SHALL fail if the client Node ID is kUndefinedNodeId, such as getting the NodeID from
      * a group or PASE session.
      *
-     * @param clientNodeId The NodeId of the client.
+     * @param client The NodeId of the client and the fabric it uses. The same NodeId on another fabric is another client.
      * @param requestId The request ID to validate.
      * @return CHIP_ERROR indicating the success or failure of the operation.
      */
-    virtual CHIP_ERROR ValidateCommissionNodeCommand(NodeId clientNodeId, uint64_t requestId) = 0;
+    virtual CHIP_ERROR ValidateCommissionNodeCommand(const ScopedNodeId & client, uint64_t requestId) = 0;
 
     /**
      * @brief Get the parameters for the commissioning window.

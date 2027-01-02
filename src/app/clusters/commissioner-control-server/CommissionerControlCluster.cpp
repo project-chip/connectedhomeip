@@ -204,7 +204,7 @@ CommissionerControlCluster::HandleCommissionNode(CommandHandler * commandObj, co
     auto commissioningWindowParams = std::make_unique<Clusters::CommissionerControl::CommissioningWindowParams>();
 
     // Validate the commission node command.
-    err = mDelegate.ValidateCommissionNodeCommand(sourceNodeId, requestId);
+    err = mDelegate.ValidateCommissionNodeCommand(ScopedNodeId(sourceNodeId, commandObj->GetAccessingFabricIndex()), requestId);
     SuccessOrExit(err);
 
     // Populate the parameters for the commissioning window

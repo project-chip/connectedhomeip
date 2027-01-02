@@ -54,10 +54,10 @@ void CommissionerControlDelegate::ResetDelegateState()
     mNextStep = Step::kIdle;
 
     // Reset identifiers and product information
-    mRequestId    = 0;
-    mClientNodeId = kUndefinedNodeId;
-    mVendorId     = VendorId::Unspecified;
-    mProductId    = 0;
+    mRequestId = 0;
+    mClient    = ScopedNodeId();
+    mVendorId  = VendorId::Unspecified;
+    mProductId = 0;
 
     // Clear the label buffer and optional label
     memset(mLabelBuffer, 0, sizeof(mLabelBuffer));
@@ -84,10 +84,10 @@ CHIP_ERROR CommissionerControlDelegate::HandleCommissioningApprovalRequest(const
     result.fabricIndex  = request.fabricIndex;
     result.statusCode   = static_cast<uint8_t>(Protocols::InteractionModel::Status::Success);
 
-    mRequestId    = request.requestId;
-    mClientNodeId = request.clientNodeId;
-    mVendorId     = request.vendorId;
-    mProductId    = request.productId;
+    mRequestId = request.requestId;
+    mClient    = ScopedNodeId(request.clientNodeId, request.fabricIndex);
+    mVendorId  = request.vendorId;
+    mProductId = request.productId;
 
     if (request.label.HasValue())
     {
@@ -131,7 +131,7 @@ CHIP_ERROR CommissionerControlDelegate::HandleCommissioningApprovalRequest(const
     return err;
 }
 
-CHIP_ERROR CommissionerControlDelegate::ValidateCommissionNodeCommand(NodeId clientNodeId, uint64_t requestId)
+CHIP_ERROR CommissionerControlDelegate::ValidateCommissionNodeCommand(const ScopedNodeId & client, uint64_t requestId)
 {
     ChipLogProgress(NotSpecified, "CommissionerControlDelegate: Entering ValidateCommissionNodeCommand, current state: %s",
                     GetStateString(mNextStep));
@@ -140,8 +140,9 @@ CHIP_ERROR CommissionerControlDelegate::ValidateCommissionNodeCommand(NodeId cli
 
     VerifyOrReturnError(mNextStep == Step::kWaitCommissionNodeRequest, CHIP_ERROR_INCORRECT_STATE);
 
-    // Verify if the CommissionNode command is sent from the same NodeId as the RequestCommissioningApproval.
-    VerifyOrExit(mClientNodeId == clientNodeId, err = CHIP_ERROR_WRONG_NODE_ID);
+    // Verify if the CommissionNode command is sent from the same NodeId and on the same fabric as the
+    // RequestCommissioningApproval.
+    VerifyOrExit(mClient == client, err = CHIP_ERROR_WRONG_NODE_ID);
 
     // Verify if the provided RequestId matches the value provided to the RequestCommissioningApproval.
     VerifyOrExit(mRequestId == requestId, err = CHIP_ERROR_INCORRECT_STATE);

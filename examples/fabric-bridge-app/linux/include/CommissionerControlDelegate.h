@@ -20,6 +20,7 @@
 #include <app/clusters/commissioner-control-server/commissioner-control-server.h>
 #include <app/util/af-types.h>
 #include <lib/core/CHIPError.h>
+#include <lib/core/ScopedNodeId.h>
 
 namespace chip {
 namespace app {
@@ -34,8 +35,7 @@ public:
     CommissionerControlDelegate() : mCommissionerControlServer(this, kAggregatorEndpointId) {}
 
     CHIP_ERROR HandleCommissioningApprovalRequest(const CommissioningApprovalRequest & request) override;
-    // TODO(#35627) clientNodeId should move towards ScopedNodeId.
-    CHIP_ERROR ValidateCommissionNodeCommand(NodeId clientNodeId, uint64_t requestId) override;
+    CHIP_ERROR ValidateCommissionNodeCommand(const ScopedNodeId & client, uint64_t requestId) override;
     CHIP_ERROR GetCommissioningWindowParams(CommissioningWindowParams & outParams) override;
     CHIP_ERROR HandleCommissionNode(const CommissioningWindowParams & params) override;
 
@@ -73,11 +73,11 @@ private:
 
     static constexpr size_t kLabelBufferSize = 64;
 
-    Step mNextStep       = Step::kIdle;
-    uint64_t mRequestId  = 0;
-    NodeId mClientNodeId = kUndefinedNodeId;
-    VendorId mVendorId   = VendorId::Unspecified;
-    uint16_t mProductId  = 0;
+    Step mNextStep      = Step::kIdle;
+    uint64_t mRequestId = 0;
+    ScopedNodeId mClient;
+    VendorId mVendorId  = VendorId::Unspecified;
+    uint16_t mProductId = 0;
     char mLabelBuffer[kLabelBufferSize + 1];
     Optional<CharSpan> mLabel;
 
