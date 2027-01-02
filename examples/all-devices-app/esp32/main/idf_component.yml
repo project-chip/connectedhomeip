@@ -22,3 +22,14 @@ dependencies:
         version: "^3.0.0-rc2"
         rules:
             - if: "target == esp32s31"
+
+    ## The ESP32-P4 has no Wi-Fi radio: Wi-Fi goes through an ESP-Hosted co-processor.
+    espressif/esp_hosted:
+        version: "3.1.0"
+        rules:
+            - if: "target == esp32p4"
+
+    espressif/esp_wifi_remote:
+        version: "1.6.5"
+        rules:
+            - if: "target == esp32p4"
