@@ -134,11 +134,13 @@ class NrfConnectBuilder(Builder):
                  app: NrfApp = NrfApp.LIGHT,
                  board: NrfBoard = NrfBoard.NRF52840DK,
                  enable_rpcs: bool = False,
+                 event_loop_yield: bool = False,
                  ):
         super().__init__(root, runner, output_dir_lock)
         self.app = app
         self.board = board
         self.enable_rpcs = enable_rpcs
+        self.event_loop_yield = event_loop_yield
 
     def _check_ncs_version(self):
         # validate the the ZEPHYR_BASE is up to date (generally the case in docker images)
@@ -163,6 +165,10 @@ class NrfConnectBuilder(Builder):
         flags = []
         if self.enable_rpcs:
             flags.append("-DOVERLAY_CONFIG=rpc.overlay")
+
+        if self.event_loop_yield:
+            conf = os.path.join(self.root, self.app.AppPath(), 'nrfconnect', 'native_sim_event_loop_yield.conf')
+            flags.append(f"-DEXTRA_CONF_FILE={shlex.quote(conf)}")
 
         if self.options.pregen_dir:
             flags.append(f"-DCHIP_CODEGEN_PREGEN_DIR={shlex.quote(self.options.pregen_dir)}")

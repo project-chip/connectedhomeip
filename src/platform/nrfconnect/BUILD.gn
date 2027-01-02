@@ -151,10 +151,17 @@ static_library("nrfconnect") {
   }
 
   if (chip_enable_ota_requestor) {
-    sources += [
-      "OTAImageProcessorImpl.cpp",
-      "OTAImageProcessorImpl.h",
-    ]
+    if (chip_use_zephyr_ota_image_processor) {
+      sources += [
+        "../Zephyr/OTAImageProcessorImpl.cpp",
+        "../Zephyr/OTAImageProcessorImpl.h",
+      ]
+    } else {
+      sources += [
+        "OTAImageProcessorImpl.cpp",
+        "OTAImageProcessorImpl.h",
+      ]
+    }
     deps += [ "${chip_root}/src/app/clusters/ota-requestor:interface" ]
   }
 

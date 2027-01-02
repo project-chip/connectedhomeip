@@ -1,0 +1,15 @@
+# Commands will be run in CHIP project root.
+cd "{root}"
+
+# Generating nrf-native-sim-tests
+bash -c 'source "$ZEPHYR_BASE/../.zephyrrc";
+source scripts/activate.sh;
+west build --cmake-only -d {out}/nrf-native-sim-tests -b native_sim --sysbuild {root}/src/test_driver/nrfconnect'
+
+# Building nrf-native-sim-tests
+bash -c 'source "$ZEPHYR_BASE/../.zephyrrc";
+source scripts/activate.sh;
+ninja -C {out}/nrf-native-sim-tests'
+
+# Run Tests nrf-native-sim-tests
+ctest --build-nocmake -V --output-on-failure --test-dir {out}/nrf-native-sim-tests/nrfconnect --no-tests=error

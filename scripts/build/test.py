@@ -117,6 +117,8 @@ class TestBuilder(unittest.TestCase):
             'esp32-devkitc-light-rpc',
             'android-arm64-chip-tool',
             'nrf-nrf52840dk-pump',
+            'nrf-native-sim-tests',
+            'nrf-native-sim-tests-event-loop-yield',
             'efr32-brd4187c-light-rpc',
         ]
 

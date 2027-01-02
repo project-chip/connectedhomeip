@@ -160,6 +160,14 @@ config CHIP_OTA_REQUESTOR
 	imply STREAM_FLASH
 	imply STREAM_FLASH_ERASE
 
+config CHIP_USE_ZEPHYR_OTA_IMAGE_PROCESSOR
+	bool "Use the generic Zephyr OTA image processor"
+	help
+	  Builds the generic Zephyr OTAImageProcessorImpl instead of the nRF Connect one.
+	  The generic implementation does not define TriggerFlashAction(), which is
+	  required by the nRF Connect OTA utilities, so enable this option only for
+	  applications that do not use them, for example the unit test driver.
+
 config CHIP_LOG_VERIFY_OR_DIE
 	bool "Log source code location on VerifyOrDie failure"
 	help

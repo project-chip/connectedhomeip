@@ -34,3 +34,13 @@ config CHIP_ZEPHYR_USE_POSIX_DEFAULT_SOURCE
     help
       Enables defining _DEFAULT_SOURCE macro when POSIX API is enabled
       on Zephyr platform.
+
+config CHIP_EVENT_LOOP_YIELD
+    bool "Let other Zephyr threads run while the CHIP event loop is idle"
+    depends on ARCH_POSIX
+    default y if SHELL
+    help
+      Blocking in the host select() call stops the Zephyr clock, so an
+      idle CHIP event loop starves other Zephyr threads such as the shell. When enabled,
+      the event loop is woken every few milliseconds to let them run. The extra wake-ups
+      are also seen by event loop handlers and event sources.

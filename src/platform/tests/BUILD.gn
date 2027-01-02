@@ -40,6 +40,12 @@ if (chip_device_platform != "none") {
       test_sources += [ "TestPlatformMgr.cpp" ]
     }
 
+    # Zephyr native_sim builds use the x86/x64 CPUs, real Zephyr boards do not.
+    if (current_os == "zephyr" &&
+        (current_cpu == "x86" || current_cpu == "x64")) {
+      test_sources += [ "TestNativeSimEventLoop.cpp" ]
+    }
+
     public_deps = [
       "${chip_root}/src/lib/core:string-builder-adapters",
       "${chip_root}/src/lib/support",

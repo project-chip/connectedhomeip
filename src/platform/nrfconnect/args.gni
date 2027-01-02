@@ -27,4 +27,7 @@ declare_args() {
 
   # Use nRFConnect NFC Commissioning implementation
   chip_use_nfc_commissioning_nrf = false
+
+  # Use generic Zephyr OTAImageProcessorImpl instead of the nrfconnect one.
+  chip_use_zephyr_ota_image_processor = false
 }

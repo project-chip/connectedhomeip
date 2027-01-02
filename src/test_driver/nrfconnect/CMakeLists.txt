@@ -38,9 +38,6 @@ include_directories(AFTER ${CMAKE_CURRENT_SOURCE_DIR}/main/include)
 
 set(CHIP_CFLAGS
     -DCHIP_SYSTEM_CONFIG_USE_POSIX_TIME_FUNCTS=1
-    -DCHIP_SYSTEM_CONFIG_USE_ZEPHYR_SOCKET_EXTENSIONS=0
-    -DCHIP_SYSTEM_CONFIG_USE_ZEPHYR_NET_IF=0
-    -DCHIP_SYSTEM_CONFIG_USE_BSD_IFADDRS=1
     -I${CMAKE_CURRENT_SOURCE_DIR}/main/include
 )
 
@@ -85,4 +82,10 @@ target_link_libraries(app PUBLIC
 )
 target_compile_definitions(app PUBLIC CHIP_HAVE_CONFIG_H)
 
-add_test(AllChipTests zephyr/zephyr.exe)
+if(CONFIG_CHIP_EVENT_LOOP_YIELD)
+    # The periodic event loop wake-ups break tests that expect an idle event loop to sleep
+    # until its next timer, so only the tests that need the wake-ups run in this configuration.
+    add_test(NativeSimEventLoopYield zephyr/zephyr.exe -testargs TestNativeSimEventLoop)
+else()
+    add_test(AllChipTests zephyr/zephyr.exe)
+endif()
