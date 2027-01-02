@@ -115,8 +115,8 @@ CameraApp::CameraApp(chip::EndpointId aClustersEndpoint, CameraDeviceInterface *
         mCameraDevice->GetCameraHALInterface().GetSupportedAmbientContexts();
 
     // Instantiate the AV Analysis Server
-    mAVAnalysisServer.Create(mEndpoint, avAnalysisFeatures, appSupportedAmbientContexts, DataModel::MakeNullable(appMaxZones),
-                             maxAnalysisStreams);
+    mAVAnalysisServer.Create(mEndpoint, avAnalysisFeatures, Server::GetInstance().GetFabricTable(), appSupportedAmbientContexts,
+                             DataModel::MakeNullable(appMaxZones), maxAnalysisStreams);
 
     if (LinuxDeviceOptions::GetInstance().cameraRemoteAnalysis)
     {

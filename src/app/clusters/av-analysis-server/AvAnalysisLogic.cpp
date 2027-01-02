@@ -94,7 +94,8 @@ void AvAnalysisServerLogic::FailParkedCommand()
     }
 }
 
-CHIP_ERROR AvAnalysisServerLogic::Startup(AttributePersistenceProvider & aAttributePersistenceProvider)
+CHIP_ERROR AvAnalysisServerLogic::Startup(AttributePersistenceProvider & aAttributePersistenceProvider,
+                                          const FabricTable & aFabricTable)
 {
     VerifyOrReturnError(mDelegate != nullptr, CHIP_ERROR_INCORRECT_STATE);
     mAttributePersistenceProvider = &aAttributePersistenceProvider;
@@ -134,7 +135,7 @@ CHIP_ERROR AvAnalysisServerLogic::Startup(AttributePersistenceProvider & aAttrib
         }
     }
 
-    LoadPersistentAttributes();
+    LoadPersistentAttributes(aFabricTable);
 
     ChipLogProgress(Zcl, "AvAnalysis Cluster: Startup completed ");
     return CHIP_NO_ERROR;
@@ -169,6 +170,32 @@ void AvAnalysisServerLogic::Shutdown()
     {
         mDelegate->ShutdownApp();
     }
+}
+
+void AvAnalysisServerLogic::OnFabricRemoved(FabricIndex aFabricIndex)
+{
+    RemoveStreamsOfFabrics([aFabricIndex](FabricIndex aStreamFabricIndex) { return aStreamFabricIndex == aFabricIndex; });
+}
+
+void AvAnalysisServerLogic::RemoveStreamsOfFabrics(const std::function<bool(FabricIndex)> & aIsRemoved)
+{
+    const uint8_t previousCount = mStreamTable.Count();
+
+    // From the end, since the table fills the place of a removed entry with its last one
+    for (uint8_t i = previousCount; i > 0; i--)
+    {
+        const AnalysisStreamEntry & entry = mStreamTable[static_cast<uint8_t>(i - 1)];
+        if (aIsRemoved(entry.cameraNode.GetFabricIndex()))
+        {
+            ChipLogProgress(Zcl, "AvAnalysis[ep=%d]: removing stream %u of a removed fabric", mEndpointId, entry.analysisStreamID);
+            mStreamTable.Remove(entry.analysisStreamID);
+        }
+    }
+
+    VerifyOrReturn(mStreamTable.Count() != previousCount);
+    MarkDirty(Attributes::CurrentAnalysisStreamCount::Id);
+    MarkDirty(Attributes::AnalysisStreams::Id);
+    LogErrorOnFailure(StoreAnalysisStreams());
 }
 
 bool AvAnalysisServerLogic::HasFeature(Feature aFeature) const
@@ -576,7 +603,7 @@ CHIP_ERROR AvAnalysisServerLogic::LoadTrackingEnabled()
 /**
  * Persistence handling helper, loads all non-volatile attributes from the KVS
  */
-void AvAnalysisServerLogic::LoadPersistentAttributes()
+void AvAnalysisServerLogic::LoadPersistentAttributes(const FabricTable & aFabricTable)
 {
     CHIP_ERROR err = CHIP_NO_ERROR;
     // Load ActiveAmbientContexts
@@ -603,6 +630,10 @@ void AvAnalysisServerLogic::LoadPersistentAttributes()
     {
         ChipLogError(Zcl, "AvAnalysis[ep=%d]: Unable to load AnalysisStreams from the KVS.", mEndpointId);
     }
+
+    // The fabric of a camera may have been removed while the cluster was not running
+    RemoveStreamsOfFabrics(
+        [&aFabricTable](FabricIndex aFabricIndex) { return aFabricTable.FindFabricWithIndex(aFabricIndex) == nullptr; });
 
     // Signal delegate that all persistent configuration attributes have been loaded.
     if (mDelegate != nullptr)
@@ -1208,7 +1239,7 @@ void AvAnalysisServerLogic::OnSessionInitiated(Status aStatus, uint16_t aWebRTCS
     AnalysisStreamEntry * entry = mStreamTable.Find(analysisStreamId);
     if (entry == nullptr)
     {
-        // Single flight keeps the stream alive across the activation: a Remove would have answered Busy
+        // A Remove would have answered Busy, so the fabric of the camera was removed during the activation
         ChipLogError(Zcl, "AvAnalysis[ep=%d]: stream %u removed while activating", mEndpointId, analysisStreamId);
         VerifyOrReturn(handler != nullptr);
         handler->AddStatus(commandPath, Status::NotFound);

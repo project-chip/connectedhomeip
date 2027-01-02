@@ -25,6 +25,7 @@
 #include <app/data-model/Decode.h>
 #include <app/server-cluster/DefaultServerCluster.h>
 #include <app/server-cluster/testing/ClusterTester.h>
+#include <app/server-cluster/testing/FabricTestFixture.h>
 #include <app/server-cluster/testing/TestServerClusterContext.h>
 #include <app/server-cluster/testing/ValidateGlobalAttributes.h>
 #include <clusters/AvAnalysis/Attributes.h>
@@ -100,7 +101,8 @@ struct TestRemoteAvAnalysisCluster : public ::testing::Test
 
     TestRemoteAvAnalysisCluster() :
         mServer(kTestEndpointId, chip::BitFlags<Feature>(Feature::kRemoteContextDetection, Feature::kPerZoneContextDetection),
-                testAmbientContexts, DataModel::MakeNullable(kTestMaxZones), kTestMaxAnalysisStreams),
+                mFabricHelper.GetFabricTable(), testAmbientContexts, DataModel::MakeNullable(kTestMaxZones),
+                kTestMaxAnalysisStreams),
         mClusterTester(mServer)
     {}
 
@@ -210,6 +212,7 @@ struct TestRemoteAvAnalysisCluster : public ::testing::Test
 
     void SetUp() override
     {
+        ASSERT_EQ(mFabricHelper.SetUpTestFabric(mFabricIndex), CHIP_NO_ERROR);
         mServer.SetDelegate(&mMockDelegate);
         mServer.SetCameraClient(&mFakeCameraClient);
         mServer.SetWebRTCClient(&mFakeWebRTCClient);
@@ -217,7 +220,11 @@ struct TestRemoteAvAnalysisCluster : public ::testing::Test
         EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
     }
 
-    void TearDown() override { mServer.Shutdown(ClusterShutdownType::kClusterShutdown); }
+    void TearDown() override
+    {
+        mServer.Shutdown(ClusterShutdownType::kClusterShutdown);
+        ASSERT_EQ(mFabricHelper.TearDownTestFabric(mFabricIndex), CHIP_NO_ERROR);
+    }
 
     // One entry of a ContextTriggers command list, in an encodable-friendly shape
     struct TestTrigger
@@ -409,6 +416,9 @@ struct TestRemoteAvAnalysisCluster : public ::testing::Test
     MockAvAnalysisDelegate mMockDelegate;
     FakeCameraClient mFakeCameraClient;
     FakeWebRTCClient mFakeWebRTCClient;
+    FabricIndex mFabricIndex = 1;
+    TestServerClusterContext mFabricContext; // provides storage for the test fabric
+    FabricTestFixture mFabricHelper{ &mFabricContext.StorageDelegate() };
     AvAnalysisCluster mServer;
     ClusterTester mClusterTester;
 };
@@ -1263,8 +1273,9 @@ TEST_F(TestRemoteAvAnalysisCluster, DestructionAnswersACommandParkedOnACameraInt
     commandData.nodeID = 0x1234;
 
     {
-        AvAnalysisCluster cluster(kTestEndpointId, BitFlags<Feature>(Feature::kRemoteContextDetection), testAmbientContexts,
-                                  DataModel::NullNullable, kTestMaxAnalysisStreams);
+        AvAnalysisCluster cluster(kTestEndpointId, BitFlags<Feature>(Feature::kRemoteContextDetection),
+                                  mFabricHelper.GetFabricTable(), testAmbientContexts, DataModel::NullNullable,
+                                  kTestMaxAnalysisStreams);
         cluster.SetDelegate(&mMockDelegate);
         cluster.SetCameraClient(&mFakeCameraClient);
         cluster.SetWebRTCClient(&mFakeWebRTCClient);
@@ -2068,6 +2079,96 @@ TEST_F(TestRemoteAvAnalysisCluster, RemoveAnalysisStreamPropagatesCameraFailure)
     ASSERT_EQ(currentCount, 1);
 }
 
+// The camera of a removed fabric cannot be reached, so its streams go with the fabric; those of other fabrics stay
+TEST_F(TestRemoteAvAnalysisCluster, FabricRemovalRemovesItsStreams)
+{
+    FabricIndex removedFabric = 2;
+    ASSERT_EQ(mFabricHelper.AddAdditionalTestFabric(removedFabric), CHIP_NO_ERROR);
+
+    // The same camera stream on either fabric, and a further one on the removed fabric that is being analyzed
+    InvalidatableCommandHandler handler;
+    handler.SetFabricIndex(removedFabric);
+    EstablishStream(handler, 0x1234, Status::Success, 7);
+    handler.SetFabricIndex(mFabricIndex);
+    EstablishStream(handler, 0x1234, Status::Success, 7);
+    handler.SetFabricIndex(removedFabric);
+    EstablishStream(handler, 0x5678, Status::Success, 8);
+    ActivateStream(2, 3, 21, ScopedNodeId(0x5678, removedFabric));
+
+    uint8_t count = 0;
+    ASSERT_EQ(mClusterTester.ReadAttribute(Attributes::CurrentAnalysisStreamCount::Id, count), CHIP_NO_ERROR);
+    ASSERT_EQ(count, 3);
+
+    mClusterTester.GetDirtyList().clear();
+    ASSERT_EQ(mFabricHelper.GetFabricTable().Delete(removedFabric), CHIP_NO_ERROR);
+
+    EXPECT_TRUE(mClusterTester.IsAttributeDirty(Attributes::CurrentAnalysisStreamCount::Id));
+    EXPECT_TRUE(mClusterTester.IsAttributeDirty(Attributes::AnalysisStreams::Id));
+    ASSERT_EQ(mClusterTester.ReadAttribute(Attributes::CurrentAnalysisStreamCount::Id, count), CHIP_NO_ERROR);
+    EXPECT_EQ(count, 1);
+    EXPECT_EQ(StreamState(1), AnalysisStreamStateEnum::kPendingInitiation);
+
+    // The end of the session may be reported after the stream is gone
+    mFakeWebRTCClient.mLastCallback->OnSessionFailed(ScopedNodeId(0x5678, removedFabric), 21);
+
+    // The removal is persisted. A new fabric gets the same index, so that the cleanup at startup cannot hide a stream
+    // that is still in the storage.
+    ASSERT_EQ(mFabricHelper.AddAdditionalTestFabric(removedFabric), CHIP_NO_ERROR);
+    mServer.Shutdown(ClusterShutdownType::kClusterShutdown);
+    ASSERT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
+    ASSERT_EQ(mClusterTester.ReadAttribute(Attributes::CurrentAnalysisStreamCount::Id, count), CHIP_NO_ERROR);
+    EXPECT_EQ(count, 1);
+}
+
+// A stream persisted for a fabric that is gone at startup is dropped
+TEST_F(TestRemoteAvAnalysisCluster, StartupRemovesStreamsOfMissingFabrics)
+{
+    FabricIndex removedFabric = 2;
+    ASSERT_EQ(mFabricHelper.AddAdditionalTestFabric(removedFabric), CHIP_NO_ERROR);
+
+    InvalidatableCommandHandler handler;
+    handler.SetFabricIndex(removedFabric);
+    EstablishStream(handler, 0x1234, Status::Success, 7);
+    handler.SetFabricIndex(mFabricIndex);
+    EstablishStream(handler, 0x1234, Status::Success, 7);
+
+    mServer.Shutdown(ClusterShutdownType::kClusterShutdown);
+    ASSERT_EQ(mFabricHelper.GetFabricTable().Delete(removedFabric), CHIP_NO_ERROR);
+    ASSERT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
+
+    uint8_t count = 0;
+    ASSERT_EQ(mClusterTester.ReadAttribute(Attributes::CurrentAnalysisStreamCount::Id, count), CHIP_NO_ERROR);
+    EXPECT_EQ(count, 1);
+    EXPECT_EQ(StreamState(1), AnalysisStreamStateEnum::kPendingInitiation);
+}
+
+// An activation can still be in flight when the fabric of its camera is removed
+TEST_F(TestRemoteAvAnalysisCluster, FabricRemovalDuringActivationAnswersTheCommand)
+{
+    FabricIndex removedFabric = 2;
+    ASSERT_EQ(mFabricHelper.AddAdditionalTestFabric(removedFabric), CHIP_NO_ERROR);
+
+    InvalidatableCommandHandler handler;
+    handler.SetFabricIndex(removedFabric);
+    EstablishStream(handler, 0x1234, Status::Success, 7);
+
+    InvalidatableCommandHandler activateHandler;
+    activateHandler.SetFabricIndex(mFabricIndex);
+    ConcreteCommandPath path{ kTestEndpointId, Clusters::AvAnalysis::Id, Commands::ActivateAnalysisStream::Id };
+    Commands::ActivateAnalysisStream::DecodableType commandData;
+    commandData.analysisStreamID = 0;
+    commandData.webRTCEndpointID = MakeOptional(static_cast<EndpointId>(3));
+    ASSERT_FALSE(mServer.GetLogic().HandleActivateAnalysisStream(activateHandler, path, commandData).has_value());
+
+    ASSERT_EQ(mFabricHelper.GetFabricTable().Delete(removedFabric), CHIP_NO_ERROR);
+    mFakeWebRTCClient.mLastCallback->OnSessionInitiated(Status::Failure, 0, /* aOfferSent = */ true);
+    EXPECT_EQ(LastStatus(activateHandler), Status::NotFound);
+
+    uint8_t count = 1;
+    ASSERT_EQ(mClusterTester.ReadAttribute(Attributes::CurrentAnalysisStreamCount::Id, count), CHIP_NO_ERROR);
+    EXPECT_EQ(count, 0);
+}
+
 TEST_F(TestRemoteAvAnalysisCluster, AnalysisStreamsPersistAcrossRestart)
 {
     constexpr NodeId kCameraNodeId = 0x1234;
@@ -2364,14 +2465,14 @@ TEST_F(TestRemoteAvAnalysisCluster, StartupRejectsAMisconfiguredInstance)
     const BitFlags<Feature> kRemoteAndZones(Feature::kRemoteContextDetection, Feature::kPerZoneContextDetection);
 
     // Neither Local nor Remote detection, and both at once: exactly one is mandatory
-    AvAnalysisCluster noDetection(kTestEndpointId, BitFlags<Feature>(), testAmbientContexts, DataModel::NullNullable,
-                                  kTestMaxAnalysisStreams);
+    AvAnalysisCluster noDetection(kTestEndpointId, BitFlags<Feature>(), mFabricHelper.GetFabricTable(), testAmbientContexts,
+                                  DataModel::NullNullable, kTestMaxAnalysisStreams);
     noDetection.SetDelegate(&mMockDelegate);
     EXPECT_EQ(noDetection.Startup(mClusterTester.GetServerClusterContext()), CHIP_ERROR_INVALID_ARGUMENT);
 
-    AvAnalysisCluster bothDetection(kTestEndpointId,
-                                    BitFlags<Feature>(Feature::kLocalContextDetection, Feature::kRemoteContextDetection),
-                                    testAmbientContexts, DataModel::NullNullable, kTestMaxAnalysisStreams);
+    AvAnalysisCluster bothDetection(
+        kTestEndpointId, BitFlags<Feature>(Feature::kLocalContextDetection, Feature::kRemoteContextDetection),
+        mFabricHelper.GetFabricTable(), testAmbientContexts, DataModel::NullNullable, kTestMaxAnalysisStreams);
     bothDetection.SetDelegate(&mMockDelegate);
     EXPECT_EQ(bothDetection.Startup(mClusterTester.GetServerClusterContext()), CHIP_ERROR_INVALID_ARGUMENT);
 
@@ -2382,24 +2483,25 @@ TEST_F(TestRemoteAvAnalysisCluster, StartupRejectsAMisconfiguredInstance)
         tooManyContexts[i].namespaceID = static_cast<uint8_t>(0x49);
         tooManyContexts[i].tag         = static_cast<uint8_t>(i);
     }
-    AvAnalysisCluster tooManySupported(kTestEndpointId, BitFlags<Feature>(Feature::kLocalContextDetection), tooManyContexts,
-                                       DataModel::NullNullable);
+    AvAnalysisCluster tooManySupported(kTestEndpointId, BitFlags<Feature>(Feature::kLocalContextDetection),
+                                       mFabricHelper.GetFabricTable(), tooManyContexts, DataModel::NullNullable);
     tooManySupported.SetDelegate(&mMockDelegate);
     EXPECT_EQ(tooManySupported.Startup(mClusterTester.GetServerClusterContext()), CHIP_ERROR_INVALID_ARGUMENT);
 
     // PerZone detection and the zone count go together
-    AvAnalysisCluster zonesWithoutMax(kTestEndpointId, kRemoteAndZones, testAmbientContexts, DataModel::NullNullable,
-                                      kTestMaxAnalysisStreams);
+    AvAnalysisCluster zonesWithoutMax(kTestEndpointId, kRemoteAndZones, mFabricHelper.GetFabricTable(), testAmbientContexts,
+                                      DataModel::NullNullable, kTestMaxAnalysisStreams);
     zonesWithoutMax.SetDelegate(&mMockDelegate);
     EXPECT_EQ(zonesWithoutMax.Startup(mClusterTester.GetServerClusterContext()), CHIP_ERROR_INVALID_ARGUMENT);
 
-    AvAnalysisCluster maxWithoutZones(kTestEndpointId, kRemote, testAmbientContexts, DataModel::MakeNullable(kTestMaxZones),
-                                      kTestMaxAnalysisStreams);
+    AvAnalysisCluster maxWithoutZones(kTestEndpointId, kRemote, mFabricHelper.GetFabricTable(), testAmbientContexts,
+                                      DataModel::MakeNullable(kTestMaxZones), kTestMaxAnalysisStreams);
     maxWithoutZones.SetDelegate(&mMockDelegate);
     EXPECT_EQ(maxWithoutZones.Startup(mClusterTester.GetServerClusterContext()), CHIP_ERROR_INVALID_ARGUMENT);
 
     // Remote detection needs room for at least one analysis stream
-    AvAnalysisCluster noStreams(kTestEndpointId, kRemote, testAmbientContexts, DataModel::NullNullable, 0);
+    AvAnalysisCluster noStreams(kTestEndpointId, kRemote, mFabricHelper.GetFabricTable(), testAmbientContexts,
+                                DataModel::NullNullable, 0);
     noStreams.SetDelegate(&mMockDelegate);
     EXPECT_EQ(noStreams.Startup(mClusterTester.GetServerClusterContext()), CHIP_ERROR_INVALID_ARGUMENT);
 }
@@ -2408,21 +2510,25 @@ TEST_F(TestRemoteAvAnalysisCluster, StartupRequiresBothClientsWithRemoteDetectio
 {
     const BitFlags<Feature> kRemote(Feature::kRemoteContextDetection);
 
-    AvAnalysisCluster noClients(kTestEndpointId, kRemote, testAmbientContexts, DataModel::NullNullable, kTestMaxAnalysisStreams);
+    AvAnalysisCluster noClients(kTestEndpointId, kRemote, mFabricHelper.GetFabricTable(), testAmbientContexts,
+                                DataModel::NullNullable, kTestMaxAnalysisStreams);
     noClients.SetDelegate(&mMockDelegate);
     EXPECT_EQ(noClients.Startup(mClusterTester.GetServerClusterContext()), CHIP_ERROR_INCORRECT_STATE);
 
-    AvAnalysisCluster cameraOnly(kTestEndpointId, kRemote, testAmbientContexts, DataModel::NullNullable, kTestMaxAnalysisStreams);
+    AvAnalysisCluster cameraOnly(kTestEndpointId, kRemote, mFabricHelper.GetFabricTable(), testAmbientContexts,
+                                 DataModel::NullNullable, kTestMaxAnalysisStreams);
     cameraOnly.SetDelegate(&mMockDelegate);
     cameraOnly.SetCameraClient(&mFakeCameraClient);
     EXPECT_EQ(cameraOnly.Startup(mClusterTester.GetServerClusterContext()), CHIP_ERROR_INCORRECT_STATE);
 
-    AvAnalysisCluster webRTCOnly(kTestEndpointId, kRemote, testAmbientContexts, DataModel::NullNullable, kTestMaxAnalysisStreams);
+    AvAnalysisCluster webRTCOnly(kTestEndpointId, kRemote, mFabricHelper.GetFabricTable(), testAmbientContexts,
+                                 DataModel::NullNullable, kTestMaxAnalysisStreams);
     webRTCOnly.SetDelegate(&mMockDelegate);
     webRTCOnly.SetWebRTCClient(&mFakeWebRTCClient);
     EXPECT_EQ(webRTCOnly.Startup(mClusterTester.GetServerClusterContext()), CHIP_ERROR_INCORRECT_STATE);
 
-    AvAnalysisCluster bothClients(kTestEndpointId, kRemote, testAmbientContexts, DataModel::NullNullable, kTestMaxAnalysisStreams);
+    AvAnalysisCluster bothClients(kTestEndpointId, kRemote, mFabricHelper.GetFabricTable(), testAmbientContexts,
+                                  DataModel::NullNullable, kTestMaxAnalysisStreams);
     bothClients.SetDelegate(&mMockDelegate);
     bothClients.SetCameraClient(&mFakeCameraClient);
     bothClients.SetWebRTCClient(&mFakeWebRTCClient);
@@ -2532,7 +2638,8 @@ TEST_F(TestRemoteAvAnalysisCluster, AStartupFailureLeavesTheClusterInert)
     // Its stream table was never sized and its attributes never loaded: every command answers a
     // status rather than acting or faulting.
     const BitFlags<Feature> kRemote(Feature::kRemoteContextDetection);
-    AvAnalysisCluster cameraOnly(kTestEndpointId, kRemote, testAmbientContexts, DataModel::NullNullable, kTestMaxAnalysisStreams);
+    AvAnalysisCluster cameraOnly(kTestEndpointId, kRemote, mFabricHelper.GetFabricTable(), testAmbientContexts,
+                                 DataModel::NullNullable, kTestMaxAnalysisStreams);
     cameraOnly.SetDelegate(&mMockDelegate);
     cameraOnly.SetCameraClient(&mFakeCameraClient);
     ASSERT_EQ(cameraOnly.Startup(mClusterTester.GetServerClusterContext()), CHIP_ERROR_INCORRECT_STATE);

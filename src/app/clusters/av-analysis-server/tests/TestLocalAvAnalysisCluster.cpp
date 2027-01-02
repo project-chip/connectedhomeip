@@ -197,7 +197,7 @@ struct TestLocalAvAnalysisCluster : public ::testing::Test
 
     TestLocalAvAnalysisCluster() :
         mServer(kTestEndpointId, chip::BitFlags<Feature>(Feature::kLocalContextDetection, Feature::kPerZoneContextDetection),
-                testAmbientContexts, DataModel::MakeNullable(kTestMaxZones)),
+                mFabricTable, testAmbientContexts, DataModel::MakeNullable(kTestMaxZones)),
         mClusterTester(mServer)
     {}
 
@@ -211,6 +211,7 @@ struct TestLocalAvAnalysisCluster : public ::testing::Test
     void TearDown() override { mServer.Shutdown(ClusterShutdownType::kClusterShutdown); }
 
     MockAvAnalysisDelegate mMockDelegate;
+    FabricTable mFabricTable;
     AvAnalysisCluster mServer;
     ClusterTester mClusterTester;
 };
@@ -1210,8 +1211,8 @@ TEST_F(TestLocalAvAnalysisCluster, WithoutPerZoneDetectionZoneIDsStayAbsentAcros
     // ZoneIDs conforms to PerZoneContextDetection, so a node without the feature must not encode
     // the field at all - and must not start encoding it once the entries come back from storage
     MockAvAnalysisDelegate delegate;
-    AvAnalysisCluster noZones(kTestEndpointId, chip::BitFlags<Feature>(Feature::kLocalContextDetection), testAmbientContexts,
-                              DataModel::NullNullable);
+    AvAnalysisCluster noZones(kTestEndpointId, chip::BitFlags<Feature>(Feature::kLocalContextDetection), mFabricTable,
+                              testAmbientContexts, DataModel::NullNullable);
     noZones.SetDelegate(&delegate);
     ClusterTester tester(noZones);
     ASSERT_EQ(noZones.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
@@ -1411,8 +1412,8 @@ TEST_F(TestLocalAvAnalysisCluster, ATriggeringContextIsActiveWhenItsZonesCoverTh
 TEST_F(TestLocalAvAnalysisCluster, WithoutPerZoneDetectionAnEnabledContextIsActiveWhateverTheZones)
 {
     MockAvAnalysisDelegate delegate;
-    AvAnalysisCluster noZones(kTestEndpointId, chip::BitFlags<Feature>(Feature::kLocalContextDetection), testAmbientContexts,
-                              DataModel::NullNullable);
+    AvAnalysisCluster noZones(kTestEndpointId, chip::BitFlags<Feature>(Feature::kLocalContextDetection), mFabricTable,
+                              testAmbientContexts, DataModel::NullNullable);
     noZones.SetDelegate(&delegate);
     ClusterTester tester(noZones);
     ASSERT_EQ(noZones.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);

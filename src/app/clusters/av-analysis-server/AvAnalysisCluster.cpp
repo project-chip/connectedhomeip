@@ -54,7 +54,13 @@ CHIP_ERROR AvAnalysisCluster::Startup(ServerClusterContext & context)
     ReturnErrorOnFailure(DefaultServerCluster::Startup(context));
 
     mLogic.SetMarkDirtyCallback([this](AttributeId attributeId) { MarkAttributeDirty(attributeId); });
-    return mLogic.Startup(context.attributeStorage);
+    ReturnErrorOnFailure(mLogic.Startup(context.attributeStorage, mFabricTable));
+    return mFabricTable.AddFabricDelegate(this);
+}
+
+void AvAnalysisCluster::OnFabricRemoved(const FabricTable & aFabricTable, FabricIndex aFabricIndex)
+{
+    mLogic.OnFabricRemoved(aFabricIndex);
 }
 
 DataModel::ActionReturnStatus AvAnalysisCluster::ReadAttribute(const DataModel::ReadAttributeRequest & request,
