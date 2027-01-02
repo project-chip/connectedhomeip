@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 constexpr uint8_t kLogHeader     = 0x01; // ASCII Start of Heading
@@ -31,11 +32,11 @@ extern "C" {
 #endif
 
 void uartConsoleInit(void);
-int16_t uartConsoleWrite(const char * Buf, uint16_t BufLength);
-int16_t uartLogWrite(const char * log, uint8_t length, uint8_t category, uint64_t timestamp);
+int16_t uartConsoleWrite(const char * Buf, size_t BufLength);
+int16_t uartLogWrite(const char * log, size_t length, uint8_t category, uint64_t timestamp);
 int16_t uartConsoleRead(char * Buf, uint16_t NbBytesToRead);
 void uartFlushTxQueue(void);
-void uartForceTransmit(const char * data, uint16_t length);
+void uartForceTransmit(const char * data, size_t length);
 
 void uartMainLoop(void * args);
 

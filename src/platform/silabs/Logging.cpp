@@ -184,7 +184,7 @@ void HandleLog(const char * module, LogCategory category, const char * aFormat, 
     {
 #if SILABS_LOG_OUT_UART
         // Silabs UART Log trunc
-        uint8_t messageLen = len + prefixLen > 255 ? 255 : static_cast<uint8_t>(len + prefixLen);
+        size_t messageLen = std::min(len + prefixLen, sizeof(formattedMsg) - 1);
         uartLogWrite(formattedMsg, messageLen, category, chip::System::SystemClock().GetMonotonicMilliseconds64().count());
 #else
         PrintLog(formattedMsg);
