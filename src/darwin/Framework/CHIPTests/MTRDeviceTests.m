@@ -8924,6 +8924,50 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     [controller removeDevice:device];
 }
 
+// Fails subscription setup many times in a row and returns the largest reattempt wait the device scheduled.
+- (uint32_t)_largestResubscriptionWaitAfterRepeatedFailuresWithThread:(BOOL)thread
+{
+    MTRDeviceController * controller = [self createControllerOnTestFabric];
+    XCTAssertNotNil(controller);
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(0x12344399) controller:controller];
+    dispatch_queue_t queue = dispatch_queue_create("resubscription-backoff-cap", DISPATCH_QUEUE_SERIAL);
+
+    __auto_type * delegate = [[MTRDeviceTestDelegateWithSubscriptionSetupOverride alloc] init];
+    delegate.skipSetupSubscription = YES;
+    delegate.pretendThreadEnabled = thread;
+    [device setDelegate:delegate queue:queue];
+
+    // Enough failures for the doubling backoff to pass an hour.
+    __block uint32_t largestWait = 0;
+    for (int i = 0; i < 16; i++) {
+        [controller syncRunOnWorkQueue:^{
+            device.reattemptingSubscription = NO;
+            [device _handleSubscriptionReset:nil];
+            NSNumber * wait = [device _internalProperties][kMTRDeviceInternalPropertyLastSubscriptionAttemptWait];
+            largestWait = MAX(largestWait, wait.unsignedIntValue);
+        } error:nil];
+    }
+
+    [device removeDelegate:delegate];
+    [controller syncRunOnWorkQueue:^{
+    } error:nil];
+    [controller removeDevice:device];
+    return largestWait;
+}
+
+- (void)test007_NonThreadDeviceResubscriptionBackoffIsCappedAtFiveMinutes
+{
+    // A Wi-Fi or Ethernet node that stopped answering discovery is retried at least every five minutes, so one that
+    // comes back without an operational advertisement being seen is found within minutes rather than up to an hour.
+    XCTAssertEqual([self _largestResubscriptionWaitAfterRepeatedFailuresWithThread:NO], 300u);
+}
+
+- (void)test008_ThreadDeviceResubscriptionBackoffIsCappedAtAnHour
+{
+    // Thread devices keep the hourly cap: their retries share the Thread network and go through the subscription pool.
+    XCTAssertEqual([self _largestResubscriptionWaitAfterRepeatedFailuresWithThread:YES], 3600u);
+}
+
 @end
 
 @interface MTRDeviceEncoderTests : XCTestCase
