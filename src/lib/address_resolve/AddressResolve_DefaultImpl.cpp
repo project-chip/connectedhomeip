@@ -35,6 +35,20 @@ void NodeLookupHandle::ResetForLookup(System::Clock::Timestamp now, const NodeLo
     mRequestStartTime = now;
     mRequest          = request;
     mResults          = NodeLookupResults();
+    mResolveRestarted = false;
+    mHoldsResolve     = false;
+}
+
+bool NodeLookupHandle::HasPendingResolveRestart() const
+{
+    const auto restartTime = mRequest.GetRestartLookupTime();
+    return !mResolveRestarted && restartTime > System::Clock::Milliseconds32::zero() && restartTime < mRequest.GetMaxLookupTime() &&
+        !HasLookupResult();
+}
+
+bool NodeLookupHandle::ShouldRestartResolve(System::Clock::Timestamp now) const
+{
+    return HasPendingResolveRestart() && (now - mRequestStartTime) >= mRequest.GetRestartLookupTime();
 }
 
 void NodeLookupHandle::LookupResult(const ResolveResult & result)
@@ -85,6 +99,15 @@ System::Clock::Timeout NodeLookupHandle::NextEventTimeout(System::Clock::Timesta
         //
         // In this case, we should just fire the timer ASAP, since our min
         // lookup time has elapsed and we have results.
+        return System::Clock::Timeout::zero();
+    }
+
+    if (HasPendingResolveRestart())
+    {
+        if (elapsed < mRequest.GetRestartLookupTime())
+        {
+            return mRequest.GetRestartLookupTime() - elapsed;
+        }
         return System::Clock::Timeout::zero();
     }
 
@@ -209,6 +232,7 @@ CHIP_ERROR Resolver::LookupNode(const NodeLookupRequest & request, Impl::NodeLoo
     handle.ResetForLookup(mTimeSource.GetMonotonicTimestamp(), request);
     auto & peerId = request.GetPeerId();
     ReturnErrorOnFailure(Dnssd::Resolver::Instance().ResolveNodeId(peerId));
+    handle.SetHoldsResolve(true);
     mActiveLookups.PushBack(&handle);
     ReArmTimer();
     ChipLogProgress(Discovery, "Lookup started for " ChipLogFormatPeerId, ChipLogValuePeerId(peerId));
@@ -234,7 +258,7 @@ CHIP_ERROR Resolver::CancelLookup(Impl::NodeLookupHandle & handle, FailureCallba
 {
     VerifyOrReturnError(handle.IsActive(), CHIP_ERROR_INVALID_ARGUMENT);
     mActiveLookups.Remove(&handle);
-    Dnssd::Resolver::Instance().NodeIdResolutionNoLongerNeeded(handle.GetRequest().GetPeerId());
+    ReleaseResolve(handle);
 
     // Adjust any timing updates.
     ReArmTimer();
@@ -273,14 +297,15 @@ void Resolver::Shutdown()
     {
         auto current = mActiveLookups.begin();
 
-        const PeerId peerId     = current->GetRequest().GetPeerId();
-        NodeListener * listener = current->GetListener();
+        NodeLookupHandle & handle = *current;
+        const PeerId peerId       = handle.GetRequest().GetPeerId();
+        NodeListener * listener   = handle.GetListener();
 
         mActiveLookups.Erase(current);
 
         MATTER_LOG_NODE_DISCOVERY_FAILED(&peerId, CHIP_ERROR_SHUT_DOWN);
 
-        Dnssd::Resolver::Instance().NodeIdResolutionNoLongerNeeded(peerId);
+        ReleaseResolve(handle);
         // Failure callback only called after iterator was cleared:
         // This allows failure handlers to deallocate structures that may
         // contain the active lookup data as a member (intrusive lists members)
@@ -346,15 +371,17 @@ void Resolver::HandleAction(IntrusiveList<NodeLookupHandle>::Iterator & current)
     if (action.Type() == NodeLookupResult::kKeepSearching)
     {
         // No change in iterator
+        RestartResolveIfDue(*current);
         return;
     }
 
     // final result, handle either success or failure
-    const PeerId peerId     = current->GetRequest().GetPeerId();
-    NodeListener * listener = current->GetListener();
+    NodeLookupHandle & handle = *current;
+    const PeerId peerId       = handle.GetRequest().GetPeerId();
+    NodeListener * listener   = handle.GetListener();
     mActiveLookups.Erase(current);
 
-    Dnssd::Resolver::Instance().NodeIdResolutionNoLongerNeeded(peerId);
+    ReleaseResolve(handle);
 
     // ensure action is taken AFTER the current current lookup is marked complete
     // This allows failure handlers to deallocate structures that may
@@ -372,6 +399,36 @@ void Resolver::HandleAction(IntrusiveList<NodeLookupHandle>::Iterator & current)
     default:
         ChipLogError(Discovery, "Unexpected lookup state (not success or fail).");
         break;
+    }
+}
+
+void Resolver::ReleaseResolve(NodeLookupHandle & handle)
+{
+    VerifyOrReturn(handle.HoldsResolve());
+    handle.SetHoldsResolve(false);
+    Dnssd::Resolver::Instance().NodeIdResolutionNoLongerNeeded(handle.GetRequest().GetPeerId());
+}
+
+void Resolver::RestartResolveIfDue(NodeLookupHandle & handle)
+{
+    VerifyOrReturn(handle.ShouldRestartResolve(mTimeSource.GetMonotonicTimestamp()));
+    handle.MarkResolveRestarted();
+
+    const PeerId & peerId = handle.GetRequest().GetPeerId();
+    ChipLogProgress(Discovery, "No address yet for " ChipLogFormatPeerId "; restarting its DNSSD resolve",
+                    ChipLogValuePeerId(peerId));
+
+    // Release this lookup's hold on the current resolve, so a resolve that has stalled is dropped, then start a new one.
+    ReleaseResolve(handle);
+    CHIP_ERROR err = Dnssd::Resolver::Instance().ResolveNodeId(peerId);
+    if (err == CHIP_NO_ERROR)
+    {
+        handle.SetHoldsResolve(true);
+    }
+    else
+    {
+        ChipLogError(Discovery, "Failed to restart the DNSSD resolve for " ChipLogFormatPeerId ": %" CHIP_ERROR_FORMAT,
+                     ChipLogValuePeerId(peerId), err.Format());
     }
 }
 
@@ -401,10 +458,11 @@ void Resolver::OnOperationalNodeResolutionFailed(const PeerId & peerId, CHIP_ERR
             continue;
         }
 
-        NodeListener * listener = current->GetListener();
+        NodeLookupHandle & handle = *current;
+        NodeListener * listener   = handle.GetListener();
         mActiveLookups.Erase(current);
 
-        Dnssd::Resolver::Instance().NodeIdResolutionNoLongerNeeded(peerId);
+        ReleaseResolve(handle);
 
         // Failure callback only called after iterator was cleared:
         // This allows failure handlers to deallocate structures that may
@@ -446,13 +504,14 @@ void Resolver::ReArmTimer()
         auto it = mActiveLookups.begin();
         while (it != mActiveLookups.end())
         {
-            const PeerId peerId     = it->GetRequest().GetPeerId();
-            NodeListener * listener = it->GetListener();
+            NodeLookupHandle & handle = *it;
+            const PeerId peerId       = handle.GetRequest().GetPeerId();
+            NodeListener * listener   = handle.GetListener();
 
             mActiveLookups.Erase(it);
             it = mActiveLookups.begin();
 
-            Dnssd::Resolver::Instance().NodeIdResolutionNoLongerNeeded(peerId);
+            ReleaseResolve(handle);
             // Callback only called after active lookup is cleared
             // This allows failure handlers to deallocate structures that may
             // contain the active lookup data as a member (intrusive lists members)
