@@ -8497,6 +8497,65 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     XCTAssertEqual(linesContaining(defaultLines, injectedLine).count, 1);
 }
 
+- (void)test049i_ReportNotesNewDataVersionOncePerCluster
+{
+    MTRDeviceController * controller = [self createControllerOnTestFabric];
+    XCTAssertNotNil(controller);
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(kDeviceId2) controller:controller];
+    __auto_type * delegate = [[MTRDeviceTestDelegateWithSubscriptionSetupOverride alloc] init];
+    delegate.skipSetupSubscription = YES;
+    [device setDelegate:delegate queue:dispatch_get_main_queue()];
+
+    NSString * nodeTag = [NSString stringWithFormat:@"node 0x%016llX", (unsigned long long) kDeviceId2];
+    __block os_unfair_lock linesLock = OS_UNFAIR_LOCK_INIT;
+    NSMutableArray<NSString *> * dataVersionLines = [NSMutableArray array];
+    MTRSetLogCallback(MTRLogTypeDetail, ^(MTRLogType type, NSString * moduleName, NSString * message) {
+        if (![message containsString:nodeTag] || ![message containsString:@"updated DataVersion"]) {
+            return;
+        }
+        os_unfair_lock_lock(&linesLock);
+        [dataVersionLines addObject:message];
+        os_unfair_lock_unlock(&linesLock);
+    });
+    [self addTeardownBlock:^{
+        MTRSetLogCallback(MTRLogTypeError, nil);
+    }];
+
+    const NSUInteger attributeCount = 5;
+    __auto_type * clusterPath = [MTRClusterPath clusterPathWithEndpointID:@(1) clusterID:@(MTRClusterIDTypeUnitTestingID)];
+    // Injects one report carrying attributeCount attributes of the cluster at dataVersion, and returns how many
+    // times the report noted a new DataVersion for the cluster.
+    NSUInteger (^injectReport)(unsigned int, NSUInteger) = ^NSUInteger(unsigned int dataVersion, NSUInteger changedIndex) {
+        os_unfair_lock_lock(&linesLock);
+        [dataVersionLines removeAllObjects];
+        os_unfair_lock_unlock(&linesLock);
+        XCTestExpectation * reportEnd = [self expectationWithDescription:[NSString stringWithFormat:@"report end for DataVersion %u", dataVersion]];
+        delegate.onReportEnd = ^{
+            [reportEnd fulfill];
+        };
+        [device unitTestInjectAttributeReport:[self _unitTestingClusterReportWithAttributeCount:attributeCount dataVersion:dataVersion changedAttributeIndex:changedIndex] fromSubscription:YES];
+        [self waitForExpectations:@[ reportEnd ] timeout:kTimeoutInSeconds];
+        os_unfair_lock_lock(&linesLock);
+        NSUInteger count = dataVersionLines.count;
+        os_unfair_lock_unlock(&linesLock);
+        return count;
+    };
+
+    // The report end commits the noted version only for clusters waiting to be persisted, so the committed
+    // version shows the cluster was queued for persistence.
+    XCTAssertEqual(injectReport(1, NSNotFound), 1);
+    XCTAssertEqualObjects([device unitTestGetClusterDataForPath:clusterPath].dataVersion, @(1));
+
+    XCTAssertEqual(injectReport(2, 3), 1);
+    XCTAssertEqualObjects([device unitTestGetClusterDataForPath:clusterPath].dataVersion, @(2));
+
+    XCTAssertEqual(injectReport(2, 3), 0);
+    XCTAssertEqualObjects([device unitTestGetClusterDataForPath:clusterPath].dataVersion, @(2));
+
+    XCTAssertEqual(injectReport(3, NSNotFound), 1);
+    XCTAssertEqualObjects([device unitTestGetClusterDataForPath:clusterPath].dataVersion, @(3));
+}
+
 - (void)test049g_ReportPathDefaultLogsCarryNodeIDNotDeviceDescription
 {
     dispatch_queue_t queue = dispatch_get_main_queue();
@@ -8548,9 +8607,9 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     [detailLines removeAllObjects];
     os_unfair_lock_unlock(&linesLock);
 
-    // A new data version and one changed value. DataVersion is noted once per reported attribute (each compares
-    // against the committed version), so there is one DataVersion line per attribute, one reported-values line
-    // and one summary.
+    // A new data version and one changed value. The new DataVersion is noted once for the cluster, however many of
+    // its attributes the report carries, so there is one detail-level DataVersion line, and one detail-level
+    // reported-values line. At the default level there is one report summary and one data-version summary after it.
     XCTestExpectation * changedEnd = [self expectationWithDescription:@"changed report end"];
     delegate.onReportEnd = ^{
         [changedEnd fulfill];
@@ -8558,14 +8617,25 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     [device unitTestInjectAttributeReport:[self _unitTestingClusterReportWithAttributeCount:attributeCount dataVersion:2 changedAttributeIndex:changedIndex] fromSubscription:YES];
     [self waitForExpectations:@[ changedEnd ] timeout:kTimeoutInSeconds];
 
-    NSArray<NSString *> * dataVersionLines = linesContaining(defaultLines, @"updated DataVersion");
-    NSArray<NSString *> * reportedLines = linesContaining(defaultLines, @"report from reported values");
-    NSArray<NSString *> * summaryLines = linesContaining(defaultLines, [NSString stringWithFormat:@"report of %lu attributes", (unsigned long) attributeCount]);
-    XCTAssertEqual(dataVersionLines.count, attributeCount);
+    NSArray<NSString *> * dataVersionLines = linesContaining(detailLines, @"updated DataVersion");
+    NSArray<NSString *> * reportedLines = linesContaining(detailLines, @"report from reported values");
+    NSString * summaryText = [NSString stringWithFormat:@"report of %lu attributes", (unsigned long) attributeCount];
+    NSArray<NSString *> * summaryLines = linesContaining(defaultLines, summaryText);
+    NSArray<NSString *> * dataVersionSummaryLines = linesContaining(defaultLines, [NSString stringWithFormat:@"%@ data versions updated for 1 clusters", nodeTag]);
+    XCTAssertEqual(dataVersionLines.count, 1);
+    XCTAssertEqual(linesContaining(defaultLines, @"updated DataVersion").count, 0);
+    XCTAssertEqual(linesContaining(defaultLines, @"report from reported values").count, 0);
     XCTAssertEqual(reportedLines.count, 1);
     XCTAssertEqual(summaryLines.count, 1);
+    XCTAssertEqual(dataVersionSummaryLines.count, 1);
+    os_unfair_lock_lock(&linesLock);
+    NSUInteger summaryIndex = [defaultLines indexOfObject:summaryLines.firstObject];
+    NSUInteger dataVersionSummaryIndex = [defaultLines indexOfObject:dataVersionSummaryLines.firstObject];
+    os_unfair_lock_unlock(&linesLock);
+    XCTAssertLessThan(summaryIndex, dataVersionSummaryIndex, @"the data-version summary follows the report summary");
 
-    for (NSString * line in [[dataVersionLines arrayByAddingObjectsFromArray:reportedLines] arrayByAddingObjectsFromArray:summaryLines]) {
+    NSArray<NSString *> * nodeTaggedLines = [[[dataVersionLines arrayByAddingObjectsFromArray:reportedLines] arrayByAddingObjectsFromArray:summaryLines] arrayByAddingObjectsFromArray:dataVersionSummaryLines];
+    for (NSString * line in nodeTaggedLines) {
         XCTAssertTrue([line containsString:nodeTag], @"%@", line);
         XCTAssertFalse([line containsString:descriptionMarker], @"%@", line);
     }
