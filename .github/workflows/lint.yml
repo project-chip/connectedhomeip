@@ -93,6 +93,7 @@ jobs:
                      --skip-dir platform/Beken \
                      --skip-dir platform/bouffalolab \
                      --skip-dir platform/ti/cc13xx_26xx \
+                     --skip-dir platform/ti/cc35xx \
                      --skip-dir platform/cc32xx \
                      --skip-dir platform/Darwin \
                      --skip-dir platform/ESP32 \
