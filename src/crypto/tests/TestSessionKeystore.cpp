@@ -43,7 +43,7 @@ using TestSessionKeystoreImpl = DefaultSessionKeystore;
 struct DeriveKeyTestVector
 {
     // KDF parameters
-    const char * secret;
+    uint8_t secret[kP256_FE_Length];
     const char * salt;
     const char * info;
     // AES CTR input
@@ -70,13 +70,14 @@ struct DeriveSessionKeysTestVector
 
 DeriveKeyTestVector deriveKeyTestVectors[] = {
     {
-        .secret = "secret",
+        .secret = { 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+                    0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f },
         .salt   = "salt123",
         .info   = "info123",
-        // derived key: a134e284e8628486f4d620a711f3cb50
+        // derived key: a25a3957ff724000d85a43ed16d9dab8
         .plaintext  = { 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f },
         .nonce      = { 0 },
-        .ciphertext = { 0x62, 0x1b, 0x8d, 0x7a, 0x6f, 0xea, 0x7f, 0xca, 0x03, 0x64, 0x21, 0xb4, 0x3c, 0xbc, 0xa9, 0xbb },
+        .ciphertext = { 0x66, 0x1f, 0xb8, 0x76, 0xa4, 0x79, 0x0b, 0x54, 0xc5, 0xbc, 0xf8, 0x80, 0x02, 0x83, 0xe2, 0x02 },
     },
 };
 
@@ -157,9 +158,7 @@ TEST_F(TestSessionKeystore, TestDeriveKey)
 
     for (const DeriveKeyTestVector & test : deriveKeyTestVectors)
     {
-        P256ECDHDerivedSecret secret;
-        memcpy(secret.Bytes(), test.secret, strlen(test.secret));
-        EXPECT_SUCCESS(secret.SetLength(strlen(test.secret)));
+        P256ECDHDerivedSecret secret(test.secret);
 
         Aes128KeyHandle keyHandle;
         EXPECT_EQ(keystore.DeriveKey(secret, ToSpan(test.salt), ToSpan(test.info), keyHandle), CHIP_NO_ERROR);
@@ -179,10 +178,6 @@ TEST_F(TestSessionKeystore, TestDeriveSessionKeys)
 
     for (const DeriveSessionKeysTestVector & test : deriveSessionKeysTestVectors)
     {
-        P256ECDHDerivedSecret secret;
-        memcpy(secret.Bytes(), test.secret, strlen(test.secret));
-        EXPECT_SUCCESS(secret.SetLength(strlen(test.secret)));
-
         Aes128KeyHandle i2r;
         Aes128KeyHandle r2i;
         AttestationChallenge challenge;

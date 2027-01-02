@@ -2364,7 +2364,6 @@ struct SessionResumptionTestStorage : SessionResumptionStorage
         if (mSharedSecret != nullptr)
         {
             memcpy(sharedSecret.Bytes(), mSharedSecret->Bytes(), mSharedSecret->Length());
-            EXPECT_SUCCESS(sharedSecret.SetLength(mSharedSecret->Length()));
         }
         peerCATs = CATValues{};
         return mFindMethodReturnCode;
@@ -2376,7 +2375,6 @@ struct SessionResumptionTestStorage : SessionResumptionStorage
         if (mSharedSecret != nullptr)
         {
             memcpy(sharedSecret.Bytes(), mSharedSecret->Bytes(), mSharedSecret->Length());
-            EXPECT_SUCCESS(sharedSecret.SetLength(mSharedSecret->Length()));
         }
         peerCATs = CATValues{};
         return mFindMethodReturnCode;
@@ -2423,9 +2421,7 @@ TEST_F(TestCASESession, SessionResumptionStorage)
     EXPECT_EQ(chip::Crypto::DRBG_get_bytes(resumptionIdB.data(), resumptionIdB.size()), CHIP_NO_ERROR);
 
     // Generate a shared secrets.
-    EXPECT_SUCCESS(sharedSecretA.SetLength(sharedSecretA.Capacity()));
     EXPECT_EQ(chip::Crypto::DRBG_get_bytes(sharedSecretA.Bytes(), sharedSecretA.Length()), CHIP_NO_ERROR);
-    EXPECT_SUCCESS(sharedSecretB.SetLength(sharedSecretB.Capacity()));
     EXPECT_EQ(chip::Crypto::DRBG_get_bytes(sharedSecretB.Bytes(), sharedSecretB.Length()), CHIP_NO_ERROR);
 
     struct
@@ -2572,7 +2568,6 @@ TEST_F(TestCASESession, Sigma2ResumeStatusReportSendFailureFailsInitiatorWithout
     chip::SessionResumptionStorage::ResumptionIdStorage resumptionId;
     chip::Crypto::P256ECDHDerivedSecret sharedSecret;
     EXPECT_EQ(chip::Crypto::DRBG_get_bytes(resumptionId.data(), resumptionId.size()), CHIP_NO_ERROR);
-    EXPECT_SUCCESS(sharedSecret.SetLength(sharedSecret.Capacity()));
     EXPECT_EQ(chip::Crypto::DRBG_get_bytes(sharedSecret.Bytes(), sharedSecret.Length()), CHIP_NO_ERROR);
 
     SessionResumptionTestStorage initiatorStorage(CHIP_NO_ERROR, responder, &resumptionId, &sharedSecret);
@@ -2647,7 +2642,6 @@ TEST_F(TestCASESession, FaultInjectedSigma2ResumeMICCorruptionSurfacesCaseSpecif
     ScopedNodeId responder = fabricInfo->GetScopedNodeIdForNode(Node01_01);
 
     EXPECT_EQ(chip::Crypto::DRBG_get_bytes(resumptionId.data(), resumptionId.size()), CHIP_NO_ERROR);
-    EXPECT_SUCCESS(sharedSecret.SetLength(sharedSecret.Capacity()));
     EXPECT_EQ(chip::Crypto::DRBG_get_bytes(sharedSecret.Bytes(), sharedSecret.Length()), CHIP_NO_ERROR);
 
     SessionResumptionTestStorage initiatorStorage(CHIP_NO_ERROR, responder, &resumptionId, &sharedSecret);
@@ -2698,7 +2692,6 @@ TEST_F(TestCASESession, FaultInjectedResumeMICDecryptPassesNonAuthenticationErro
     ScopedNodeId responder = fabricInfo->GetScopedNodeIdForNode(Node01_01);
 
     EXPECT_EQ(chip::Crypto::DRBG_get_bytes(resumptionId.data(), resumptionId.size()), CHIP_NO_ERROR);
-    EXPECT_SUCCESS(sharedSecret.SetLength(sharedSecret.Capacity()));
     EXPECT_EQ(chip::Crypto::DRBG_get_bytes(sharedSecret.Bytes(), sharedSecret.Length()), CHIP_NO_ERROR);
 
     SessionResumptionTestStorage initiatorStorage(CHIP_NO_ERROR, responder, &resumptionId, &sharedSecret);

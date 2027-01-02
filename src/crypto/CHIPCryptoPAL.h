@@ -394,6 +394,16 @@ public:
     }
 
     /**
+     * Only exists for compatibility with SensitiveDataBuffer.
+     * Returns an error unless the specified size matches the buffer capacity.
+     */
+    CHIP_ERROR SetLength(size_t length)
+    {
+        VerifyOrReturnError(length == kCapacity, CHIP_ERROR_INVALID_ARGUMENT);
+        return CHIP_NO_ERROR;
+    }
+
+    /**
      * @brief Returns fixed length of the buffer
      */
     static constexpr size_t Length() { return kCapacity; }
@@ -424,8 +434,8 @@ private:
     uint8_t mBytes[kCapacity];
 };
 
-using P256ECDSASignature    = SensitiveDataBuffer<kMax_ECDSA_Signature_Length>;
-using P256ECDHDerivedSecret = SensitiveDataBuffer<kMax_ECDH_Secret_Length>;
+using P256ECDSASignature    = SensitiveDataFixedBuffer<kP256_ECDSA_Signature_Length_Raw>;
+using P256ECDHDerivedSecret = SensitiveDataFixedBuffer<kP256_FE_Length>;
 
 using IdentityProtectionKey     = SensitiveDataFixedBuffer<CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES>;
 using IdentityProtectionKeySpan = FixedByteSpan<Crypto::CHIP_CRYPTO_SYMMETRIC_KEY_LENGTH_BYTES>;
@@ -524,6 +534,7 @@ public:
      * ASN.1 DER encoded as padded big-endian field elements as described in SEC 1: Elliptic Curve Cryptography
      * [https://www.secg.org/sec1-v2.pdf]
      * @param out_secret Buffer to write out secret into. This is a byte array representing the x coordinate of the shared secret.
+     *                   Its contents are unspecified on failure.
      * @return Returns a CHIP_ERROR on error, CHIP_NO_ERROR otherwise
      **/
     virtual CHIP_ERROR ECDH_derive_secret(const PK & remote_public_key, Secret & out_secret) const = 0;
