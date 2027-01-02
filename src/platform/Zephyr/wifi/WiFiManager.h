@@ -257,6 +257,7 @@ private:
     ConnectionHandling mHandling{};
     wifi_scan_params mScanParams{};
     char mScanSsidBuffer[DeviceLayer::Internal::kMaxWiFiSSIDLength + 1] = { 0 };
+    size_t mScanSsidLen{ 0 };
     wifi_iface_state mWiFiState;
     wifi_iface_state mCachedWiFiState;
     net_mgmt_event_callback mWiFiMgmtClbk{};
