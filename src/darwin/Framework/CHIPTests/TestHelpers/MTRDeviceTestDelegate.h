@@ -54,6 +54,9 @@ typedef void (^MTRDeviceTestDelegateHandler)(NSError * error);
 @property (atomic, nullable) NSNumber * timeSynchronizationLossDetectionCadenceOverride;
 // Called after a subscription reattempt timer has handed its work to the Matter queue.
 @property (atomic, copy, nullable) dispatch_block_t onSubscriptionReattemptDispatched;
+// When set, the device treats a CASE handshake with the node as answered (YES) or not (NO), in place of asking the
+// CASE session manager.
+@property (atomic, nullable) NSNumber * peerHasAnsweredCASEHandshakeOverride;
 @end
 
 @interface MTRDeviceTestDelegateWithSubscriptionSetupOverride : MTRDeviceTestDelegate

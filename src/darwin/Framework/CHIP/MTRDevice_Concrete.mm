@@ -457,6 +457,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 - (NSNumber *)unitTestTimeSynchronizationLossDetectionCadenceOverride:(MTRDevice *)device;
 - (void)unitTestTimeSynchronizationLossDetectedForDevice:(MTRDevice *)device;
 - (void)unitTestSubscriptionReattemptDispatchedForDevice:(MTRDevice *)device;
+- (NSNumber * _Nullable)unitTestPeerHasAnsweredCASEHandshakeOverride:(MTRDevice *)device;
 @end
 #endif
 
@@ -464,6 +465,8 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 #ifdef DEBUG
     NSUInteger _unitTestAttributesReportedSinceLastCheck;
     NSUInteger _unitTestEventsReportedSinceLastCheck;
+    // CASE setups released by a reachability signal; only accessed on the Matter queue.
+    NSUInteger _unitTestCASESetupReleasedForReachabilityCount;
 #endif
 
     // _deviceCachePrimed is true if we have the data that comes from an initial
@@ -1302,23 +1305,33 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
             [self _clearSubscriptionPoolWorkIfOwnedBy:poolWorkCompletion];
         }
     } else if (((_internalDeviceState == MTRInternalDeviceStateSubscribing && !self.doingCASEAttemptForDeviceMayBeReachable) || shouldReattemptSubscription) && nodeLikelyReachable) {
-        // If we have reason to suspect that the node is now reachable and we haven't established a
-        // CASE session yet, let's consider it to be stalled and invalidate the pairing session.
+        // If we have reason to suspect that the node is now reachable and we have started a CASE setup with it and it's
+        // still waiting for a Sigma2 or is waiting to retry, there's a possibility that it resolved the wrong addresses and we
+        // should restart the CASE attempt.
 
         // Reset back off for framework resubscription
         os_unfair_lock_lock(&self->_lock);
         [self _setLastSubscriptionAttemptWait:0];
         os_unfair_lock_unlock(&self->_lock);
 
-        mtr_weakify(self);
-        [self._concreteController asyncGetCommissionerOnMatterQueue:^(Controller::DeviceCommissioner * commissioner) {
-            mtr_strongify(self);
-            VerifyOrReturn(self, MTR_LOG_DEBUG("_triggerResubscribeWithReason asyncGetCommissionerOnMatterQueue called back with nil MTRDevice"));
-
+        auto * commissioner = [self._concreteController commissionerOnMatterQueue];
+        if (commissioner != nullptr) {
             auto caseSessionMgr = commissioner->CASESessionMgr();
             VerifyOrDie(caseSessionMgr != nullptr);
-            caseSessionMgr->ReleaseSession(commissioner->GetPeerScopedId(self->_nodeID.unsignedLongLongValue));
-        } errorHandler:nil /* not much we can do */];
+            auto peerId = commissioner->GetPeerScopedId(_nodeID.unsignedLongLongValue);
+            auto setupPhase = caseSessionMgr->GetSessionSetupPhase(peerId);
+            bool releaseSetup = setupPhase.HasValue()
+                && (setupPhase.Value() == OperationalSessionSetup::SetupPhase::kAwaitingSigma2
+                    || setupPhase.Value() == OperationalSessionSetup::SetupPhase::kWaitingForRetry);
+            if (releaseSetup) {
+                caseSessionMgr->ReleaseSession(peerId);
+#ifdef DEBUG
+                _unitTestCASESetupReleasedForReachabilityCount++;
+#endif
+            } else if (setupPhase.HasValue()) {
+                MTR_LOG("%@ not interrupting CASE setup that is resolving the node's address or past Sigma1", self);
+            }
+        }
     }
 
     // The subscription reattempt here eventually asyncs onto the matter queue for session,
@@ -3604,6 +3617,12 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     _unitTestEventsReportedSinceLastCheck = 0;
     return eventsReportedSinceLastCheck;
 }
+
+- (NSUInteger)unitTestCASESetupReleasedForReachabilityCount
+{
+    assertChipStackLockedByCurrentThread();
+    return _unitTestCASESetupReleasedForReachabilityCount;
+}
 #endif
 
 #pragma mark Device Interactions
@@ -5564,6 +5583,29 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
 // TODO: make this configurable - for now use 1.5 second
 #define MTRDEVICE_ACTIVE_COMMUNICATION_THRESHOLD_SECONDS (1.5)
 
+// Once the node has answered Sigma1 it holds its side of the handshake, and answers a new Sigma1 with Busy until that times out.
+- (BOOL)_peerHasAnsweredCASEHandshakeWithCommissioner:(Controller::DeviceCommissioner *)commissioner
+{
+    assertChipStackLockedByCurrentThread();
+    os_unfair_lock_assert_owner(&self->_lock);
+
+#ifdef DEBUG
+    __block NSNumber * override = nil;
+    [self _callFirstDelegateSynchronouslyWithBlock:^(id testDelegate) {
+        if ([testDelegate respondsToSelector:@selector(unitTestPeerHasAnsweredCASEHandshakeOverride:)]) {
+            override = [testDelegate unitTestPeerHasAnsweredCASEHandshakeOverride:self];
+        }
+    }];
+    if (override != nil) {
+        return override.boolValue;
+    }
+#endif
+
+    auto caseSessionMgr = commissioner->CASESessionMgr();
+    VerifyOrDie(caseSessionMgr != nullptr);
+    return caseSessionMgr->HasPeerAnsweredCASEHandshake(commissioner->GetPeerScopedId(_nodeID.unsignedLongLongValue));
+}
+
 - (void)_deviceMayBeReachable
 {
     // Ignore this call if actively receiving communication from this device
@@ -5595,6 +5637,10 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
         // into two separate locked sections...
         {
             std::lock_guard lock(self->_lock);
+            if ([self _peerHasAnsweredCASEHandshakeWithCommissioner:commissioner]) {
+                MTR_LOG("%@ _deviceMayBeReachable ignored: the node has answered the CASE handshake in progress", self);
+                return;
+            }
             [self _clearSubscriptionPoolWork];
             [self _resetSubscription];
         }

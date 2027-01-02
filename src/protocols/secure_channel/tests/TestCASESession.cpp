@@ -142,6 +142,7 @@ public:
                                           TestCASESecurePairingDelegate & delegateCommissioner);
 
     void SimulateUpdateNOCInvalidatePendingEstablishment();
+    void HasReceivedSigma2InEachState();
     void SigmaErrorMapping();
 #if INET_CONFIG_ENABLE_TCP_ENDPOINT
     [[nodiscard]] CHIP_ERROR InitCASESessionForTCPConnectionAttempt(SessionManager & sessionManager, CASESession & pairing,
@@ -558,6 +559,36 @@ void TestCASESession::TearDownTestSuite()
     gDeviceFabrics.DeleteAllFabrics();
     chip::DeviceLayer::PlatformMgr().Shutdown();
     LoopbackMessagingContext::TearDownTestSuite();
+}
+
+// HasReceivedSigma2 tells a caller whether the peer is holding its side of the handshake: true only once Sigma2 has
+// arrived and Sigma3 is pending or sent, never while Sigma1 waits for an answer.
+void TestCASESession::HasReceivedSigma2InEachState()
+{
+    struct
+    {
+        CASESession::State state;
+        bool hasReceivedSigma2;
+    } const kCases[] = {
+        { CASESession::State::kInitialized, false },       { CASESession::State::kSentSigma1, false },
+        { CASESession::State::kSentSigma1Resume, false },  { CASESession::State::kSendSigma3Pending, true },
+        { CASESession::State::kSentSigma3, true },         { CASESession::State::kFinished, false },
+        { CASESession::State::kFinishedViaResume, false }, { CASESession::State::kSentSigma2, false },
+        { CASESession::State::kSentSigma2Resume, false },  { CASESession::State::kHandleSigma3Pending, false },
+    };
+
+    CASESession session;
+    for (const auto & testCase : kCases)
+    {
+        session.mState = testCase.state;
+        EXPECT_EQ(session.HasReceivedSigma2(), testCase.hasReceivedSigma2);
+    }
+    session.mState = CASESession::State::kInitialized;
+}
+
+TEST_F(TestCASESession, HasReceivedSigma2InEachState)
+{
+    HasReceivedSigma2InEachState();
 }
 
 TEST_F(TestCASESession, SecurePairingWaitTest)

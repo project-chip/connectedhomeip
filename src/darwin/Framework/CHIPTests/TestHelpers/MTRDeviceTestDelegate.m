@@ -203,6 +203,11 @@
     }
 }
 
+- (NSNumber * _Nullable)unitTestPeerHasAnsweredCASEHandshakeOverride:(MTRDevice *)device
+{
+    return self.peerHasAnsweredCASEHandshakeOverride;
+}
+
 @end
 
 @implementation MTRDeviceTestDelegateWithSubscriptionSetupOverride

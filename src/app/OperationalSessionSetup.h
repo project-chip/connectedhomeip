@@ -242,6 +242,24 @@ public:
     bool IsForAddressUpdate() const { return mPerformingAddressUpdate; }
     bool IsBeingReleased() const { return mIsBeingReleased; }
 
+    // Where a session setup is, for callers deciding whether to release it.  Other values may be added in the future.
+    enum class SetupPhase : uint8_t
+    {
+        kResolvingAddress, // Looking up the peer's address.
+        kAwaitingSigma2,   // Sent Sigma1 or Sigma1 with resumption, and has had no response yet.
+        kWaitingForRetry,  // Waiting to start another attempt after a failed one.
+        kOther,            // Any other point in the setup.
+    };
+
+    SetupPhase GetSetupPhase() const;
+
+    // True while the CASE handshake is in progress and the peer has answered our Sigma1. Starting a new handshake then
+    // makes the peer answer it with Busy until its side of this one completes or times out.
+    bool HasPeerAnsweredCASEHandshake() const
+    {
+        return mState == State::Connecting && mCASEClient != nullptr && mCASEClient->HasPeerAnsweredHandshake();
+    }
+
     //////////// SessionEstablishmentDelegate Implementation ///////////////
     void OnSessionEstablished(const SessionHandle & session) override;
     void OnSessionEstablishmentError(CHIP_ERROR error, SessionEstablishmentStage stage) override;
@@ -294,6 +312,8 @@ public:
 #endif // CHIP_CONFIG_ENABLE_ADDRESS_RESOLVE_FALLBACK
 
 private:
+    friend class TestOperationalSessionSetupPhase;
+
     enum class State : uint8_t
     {
         Uninitialized,    // Error state: OperationalSessionSetup is useless
