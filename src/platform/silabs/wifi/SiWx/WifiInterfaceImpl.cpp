@@ -393,6 +393,12 @@ sl_status_t SiWxPlatformInit(void)
     return status;
 }
 
+NetworkCommissioningStatusEnum ConnectFailureToNetworkStatus(sl_status_t status)
+{
+    return (status == SL_STATUS_SI91X_NO_AP_FOUND) ? NetworkCommissioningStatusEnum::kNetworkNotFound
+                                                   : NetworkCommissioningStatusEnum::kOtherConnectionFailure;
+}
+
 sl_status_t ScanCallback(sl_wifi_event_t event, sl_wifi_scan_result_t * scan_result, uint32_t result_length, void * arg)
 {
     sl_status_t status = SL_STATUS_OK;
@@ -664,6 +670,7 @@ void WifiInterfaceImpl::ProcessEvent(WifiPlatformEvent event)
         wfx_rsi.dev_state.Set(WifiInterface::WifiState::kStationConnected);
         wfx_rsi.dev_state.Clear(WifiInterface::WifiState::kStationConnecting);
         ResetConnectivityNotificationFlags();
+        PostWifiPlatformEvent(WifiPlatformEvent::kConnectionComplete);
         break;
 
     case WifiPlatformEvent::kStationDisconnect: {
@@ -773,6 +780,7 @@ sl_status_t WifiInterfaceImpl::JoinWifiNetwork(void)
 
     // failure only happens when the firmware returns an error
     ChipLogError(DeviceLayer, "sl_net_up failed: 0x%" PRIx32, static_cast<uint32_t>(status));
+    SetLastConnectFailureStatus(ConnectFailureToNetworkStatus(status));
 
     wfx_rsi.dev_state.Clear(WifiInterface::WifiState::kStationConnecting).Clear(WifiInterface::WifiState::kStationConnected);
     ScheduleConnectionAttempt();
@@ -803,6 +811,7 @@ sl_status_t WifiInterfaceImpl::JoinCallback(sl_wifi_event_t event, char * result
         ChipLogError(DeviceLayer, "JoinCallback: failed: 0x%" PRIx32, status);
         wfx_rsi.dev_state.Clear(WifiInterface::WifiState::kStationConnected);
 
+        mInstance.SetLastConnectFailureStatus(ConnectFailureToNetworkStatus(status));
         mInstance.ScheduleConnectionAttempt();
     }
 
@@ -1149,9 +1158,6 @@ void WifiInterfaceImpl::ResetConnectivityNotificationFlags(void)
 {
     ResetIPNotificationStates();
     mHasNotifiedWifiConnectivity = false;
-
-    WifiPlatformEvent event = WifiPlatformEvent::kConnectionComplete;
-    PostWifiPlatformEvent(event);
 }
 
 #if CHIP_DEVICE_CONFIG_ENABLE_IPV4
