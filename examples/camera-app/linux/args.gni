@@ -33,3 +33,7 @@ matter_enable_camera_server = true
 
 # Disable IPv4 to force IPv6 usage for TCP connections
 chip_inet_config_enable_ipv4 = false
+
+# Use OpenSSL (required by libdatachannel and PushAVUploader; Linux default,
+# overrides Darwin BoringSSL default)
+chip_crypto = "openssl"
