@@ -216,4 +216,42 @@ TEST_F(TestAsyncResponder, ChipErrorOverloadWithNoErrorContinuesTransfer)
     EXPECT_TRUE(mInitiator.mReplyHeader.HasMessageType(MessageType::ReceiveAccept));
 }
 
+TEST_F(TestAsyncResponder, TransferEndsSoonAfterRetransmissionsRunOut)
+{
+    // Short MRP intervals, so the ReceiveAccept's retransmissions run out within a fraction of a second.
+    SetMRPMode(MRPMode::kResponsive);
+
+    TestResponder responder(GetExchangeManager(), GetSystemLayer());
+    ASSERT_SUCCESS(SendReceiveInit());
+    ASSERT_EQ(responder.mLastEvent, TransferSession::OutputEventType::kInitReceived);
+
+    TransferSession::TransferAcceptData acceptData;
+    acceptData.ControlMode  = TransferControlFlags::kReceiverDrive;
+    acceptData.MaxBlockSize = responder.Transfer().GetTransferBlockSize();
+    acceptData.Length       = responder.Transfer().GetTransferLength();
+    ASSERT_SUCCESS(responder.Transfer().AcceptTransfer(acceptData));
+
+    // The peer is gone: the ReceiveAccept and every retransmission of it are lost, and nothing comes back.
+    auto & loopback             = GetLoopback();
+    loopback.mNumMessagesToDrop = UINT32_MAX;
+
+    responder.NotifyEventHandled(TransferSession::OutputEventType::kInitReceived, CHIP_NO_ERROR);
+
+    // Once MRP gives up, the transfer has to end within the time a late reply could still take to arrive, not wait out
+    // the whole kTimeout (30 s).
+    GetIOContext().DriveIOUntil(System::Clock::Seconds16(5), [&] { return responder.mDestroySelfCalled; });
+
+    EXPECT_TRUE(responder.mDestroySelfCalled);
+    EXPECT_EQ(responder.mTransferEndErrorAtDestroySelf, CHIP_ERROR_TIMEOUT);
+
+    loopback.mNumMessagesToDrop   = 0;
+    loopback.mDroppedMessageCount = 0;
+    SetMRPMode(MRPMode::kDefault);
+
+    // Bob's ReceiveInit was never acked, so his exchange is still waiting for a reply (and without the shortened wait,
+    // so is the responder's).  Release the sessions here so those exchanges close before the messaging layer shuts down.
+    ExpireSessionBobToAlice();
+    ExpireSessionAliceToBob();
+}
+
 } // namespace

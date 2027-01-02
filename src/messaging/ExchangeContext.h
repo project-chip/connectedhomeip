@@ -62,6 +62,7 @@ class DLL_EXPORT ExchangeContext : public ReliableMessageContext,
 {
     friend class ExchangeManager;
     friend class ExchangeContextDeletor;
+    friend class ReliableMessageMgr;
 
 public:
     typedef System::Clock::Timeout Timeout; // Type used to express the timeout in this ExchangeContext
@@ -194,6 +195,15 @@ public:
     //
     void SetResponseTimeout(Timeout timeout);
 
+    // When MRP gives up retransmitting a message this exchange sent and expects a response to, shorten the wait for that
+    // response to the time the peer could still take to deliver it on its own retransmissions (it may have received the
+    // message and lost only the acks), instead of waiting out the whole response timeout.  Off by default; meant for
+    // exchanges whose response timeout is much longer than a round trip, such as a BDX transfer's.
+    void SetShortenResponseWaitOnRetransmitFailure(bool shorten)
+    {
+        mFlags.Set(Flags::kFlagShortenResponseWaitOnRetransmitFailure, shorten);
+    }
+
     // This API is used by commands that need to shut down all existing
     // sessions/exchanges on a fabric but need to make sure the response to the
     // command still goes out on the exchange the command came in on.  This API
@@ -304,6 +314,13 @@ private:
 
     void CancelResponseTimer();
     static void HandleResponseTimeout(System::Layer * aSystemLayer, void * aAppState);
+    // Fires the shortened wait OnRetransmitFailure starts.  It runs beside the response timer rather than replacing it, so
+    // the response timer still ends the wait if the shortened one could not be started.
+    static void HandleLateResponseTimeout(System::Layer * aSystemLayer, void * aAppState);
+
+    // Called by ReliableMessageMgr when it gives up retransmitting a message on this exchange.  See
+    // SetShortenResponseWaitOnRetransmitFailure.
+    void OnRetransmitFailure();
 
     void DoClose(bool clearRetransTable);
 
