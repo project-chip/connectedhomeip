@@ -382,6 +382,11 @@ JNI_METHOD(jlong, newDeviceController)(JNIEnv * env, jobject self, jobject contr
                                                         &getEnableServerInteractions);
     SuccessOrExit(err);
 
+    jmethodID getDeleteFabricOnShutdown;
+    err = chip::JniReferences::GetInstance().FindMethod(env, controllerParams, "getDeleteFabricOnShutdown", "()Z",
+                                                        &getDeleteFabricOnShutdown);
+    SuccessOrExit(err);
+
     {
         uint64_t fabricId                  = static_cast<uint64_t>(env->CallLongMethod(controllerParams, getFabricId));
         uint16_t listenPort                = static_cast<uint16_t>(env->CallIntMethod(controllerParams, getUdpListenPort));
@@ -403,6 +408,7 @@ JNI_METHOD(jlong, newDeviceController)(JNIEnv * env, jobject self, jobject contr
         jobject countryCodeOptional        = env->CallObjectMethod(controllerParams, getCountryCode);
         jobject regulatoryLocationOptional = env->CallObjectMethod(controllerParams, getRegulatoryLocation);
         bool enableServerInteractions      = env->CallBooleanMethod(controllerParams, getEnableServerInteractions) == JNI_TRUE;
+        bool deleteFabricOnShutdown        = env->CallBooleanMethod(controllerParams, getDeleteFabricOnShutdown) == JNI_TRUE;
 
         jobject countryCode;
         err = chip::JniReferences::GetInstance().GetOptionalValue(countryCodeOptional, countryCode);
@@ -420,7 +426,8 @@ JNI_METHOD(jlong, newDeviceController)(JNIEnv * env, jobject self, jobject contr
             DeviceLayer::TCPEndPointManager(), DeviceLayer::UDPEndPointManager(), std::move(opCredsIssuer), keypairDelegate,
             rootCertificate, intermediateCertificate, operationalCertificate, ipk, listenPort, controllerVendorId,
             failsafeTimerSeconds, attemptNetworkScanWiFi, attemptNetworkScanThread, skipCommissioningComplete,
-            skipAttestationCertificateValidation, static_cast<jstring>(countryCode), enableServerInteractions, &err);
+            skipAttestationCertificateValidation, static_cast<jstring>(countryCode), enableServerInteractions,
+            deleteFabricOnShutdown, &err);
         SuccessOrExit(err);
 
         if (caseFailsafeTimerSeconds > 0)

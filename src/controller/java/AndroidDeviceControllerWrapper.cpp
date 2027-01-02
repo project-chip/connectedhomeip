@@ -86,7 +86,8 @@ AndroidDeviceControllerWrapper * AndroidDeviceControllerWrapper::AllocateNew(
     jobject keypairDelegate, jbyteArray rootCertificate, jbyteArray intermediateCertificate, jbyteArray nodeOperationalCertificate,
     jbyteArray ipkEpochKey, uint16_t listenPort, uint16_t controllerVendorId, uint16_t failsafeTimerSeconds,
     bool attemptNetworkScanWiFi, bool attemptNetworkScanThread, bool skipCommissioningComplete,
-    bool skipAttestationCertificateValidation, jstring countryCode, bool enableServerInteractions, CHIP_ERROR * errInfoOnFailure)
+    bool skipAttestationCertificateValidation, jstring countryCode, bool enableServerInteractions, bool deleteFabricOnShutdown,
+    CHIP_ERROR * errInfoOnFailure)
 {
     if (errInfoOnFailure == nullptr)
     {
@@ -341,6 +342,8 @@ AndroidDeviceControllerWrapper * AndroidDeviceControllerWrapper::AllocateNew(
     initParams.enableServerInteractions  = enableServerInteractions;
     setupParams.enableServerInteractions = enableServerInteractions;
 
+    setupParams.deleteFromFabricTableOnShutdown = deleteFabricOnShutdown;
+
     *errInfoOnFailure = DeviceControllerFactory::GetInstance().Init(initParams);
     if (*errInfoOnFailure != CHIP_NO_ERROR)
     {
@@ -394,7 +397,8 @@ AndroidDeviceControllerWrapper * AndroidDeviceControllerWrapper::AllocateNew(
     {
         return nullptr;
     }
-    wrapper->mIsInitialized = true;
+    wrapper->mDeleteFabricOnShutdown = deleteFabricOnShutdown;
+    wrapper->mIsInitialized          = true;
     return wrapper.release();
 }
 
@@ -408,6 +412,16 @@ void AndroidDeviceControllerWrapper::Shutdown()
     mWiFiCredentialsNeededListenerObject.Reset();
     mThreadCredentialsNeededListener = nullptr;
     mWiFiCredentialsNeededListener   = nullptr;
+
+    if (mDeleteFabricOnShutdown)
+    {
+        // Must happen while the ICD storage and the fabric index are still valid.
+        CHIP_ERROR err = getICDClientStorage()->DeleteAllEntries(mController->GetFabricIndex());
+        if (err != CHIP_NO_ERROR && err != CHIP_ERROR_PERSISTED_STORAGE_VALUE_NOT_FOUND)
+        {
+            ChipLogError(Controller, "Failed to delete ICD client entries: %" CHIP_ERROR_FORMAT, err.Format());
+        }
+    }
 
     getICDClientStorage()->Shutdown();
     mController->Shutdown();

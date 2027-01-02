@@ -173,6 +173,7 @@ public:
      * @param[in] attemptNetworkScanWiFi whether to attempt a network scan when configuring the network for a WiFi device
      * @param[in] attemptNetworkScanThread whether to attempt a network scan when configuring the network for a Thread device
      * @param[in] skipCommissioningComplete whether to skip the CASE commissioningComplete command during commissioning
+     * @param[in] deleteFabricOnShutdown whether Shutdown() deletes this fabric, its group data and its ICD client entries
      * @param[out] errInfoOnFailure a pointer to a CHIP_ERROR that will be populated if this method returns nullptr
      */
     static AndroidDeviceControllerWrapper *
@@ -189,7 +190,7 @@ public:
                 jbyteArray nodeOperationalCertificate, jbyteArray ipkEpochKey, uint16_t listenPort, uint16_t controllerVendorId,
                 uint16_t failsafeTimerSeconds, bool attemptNetworkScanWiFi, bool attemptNetworkScanThread,
                 bool skipCommissioningComplete, bool skipAttestationCertificateValidation, jstring countryCode,
-                bool enableServerInteractions, CHIP_ERROR * errInfoOnFailure);
+                bool enableServerInteractions, bool deleteFabricOnShutdown, CHIP_ERROR * errInfoOnFailure);
 
     void Shutdown();
 
@@ -299,7 +300,8 @@ private:
     uint32_t mActiveModeDuration  = 0;
     uint16_t mActiveModeThreshold = 0;
     chip::Controller::CommissioningParameters mCommissioningParameter;
-    bool mIsInitialized = false;
+    bool mIsInitialized          = false;
+    bool mDeleteFabricOnShutdown = false;
     AndroidDeviceControllerWrapper(ChipDeviceControllerPtr controller,
 #ifdef JAVA_MATTER_CONTROLLER_TEST
                                    ExampleOperationalCredentialsIssuerPtr opCredsIssuer

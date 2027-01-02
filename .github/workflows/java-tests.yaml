@@ -105,6 +105,16 @@ jobs:
                       --target linux-x64-kotlin-matter-controller \
                       build \
                    "
+            - name: Run Controller Restart Test
+              # Generally completes in seconds
+              timeout-minutes: 2
+              run: |
+                  rm -rf /tmp/chip*
+                  TOOL=out/linux-x64-java-matter-controller
+                  $JAVA_HOME/bin/java \
+                     -Djava.library.path=$TOOL/lib/jni \
+                     -cp "$TOOL/lib/*:$TOOL/lib/third_party/connectedhomeip/src/controller/java/*:$TOOL/bin/java-matter-controller" \
+                     com.matter.controller.MainKt restart-test
             - name: Run Discover Commissionables Test
               # Generally completes in seconds
               timeout-minutes: 2

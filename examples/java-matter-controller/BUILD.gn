@@ -33,6 +33,7 @@ kotlin_binary("java-matter-controller") {
 
   sources = [
     "java/src/com/matter/controller/Main.kt",
+    "java/src/com/matter/controller/RestartTest.kt",
     "java/src/com/matter/controller/commands/bdx/DownloadLogCommand.kt",
     "java/src/com/matter/controller/commands/bdx/PairOnNetworkLongDownloadLogCommand.kt",
     "java/src/com/matter/controller/commands/common/Argument.kt",
