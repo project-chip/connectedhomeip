@@ -21,6 +21,7 @@ target_link_libraries(${APP_TARGET} PRIVATE
 TARGET_SOURCES(
   ${APP_TARGET}
   PRIVATE
+  "${CLUSTER_DIR}/CommodityTariffDayLookup.h"
   "${CLUSTER_DIR}/CommodityTariffTestEventTriggerHandler.h"
   "${CLUSTER_DIR}/commodity-tariff-server.cpp"
   "${CLUSTER_DIR}/commodity-tariff-server.h"
