@@ -39,16 +39,7 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
-
-        ReturnErrorOnFailure(err);
-    }
+    return detail::DecodeRequestFields(reader, this, kUndefinedFabricIndex, nullptr);
 }
 } // namespace Mute
 namespace Unmute {
@@ -61,16 +52,7 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
-
-        ReturnErrorOnFailure(err);
-    }
+    return detail::DecodeRequestFields(reader, this, kUndefinedFabricIndex, nullptr);
 }
 } // namespace Unmute
 namespace ToggleMuted {
@@ -83,16 +65,7 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
-
-        ReturnErrorOnFailure(err);
-    }
+    return detail::DecodeRequestFields(reader, this, kUndefinedFabricIndex, nullptr);
 }
 } // namespace ToggleMuted
 namespace SetVolume {
@@ -107,25 +80,23 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kNewVolume))
-        {
-            err = DataModel::Decode(reader, newVolume);
-        }
-        else if (__context_tag == to_underlying(Fields::kUnmutePolicy))
-        {
-            err = DataModel::Decode(reader, unmutePolicy);
-        }
+            if (contextTag == to_underlying(Fields::kNewVolume))
+            {
+                err = DataModel::Decode(fieldReader, request.newVolume);
+            }
+            else if (contextTag == to_underlying(Fields::kUnmutePolicy))
+            {
+                err = DataModel::Decode(fieldReader, request.unmutePolicy);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace SetVolume
 namespace IncreaseVolume {
@@ -141,29 +112,27 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kStepSize))
-        {
-            err = DataModel::Decode(reader, stepSize);
-        }
-        else if (__context_tag == to_underlying(Fields::kUnmutePolicy))
-        {
-            err = DataModel::Decode(reader, unmutePolicy);
-        }
-        else if (__context_tag == to_underlying(Fields::kUnmuteVolume))
-        {
-            err = DataModel::Decode(reader, unmuteVolume);
-        }
+            if (contextTag == to_underlying(Fields::kStepSize))
+            {
+                err = DataModel::Decode(fieldReader, request.stepSize);
+            }
+            else if (contextTag == to_underlying(Fields::kUnmutePolicy))
+            {
+                err = DataModel::Decode(fieldReader, request.unmutePolicy);
+            }
+            else if (contextTag == to_underlying(Fields::kUnmuteVolume))
+            {
+                err = DataModel::Decode(fieldReader, request.unmuteVolume);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace IncreaseVolume
 namespace DecreaseVolume {
@@ -178,25 +147,23 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kStepSize))
-        {
-            err = DataModel::Decode(reader, stepSize);
-        }
-        else if (__context_tag == to_underlying(Fields::kUnmutePolicy))
-        {
-            err = DataModel::Decode(reader, unmutePolicy);
-        }
+            if (contextTag == to_underlying(Fields::kStepSize))
+            {
+                err = DataModel::Decode(fieldReader, request.stepSize);
+            }
+            else if (contextTag == to_underlying(Fields::kUnmutePolicy))
+            {
+                err = DataModel::Decode(fieldReader, request.unmutePolicy);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace DecreaseVolume
 } // namespace Commands

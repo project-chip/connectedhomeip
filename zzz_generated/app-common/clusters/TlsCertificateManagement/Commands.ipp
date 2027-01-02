@@ -41,25 +41,23 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader, FabricIndex aAccessingFabricIndex)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, aAccessingFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kCertificate))
-        {
-            err = DataModel::Decode(reader, certificate);
-        }
-        else if (__context_tag == to_underlying(Fields::kCaid))
-        {
-            err = DataModel::Decode(reader, caid);
-        }
+            if (contextTag == to_underlying(Fields::kCertificate))
+            {
+                err = DataModel::Decode(fieldReader, request.certificate);
+            }
+            else if (contextTag == to_underlying(Fields::kCaid))
+            {
+                err = DataModel::Decode(fieldReader, request.caid);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace ProvisionRootCertificate
 namespace ProvisionRootCertificateResponse {
@@ -101,21 +99,19 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader, FabricIndex aAccessingFabricIndex)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, aAccessingFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kCaid))
-        {
-            err = DataModel::Decode(reader, caid);
-        }
+            if (contextTag == to_underlying(Fields::kCaid))
+            {
+                err = DataModel::Decode(fieldReader, request.caid);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace FindRootCertificate
 namespace FindRootCertificateResponse {
@@ -158,21 +154,19 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader, FabricIndex aAccessingFabricIndex)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, aAccessingFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kFingerprint))
-        {
-            err = DataModel::Decode(reader, fingerprint);
-        }
+            if (contextTag == to_underlying(Fields::kFingerprint))
+            {
+                err = DataModel::Decode(fieldReader, request.fingerprint);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace LookupRootCertificate
 namespace LookupRootCertificateResponse {
@@ -214,21 +208,19 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader, FabricIndex aAccessingFabricIndex)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, aAccessingFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kCaid))
-        {
-            err = DataModel::Decode(reader, caid);
-        }
+            if (contextTag == to_underlying(Fields::kCaid))
+            {
+                err = DataModel::Decode(fieldReader, request.caid);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace RemoveRootCertificate
 namespace ClientCSR {
@@ -243,25 +235,23 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader, FabricIndex aAccessingFabricIndex)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, aAccessingFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kNonce))
-        {
-            err = DataModel::Decode(reader, nonce);
-        }
-        else if (__context_tag == to_underlying(Fields::kCcdid))
-        {
-            err = DataModel::Decode(reader, ccdid);
-        }
+            if (contextTag == to_underlying(Fields::kNonce))
+            {
+                err = DataModel::Decode(fieldReader, request.nonce);
+            }
+            else if (contextTag == to_underlying(Fields::kCcdid))
+            {
+                err = DataModel::Decode(fieldReader, request.ccdid);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace ClientCSR
 namespace ClientCSRResponse {
@@ -315,29 +305,27 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader, FabricIndex aAccessingFabricIndex)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, aAccessingFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kCcdid))
-        {
-            err = DataModel::Decode(reader, ccdid);
-        }
-        else if (__context_tag == to_underlying(Fields::kClientCertificate))
-        {
-            err = DataModel::Decode(reader, clientCertificate);
-        }
-        else if (__context_tag == to_underlying(Fields::kIntermediateCertificates))
-        {
-            err = DataModel::Decode(reader, intermediateCertificates);
-        }
+            if (contextTag == to_underlying(Fields::kCcdid))
+            {
+                err = DataModel::Decode(fieldReader, request.ccdid);
+            }
+            else if (contextTag == to_underlying(Fields::kClientCertificate))
+            {
+                err = DataModel::Decode(fieldReader, request.clientCertificate);
+            }
+            else if (contextTag == to_underlying(Fields::kIntermediateCertificates))
+            {
+                err = DataModel::Decode(fieldReader, request.intermediateCertificates);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace ProvisionClientCertificate
 namespace FindClientCertificate {
@@ -351,21 +339,19 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader, FabricIndex aAccessingFabricIndex)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, aAccessingFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kCcdid))
-        {
-            err = DataModel::Decode(reader, ccdid);
-        }
+            if (contextTag == to_underlying(Fields::kCcdid))
+            {
+                err = DataModel::Decode(fieldReader, request.ccdid);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace FindClientCertificate
 namespace FindClientCertificateResponse {
@@ -408,21 +394,19 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader, FabricIndex aAccessingFabricIndex)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, aAccessingFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kFingerprint))
-        {
-            err = DataModel::Decode(reader, fingerprint);
-        }
+            if (contextTag == to_underlying(Fields::kFingerprint))
+            {
+                err = DataModel::Decode(fieldReader, request.fingerprint);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace LookupClientCertificate
 namespace LookupClientCertificateResponse {
@@ -464,21 +448,19 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader, FabricIndex aAccessingFabricIndex)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, aAccessingFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kCcdid))
-        {
-            err = DataModel::Decode(reader, ccdid);
-        }
+            if (contextTag == to_underlying(Fields::kCcdid))
+            {
+                err = DataModel::Decode(fieldReader, request.ccdid);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace RemoveClientCertificate
 } // namespace Commands

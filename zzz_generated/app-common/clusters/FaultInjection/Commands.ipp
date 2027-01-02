@@ -44,37 +44,35 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kType))
-        {
-            err = DataModel::Decode(reader, type);
-        }
-        else if (__context_tag == to_underlying(Fields::kId))
-        {
-            err = DataModel::Decode(reader, id);
-        }
-        else if (__context_tag == to_underlying(Fields::kNumCallsToSkip))
-        {
-            err = DataModel::Decode(reader, numCallsToSkip);
-        }
-        else if (__context_tag == to_underlying(Fields::kNumCallsToFail))
-        {
-            err = DataModel::Decode(reader, numCallsToFail);
-        }
-        else if (__context_tag == to_underlying(Fields::kTakeMutex))
-        {
-            err = DataModel::Decode(reader, takeMutex);
-        }
+            if (contextTag == to_underlying(Fields::kType))
+            {
+                err = DataModel::Decode(fieldReader, request.type);
+            }
+            else if (contextTag == to_underlying(Fields::kId))
+            {
+                err = DataModel::Decode(fieldReader, request.id);
+            }
+            else if (contextTag == to_underlying(Fields::kNumCallsToSkip))
+            {
+                err = DataModel::Decode(fieldReader, request.numCallsToSkip);
+            }
+            else if (contextTag == to_underlying(Fields::kNumCallsToFail))
+            {
+                err = DataModel::Decode(fieldReader, request.numCallsToFail);
+            }
+            else if (contextTag == to_underlying(Fields::kTakeMutex))
+            {
+                err = DataModel::Decode(fieldReader, request.takeMutex);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace FailAtFault
 namespace FailRandomlyAtFault {
@@ -90,29 +88,27 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kType))
-        {
-            err = DataModel::Decode(reader, type);
-        }
-        else if (__context_tag == to_underlying(Fields::kId))
-        {
-            err = DataModel::Decode(reader, id);
-        }
-        else if (__context_tag == to_underlying(Fields::kPercentage))
-        {
-            err = DataModel::Decode(reader, percentage);
-        }
+            if (contextTag == to_underlying(Fields::kType))
+            {
+                err = DataModel::Decode(fieldReader, request.type);
+            }
+            else if (contextTag == to_underlying(Fields::kId))
+            {
+                err = DataModel::Decode(fieldReader, request.id);
+            }
+            else if (contextTag == to_underlying(Fields::kPercentage))
+            {
+                err = DataModel::Decode(fieldReader, request.percentage);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace FailRandomlyAtFault
 } // namespace Commands

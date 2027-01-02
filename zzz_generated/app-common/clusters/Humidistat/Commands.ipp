@@ -45,41 +45,39 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kUserSetpoint))
-        {
-            err = DataModel::Decode(reader, userSetpoint);
-        }
-        else if (__context_tag == to_underlying(Fields::kHumidistatMode))
-        {
-            err = DataModel::Decode(reader, humidistatMode);
-        }
-        else if (__context_tag == to_underlying(Fields::kMistType))
-        {
-            err = DataModel::Decode(reader, mistType);
-        }
-        else if (__context_tag == to_underlying(Fields::kContinuous))
-        {
-            err = DataModel::Decode(reader, continuous);
-        }
-        else if (__context_tag == to_underlying(Fields::kSleep))
-        {
-            err = DataModel::Decode(reader, sleep);
-        }
-        else if (__context_tag == to_underlying(Fields::kOptimal))
-        {
-            err = DataModel::Decode(reader, optimal);
-        }
+            if (contextTag == to_underlying(Fields::kUserSetpoint))
+            {
+                err = DataModel::Decode(fieldReader, request.userSetpoint);
+            }
+            else if (contextTag == to_underlying(Fields::kHumidistatMode))
+            {
+                err = DataModel::Decode(fieldReader, request.humidistatMode);
+            }
+            else if (contextTag == to_underlying(Fields::kMistType))
+            {
+                err = DataModel::Decode(fieldReader, request.mistType);
+            }
+            else if (contextTag == to_underlying(Fields::kContinuous))
+            {
+                err = DataModel::Decode(fieldReader, request.continuous);
+            }
+            else if (contextTag == to_underlying(Fields::kSleep))
+            {
+                err = DataModel::Decode(fieldReader, request.sleep);
+            }
+            else if (contextTag == to_underlying(Fields::kOptimal))
+            {
+                err = DataModel::Decode(fieldReader, request.optimal);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace SetSettings
 } // namespace Commands

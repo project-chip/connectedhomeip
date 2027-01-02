@@ -820,7 +820,7 @@ TEST_F(TestContentLaunchCluster, ContentReplicationRequestRejectsMalformedPayloa
 
     auto result = mCluster.InvokeCommand(invokeRequest, reader, &mClusterTester.GetCommandHandler());
     ASSERT_TRUE(result.has_value());
-    EXPECT_EQ(result->GetUnderlyingError(), CHIP_ERROR_WRONG_TLV_TYPE);
+    EXPECT_EQ(result->GetUnderlyingError(), CHIP_IM_GLOBAL_STATUS(InvalidCommand));
     EXPECT_EQ(mDelegate.contentReplicationCount, 0u);
     EXPECT_FALSE(mClusterTester.GetCommandHandler().HasResponse());
 }

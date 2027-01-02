@@ -42,29 +42,27 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kDirection))
-        {
-            err = DataModel::Decode(reader, direction);
-        }
-        else if (__context_tag == to_underlying(Fields::kWrap))
-        {
-            err = DataModel::Decode(reader, wrap);
-        }
-        else if (__context_tag == to_underlying(Fields::kLowestOff))
-        {
-            err = DataModel::Decode(reader, lowestOff);
-        }
+            if (contextTag == to_underlying(Fields::kDirection))
+            {
+                err = DataModel::Decode(fieldReader, request.direction);
+            }
+            else if (contextTag == to_underlying(Fields::kWrap))
+            {
+                err = DataModel::Decode(fieldReader, request.wrap);
+            }
+            else if (contextTag == to_underlying(Fields::kLowestOff))
+            {
+                err = DataModel::Decode(fieldReader, request.lowestOff);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace Step
 } // namespace Commands

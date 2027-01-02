@@ -47,49 +47,47 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kTechnology))
-        {
-            err = DataModel::Decode(reader, technology);
-        }
-        else if (__context_tag == to_underlying(Fields::kWiFiRangingDeviceRoleConfig))
-        {
-            err = DataModel::Decode(reader, wiFiRangingDeviceRoleConfig);
-        }
-        else if (__context_tag == to_underlying(Fields::kBLERangingDeviceRoleConfig))
-        {
-            err = DataModel::Decode(reader, BLERangingDeviceRoleConfig);
-        }
-        else if (__context_tag == to_underlying(Fields::kBLTChannelSoundingDeviceRoleConfig))
-        {
-            err = DataModel::Decode(reader, BLTChannelSoundingDeviceRoleConfig);
-        }
-        else if (__context_tag == to_underlying(Fields::kFrequencyBand))
-        {
-            err = DataModel::Decode(reader, frequencyBand);
-        }
-        else if (__context_tag == to_underlying(Fields::kBandwidth))
-        {
-            err = DataModel::Decode(reader, bandwidth);
-        }
-        else if (__context_tag == to_underlying(Fields::kTrigger))
-        {
-            err = DataModel::Decode(reader, trigger);
-        }
-        else if (__context_tag == to_underlying(Fields::kReportingCondition))
-        {
-            err = DataModel::Decode(reader, reportingCondition);
-        }
+            if (contextTag == to_underlying(Fields::kTechnology))
+            {
+                err = DataModel::Decode(fieldReader, request.technology);
+            }
+            else if (contextTag == to_underlying(Fields::kWiFiRangingDeviceRoleConfig))
+            {
+                err = DataModel::Decode(fieldReader, request.wiFiRangingDeviceRoleConfig);
+            }
+            else if (contextTag == to_underlying(Fields::kBLERangingDeviceRoleConfig))
+            {
+                err = DataModel::Decode(fieldReader, request.BLERangingDeviceRoleConfig);
+            }
+            else if (contextTag == to_underlying(Fields::kBLTChannelSoundingDeviceRoleConfig))
+            {
+                err = DataModel::Decode(fieldReader, request.BLTChannelSoundingDeviceRoleConfig);
+            }
+            else if (contextTag == to_underlying(Fields::kFrequencyBand))
+            {
+                err = DataModel::Decode(fieldReader, request.frequencyBand);
+            }
+            else if (contextTag == to_underlying(Fields::kBandwidth))
+            {
+                err = DataModel::Decode(fieldReader, request.bandwidth);
+            }
+            else if (contextTag == to_underlying(Fields::kTrigger))
+            {
+                err = DataModel::Decode(fieldReader, request.trigger);
+            }
+            else if (contextTag == to_underlying(Fields::kReportingCondition))
+            {
+                err = DataModel::Decode(fieldReader, request.reportingCondition);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace StartRangingRequest
 namespace StartRangingResponse {
@@ -131,21 +129,19 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kSessionID))
-        {
-            err = DataModel::Decode(reader, sessionID);
-        }
+            if (contextTag == to_underlying(Fields::kSessionID))
+            {
+                err = DataModel::Decode(fieldReader, request.sessionID);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace StopRangingRequest
 } // namespace Commands

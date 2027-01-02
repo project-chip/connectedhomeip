@@ -43,9 +43,41 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader &reader, FabricIndex aAccessingF
 {{else}}
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader &reader) {
 {{/if}}
+    return detail::DecodeRequestFields(reader, this, {{#if isFabricScoped}}aAccessingFabricIndex{{else}}kUndefinedFabricIndex{{/if}},
+    {{#zcl_command_arguments~}}
+        {{#first}}
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+        auto & request = *static_cast<DecodableType *>(self);
+        CHIP_ERROR err = CHIP_NO_ERROR;
+
+        {{/first}}
+        {{#not_first}}
+        else
+        {{/not_first}}
+        {{! NOTE: using if/else instead of switch because it seems to generate smaller code. ~}}
+        if (contextTag == to_underlying(Fields::k{{asUpperCamelCase label}}))
+        {
+            err = DataModel::Decode(fieldReader, request.{{asLowerCamelCase label}});
+
+            {{~#if_is_fabric_scoped_struct type cluster=../../name~}}
+            if (err == CHIP_NO_ERROR)
+            {
+                request.{{asLowerCamelCase label}}.SetFabricIndex(accessingFabricIndex);
+            }
+            {{/if_is_fabric_scoped_struct~}}
+        }
+        {{#last}}
+
+        return err;
+    }
+        {{/last}}
+    {{else}}
+        nullptr
+    {{/zcl_command_arguments}}
+    );
+}
 {{else}}
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader &reader) {
-{{/if}}
     detail::StructDecodeIterator __iterator(reader);
     while (true) {
         uint8_t __context_tag  = 0;
@@ -61,21 +93,13 @@ CHIP_ERROR DecodableType::Decode(TLV::TLVReader &reader) {
         if (__context_tag == to_underlying(Fields::k{{asUpperCamelCase label}}))
         {
             err = DataModel::Decode(reader, {{asLowerCamelCase label}});
-
-            {{~#if_is_fabric_scoped_struct type cluster=../../name~}}
-            {{#if (isClient parent.source)}}
-            if (err == CHIP_NO_ERROR)
-            {
-                {{asLowerCamelCase label}}.SetFabricIndex(aAccessingFabricIndex);
-            }
-            {{/if}}
-            {{/if_is_fabric_scoped_struct~}}
         }
         {{/zcl_command_arguments}}
 
         ReturnErrorOnFailure(err);
     }
 }
+{{/if}}
 } // namespace {{asUpperCamelCase name}}
 {{/zcl_commands}}
 } // namespace Commands

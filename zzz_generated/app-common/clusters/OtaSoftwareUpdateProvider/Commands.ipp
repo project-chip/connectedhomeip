@@ -47,49 +47,47 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kVendorID))
-        {
-            err = DataModel::Decode(reader, vendorID);
-        }
-        else if (__context_tag == to_underlying(Fields::kProductID))
-        {
-            err = DataModel::Decode(reader, productID);
-        }
-        else if (__context_tag == to_underlying(Fields::kSoftwareVersion))
-        {
-            err = DataModel::Decode(reader, softwareVersion);
-        }
-        else if (__context_tag == to_underlying(Fields::kProtocolsSupported))
-        {
-            err = DataModel::Decode(reader, protocolsSupported);
-        }
-        else if (__context_tag == to_underlying(Fields::kHardwareVersion))
-        {
-            err = DataModel::Decode(reader, hardwareVersion);
-        }
-        else if (__context_tag == to_underlying(Fields::kLocation))
-        {
-            err = DataModel::Decode(reader, location);
-        }
-        else if (__context_tag == to_underlying(Fields::kRequestorCanConsent))
-        {
-            err = DataModel::Decode(reader, requestorCanConsent);
-        }
-        else if (__context_tag == to_underlying(Fields::kMetadataForProvider))
-        {
-            err = DataModel::Decode(reader, metadataForProvider);
-        }
+            if (contextTag == to_underlying(Fields::kVendorID))
+            {
+                err = DataModel::Decode(fieldReader, request.vendorID);
+            }
+            else if (contextTag == to_underlying(Fields::kProductID))
+            {
+                err = DataModel::Decode(fieldReader, request.productID);
+            }
+            else if (contextTag == to_underlying(Fields::kSoftwareVersion))
+            {
+                err = DataModel::Decode(fieldReader, request.softwareVersion);
+            }
+            else if (contextTag == to_underlying(Fields::kProtocolsSupported))
+            {
+                err = DataModel::Decode(fieldReader, request.protocolsSupported);
+            }
+            else if (contextTag == to_underlying(Fields::kHardwareVersion))
+            {
+                err = DataModel::Decode(fieldReader, request.hardwareVersion);
+            }
+            else if (contextTag == to_underlying(Fields::kLocation))
+            {
+                err = DataModel::Decode(fieldReader, request.location);
+            }
+            else if (contextTag == to_underlying(Fields::kRequestorCanConsent))
+            {
+                err = DataModel::Decode(fieldReader, request.requestorCanConsent);
+            }
+            else if (contextTag == to_underlying(Fields::kMetadataForProvider))
+            {
+                err = DataModel::Decode(fieldReader, request.metadataForProvider);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace QueryImage
 namespace QueryImageResponse {
@@ -167,25 +165,23 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kUpdateToken))
-        {
-            err = DataModel::Decode(reader, updateToken);
-        }
-        else if (__context_tag == to_underlying(Fields::kNewVersion))
-        {
-            err = DataModel::Decode(reader, newVersion);
-        }
+            if (contextTag == to_underlying(Fields::kUpdateToken))
+            {
+                err = DataModel::Decode(fieldReader, request.updateToken);
+            }
+            else if (contextTag == to_underlying(Fields::kNewVersion))
+            {
+                err = DataModel::Decode(fieldReader, request.newVersion);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace ApplyUpdateRequest
 namespace ApplyUpdateResponse {
@@ -233,25 +229,23 @@ CHIP_ERROR Type::Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const
 
 CHIP_ERROR DecodableType::Decode(TLV::TLVReader & reader)
 {
-    detail::StructDecodeIterator __iterator(reader);
-    while (true)
-    {
-        uint8_t __context_tag = 0;
-        CHIP_ERROR err        = __iterator.Next(__context_tag);
-        VerifyOrReturnError(err != CHIP_ERROR_END_OF_TLV, CHIP_NO_ERROR);
-        ReturnErrorOnFailure(err);
+    return detail::DecodeRequestFields(
+        reader, this, kUndefinedFabricIndex,
+        [](void * self, TLV::TLVReader & fieldReader, uint8_t contextTag, FabricIndex accessingFabricIndex) -> CHIP_ERROR {
+            auto & request = *static_cast<DecodableType *>(self);
+            CHIP_ERROR err = CHIP_NO_ERROR;
 
-        if (__context_tag == to_underlying(Fields::kUpdateToken))
-        {
-            err = DataModel::Decode(reader, updateToken);
-        }
-        else if (__context_tag == to_underlying(Fields::kSoftwareVersion))
-        {
-            err = DataModel::Decode(reader, softwareVersion);
-        }
+            if (contextTag == to_underlying(Fields::kUpdateToken))
+            {
+                err = DataModel::Decode(fieldReader, request.updateToken);
+            }
+            else if (contextTag == to_underlying(Fields::kSoftwareVersion))
+            {
+                err = DataModel::Decode(fieldReader, request.softwareVersion);
+            }
 
-        ReturnErrorOnFailure(err);
-    }
+            return err;
+        });
 }
 } // namespace NotifyUpdateApplied
 } // namespace Commands
