@@ -662,8 +662,10 @@ class TC_TSTAT_4_2(MatterTestCommissionedDevice, ThermostatBaseTest):
 
                 # Add one more preset than is allowed by the preset type
                 test_presets = copy.deepcopy(current_presets)
-                test_presets.extend([cluster.Structs.PresetStruct(presetHandle=NullValue, presetScenario=presetScenarioHeadroom.presetScenario,
-                                                                  coolingSetpoint=coolSetpoint, heatingSetpoint=heatSetpoint, builtIn=False)] * (presetScenarioHeadroom.remaining + 1))
+                test_presets.extend(
+                    self.make_preset(presetScenarioHeadroom.presetScenario, coolSetpoint, heatSetpoint)
+                    for _ in range(presetScenarioHeadroom.remaining + 1)
+                )
 
                 await self.send_atomic_request_begin({cluster.Attributes.Presets.attribute_id: Status.Success})
 
