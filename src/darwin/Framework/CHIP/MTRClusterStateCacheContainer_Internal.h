@@ -27,7 +27,9 @@ NS_ASSUME_NONNULL_BEGIN
 @interface MTRClusterStateCacheContainer ()
 
 @property (atomic, readwrite, nullable) chip::app::ClusterStateCache * cppClusterStateCache;
-@property (nonatomic, readwrite, nullable) MTRBaseDevice * baseDevice;
+// baseDevice is set and cleared on the Matter queue, but read on whatever
+// thread calls the cache read APIs, so it needs to be atomic.
+@property (atomic, readwrite, nullable) MTRBaseDevice * baseDevice;
 
 /**
  * Reads the value for a known attribute (i.e. one we have schema information

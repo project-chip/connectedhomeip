@@ -130,13 +130,14 @@ static CHIP_ERROR AppendAttributeValueToArray(
         return;
     }
 
-    if (!self.baseDevice) {
+    MTRBaseDevice * baseDevice = self.baseDevice;
+    if (!baseDevice) {
         MTR_LOG_ERROR("Error: No attribute cache available to read from");
         completionHandler(nil, [NSError errorWithDomain:MTRErrorDomain code:MTRErrorCodeGeneralError userInfo:nil]);
         return;
     }
 
-    [self.baseDevice.deviceController
+    [baseDevice.deviceController
         asyncDispatchToMatterQueue:^() {
             if (endpointID == nil && clusterID == nil) {
                 MTR_LOG_ERROR(
@@ -212,12 +213,13 @@ static CHIP_ERROR AppendAttributeValueToArray(
         });
     };
 
-    if (!self.baseDevice) {
+    MTRBaseDevice * baseDevice = self.baseDevice;
+    if (!baseDevice) {
         completionWrapper(nil, [MTRError errorForCHIPErrorCode:CHIP_ERROR_INCORRECT_STATE]);
         return;
     }
 
-    [self.baseDevice.deviceController
+    [baseDevice.deviceController
         asyncDispatchToMatterQueue:^() {
             if (!self.cppClusterStateCache) {
                 completionWrapper(nil, [MTRError errorForCHIPErrorCode:CHIP_ERROR_NOT_FOUND]);
