@@ -28,6 +28,8 @@
 #include <platform/CHIPDeviceLayer.h>
 #include <platform/Darwin/BleUtils.h>
 
+#include <dns_sd.h>
+
 using namespace chip::Dnssd;
 using namespace chip::DeviceLayer;
 using namespace chip::DeviceLayer::Internal;
@@ -57,6 +59,17 @@ using namespace chip::Tracing::DarwinFramework;
 
 @implementation MTRCommissionableBrowserResult
 @end
+
+// The key of a browse result's interface entry. Resolution data for a service found on the local-only
+// interface carries InterfaceId(0), so the browse entry for that interface uses 0 as well.
+static NSNumber * InterfaceKey(chip::Inet::InterfaceId interfaceId)
+{
+    auto platformInterface = interfaceId.GetPlatformInterface();
+    if (platformInterface == kDNSServiceInterfaceIndexLocalOnly) {
+        platformInterface = 0;
+    }
+    return @(platformInterface);
+}
 
 class CommissionableBrowserInternal : public DiscoverNodeDelegate,
                                       public DnssdBrowseDelegate
@@ -203,14 +216,15 @@ public:
 
         const CommonResolutionData & resolutionData = commissionData;
         auto * interfaces = result.interfaces;
-        interfaces[@(resolutionData.interfaceId.GetPlatformInterface())].resolutionData = chip::MakeOptional(resolutionData);
+        auto resolvedInterfaceKey = InterfaceKey(resolutionData.interfaceId);
+        interfaces[resolvedInterfaceKey].resolutionData = chip::MakeOptional(resolutionData);
 
         // Check if any interface for the advertised service has been resolved already. If so,
         // we don't need to inform the delegate about it since it already knows that something
         // is available.
         auto shouldDispatchToDelegate = YES;
         for (id interfaceKey in interfaces) {
-            if (![interfaceKey isEqual:@(resolutionData.interfaceId.GetPlatformInterface())]
+            if (![interfaceKey isEqual:resolvedInterfaceKey]
                 && interfaces[interfaceKey].resolutionData.HasValue()) {
                 shouldDispatchToDelegate = NO;
                 break;
@@ -241,7 +255,7 @@ public:
         }
 
         auto * interfaces = mDiscoveredResults[key].interfaces;
-        auto interfaceKey = @(service.mInterface.GetPlatformInterface());
+        auto interfaceKey = InterfaceKey(service.mInterface);
         interfaces[interfaceKey] = [[MTRCommissionableBrowserResultInterfaces alloc] init];
 
         LogErrorOnFailure(ChipDnssdResolve(&service, service.mInterface, this));
@@ -266,7 +280,7 @@ public:
 
         auto result = mDiscoveredResults[key];
         auto * interfaces = result.interfaces;
-        auto interfaceKey = @(service.mInterface.GetPlatformInterface());
+        auto interfaceKey = InterfaceKey(service.mInterface);
 
         // Check if the interface data has been resolved already, otherwise, just inform the
         // back end that we may not need it anymore.
