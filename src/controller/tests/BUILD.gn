@@ -60,6 +60,7 @@ chip_test_suite("tests") {
       "TestNetworkIdentityManagementRegistrar.cpp",
       "TestPDCCommissioning.cpp",
       "TestParseICDInfo.cpp",
+      "TestUpdateFabricLabelResponses.cpp",
     ]
 
     if (chip_enable_read_client) {

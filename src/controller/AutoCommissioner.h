@@ -21,6 +21,7 @@
 #include <controller/CommissioneeDeviceProxy.h>
 #include <controller/CommissioningDelegate.h>
 #include <credentials/DeviceAttestationConstructor.h>
+#include <credentials/FabricTable.h>
 #include <crypto/CHIPCryptoPAL.h>
 #include <lib/support/ScopedMemoryBuffer.h>
 #include <protocols/secure_channel/RendezvousParameters.h>
@@ -184,6 +185,7 @@ private:
     uint8_t mCredentials[CommissioningParameters::kMaxCredentialsLen];
     uint8_t mThreadOperationalDataset[CommissioningParameters::kMaxThreadDatasetLen];
     char mCountryCode[CommissioningParameters::kMaxCountryCodeLen];
+    char mFabricLabel[kFabricLabelMaxLengthInBytes];
     uint8_t mNetworkIdentity[CommissioningParameters::kMaxNetworkIdentityLen];
     uint8_t mClientIdentity[CommissioningParameters::kMaxNetworkIdentityLen];
     uint8_t mPossessionNonce[CommissioningParameters::kPossessionNonceLen];

@@ -210,6 +210,13 @@ CHIP_ERROR AutoCommissioner::SetCommissioningParameters(const CommissioningParam
         mParams.SetCountryCode(countryCode);
     }
 
+    if (params.GetFabricLabel().has_value())
+    {
+        CharSpan fabricLabel = *params.GetFabricLabel();
+        ReturnErrorOnFailure(RelocateSpan(fabricLabel, mFabricLabel), ChipLogError(Controller, "Fabric label is too large"));
+        mParams.SetFabricLabel(fabricLabel);
+    }
+
     // If the AttestationNonce is passed in, using that else using a random one..
     if (params.GetAttestationNonce().HasValue())
     {
@@ -489,7 +496,7 @@ CommissioningStage AutoCommissioner::GetNextCommissioningStageInternal(Commissio
             // If the breadcrumb is 0, the failsafe was disarmed.
             // We failed on network setup or later, the node failsafe has not been re-armed and the breadcrumb has not been reset.
             // Per the spec, we restart from after adding the NOC.
-            return GetNextCommissioningStage(CommissioningStage::kSendNOC, lastErr);
+            return GetNextCommissioningStage(CommissioningStage::kUpdateFabricLabel, lastErr);
         }
         return CommissioningStage::kArmFailSafe;
     case CommissioningStage::kArmFailSafe:
@@ -550,6 +557,12 @@ CommissioningStage AutoCommissioner::GetNextCommissioningStageInternal(Commissio
     case CommissioningStage::kSendTrustedRootCert:
         return CommissioningStage::kSendNOC;
     case CommissioningStage::kSendNOC:
+        if (mParams.GetFabricLabel().has_value())
+        {
+            return CommissioningStage::kUpdateFabricLabel;
+        }
+        [[fallthrough]];
+    case CommissioningStage::kUpdateFabricLabel:
         if (mDeviceCommissioningInfo.requiresTrustedTimeSource && mParams.GetTrustedTimeSource().HasValue())
         {
             return CommissioningStage::kConfigureTrustedTimeSource;

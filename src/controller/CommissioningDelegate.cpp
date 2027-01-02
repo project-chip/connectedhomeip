@@ -160,6 +160,9 @@ const char * StageToString(CommissioningStage stage)
     case kUnpoweredPhaseComplete:
         return "UnpoweredPhaseComplete";
 
+    case kUpdateFabricLabel:
+        return "UpdateFabricLabel";
+
     case kCleanup:
         return "Cleanup";
     }
@@ -306,6 +309,9 @@ const char * MetricKeyForCommissioningStage(CommissioningStage stage)
 
     case kUnpoweredPhaseComplete:
         return "core_commissioning_stage_unpowered_phase";
+
+    case kUpdateFabricLabel:
+        return "core_commissioning_stage_update_fabric_label";
 
     case kCleanup:
         return "core_commissioning_stage_cleanup";

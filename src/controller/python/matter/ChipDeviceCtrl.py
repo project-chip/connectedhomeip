@@ -203,6 +203,7 @@ class CommissioningStage(enum.IntEnum):
     RequestThreadCredentials = enum.auto()
     PDCGetNetworkIdentity = enum.auto()
     UnpoweredPhaseComplete = enum.auto()
+    UpdateFabricLabel = enum.auto()
     Cleanup = enum.auto()
 
 
