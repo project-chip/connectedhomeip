@@ -90,9 +90,13 @@ runs:
 
     - name: Save bootstrap cache
       uses: ./.github/actions/dynamic
-      # Don't save cache if the build is a pull request, to prevent creation of multiple pr-ref caches with the same key.
-      # PR builds still will be able to restore from cache created by master build.
-      if: ${{ fromJSON(steps.restore.outputs.outputs).cache-hit != 'true' && github.event_name != 'pull_request' }}
+      # macOS caches count against the repository's 10 GB GitHub Actions cache quota. Save them only from master,
+      # because other branches can restore master's caches, and only from GitHub-hosted runners: self-hosted
+      # (Namespace) runners need a separate copy and bootstrap quickly without one.
+      if: >-
+        ${{ fromJSON(steps.restore.outputs.outputs).cache-hit != 'true' && github.event_name != 'pull_request' &&
+        (runner.os != 'macOS' ||
+        (github.ref == 'refs/heads/master' && runner.environment != 'self-hosted')) }}
       continue-on-error: true
       with:
         action: ${{ steps.prepare.outputs.backend }}/cache/save@v4
