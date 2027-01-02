@@ -231,7 +231,7 @@ MTR_TESTABLE
 // Returns current count of queued items.
 - (NSUInteger)itemCount;
 
-/// Cancels and removes all work items.
+/// Cancels and removes all work items. Work items enqueued afterwards are canceled right away.
 - (void)invalidate;
 @end
 

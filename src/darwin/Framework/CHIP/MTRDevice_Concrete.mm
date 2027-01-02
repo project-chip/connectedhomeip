@@ -58,6 +58,9 @@
 #import <platform/LockTracker.h>
 #import <platform/PlatformManager.h>
 
+#include <atomic>
+#include <memory>
+
 #pragma mark - TimeSynchronization configuration
 
 // There are two types of schedules for time updates, a short and a long time
@@ -4064,15 +4067,33 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
         *isDuplicate = NO;
         *stop = YES;
     }];
+    // The cancel handler and the response race when the queue cancels a running invoke; only the first completes the caller.
+    auto completionTaken = std::make_shared<std::atomic<bool>>(false);
+    __weak MTRDevice_Concrete * weakDevice = self;
+    [workItem setCancelHandler:^{
+        if (completionTaken->exchange(true)) {
+            return;
+        }
+        MTR_LOG("Invoke work item [%llu] cancelled", workItemID);
+        MTRDevice_Concrete * device = weakDevice;
+        if (device && expectedValues) {
+            [device removeExpectedValuesForAttributePaths:attributePaths expectedValueID:expectedValueID];
+        }
+        dispatch_async(queue, ^{
+            completion(nil, [NSError errorWithDomain:MTRErrorDomain code:MTRErrorCodeCancelled userInfo:nil]);
+        });
+    }];
     [workItem setReadyHandler:^(MTRDevice_Concrete * self, NSInteger retryCount, MTRAsyncWorkCompletionBlock workCompletion) {
         auto workDone = ^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
             // Remove a failed invoke's expected values first, so its completion sees the cached value.
             if (error && expectedValues) {
                 [self removeExpectedValuesForAttributePaths:attributePaths expectedValueID:expectedValueID];
             }
-            dispatch_async(queue, ^{
-                completion(values, error);
-            });
+            if (!completionTaken->exchange(true)) {
+                dispatch_async(queue, ^{
+                    completion(values, error);
+                });
+            }
             workCompletion(MTRAsyncWorkComplete);
         };
 
@@ -4204,11 +4225,24 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
         *isDuplicate = NO;
         *stop = YES;
     }];
+    // The cancel handler and the responses race when the queue cancels running invokes; only the first completes the caller.
+    auto completionTaken = std::make_shared<std::atomic<bool>>(false);
+    [workItem setCancelHandler:^{
+        if (completionTaken->exchange(true)) {
+            return;
+        }
+        MTR_LOG("Invoke work item [%llu] cancelled", workItemID);
+        dispatch_async(queue, ^{
+            completion(nil, [NSError errorWithDomain:MTRErrorDomain code:MTRErrorCodeCancelled userInfo:nil]);
+        });
+    }];
     [workItem setReadyHandler:^(MTRDevice_Concrete * self, NSInteger retryCount, MTRAsyncWorkCompletionBlock workCompletion) {
         auto workDone = ^(NSArray<MTRDeviceResponseValueDictionary> * _Nullable responses) {
-            dispatch_async(queue, ^{
-                completion(responses, nil);
-            });
+            if (!completionTaken->exchange(true)) {
+                dispatch_async(queue, ^{
+                    completion(responses, nil);
+                });
+            }
             workCompletion(MTRAsyncWorkComplete);
         };
 

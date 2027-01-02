@@ -199,6 +199,7 @@ MTR_DIRECT_MEMBERS
     NSMutableArray<MTRAsyncWorkItem *> * _items;
     NSUInteger _runningWorkItemCount;
     NSUInteger _width;
+    BOOL _invalidated;
 }
 
 // A helper struct that facilitates access to _context while
@@ -262,6 +263,13 @@ struct ContextSnapshot {
 
     std::lock_guard lock(_lock);
     [item markEnqueued];
+
+    if (_invalidated) {
+        MTR_LOG("MTRAsyncWorkQueue<%@> canceled work item [%llu] enqueued after invalidate: %@", context.description, item.uniqueID, description);
+        [item cancel];
+        return;
+    }
+
     [_items addObject:item];
 
     if (description) {
@@ -285,6 +293,9 @@ struct ContextSnapshot {
         [item cancel];
     }
     [_items removeAllObjects];
+    // A canceled running item is complete, so its completion never reaches _postProcessWorkItem to count it down.
+    _runningWorkItemCount = 0;
+    _invalidated = YES;
 }
 
 - (void)_postProcessWorkItem:(MTRAsyncWorkItem *)workItem
