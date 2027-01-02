@@ -67,6 +67,21 @@ public:
 
     bool HasFeature(Feature aFeature) { return mFeature.Has(aFeature); }
 
+    /**
+     * @brief Get the offset from UTC of the local time in the meter's time zone
+     *
+     * The server uses the offset to find the start of the day and the day of the week. The default implementation returns 0,
+     * so applications that do not override it have days that start at midnight UTC.
+     *
+     * Offset changes that make local time skip past midnight, for example from 23:30 to 00:30, or go back past midnight, for
+     * example from 00:30 to 23:30, are not supported.
+     *
+     * @param aTimestamp The time to get the offset for, in Matter epoch seconds. It can be in the past or in the future, so the
+     *                   result must take daylight saving time changes into account.
+     * @return Local time minus UTC, in seconds. Positive values are east of UTC.
+     */
+    virtual int32_t GetUtcOffset(uint32_t aTimestamp) { return 0; }
+
     void SetTariffUpdCb(std::function<void(bool, const AttributeId *, size_t)> cb) { mTariffDataUpdatedCb = cb; }
 
     // Attribute accessors - manually defined for each attribute
