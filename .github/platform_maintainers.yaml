@@ -199,5 +199,6 @@ ti:
 # webos:
 #   maintainers:
 #     - joonhaengHeo
+#     - jungwook-park
 #   paths:
 #     - "src/platform/webos/**"
