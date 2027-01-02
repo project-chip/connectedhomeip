@@ -34,5 +34,16 @@ chip_test_suite("tests") {
     "${chip_root}/src/app/clusters/commodity-tariff-server",
     "${chip_root}/src/app/server-cluster/testing",
     "${chip_root}/src/lib/support",
+    "${chip_root}/src/platform",
   ]
+
+  # commodity-tariff-server.cpp exceeds the -Wstack-usage limit of non-host
+  # builds (https://github.com/project-chip/connectedhomeip/issues/75756).
+  if (current_cpu == host_cpu && current_os == host_os) {
+    test_sources += [ "TestCommodityTariffCurrentAttrs.cpp" ]
+    sources += [
+      "../commodity-tariff-server.cpp",
+      "../commodity-tariff-server.h",
+    ]
+  }
 }
