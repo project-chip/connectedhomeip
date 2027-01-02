@@ -294,6 +294,24 @@ void BDXDiagnosticLogsProvider::Reset(CHIP_ERROR error)
     mInitialized        = false;
 }
 
+CHIP_ERROR BDXDiagnosticLogsProvider::OnMessageReceived(Messaging::ExchangeContext * ec, const PayloadHeader & payloadHeader,
+                                                        System::PacketBufferHandle && payload)
+{
+    const bool isStatusReport = payloadHeader.HasMessageType(Protocols::SecureChannel::MsgType::StatusReport);
+
+    CHIP_ERROR err = Initiator::OnMessageReceived(ec, payloadHeader, std::move(payload));
+
+    // A StatusReport from the log requestor ends the transfer. Act on it now rather than at the next poll: until Reset()
+    // runs, IsBusy() is true, and a RetrieveLogs request that follows the abort would be answered Busy for a transfer that
+    // has already ended.
+    if (CHIP_NO_ERROR == err && isStatusReport)
+    {
+        PollForOutput();
+    }
+
+    return err;
+}
+
 void BDXDiagnosticLogsProvider::OnExchangeClosing(Messaging::ExchangeContext * ec)
 {
     mBDXTransferExchangeCtx = nullptr;
