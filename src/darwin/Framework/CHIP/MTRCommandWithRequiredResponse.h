@@ -52,6 +52,27 @@ MTR_AVAILABLE(ios(18.4), macos(15.4), watchos(11.4), tvos(18.4))
  */
 @property (nonatomic, copy, nullable) NSDictionary<NSNumber *, NSDictionary<NSString *, id> *> * requiredResponse;
 
+/**
+ * The expected values of attributes that will be affected by this command, if
+ * any, with the same format and meaning as the expectedValues argument of
+ * -[MTRDevice invokeCommandWithEndpointID:clusterID:commandID:commandFields:expectedValues:expectedValueInterval:queue:completion:].
+ *
+ * The expected values are removed if this command is not invoked, or if it
+ * does not succeed as described for requiredResponse.
+ *
+ * expectedValues and expectedValueInterval need to be both nil or both
+ * non-nil, or both will be ignored.
+ */
+@property (nonatomic, copy, nullable) NSArray<NSDictionary<NSString *, id> *> * expectedValues MTR_NEWLY_AVAILABLE;
+
+/**
+ * The maximum interval in milliseconds during which reads of the attributes in
+ * expectedValues will return the expected values, with the same meaning as the
+ * expectedValueInterval argument of
+ * -[MTRDevice invokeCommandWithEndpointID:clusterID:commandID:commandFields:expectedValues:expectedValueInterval:queue:completion:].
+ */
+@property (nonatomic, copy, nullable) NSNumber * expectedValueInterval MTR_NEWLY_AVAILABLE;
+
 - (instancetype)initWithPath:(MTRCommandPath *)path
                commandFields:(nullable NSDictionary<NSString *, id> *)commandFields
             requiredResponse:(nullable NSDictionary<NSNumber *, NSDictionary<NSString *, id> *> *)requiredResponse;

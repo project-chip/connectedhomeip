@@ -36,12 +36,15 @@
 
 - (id)copyWithZone:(NSZone *)zone
 {
-    return [[MTRCommandWithRequiredResponse alloc] initWithPath:self.path commandFields:self.commandFields requiredResponse:self.requiredResponse];
+    auto * other = [[MTRCommandWithRequiredResponse alloc] initWithPath:self.path commandFields:self.commandFields requiredResponse:self.requiredResponse];
+    other.expectedValues = self.expectedValues;
+    other.expectedValueInterval = self.expectedValueInterval;
+    return other;
 }
 
 - (NSString *)description
 {
-    return [NSString stringWithFormat:@"<%@: %p, path: %@, fields: %@, requiredResponse: %@", NSStringFromClass(self.class), self, self.path, self.commandFields, self.requiredResponse];
+    return [NSString stringWithFormat:@"<%@: %p, path: %@, fields: %@, requiredResponse: %@, expectedValues: %@, expectedValueInterval: %@", NSStringFromClass(self.class), self, self.path, self.commandFields, self.requiredResponse, self.expectedValues, self.expectedValueInterval];
 }
 
 #pragma mark - MTRCommandWithRequiredResponse NSSecureCoding implementation
@@ -49,6 +52,8 @@
 static NSString * const sPathKey = @"pathKey";
 static NSString * const sFieldsKey = @"fieldsKey";
 static NSString * const sExpectedResultKey = @"requiredResponseKey";
+static NSString * const sExpectedValuesKey = @"expectedValuesKey";
+static NSString * const sExpectedValueIntervalKey = @"expectedValueIntervalKey";
 
 + (BOOL)supportsSecureCoding
 {
@@ -108,6 +113,20 @@ static NSString * const sExpectedResultKey = @"requiredResponseKey";
         }
     }
 
+    // Expected values have the shape of an attribute report.
+    static NSSet * const sExpectedValueClasses = [sDataValueClasses setByAddingObject:MTRAttributePath.class];
+    _expectedValues = [decoder decodeObjectOfClasses:sExpectedValueClasses forKey:sExpectedValuesKey];
+    if (_expectedValues && !MTRAttributeReportIsWellFormed(_expectedValues)) {
+        MTR_LOG_ERROR("MTRCommandWithRequiredResponse decoded %@ for expectedValues, not an array of attribute values.", _expectedValues);
+        return nil;
+    }
+
+    _expectedValueInterval = [decoder decodeObjectOfClass:NSNumber.class forKey:sExpectedValueIntervalKey];
+    if (_expectedValueInterval && ![_expectedValueInterval isKindOfClass:NSNumber.class]) {
+        MTR_LOG_ERROR("MTRCommandWithRequiredResponse decoded %@ for expectedValueInterval, not NSNumber.", _expectedValueInterval);
+        return nil;
+    }
+
     return self;
 }
 
@@ -123,13 +142,21 @@ static NSString * const sExpectedResultKey = @"requiredResponseKey";
     if (self.requiredResponse) {
         [coder encodeObject:self.requiredResponse forKey:sExpectedResultKey];
     }
+    if (self.expectedValues) {
+        [coder encodeObject:self.expectedValues forKey:sExpectedValuesKey];
+    }
+    if (self.expectedValueInterval) {
+        [coder encodeObject:self.expectedValueInterval forKey:sExpectedValueIntervalKey];
+    }
 }
 
 - (BOOL)_isEqualToOther:(MTRCommandWithRequiredResponse *)other
 {
     return MTREqualObjects(_path, other.path)
         && MTREqualObjects(_commandFields, other.commandFields)
-        && MTREqualObjects(_requiredResponse, other.requiredResponse);
+        && MTREqualObjects(_requiredResponse, other.requiredResponse)
+        && MTREqualObjects(_expectedValues, other.expectedValues)
+        && MTREqualObjects(_expectedValueInterval, other.expectedValueInterval);
 }
 
 - (BOOL)isEqual:(id)object

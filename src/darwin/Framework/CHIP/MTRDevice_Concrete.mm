@@ -4017,6 +4017,26 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
     return result;
 }
 
+// Sets an invoke's expected values, unless expectedValueInterval says to ignore them.  Returns the paths to pass,
+// with *expectedValueID, to removeExpectedValuesForAttributePaths: if the invoke fails, or nil if nothing was set.
+- (nullable NSArray<MTRAttributePath *> *)_setInvokeExpectedValues:(NSArray<NSDictionary<NSString *, id> *> * _Nullable)expectedValues
+                                             expectedValueInterval:(NSNumber * _Nullable)expectedValueInterval
+                                                   expectedValueID:(uint64_t *)expectedValueID
+{
+    if (!expectedValues || !expectedValueInterval || ([expectedValueInterval compare:@(0)] == NSOrderedAscending)) {
+        return nil;
+    }
+
+    [self setExpectedValues:expectedValues
+        expectedValueInterval:MTRClampedNumber(expectedValueInterval, @(1), @(UINT32_MAX))
+              expectedValueID:expectedValueID];
+    NSMutableArray<MTRAttributePath *> * attributePaths = [NSMutableArray arrayWithCapacity:expectedValues.count];
+    for (NSDictionary<NSString *, id> * expectedValue in expectedValues) {
+        [attributePaths addObject:expectedValue[MTRAttributePathKey]];
+    }
+    return attributePaths;
+}
+
 - (void)_invokeCommandWithEndpointID:(NSNumber *)endpointID
                            clusterID:(NSNumber *)clusterID
                            commandID:(NSNumber *)commandID
@@ -4028,12 +4048,6 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
                                queue:(dispatch_queue_t)queue
                           completion:(MTRDeviceResponseHandler)completion
 {
-    if (!expectedValueInterval || ([expectedValueInterval compare:@(0)] == NSOrderedAscending)) {
-        expectedValues = nil;
-    } else {
-        expectedValueInterval = MTRClampedNumber(expectedValueInterval, @(1), @(UINT32_MAX));
-    }
-
     serverSideProcessingTimeout = [serverSideProcessingTimeout copy];
     timeout = [timeout copy];
     commandFields = [commandFields copy];
@@ -4048,14 +4062,9 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
     }
 
     uint64_t expectedValueID = 0;
-    NSMutableArray<MTRAttributePath *> * attributePaths = nil;
-    if (expectedValues) {
-        [self setExpectedValues:expectedValues expectedValueInterval:expectedValueInterval expectedValueID:&expectedValueID];
-        attributePaths = [NSMutableArray array];
-        for (NSDictionary<NSString *, id> * expectedValue in expectedValues) {
-            [attributePaths addObject:expectedValue[MTRAttributePathKey]];
-        }
-    }
+    NSArray<MTRAttributePath *> * attributePaths = [self _setInvokeExpectedValues:expectedValues
+                                                            expectedValueInterval:expectedValueInterval
+                                                                  expectedValueID:&expectedValueID];
     MTRAsyncWorkItem * workItem = [[MTRAsyncWorkItem alloc] initWithQueue:self.queue];
     uint64_t workItemID = workItem.uniqueID; // capture only the ID, not the work item
     // The command operation will install a duplicate check handler, to return NO for "isDuplicate". Since a command operation may
@@ -4067,7 +4076,7 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
     [workItem setReadyHandler:^(MTRDevice_Concrete * self, NSInteger retryCount, MTRAsyncWorkCompletionBlock workCompletion) {
         auto workDone = ^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
             // Remove a failed invoke's expected values first, so its completion sees the cached value.
-            if (error && expectedValues) {
+            if (error && attributePaths) {
                 [self removeExpectedValuesForAttributePaths:attributePaths expectedValueID:expectedValueID];
             }
             dispatch_async(queue, ^{
@@ -4165,21 +4174,44 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
     return YES;
 }
 
+// A data response has the response command's ID (for example NOCResponse to UpdateFabricLabel), so only its
+// endpoint and cluster need to match the command.
+static BOOL MTRInvokeResponseIsForCommand(MTRDeviceResponseValueDictionary response, MTRCommandPath * commandPath)
+{
+    MTRCommandPath * responsePath = response[MTRCommandPathKey];
+    return [responsePath.endpoint isEqual:commandPath.endpoint] && [responsePath.cluster isEqual:commandPath.cluster]
+        && (response[MTRDataKey] != nil || [responsePath.command isEqual:commandPath.command]);
+}
+
 - (void)invokeCommands:(NSArray<NSArray<MTRCommandWithRequiredResponse *> *> *)commands
                  queue:(dispatch_queue_t)queue
             completion:(MTRDeviceResponseHandler)completion
 {
     NSMutableArray<NSArray<MTRCommandWithRequiredResponse *> *> * commandsSnapshot =
         [[NSMutableArray alloc] initWithCapacity:commands.count];
+    // One entry per command, in the order the responses report the commands.
+    NSMutableArray<MTRCommandWithRequiredResponse *> * commandsInResponseOrder = [NSMutableArray array];
+    NSMutableArray<NSArray<MTRAttributePath *> *> * expectedValuePaths = [NSMutableArray array];
+    NSMutableArray<NSNumber *> * expectedValueIDs = [NSMutableArray array];
     NSArray<MTRCommandWithRequiredResponse *> * firstGroupToInvoke;
     NSDate * cutoffTime;
     for (NSArray<MTRCommandWithRequiredResponse *> * commandGroup in commands) {
         NSMutableArray<MTRCommandWithRequiredResponse *> * commandGroupSnapshot =
             [[NSMutableArray alloc] initWithCapacity:commandGroup.count];
         for (MTRCommandWithRequiredResponse * command in commandGroup) {
-            [commandGroupSnapshot addObject:[[MTRCommandWithRequiredResponse alloc] initWithPath:command.path
+            __auto_type * commandSnapshot = [[MTRCommandWithRequiredResponse alloc] initWithPath:command.path
                                                                                    commandFields:[command.commandFields copy]
-                                                                                requiredResponse:command.requiredResponse]];
+                                                                                requiredResponse:command.requiredResponse];
+            [commandGroupSnapshot addObject:commandSnapshot];
+            [commandsInResponseOrder addObject:commandSnapshot];
+
+            uint64_t expectedValueID = 0;
+            NSArray<MTRAttributePath *> * attributePaths = [self _setInvokeExpectedValues:command.expectedValues
+                                                                    expectedValueInterval:command.expectedValueInterval
+                                                                          expectedValueID:&expectedValueID];
+            [expectedValuePaths addObject:attributePaths ?: @[]];
+            [expectedValueIDs addObject:@(expectedValueID)];
+
             if (cutoffTime == nil && MTRCommandNeedsTimedInvoke(command.path.cluster, command.path.command)) {
                 cutoffTime = [NSDate dateWithTimeIntervalSinceNow:(MTR_DEFAULT_TIMED_INTERACTION_TIMEOUT_MS / 1000.0)];
             }
@@ -4206,6 +4238,18 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
     }];
     [workItem setReadyHandler:^(MTRDevice_Concrete * self, NSInteger retryCount, MTRAsyncWorkCompletionBlock workCompletion) {
         auto workDone = ^(NSArray<MTRDeviceResponseValueDictionary> * _Nullable responses) {
+            // Remove the expected values of commands that were not invoked or did not succeed before the
+            // completion runs, so it sees the cached values.
+            for (NSUInteger i = 0; i < commandsInResponseOrder.count; i++) {
+                MTRCommandWithRequiredResponse * command = commandsInResponseOrder[i];
+                MTRDeviceResponseValueDictionary response = i < responses.count ? responses[i] : nil;
+                BOOL succeeded = response != nil && MTRInvokeResponseIsForCommand(response, command.path)
+                    && response[MTRErrorKey] == nil
+                    && (command.requiredResponse == nil || [self _invokeResponse:response matchesRequiredResponse:command.requiredResponse]);
+                if (!succeeded && expectedValuePaths[i].count > 0) {
+                    [self removeExpectedValuesForAttributePaths:expectedValuePaths[i] expectedValueID:expectedValueIDs[i].unsignedLongLongValue];
+                }
+            }
             dispatch_async(queue, ^{
                 completion(responses, nil);
             });
