@@ -580,6 +580,55 @@ TEST_F(TestValveConfigurationAndControlCluster, OpenCommandFieldsValidation)
     result = tester.Invoke(request);
     ASSERT_FALSE(result.IsSuccess());
     EXPECT_EQ(result.GetStatusCode(), ClusterStatusCode(Status::ConstraintError));
+
+    // Validate "max 100" constraint in TargetLevel field.
+    request.targetLevel = MakeOptional(Percent(101));
+
+    result = tester.Invoke(request);
+    ASSERT_FALSE(result.IsSuccess());
+    EXPECT_EQ(result.GetStatusCode(), ClusterStatusCode(Status::ConstraintError));
+}
+
+// TargetLevel is constrained to 1 to 100 by the spec. Percent decodes as a plain uint8, so the
+// cluster has to reject values above 100 in a Level Valve.
+TEST_F(TestValveConfigurationAndControlCluster, OpenCommandTargetLevelOutOfRange)
+{
+    const BitFlags<Feature> features{ Feature::kLevel };
+    ValveConfigurationAndControlCluster::StartupConfiguration config{ DataModel::NullNullable,
+                                                                      ValveConfigurationAndControlCluster::kDefaultOpenLevel,
+                                                                      ValveConfigurationAndControlCluster::kDefaultLevelStep };
+    ValveConfigurationAndControlCluster::ValveContext context = {
+        .features             = features,
+        .optionalAttributeSet = ValveConfigurationAndControlCluster::OptionalAttributeSet(),
+        .config               = config,
+        .tsTracker            = &timeSyncTracker,
+        .delegate             = &delegate,
+    };
+    ValveConfigurationAndControlCluster valveCluster(kRootEndpointId, context);
+    ASSERT_EQ(valveCluster.Startup(testContext.Get()), CHIP_NO_ERROR);
+
+    ClusterTester tester(valveCluster);
+
+    Commands::Open::Type request;
+    request.openDuration = Optional<uint32_t>::Missing();
+    request.targetLevel  = MakeOptional(Percent(ValveConfigurationAndControlCluster::kMaxLevelValuePercent + 1));
+
+    auto result = tester.Invoke(request);
+    ASSERT_FALSE(result.IsSuccess());
+    EXPECT_EQ(result.GetStatusCode(), ClusterStatusCode(Status::ConstraintError));
+
+    // The rejected command must not change TargetLevel.
+    TargetLevel::TypeInfo::DecodableType targetLevel;
+    ASSERT_EQ(tester.ReadAttribute(TargetLevel::Id, targetLevel), CHIP_NO_ERROR);
+    EXPECT_EQ(targetLevel, DataModel::NullNullable);
+
+    // The maximum value is accepted.
+    request.targetLevel = MakeOptional(Percent(ValveConfigurationAndControlCluster::kMaxLevelValuePercent));
+
+    result = tester.Invoke(request);
+    ASSERT_TRUE(result.IsSuccess());
+
+    valveCluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
 
 // Test Open command in a no-Level Valve with a DummyDelegate (non instant change).
