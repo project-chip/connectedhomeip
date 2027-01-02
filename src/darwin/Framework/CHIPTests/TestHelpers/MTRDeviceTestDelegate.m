@@ -196,11 +196,30 @@
     return self.timeSynchronizationLossDetectionCadenceOverride;
 }
 
+- (NSNumber *)unitTestActiveCommunicationThresholdOverride:(MTRDevice *)device
+{
+    return self.activeCommunicationThresholdOverride;
+}
+
 - (void)unitTestTimeSynchronizationLossDetectedForDevice:(MTRDevice *)device
 {
     if (self.onTimeSynchronizationLossDetected != nil) {
         self.onTimeSynchronizationLossDetected();
     }
+}
+
+@end
+
+@implementation MTRDeviceTestDelegateHoldingCASECompletion
+
+- (void)unitTestHoldCASECompletionForDevice:(MTRDevice *)device deliver:(void (^)(NSError * _Nullable error))deliver
+{
+    __auto_type onCASECompletionHeld = self.onCASECompletionHeld;
+    if (onCASECompletionHeld == nil) {
+        deliver(nil);
+        return;
+    }
+    onCASECompletionHeld(deliver);
 }
 
 @end
