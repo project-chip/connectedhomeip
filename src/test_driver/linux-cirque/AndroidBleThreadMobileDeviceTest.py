@@ -359,7 +359,8 @@ class TestAndroidBleThreadMobileDevice(AndroidCirqueTestBase):
 
     ONOFF_LOGCAT_CMD = CHIPTOOL_LOGCAT_FILTER_CMD
 
-    def __init__(self, device_config=None):
+    def __init__(self, device_config=None, *args, **kwargs):
+        del args, kwargs
         super().__init__(CIRQUE_URL, DEVICE_CONFIG if device_config is None else device_config)
         self.logger = logger
 

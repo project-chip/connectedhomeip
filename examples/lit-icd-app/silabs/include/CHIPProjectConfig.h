@@ -90,6 +90,36 @@
 /**
  * @brief CHIP_CONFIG_ICD_OBSERVERS_POOL_SIZE
  *
- * The SDK default is 3; this app adds 1 (AppTask), for a total of 4.
+ * The SDK default is 3; this app registers 4 observers on embedded targets
+ * (ICDManagementCluster, ReportScheduler, DnssdServer, and AppTask), and
+ * Linux builds need 5 slots to accommodate an additional platform observer.
  */
+#ifndef CHIP_CONFIG_ICD_OBSERVERS_POOL_SIZE
+#if defined(__linux__)
+#define CHIP_CONFIG_ICD_OBSERVERS_POOL_SIZE 5
+#else
 #define CHIP_CONFIG_ICD_OBSERVERS_POOL_SIZE 4
+#endif
+#endif
+
+#if defined(__linux__)
+#ifndef CONFIG_BUILD_FOR_HOST_UNIT_TEST
+#define CONFIG_BUILD_FOR_HOST_UNIT_TEST 0
+#endif
+
+#ifndef CHIP_CONFIG_ICD_IDLE_MODE_DURATION_SEC
+#define CHIP_CONFIG_ICD_IDLE_MODE_DURATION_SEC 5
+#endif
+
+#ifndef CHIP_CONFIG_ICD_SHORT_IDLE_MODE_DURATION_SEC
+#define CHIP_CONFIG_ICD_SHORT_IDLE_MODE_DURATION_SEC 5
+#endif
+
+#ifndef CHIP_CONFIG_ICD_ACTIVE_MODE_DURATION_MS
+#define CHIP_CONFIG_ICD_ACTIVE_MODE_DURATION_MS 1000
+#endif
+
+#ifndef CHIP_CONFIG_ICD_ACTIVE_MODE_THRESHOLD_MS
+#define CHIP_CONFIG_ICD_ACTIVE_MODE_THRESHOLD_MS 5000
+#endif
+#endif // defined(__linux__)

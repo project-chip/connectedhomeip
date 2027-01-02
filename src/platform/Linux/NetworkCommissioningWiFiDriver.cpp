@@ -33,7 +33,18 @@ namespace chip {
 namespace DeviceLayer {
 namespace NetworkCommissioning {
 
-#if CHIP_DEVICE_CONFIG_ENABLE_WPA
+#if CHIP_DEVICE_CONFIG_ENABLE_WPA || (defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI)
+
+#if defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI && !CHIP_DEVICE_CONFIG_ENABLE_WPA
+CHIP_ERROR SilabsPosixWiFiCommit();
+CHIP_ERROR SilabsPosixWiFiConnect(ByteSpan ssid, ByteSpan credentials,
+                                  NetworkCommissioning::Internal::WirelessDriver::ConnectCallback * connectCallback);
+CHIP_ERROR SilabsPosixWiFiScan(ByteSpan ssid, NetworkCommissioning::WiFiDriver::ScanCallback * callback);
+bool SilabsPosixWiFiIsConnected(ByteSpan ssid);
+__attribute__((weak)) void SilabsPosixWiFiCancelConnect();
+__attribute__((weak)) void SilabsPosixWiFiCancelScan();
+__attribute__((weak)) CHIP_ERROR SilabsPosixWiFiClearProvision();
+#endif
 // TODO(#14172): Here, most interfaces are just calling ConnectivityManager interfaces, this is because the ConnectivityProvides
 // some bootstrap code for the wpa_supplicant. However, we can wrap the wpa_supplicant dbus api directly (and remove the related
 // code in ConnectivityManagerImpl).
@@ -119,6 +130,17 @@ CHIP_ERROR LinuxWiFiDriver::Init(BaseDriver::NetworkStatusChangeCallback * netwo
     }
 
     ConnectivityMgrImpl().SetNetworkStatusChangeCallback(networkStatusChangeCallback);
+#if defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI && !CHIP_DEVICE_CONFIG_ENABLE_WPA
+    if (!mSavedNetwork.Empty())
+    {
+        CHIP_ERROR connectErr = ConnectToNetwork(mSavedNetwork, nullptr);
+        if (connectErr != CHIP_NO_ERROR)
+        {
+            ChipLogError(NetworkProvisioning, "LinuxWiFiDriver: Failed to reconnect saved network on init: %" CHIP_ERROR_FORMAT,
+                         connectErr.Format());
+        }
+    }
+#endif
     return CHIP_NO_ERROR;
 
 exit:
@@ -129,6 +151,12 @@ exit:
 
 void LinuxWiFiDriver::Shutdown()
 {
+#if defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI && !CHIP_DEVICE_CONFIG_ENABLE_WPA
+    if (SilabsPosixWiFiCancelScan != nullptr)
+    {
+        SilabsPosixWiFiCancelScan();
+    }
+#endif
     ConnectivityMgrImpl().SetNetworkStatusChangeCallback(nullptr);
 }
 
@@ -164,23 +192,74 @@ CHIP_ERROR LinuxWiFiDriver::CommitConfiguration()
     // The network is persisted now, so a failure to save the wpa_supplicant config must not leave it to be reverted.
     mSavedNetwork          = mStagingNetwork;
     mStagingNetworkApplied = false;
+#if CHIP_DEVICE_CONFIG_ENABLE_WPA
     return ConnectivityMgrImpl().CommitConfig();
+#elif defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI
+    return SilabsPosixWiFiCommit();
+#endif
 }
 
 CHIP_ERROR LinuxWiFiDriver::RevertConfiguration()
 {
+#if defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI && !CHIP_DEVICE_CONFIG_ENABLE_WPA
+    if (SilabsPosixWiFiCancelScan != nullptr)
+    {
+        SilabsPosixWiFiCancelScan();
+    }
+#endif
     mStagingNetwork = mSavedNetwork;
     VerifyOrReturnError(mStagingNetworkApplied, CHIP_NO_ERROR);
-    mStagingNetworkApplied = false;
 
     ChipLogProgress(NetworkProvisioning, "LinuxWiFiDriver: Restoring saved network configuration");
+#if CHIP_DEVICE_CONFIG_ENABLE_WPA
     ConnectivityMgrImpl().CancelConnectWiFiNetwork();
+#elif defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI
+    if (SilabsPosixWiFiCancelConnect != nullptr)
+    {
+        SilabsPosixWiFiCancelConnect();
+    }
+#endif
+    CHIP_ERROR err = CHIP_NO_ERROR;
     if (mSavedNetwork.Empty())
     {
+#if CHIP_DEVICE_CONFIG_ENABLE_WPA
         ConnectivityMgrImpl().ClearWiFiStationProvision();
-        return CHIP_NO_ERROR;
+#elif defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI
+        if (SilabsPosixWiFiClearProvision != nullptr)
+        {
+            err = SilabsPosixWiFiClearProvision();
+        }
+#endif
     }
-    return ConnectToNetwork(mSavedNetwork, nullptr);
+    else
+    {
+#if defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI && !CHIP_DEVICE_CONFIG_ENABLE_WPA
+        CHIP_ERROR clearErr = CHIP_NO_ERROR;
+        if (SilabsPosixWiFiClearProvision != nullptr)
+        {
+            clearErr = SilabsPosixWiFiClearProvision();
+            if (clearErr != CHIP_NO_ERROR)
+            {
+                ChipLogError(NetworkProvisioning,
+                             "LinuxWiFiDriver: ClearProvision failed during revert (%" CHIP_ERROR_FORMAT
+                             "), still attempting saved network reconnect",
+                             clearErr.Format());
+            }
+        }
+        err = ConnectToNetwork(mSavedNetwork, nullptr);
+        if (err == CHIP_NO_ERROR && clearErr != CHIP_NO_ERROR)
+        {
+            err = clearErr;
+        }
+#else
+        err = ConnectToNetwork(mSavedNetwork, nullptr);
+#endif
+    }
+    if (err == CHIP_NO_ERROR)
+    {
+        mStagingNetworkApplied = false;
+    }
+    return err;
 }
 
 Status LinuxWiFiDriver::AddOrUpdateNetwork(ByteSpan ssid, ByteSpan credentials, MutableCharSpan & outDebugText,
@@ -254,7 +333,11 @@ exit:
 
 void LinuxWiFiDriver::ScanNetworks(ByteSpan ssid, WiFiDriver::ScanCallback * callback)
 {
+#if CHIP_DEVICE_CONFIG_ENABLE_WPA
     CHIP_ERROR err = DeviceLayer::ConnectivityMgrImpl().StartWiFiScan(ssid, callback);
+#elif defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI
+    CHIP_ERROR err = SilabsPosixWiFiScan(ssid, callback);
+#endif
     if (err != CHIP_NO_ERROR)
     {
         callback->OnFinished(Status::kUnknownError, CharSpan(), nullptr);
@@ -276,8 +359,13 @@ CHIP_ERROR LinuxWiFiDriver::ConnectToNetwork(const WiFiNetwork & network, Connec
 
     ChipLogProgress(NetworkProvisioning, "LinuxWiFiDriver: ConnectNetwork '%s'",
                     NullTerminated(network.ssid, network.ssidLen).c_str());
+#if CHIP_DEVICE_CONFIG_ENABLE_WPA
     return ConnectivityMgrImpl().ConnectWiFiNetworkAsync(ByteSpan(network.ssid, network.ssidLen),
                                                          ByteSpan(network.credentials, network.credentialsLen), callback);
+#elif defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI
+    return SilabsPosixWiFiConnect(ByteSpan(network.ssid, network.ssidLen), ByteSpan(network.credentials, network.credentialsLen),
+                                  callback);
+#endif
 }
 
 size_t LinuxWiFiDriver::WiFiNetworkIterator::Count()
@@ -310,6 +398,7 @@ bool LinuxWiFiDriver::WiFiNetworkIterator::Next(Network & item)
     }
 #endif // CHIP_DEVICE_CONFIG_ENABLE_WIFI_PDC
 
+#if CHIP_DEVICE_CONFIG_ENABLE_WPA
     Network configuredNetwork;
     CHIP_ERROR err = DeviceLayer::ConnectivityMgrImpl().GetConfiguredNetwork(configuredNetwork);
     if (err == CHIP_NO_ERROR)
@@ -320,6 +409,9 @@ bool LinuxWiFiDriver::WiFiNetworkIterator::Next(Network & item)
             item.connected = true;
         }
     }
+#elif defined(CHIP_LINUX_USE_SILABS_BLE_WIFI) && CHIP_LINUX_USE_SILABS_BLE_WIFI
+    item.connected = SilabsPosixWiFiIsConnected(ByteSpan(item.networkID, item.networkIDLen));
+#endif
 
     return true;
 }
@@ -395,7 +487,7 @@ CHIP_ERROR LinuxWiFiDriver::SignWithClientIdentity(uint8_t networkIndex, const B
 }
 #endif // CHIP_DEVICE_CONFIG_ENABLE_WIFI_PDC
 
-#endif // CHIP_DEVICE_CONFIG_ENABLE_WPA
+#endif // CHIP_DEVICE_CONFIG_ENABLE_WPA || CHIP_LINUX_USE_SILABS_BLE_WIFI
 
 } // namespace NetworkCommissioning
 } // namespace DeviceLayer

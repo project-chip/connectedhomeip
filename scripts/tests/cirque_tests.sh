@@ -72,13 +72,22 @@ CIRQUE_TESTS=(
 # Android emulator tests, run by run_android_tests. They need /dev/kvm, the
 # cirque-android-runner image (third_party/cirque/repo/cirque/nodes/
 # Dockerfile.android_runner), an Android SDK with a Pixel_6_API_34 AVD
-# (ANDROID_HOME, ANDROID_AVD_HOME) and the APKs built by
+# (ANDROID_HOME, ANDROID_AVD_HOME), the APKs built by
 # scripts/build/build_examples.py (android-x64-chip-tool, android-x64-tv-server,
-# android-x64-tv-casting-app).
+# android-x64-tv-casting-app), and for the Silabs suites the ARM32 binaries
+# built by scripts/build/gn_gen_cirque_silabs_arm32.sh plus static qemu-arm
+# and tshark. Ordered so modulo-3 sharding balances heavy suites evenly.
 CIRQUE_ANDROID_TESTS=(
     "AndroidBleWiFiMobileDeviceTest"
+    "AndroidBleThreadSilabsLitIcdNoSupervisionRestartTest"
+    "AndroidBleThreadSilabsLockPersistSubTest"
+    "AndroidBleThreadSilabsLitIcdSupervisionRestartTest"
+    "AndroidBleThreadSilabsLockBusyTest"
+    "AndroidBleThreadSilabsLockRfRssiTest"
     "AndroidBleThreadMobileDeviceTest"
     "AndroidTvCastingTest"
+    "AndroidBleThreadSilabsLitIcdTest"
+    "AndroidBleWiFiSilabsLightingTest"
 )
 
 BOLD_GREEN_TEXT="\033[1;32m"
@@ -485,9 +494,27 @@ function __cirquetest_run_tests() {
     fi
 }
 
-function cirquetest_run_all_tests() {
+function __cirquetest_run_sharded_tests() {
+    local suite_label="$1"
+    local cmd_name="$2"
+    shift 2
+    local -a all_tests=()
+    local -a cli_args=()
+    local past_sep=false
+    local arg
+    for arg in "$@"; do
+        if [[ "$past_sep" = false && "$arg" = "--" ]]; then
+            past_sep=true
+        elif [[ "$past_sep" = false ]]; then
+            all_tests+=("$arg")
+        else
+            cli_args+=("$arg")
+        fi
+    done
+
     local shard_spec=""
     local has_shard=false
+    set -- "${cli_args[@]}"
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --shard)
@@ -509,14 +536,14 @@ function cirquetest_run_all_tests() {
                 shift
                 ;;
             *)
-                echo "Unknown argument for run_all_tests: $1" >&2
+                echo "Unknown argument for $cmd_name: $1" >&2
                 return 2
                 ;;
         esac
     done
 
     if [[ "$has_shard" != true ]]; then
-        __cirquetest_run_tests "${CIRQUE_TESTS[@]}"
+        __cirquetest_run_tests "${all_tests[@]}"
         return $?
     fi
 
@@ -534,24 +561,28 @@ function cirquetest_run_all_tests() {
 
     local -a shard_tests=()
     local i
-    for ((i = 0; i < ${#CIRQUE_TESTS[@]}; i++)); do
+    for ((i = 0; i < ${#all_tests[@]}; i++)); do
         if ((i % shard_total == shard_index - 1)); then
-            shard_tests+=("${CIRQUE_TESTS[$i]}")
+            shard_tests+=("${all_tests[$i]}")
         fi
     done
 
     # A shard that selects nothing must not report PASS (e.g. TOTAL larger than the test list).
     if ((${#shard_tests[@]} == 0)); then
-        echo "ERROR: shard $shard_index/$shard_total selects none of the ${#CIRQUE_TESTS[@]} Cirque tests" >&2
+        echo "ERROR: shard $shard_index/$shard_total selects none of the ${#all_tests[@]} $suite_label tests" >&2
         return 2
     fi
 
-    echo "Running Cirque shard $shard_index/$shard_total (${#shard_tests[@]} of ${#CIRQUE_TESTS[@]} tests): ${shard_tests[*]}"
+    echo "Running $suite_label shard $shard_index/$shard_total (${#shard_tests[@]} of ${#all_tests[@]} tests): ${shard_tests[*]}"
     __cirquetest_run_tests "${shard_tests[@]}"
 }
 
+function cirquetest_run_all_tests() {
+    __cirquetest_run_sharded_tests "Cirque" "run_all_tests" "${CIRQUE_TESTS[@]}" -- "$@"
+}
+
 function cirquetest_run_android_tests() {
-    __cirquetest_run_tests "${CIRQUE_ANDROID_TESTS[@]}"
+    __cirquetest_run_sharded_tests "Cirque Android" "run_android_tests" "${CIRQUE_ANDROID_TESTS[@]}" -- "$@"
 }
 
 subcommand=$1
