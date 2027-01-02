@@ -1319,6 +1319,13 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
             VerifyOrDie(caseSessionMgr != nullptr);
             caseSessionMgr->ReleaseSession(commissioner->GetPeerScopedId(self->_nodeID.unsignedLongLongValue));
         } errorHandler:nil /* not much we can do */];
+    } else if (_internalDeviceState == MTRInternalDeviceStateUnsubscribed && nodeLikelyReachable) {
+        // Nothing else starts a subscription for an Unsubscribed device with no reattempt pending.
+        // _ensureSubscriptionForExistingDelegates: does not check that a delegate exists.
+        std::lock_guard lock(_lock);
+        if ([self _delegateExists]) {
+            [self _ensureSubscriptionForExistingDelegates:reason];
+        }
     }
 
     // The subscription reattempt here eventually asyncs onto the matter queue for session,
