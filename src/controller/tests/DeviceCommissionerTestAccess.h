@@ -91,6 +91,8 @@ public:
 
     void SetDeviceBeingCommissioned(DeviceProxy * device) { mCommissioner->mDeviceBeingCommissioned = device; }
 
+    void SetReadWiFiNetworksEndpoint(EndpointId endpoint) { mCommissioner->mReadWiFiNetworksEndpoint = endpoint; }
+
     Controller::SetUpCodePairer & GetSetUpCodePairer() { return mCommissioner->mSetUpCodePairer; }
 
     void FailPASE(CHIP_ERROR error) { mCommissioner->OnSessionEstablishmentError(error); }

@@ -2613,6 +2613,21 @@ void DeviceCommissioner::OnDone(app::ReadClient * readClient)
         }
         ContinueReadingCommissioningInfo(mCommissioningDelegate->GetCommissioningParameters());
         break;
+    case CommissioningStage::kReadWiFiNetworks: {
+        CommissioningDelegate::CommissioningReport report;
+        if (readError == CHIP_NO_ERROR)
+        {
+            WiFiNetworksInfo networks;
+            readError = ParseWiFiNetworks(mReadWiFiNetworksEndpoint, networks);
+            if (readError == CHIP_NO_ERROR)
+            {
+                report.Set<WiFiNetworksInfo>(networks);
+            }
+        }
+        mAttributeCache.reset();
+        CommissioningStageComplete(readError, report);
+        break;
+    }
     default:
         VerifyOrDie(false);
         break;
@@ -3011,6 +3026,36 @@ CHIP_ERROR DeviceCommissioner::ParseNetworkCommissioningTimeouts(NetworkClusterI
         networkInfo.maxScanTime = 0;
     }
 
+    return CHIP_NO_ERROR;
+}
+
+CHIP_ERROR DeviceCommissioner::ParseWiFiNetworks(EndpointId endpoint, WiFiNetworksInfo & networks)
+{
+    using namespace NetworkCommissioning::Attributes;
+
+    ReturnErrorOnFailure(mAttributeCache->Get<MaxNetworks::TypeInfo>(endpoint, networks.maxNetworks));
+
+    Networks::TypeInfo::DecodableType list;
+    ReturnErrorOnFailure(mAttributeCache->Get<Networks::TypeInfo>(endpoint, list));
+    auto iter = list.begin();
+    while (iter.Next())
+    {
+        const auto & network = iter.GetValue();
+        CHIP_ERROR err       = networks.AddNetwork(network.networkID, network.connected);
+        if (err != CHIP_NO_ERROR && err != CHIP_ERROR_NO_MEMORY) // counted, but not kept
+        {
+            ChipLogError(Controller, "Ignoring a Wi-Fi network with an invalid NetworkID");
+        }
+    }
+    ReturnErrorOnFailure(iter.GetStatus());
+
+    ChipLogProgress(Controller, "Wi-Fi network list (endpoint %u): %u network(s), MaxNetworks %u", endpoint,
+                    static_cast<unsigned>(networks.networkCount), networks.maxNetworks);
+    for (size_t i = 0; i < networks.storedCount; i++)
+    {
+        ChipLogProgress(Controller, "  network %u: connected %u", static_cast<unsigned>(i), networks.networks[i].connected);
+        ChipLogByteSpan(Controller, networks.networks[i].NetworkID());
+    }
     return CHIP_NO_ERROR;
 }
 
@@ -3493,7 +3538,8 @@ void DeviceCommissioner::OnNetworkConfigResponse(void * context,
 
     // A removal is only asking for the configuration to be gone, so accept a kNetworkIDNotFound as success.
     if ((commissioner->mCommissioningStage == CommissioningStage::kRemoveWiFiNetworkConfig ||
-         commissioner->mCommissioningStage == CommissioningStage::kRemoveThreadNetworkConfig) &&
+         commissioner->mCommissioningStage == CommissioningStage::kRemoveThreadNetworkConfig ||
+         commissioner->mCommissioningStage == CommissioningStage::kRemoveOtherWiFiNetwork) &&
         data.networkingStatus == NetworkCommissioning::NetworkCommissioningStatusEnum::kNetworkIDNotFound)
     {
         ChipLogDetail(Controller, "Treating NetworkIDNotFound as success for network removal");
@@ -4649,6 +4695,43 @@ void DeviceCommissioner::PerformCommissioningStep(DeviceProxy * proxy, Commissio
         ChipLogProgress(Controller, "Completed unpowered commissioning phase, marking commissioning as complete");
         CommissioningStageComplete(CHIP_NO_ERROR);
         break;
+    case CommissioningStage::kReadWiFiNetworks: {
+        // Released when the read is done (OnDone) or in CancelCommissioningInteractions.
+        mAttributeCache = Platform::MakeUnique<app::ClusterStateCache>(*this);
+        if (!mAttributeCache)
+        {
+            CommissioningStageComplete(CHIP_ERROR_NO_MEMORY);
+            return;
+        }
+        mReadWiFiNetworksEndpoint            = endpoint;
+        app::AttributePathParams readPaths[] = {
+            app::AttributePathParams(endpoint, NetworkCommissioning::Id, NetworkCommissioning::Attributes::MaxNetworks::Id),
+            app::AttributePathParams(endpoint, NetworkCommissioning::Id, NetworkCommissioning::Attributes::Networks::Id),
+        };
+        SendCommissioningReadRequest(proxy, timeout, readPaths, MATTER_ARRAY_SIZE(readPaths));
+        break;
+    }
+    case CommissioningStage::kRemoveOtherWiFiNetwork: {
+        auto networkID = params.GetWiFiNetworkIDToRemove();
+        if (!networkID.HasValue())
+        {
+            ChipLogError(Controller, "No Wi-Fi network to remove");
+            CommissioningStageComplete(CHIP_ERROR_INVALID_ARGUMENT);
+            return;
+        }
+        NetworkCommissioning::Commands::RemoveNetwork::Type request;
+        request.networkID = networkID.Value();
+        request.breadcrumb.Emplace(breadcrumb);
+        CHIP_ERROR err = SendCommissioningCommand(proxy, request, OnNetworkConfigResponse, OnBasicFailure, endpoint, timeout);
+        if (err != CHIP_NO_ERROR)
+        {
+            // We won't get any async callbacks here, so just complete our stage.
+            ChipLogError(Controller, "Failed to send RemoveNetwork command: %" CHIP_ERROR_FORMAT, err.Format());
+            CommissioningStageComplete(err);
+            return;
+        }
+        break;
+    }
     case CommissioningStage::kCleanup:
         CleanupCommissioning(proxy, proxy->GetDeviceId(), params.GetCompletionStatus());
         break;

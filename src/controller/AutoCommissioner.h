@@ -161,6 +161,17 @@ private:
     bool TryingSecondaryNetwork() const { return mTryingNetworkType == NetworkAttemptType::kSecondary; }
     void ResetNetworkAttemptType() { mTryingNetworkType = NetworkAttemptType::kSingle; }
 
+    // After kReadWiFiNetworks or kRemoveOtherWiFiNetwork: the next network to remove, another read for the networks the
+    // last read did not keep, or retrying kWiFiNetworkSetup.
+    CommissioningStage NextStageMakingRoomInWiFiNetworkList() const
+    {
+        if (mWiFiNetworksRemoved < mWiFiNetworksToRemove.storedCount)
+        {
+            return CommissioningStage::kRemoveOtherWiFiNetwork;
+        }
+        return mReadWiFiNetworksAgain ? CommissioningStage::kReadWiFiNetworks : CommissioningStage::kWiFiNetworkSetup;
+    }
+
     NetworkAttemptType mTryingNetworkType = NetworkAttemptType::kSingle;
 
     // Whether the commissionee is holding a network configuration we wrote, which we would have to
@@ -170,6 +181,16 @@ private:
     // to resume via the breadcrumb is not recorded here, so we will not remove it on our way to the
     // secondary network, and it may survive if that attempt then succeeds.
     bool mWroteNetworkConfig = false;
+
+    // An AddOrUpdateWiFiNetwork that found the network list full is retried once per attempt, after
+    // removing the other networks on the list (kReadWiFiNetworks, then kRemoveOtherWiFiNetwork for each).
+    // The list is read again while a read has more networks than WiFiNetworksInfo keeps, as long as each read finds the
+    // list shorter than the one before. A failed read or removal goes straight to the retry.
+    bool mMadeRoomInWiFiNetworkList = false;
+    WiFiNetworksInfo mWiFiNetworksToRemove;
+    size_t mWiFiNetworksRemoved  = 0;
+    bool mReadWiFiNetworksAgain  = false;
+    size_t mLastWiFiNetworkCount = SIZE_MAX;
 
     bool mStopCommissioning = false;
 

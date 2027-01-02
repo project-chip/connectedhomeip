@@ -687,6 +687,9 @@ CommissioningStage AutoCommissioner::GetNextCommissioningStageInternal(Commissio
         return CommissioningStage::kCleanup;
     case CommissioningStage::kUnpoweredPhaseComplete:
         return CommissioningStage::kCleanup; // End commissioning (phase 1)
+    case CommissioningStage::kReadWiFiNetworks:
+    case CommissioningStage::kRemoveOtherWiFiNetwork:
+        return NextStageMakingRoomInWiFiNetworkList();
 
     // Neither of these have a next stage so return kError;
     case CommissioningStage::kCleanup:
@@ -738,6 +741,8 @@ EndpointId AutoCommissioner::GetEndpoint(const CommissioningStage & stage) const
     case CommissioningStage::kRequestWiFiCredentials:
     case CommissioningStage::kWiFiNetworkSetup:
     case CommissioningStage::kWiFiNetworkEnable:
+    case CommissioningStage::kReadWiFiNetworks:
+    case CommissioningStage::kRemoveOtherWiFiNetwork:
         return mDeviceCommissioningInfo.network.wifi.endpoint;
     case CommissioningStage::kRequestThreadCredentials:
     case CommissioningStage::kThreadNetworkSetup:
@@ -918,6 +923,13 @@ void AutoCommissioner::CleanupCommissioning()
     mStopCommissioning       = false;
     mAttestationElementsLen  = 0;
     mAttestationSignatureLen = 0;
+
+    mMadeRoomInWiFiNetworkList = false;
+    mWiFiNetworksToRemove      = WiFiNetworksInfo();
+    mWiFiNetworksRemoved       = 0;
+    mReadWiFiNetworksAgain     = false;
+    mLastWiFiNetworkCount      = SIZE_MAX;
+    mParams.ClearWiFiNetworkIDToRemove();
 }
 
 CHIP_ERROR AutoCommissioner::CommissioningStepFinished(CHIP_ERROR err, CommissioningDelegate::CommissioningReport report)
@@ -944,6 +956,26 @@ CHIP_ERROR AutoCommissioner::CommissioningStepFinished(CHIP_ERROR err, Commissio
                             to_underlying(chain->PAICrypto), to_underlying(chain->DACCrypto));
             return PerformStep(CommissioningStage::kSendPAICertificateRequest);
         }
+    }
+
+    if (!mStopCommissioning && err != CHIP_NO_ERROR && report.stageCompleted == CommissioningStage::kWiFiNetworkSetup &&
+        !mMadeRoomInWiFiNetworkList && report.Is<NetworkCommissioningStatusInfo>() &&
+        report.Get<NetworkCommissioningStatusInfo>().networkCommissioningStatus ==
+            app::Clusters::NetworkCommissioning::NetworkCommissioningStatusEnum::kBoundsExceeded)
+    {
+        // Safe to edit: the fail-safe reverts the network list if this attempt fails.
+        ChipLogProgress(Controller, "Wi-Fi network list is full, removing the other networks on it before retrying");
+        mMadeRoomInWiFiNetworkList = true;
+        return PerformStep(CommissioningStage::kReadWiFiNetworks);
+    }
+
+    if (!mStopCommissioning && err != CHIP_NO_ERROR && err != CHIP_ERROR_CANCELLED &&
+        (report.stageCompleted == CommissioningStage::kReadWiFiNetworks ||
+         report.stageCompleted == CommissioningStage::kRemoveOtherWiFiNetwork))
+    {
+        ChipLogError(Controller, "Failed to make room in the Wi-Fi network list at step '%s': %" CHIP_ERROR_FORMAT,
+                     StageToString(report.stageCompleted), err.Format());
+        return PerformStep(CommissioningStage::kWiFiNetworkSetup);
     }
 
     CompletionStatus completionStatus;
@@ -1251,6 +1283,44 @@ CHIP_ERROR AutoCommissioner::CommissioningStepFinished(CHIP_ERROR err, Commissio
         case CommissioningStage::kRemoveThreadNetworkConfig:
             mWroteNetworkConfig = false;
             break;
+        case CommissioningStage::kReadWiFiNetworks: {
+            mWiFiNetworksToRemove  = WiFiNetworksInfo();
+            mWiFiNetworksRemoved   = 0;
+            mReadWiFiNetworksAgain = false;
+            if (!report.Is<WiFiNetworksInfo>() || !mParams.GetWiFiCredentials().HasValue())
+            {
+                break;
+            }
+            const auto & networks = report.Get<WiFiNetworksInfo>();
+            if (networks.networkCount >= mLastWiFiNetworkCount)
+            {
+                ChipLogError(Controller, "Wi-Fi network list still has %u networks, not removing any more",
+                             static_cast<unsigned>(networks.networkCount));
+                break;
+            }
+            mLastWiFiNetworkCount = networks.networkCount;
+            const ByteSpan ssid   = mParams.GetWiFiCredentials().Value().ssid;
+            for (size_t i = 0; i < networks.storedCount; i++)
+            {
+                if (!networks.networks[i].NetworkID().data_equal(ssid))
+                {
+                    RETURN_SAFELY_IGNORED mWiFiNetworksToRemove.AddNetwork(networks.networks[i].NetworkID(),
+                                                                           networks.networks[i].connected);
+                }
+            }
+            mReadWiFiNetworksAgain = networks.networkCount > networks.storedCount;
+            if (mReadWiFiNetworksAgain)
+            {
+                ChipLogProgress(Controller, "Wi-Fi network list has %u networks, reading it again after the first %u",
+                                static_cast<unsigned>(networks.networkCount), static_cast<unsigned>(networks.storedCount));
+            }
+            ChipLogProgress(Controller, "Removing %u other Wi-Fi network(s)",
+                            static_cast<unsigned>(mWiFiNetworksToRemove.storedCount));
+            break;
+        }
+        case CommissioningStage::kRemoveOtherWiFiNetwork:
+            mWiFiNetworksRemoved++;
+            break;
         case CommissioningStage::kFindOperationalForStayActive:
         case CommissioningStage::kFindOperationalForCommissioningComplete:
             mOperationalDeviceProxy = report.Get<OperationalNodeFoundData>().operationalProxy;
@@ -1308,6 +1378,10 @@ CHIP_ERROR AutoCommissioner::PerformStep(CommissioningStage nextStage)
             mParams.SetTimeZone(app::DataModel::List<app::Clusters::TimeSynchronization::Structs::TimeZoneStruct::Type>(
                 mParams.GetTimeZone().Value().SubSpan(0, mDeviceCommissioningInfo.maxTimeZoneSize)));
         }
+        break;
+    case CommissioningStage::kRemoveOtherWiFiNetwork:
+        VerifyOrReturnError(mWiFiNetworksRemoved < mWiFiNetworksToRemove.storedCount, CHIP_ERROR_INCORRECT_STATE);
+        mParams.SetWiFiNetworkIDToRemove(mWiFiNetworksToRemove.networks[mWiFiNetworksRemoved].NetworkID());
         break;
     case CommissioningStage::kConfigureDSTOffset:
         if (mParams.GetDSTOffsets().Value().size() > mDeviceCommissioningInfo.maxDSTSize)

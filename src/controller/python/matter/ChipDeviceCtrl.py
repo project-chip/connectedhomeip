@@ -203,6 +203,8 @@ class CommissioningStage(enum.IntEnum):
     RequestThreadCredentials = enum.auto()
     PDCGetNetworkIdentity = enum.auto()
     UnpoweredPhaseComplete = enum.auto()
+    ReadWiFiNetworks = enum.auto()
+    RemoveOtherWiFiNetwork = enum.auto()
     Cleanup = enum.auto()
 
 
