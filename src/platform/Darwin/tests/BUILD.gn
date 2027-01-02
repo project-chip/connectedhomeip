@@ -23,14 +23,17 @@ chip_test_suite("tests") {
 
   test_sources = [
     "TestDarwinDnssdError.cpp",
+    "TestDarwinDnssdResolveCallbacks.cpp",
     "TestDarwinIPAddressScorer.cpp",
   ]
 
   public_deps = [
     "${chip_root}/src/lib/core:string-builder-adapters",
+    "${chip_root}/src/lib/dnssd",
     "${chip_root}/src/lib/dnssd:ip_address_sorter",
     "${chip_root}/src/lib/support",
     "${chip_root}/src/platform",
+    "${chip_root}/src/platform/Darwin:dnssd_buildconfig",
   ]
 
   if (chip_enable_ble && chip_config_network_layer_ble) {
