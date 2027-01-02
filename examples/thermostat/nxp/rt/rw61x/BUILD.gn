@@ -44,6 +44,10 @@ declare_args() {
   setup_discriminator = 3840
 
   chip_with_diag_logs_demo = true
+
+  # Register the Wi-Fi diagnostics test event trigger handler for certification
+  # tests
+  chip_enable_wifi_diagnostics_trigger = false
 }
 
 example_platform_dir =
@@ -169,6 +173,14 @@ rt_executable("thermostat") {
     "../../common/main/include/DeviceCallbacks.h",
     "../../common/main/main.cpp",
   ]
+
+  if (chip_enable_wifi && chip_enable_wifi_diagnostics_trigger) {
+    defines += [
+      "CHIP_DEVICE_CONFIG_ENABLE_WIFI_DIAGNOSTIC_TRIGGER=1",
+      "CONFIG_CHIP_REGISTER_SIMPLE_TEST_EVENT_TRIGGER_DELEGATE=1",
+    ]
+    sources += [ "${chip_root}/examples/all-clusters-app/all-clusters-common/src/wifi-diagnostics-stub.cpp" ]
+  }
 
   if (chip_enable_ble) {
     include_dirs += [ "${common_example_dir}/app_ble/include" ]

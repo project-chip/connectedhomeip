@@ -78,6 +78,13 @@ target_sources(app
     ${EXAMPLE_PLATFORM_NXP_COMMON_DIR}/icd/source/ICDUtil.cpp
 )
 
+if(CONFIG_CHIP_REGISTER_WIFI_DIAGNOSTICS_TEST_EVENT_TRIGGER)
+    target_compile_definitions(app PRIVATE CHIP_DEVICE_CONFIG_ENABLE_WIFI_DIAGNOSTIC_TRIGGER=1)
+    target_sources(app PRIVATE
+        ${ALL_CLUSTERS_COMMON_DIR}/src/wifi-diagnostics-stub.cpp
+    )
+endif()
+
 chip_add_thermostat_common(app)
 
 if(CONFIG_CHIP_APP_IDENTIFY)

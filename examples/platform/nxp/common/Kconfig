@@ -348,6 +348,14 @@ config CHIP_REGISTER_SIMPLE_TEST_EVENT_TRIGGER_DELEGATE
 	help
 	  Enable registration of a simple test event trigger delegate, ONLY enable it for matter certification testing.
 
+config CHIP_REGISTER_WIFI_DIAGNOSTICS_TEST_EVENT_TRIGGER
+	bool "Registration of Wi-Fi diagnostics test event trigger handler"
+	depends on CHIP_REGISTER_SIMPLE_TEST_EVENT_TRIGGER_DELEGATE
+	depends on CHIP_WIFI
+	default n
+	help
+	  Register the Wi-Fi diagnostics test event trigger handler, ONLY enable it for matter certification testing.
+
 config CHIP_APP_RPC
     bool "App RPC"
     help
