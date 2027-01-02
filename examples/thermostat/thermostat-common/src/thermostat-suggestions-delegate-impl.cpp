@@ -19,33 +19,19 @@
 #include "../include/thermostat-suggestions-delegate-impl.h"
 
 #include <app-common/zap-generated/attributes/Accessors.h>
-#include <app/reporting/reporting.h>
 #include <lib/support/Span.h>
 #include <lib/support/logging/CHIPLogging.h>
-#include <platform/internal/CHIPDeviceLayerInternal.h>
 
 using namespace chip;
 using namespace chip::app;
 using namespace chip::app::Clusters::Thermostat;
 using namespace chip::app::Clusters::Thermostat::Structs;
-using namespace System::Clock;
 
 // Suggestions Implementation
 
-ThermostatSuggestionsDelegate::ThermostatSuggestionsDelegate(EndpointId endpoint, ThermostatPresetsDelegate & presetsDelegate) :
-    mEndpointId(endpoint), mPresetsDelegate(presetsDelegate)
-{
-    // Initialize Suggestions state
-    mMaxThermostatSuggestions                 = kMaxNumberOfThermostatSuggestions;
-    mIndexOfCurrentSuggestion                 = mMaxThermostatSuggestions;
-    mNextFreeIndexInThermostatSuggestionsList = 0;
-    mUniqueID                                 = 0;
-}
-
-ThermostatSuggestionsDelegate::~ThermostatSuggestionsDelegate()
-{
-    CancelExpirationTimer();
-}
+ThermostatSuggestionsDelegate::ThermostatSuggestionsDelegate(EndpointId, ThermostatPresetsDelegate &) :
+    mMaxThermostatSuggestions(kMaxNumberOfThermostatSuggestions), mNextFreeIndexInThermostatSuggestionsList(0)
+{}
 
 uint8_t ThermostatSuggestionsDelegate::GetMaxThermostatSuggestions()
 {
@@ -67,54 +53,6 @@ ThermostatSuggestionsDelegate::GetThermostatSuggestionAtIndex(size_t index,
         return CHIP_NO_ERROR;
     }
     return CHIP_ERROR_PROVIDER_LIST_EXHAUSTED;
-}
-
-void ThermostatSuggestionsDelegate::GetCurrentThermostatSuggestion(
-    DataModel::Nullable<ThermostatSuggestionStructWithOwnedMembers> & currentThermostatSuggestion)
-{
-    if (mIndexOfCurrentSuggestion < mNextFreeIndexInThermostatSuggestionsList)
-    {
-        currentThermostatSuggestion.SetNonNull(mThermostatSuggestions[mIndexOfCurrentSuggestion]);
-    }
-    else
-    {
-        currentThermostatSuggestion.SetNull();
-    }
-}
-
-DataModel::Nullable<ThermostatSuggestionNotFollowingReasonBitmap>
-ThermostatSuggestionsDelegate::GetThermostatSuggestionNotFollowingReason()
-{
-    return mThermostatSuggestionNotFollowingReason;
-}
-
-CHIP_ERROR ThermostatSuggestionsDelegate::SetThermostatSuggestionNotFollowingReason(
-    const DataModel::Nullable<ThermostatSuggestionNotFollowingReasonBitmap> & thermostatSuggestionNotFollowingReason)
-{
-    bool hasChanged = (mThermostatSuggestionNotFollowingReason != thermostatSuggestionNotFollowingReason);
-
-    if (hasChanged)
-    {
-        mThermostatSuggestionNotFollowingReason = thermostatSuggestionNotFollowingReason;
-        MatterReportingAttributeChangeCallback(mEndpointId, Thermostat::Id, Attributes::ThermostatSuggestionNotFollowingReason::Id);
-    }
-
-    return CHIP_NO_ERROR;
-}
-
-void ThermostatSuggestionsDelegate::SetCurrentThermostatSuggestion(size_t index)
-{
-    // The MaxThermostatSuggestions attribute value is used as an index to set the current thermostat suggestion to null. Hence the
-    // <= check below.
-    if (index <= GetMaxThermostatSuggestions())
-    {
-        bool hasChanged = (mIndexOfCurrentSuggestion != index);
-        if (hasChanged)
-        {
-            mIndexOfCurrentSuggestion = index;
-            MatterReportingAttributeChangeCallback(mEndpointId, Thermostat::Id, Attributes::CurrentThermostatSuggestion::Id);
-        }
-    }
 }
 
 CHIP_ERROR
@@ -140,15 +78,6 @@ CHIP_ERROR ThermostatSuggestionsDelegate::RemoveFromThermostatSuggestionsList(si
     for (size_t index = indexToRemove; index < static_cast<size_t>(mNextFreeIndexInThermostatSuggestionsList - 1); index++)
     {
         mThermostatSuggestions[index] = mThermostatSuggestions[index + 1];
-    }
-    if (indexToRemove == mIndexOfCurrentSuggestion)
-    {
-        CancelExpirationTimer();
-        SetCurrentThermostatSuggestion(GetMaxThermostatSuggestions());
-    }
-    else if (mIndexOfCurrentSuggestion < mNextFreeIndexInThermostatSuggestionsList && indexToRemove < mIndexOfCurrentSuggestion)
-    {
-        SetCurrentThermostatSuggestion(mIndexOfCurrentSuggestion - 1);
     }
     mNextFreeIndexInThermostatSuggestionsList--;
     return CHIP_NO_ERROR;
@@ -194,105 +123,4 @@ CHIP_ERROR ThermostatSuggestionsDelegate::GetUniqueID(uint8_t & uniqueID)
         };
     }
     return CHIP_NO_ERROR;
-}
-
-/**
- * @brief Starts a timer to wait for the expiration of the current thermostat suggestion.
- *
- * @param[in] timeout The timeout in seconds.
- */
-CHIP_ERROR ThermostatSuggestionsDelegate::StartExpirationTimer(Seconds32 timeout)
-{
-    ChipLogProgress(Zcl, "Starting timer to wait for %" PRIu32 "seconds for the current thermostat suggestion to expire",
-                    timeout.count());
-    mIsExpirationTimerRunning = true;
-    return DeviceLayer::SystemLayer().StartTimer(std::chrono::duration_cast<Milliseconds32>(timeout), TimerExpiredCallback,
-                                                 static_cast<void *>(this));
-}
-
-void ThermostatSuggestionsDelegate::TimerExpiredCallback(System::Layer * systemLayer, void * appState)
-{
-    auto ctx = static_cast<ThermostatSuggestionsDelegate *>(appState);
-    if (ctx == nullptr)
-    {
-        ChipLogError(Zcl, "TimerExpiredCallback: Failed to ReEvaluateCurrentSuggestion since context is null");
-        return;
-    }
-    TEMPORARY_RETURN_IGNORED ctx->ReEvaluateCurrentSuggestion();
-}
-
-void ThermostatSuggestionsDelegate::CancelExpirationTimer()
-{
-    if (mIsExpirationTimerRunning)
-    {
-        ChipLogProgress(Zcl, "Cancelling expiration timer for the current thermostat suggestion");
-        DeviceLayer::SystemLayer().CancelTimer(TimerExpiredCallback, static_cast<void *>(this));
-        mIsExpirationTimerRunning = false;
-    }
-}
-
-CHIP_ERROR ThermostatSuggestionsDelegate::ReEvaluateCurrentSuggestion()
-{
-    CancelExpirationTimer();
-
-    uint32_t currentMatterEpochTimestampInSeconds = 0;
-    CHIP_ERROR err                                = System::Clock::GetClock_MatterEpochS(currentMatterEpochTimestampInSeconds);
-    if (err != CHIP_NO_ERROR)
-    {
-        ChipLogError(Zcl, "Failed to get the current time stamp with error: %" CHIP_ERROR_FORMAT, err.Format());
-        return err;
-    }
-
-    Seconds32 currentMatterEpochTimestamp = Seconds32(currentMatterEpochTimestampInSeconds);
-
-    // For the reference thermostat app, we will always choose a suggestion with the earliest effective time.
-    SetCurrentThermostatSuggestion(GetThermostatSuggestionIndexWithEarliestEffectiveTime(currentMatterEpochTimestamp));
-
-    DataModel::Nullable<ThermostatSuggestionStructWithOwnedMembers> nullableCurrentThermostatSuggestion;
-    GetCurrentThermostatSuggestion(nullableCurrentThermostatSuggestion);
-
-    if (!nullableCurrentThermostatSuggestion.IsNull())
-    {
-        ThermostatSuggestionStructWithOwnedMembers & currentThermostatSuggestion = nullableCurrentThermostatSuggestion.Value();
-
-        // TODO: Check if a hold is set and set the ThermostatSuggestionNotFollowingReason to OngoingHold and do not update
-        // ActivePresetHandle. Otherwise set the ActivePresetHandle to the preset handle in the suggestion and set
-        // ThermostatSuggestionNotFollowingReason to null.
-        TEMPORARY_RETURN_IGNORED mPresetsDelegate.SetActivePresetHandle(currentThermostatSuggestion.GetPresetHandle());
-        TEMPORARY_RETURN_IGNORED SetThermostatSuggestionNotFollowingReason(DataModel::NullNullable);
-
-        // Start a timer from the timestamp in currentMatterEpochTimestamp to the timestamp in the expiration time.
-        if (currentThermostatSuggestion.GetExpirationTime() > currentMatterEpochTimestamp)
-        {
-            TEMPORARY_RETURN_IGNORED StartExpirationTimer(currentThermostatSuggestion.GetExpirationTime() -
-                                                          currentMatterEpochTimestamp);
-        }
-    }
-
-    return CHIP_NO_ERROR;
-}
-
-size_t ThermostatSuggestionsDelegate::GetThermostatSuggestionIndexWithEarliestEffectiveTime(Seconds32 currentMatterEpochTimestamp)
-{
-    uint8_t maxThermostatSuggestions = GetMaxThermostatSuggestions();
-    VerifyOrReturnValue(GetNumberOfThermostatSuggestions() > 0, maxThermostatSuggestions);
-
-    Seconds32 minEffectiveTimeValue        = Seconds32(UINT32_MAX);
-    size_t minEffectiveTimeSuggestionIndex = maxThermostatSuggestions;
-
-    for (size_t index = 0; index < static_cast<size_t>(GetNumberOfThermostatSuggestions()); index++)
-    {
-        ThermostatSuggestionStructWithOwnedMembers suggestion;
-        CHIP_ERROR err = GetThermostatSuggestionAtIndex(index, suggestion);
-        VerifyOrReturnValue(err == CHIP_NO_ERROR, maxThermostatSuggestions);
-
-        // Check for the least effective time that is less than the current timestamp.
-        Seconds32 effectiveTime = suggestion.GetEffectiveTime();
-        if (effectiveTime < minEffectiveTimeValue && effectiveTime <= currentMatterEpochTimestamp)
-        {
-            minEffectiveTimeValue           = effectiveTime;
-            minEffectiveTimeSuggestionIndex = index;
-        }
-    }
-    return minEffectiveTimeSuggestionIndex;
 }

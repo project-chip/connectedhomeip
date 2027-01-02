@@ -107,6 +107,9 @@ public:
         return CHIP_NO_ERROR;
     }
 
+    /** False when the cluster has no Hold delegate. */
+    virtual bool IsSetpointHoldOn() const { return false; }
+
 protected:
     ThermostatClusterBase(EndpointId endpointId, const BitFlags<Thermostat::Feature> features, const Config & config,
                           Thermostat::Delegate & delegate);

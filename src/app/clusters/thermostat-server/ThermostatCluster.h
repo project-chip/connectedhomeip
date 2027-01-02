@@ -90,8 +90,8 @@ public:
         mHold(detail::MakeFeature<kHasHold, ThermostatHold>(*this, std::forward_as_tuple(delegates...))),
         mPresets(
             detail::MakeFeature<kHasPresets, ThermostatPresets>(*this, mAtomicWriteSession, std::forward_as_tuple(delegates...))),
-        mSuggestions(
-            detail::MakeFeature<kHasSuggestions, ThermostatSuggestions>(*this, mPresets, std::forward_as_tuple(delegates...))),
+        mSuggestions(detail::MakeFeature<kHasSuggestions, ThermostatSuggestions>(*this, mPresets, config.mTimerDelegate,
+                                                                                 std::forward_as_tuple(delegates...))),
         mOccupancy(detail::MakeFeature<kHasOccupancy, ThermostatOccupancy>(*this, std::forward_as_tuple(delegates...))),
         mSchedules(detail::MakeFeature<kHasSchedules, ThermostatSchedules>(*this, mAtomicWriteSession,
                                                                            std::forward_as_tuple(delegates...))),
@@ -116,11 +116,19 @@ public:
         {
             ReturnErrorOnFailure(mHold.Startup(context));
         }
+        if constexpr (kHasSuggestions)
+        {
+            mSuggestions.Startup();
+        }
         return CHIP_NO_ERROR;
     }
 
     void Shutdown(ClusterShutdownType type) override
     {
+        if constexpr (kHasSuggestions)
+        {
+            mSuggestions.Shutdown();
+        }
         mDelegate.Shutdown(type);
         if constexpr (kRequiresAtomicWrite)
         {
@@ -146,6 +154,22 @@ public:
         }
         present = false;
         return CHIP_NO_ERROR;
+    }
+
+    bool IsSetpointHoldOn() const override
+    {
+        if constexpr (kHasHold)
+        {
+            return mHold.IsSetpointHoldOn();
+        }
+        return ThermostatClusterBase::IsSetpointHoldOn();
+    }
+
+    /** Call after a change the cluster cannot observe, e.g. time synchronization or a locally set hold. */
+    template <bool Cond = kHasSuggestions, typename std::enable_if_t<Cond, int> = 0>
+    void ReEvaluateThermostatSuggestions()
+    {
+        mSuggestions.ReEvaluateCurrentSuggestion();
     }
 
     CHIP_ERROR IsPresetHandleInUseBySchedules(const ByteSpan & presetHandle, bool & inUse) override
@@ -258,6 +282,14 @@ public:
                 {
                     ChipLogProgress(Zcl, "Setting active preset to null");
                     mPresets.SetActivePreset(DataModel::NullNullable);
+                    if constexpr (kHasSuggestions)
+                    {
+                        // A setpoint written while not following, e.g. during a hold, does not override the suggestion.
+                        if (mSuggestions.IsFollowingSuggestion())
+                        {
+                            mSuggestions.OnActivePresetChangedExternally();
+                        }
+                    }
                 }
             }
             return *status;
@@ -266,6 +298,13 @@ public:
         {
             if (auto status = mHold.WriteAttribute(request, decoder))
             {
+                if constexpr (kHasSuggestions)
+                {
+                    if (status->IsSuccess() && request.path.mAttributeId == Attributes::TemperatureSetpointHold::Id)
+                    {
+                        mSuggestions.ReEvaluateCurrentSuggestion();
+                    }
+                }
                 return *status;
             }
         }
@@ -295,6 +334,13 @@ public:
         {
             if (auto status = mPresets.InvokeCommand(request, input_arguments, handler))
             {
+                if constexpr (kHasSuggestions)
+                {
+                    if (status->IsSuccess() && request.path.mCommandId == Commands::SetActivePresetRequest::Id)
+                    {
+                        mSuggestions.OnActivePresetChangedExternally();
+                    }
+                }
                 return status;
             }
         }
@@ -456,6 +502,13 @@ public:
         {
             if (auto status = mPresets.OnAtomicWriteCommit(attributeId))
             {
+                if constexpr (kHasSuggestions)
+                {
+                    if (*status == Protocols::InteractionModel::Status::Success && attributeId == Attributes::Presets::Id)
+                    {
+                        mSuggestions.OnPresetsCommitted();
+                    }
+                }
                 return *status;
             }
         }

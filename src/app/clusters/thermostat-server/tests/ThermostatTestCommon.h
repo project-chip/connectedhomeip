@@ -521,16 +521,6 @@ public:
         return CHIP_NO_ERROR;
     }
 
-    void GetCurrentThermostatSuggestion(DataModel::Nullable<ThermostatSuggestionStructWithOwnedMembers> & current) override
-    {
-        current = mCurrentSuggestion;
-    }
-
-    DataModel::Nullable<ThermostatSuggestionNotFollowingReasonBitmap> GetThermostatSuggestionNotFollowingReason() override
-    {
-        return mNotFollowingReason;
-    }
-
     CHIP_ERROR GetUniqueID(uint8_t & uniqueID) override
     {
         if (mFailGetUniqueID)
@@ -561,28 +551,30 @@ public:
         return CHIP_NO_ERROR;
     }
 
-    CHIP_ERROR ReEvaluateCurrentSuggestion() override
+    std::optional<size_t> ChooseCurrentThermostatSuggestion(Span<const size_t> candidateIndexes) override
     {
-        mReEvaluateCalled = true;
-        if (!mSuggestions.empty())
+        mLastCandidateCount = candidateIndexes.size();
+        if (mReportConflict)
         {
-            mCurrentSuggestion.SetNonNull(mSuggestions[0]);
+            return std::nullopt;
         }
-        else
-        {
-            mCurrentSuggestion.SetNull();
-        }
-        return CHIP_NO_ERROR;
+        return ThermostatSuggestions::Delegate::ChooseCurrentThermostatSuggestion(candidateIndexes);
     }
 
-    uint8_t mMaxSuggestions = 5;
-    uint8_t mNextUniqueID   = 1;
-    bool mFailGetUniqueID   = false;
-    bool mFailAppend        = false;
-    bool mReEvaluateCalled  = false;
+    BitMask<ThermostatSuggestionNotFollowingReasonBitmap>
+    GetNotFollowingReasons(const ThermostatSuggestionStructWithOwnedMembers & currentSuggestion) override
+    {
+        return mNotFollowingReasons;
+    }
+
+    uint8_t mMaxSuggestions    = 5;
+    uint8_t mNextUniqueID      = 1;
+    bool mFailGetUniqueID      = false;
+    bool mFailAppend           = false;
+    bool mReportConflict       = false;
+    size_t mLastCandidateCount = 0;
+    BitMask<ThermostatSuggestionNotFollowingReasonBitmap> mNotFollowingReasons;
     std::vector<ThermostatSuggestionStructWithOwnedMembers> mSuggestions;
-    DataModel::Nullable<ThermostatSuggestionStructWithOwnedMembers> mCurrentSuggestion    = DataModel::NullNullable;
-    DataModel::Nullable<ThermostatSuggestionNotFollowingReasonBitmap> mNotFollowingReason = DataModel::NullNullable;
 };
 
 class MockSchedulesDelegate : public ThermostatSchedules::Delegate
