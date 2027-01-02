@@ -208,11 +208,16 @@
         return;
     }
 
-    [self _lockAndCallDelegatesWithBlock:^(id<MTRDeviceDelegate> delegate) {
-        [delegate device:self receivedAttributeReport:attributeReport];
+    std::lock_guard lock(_lock);
+    [self _iterateDelegatesWithBlock:^(MTRDeviceDelegateInfo * delegateInfo) {
+        NSArray<NSDictionary<NSString *, id> *> * filteredAttributes = [self _filteredAttributes:attributeReport forInterestedPaths:delegateInfo.interestedPathsForAttributes];
+        if (filteredAttributes.count) {
+            [delegateInfo callDelegateWithBlock:^(id<MTRDeviceDelegate> delegate) {
+                [delegate device:self receivedAttributeReport:filteredAttributes];
+            }];
+        }
     }];
 
-    std::lock_guard lock(_lock);
     for (NSDictionary<NSString *, id> * report in attributeReport) {
         if (!MTR_SAFE_CAST(report, NSDictionary)) {
             MTR_LOG_ERROR("%@ handed a response-value that is not a dictionary: %@", self, report);
@@ -253,8 +258,14 @@
         return;
     }
 
-    [self _lockAndCallDelegatesWithBlock:^(id<MTRDeviceDelegate> delegate) {
-        [delegate device:self receivedEventReport:eventReport];
+    std::lock_guard lock(_lock);
+    [self _iterateDelegatesWithBlock:^(MTRDeviceDelegateInfo * delegateInfo) {
+        NSArray<NSDictionary<NSString *, id> *> * filteredEvents = [self _filteredEvents:eventReport forInterestedPaths:delegateInfo.interestedPathsForEvents];
+        if (filteredEvents.count) {
+            [delegateInfo callDelegateWithBlock:^(id<MTRDeviceDelegate> delegate) {
+                [delegate device:self receivedEventReport:filteredEvents];
+            }];
+        }
     }];
 }
 

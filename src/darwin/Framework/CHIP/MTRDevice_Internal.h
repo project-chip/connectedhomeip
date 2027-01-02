@@ -128,6 +128,10 @@ MTR_DIRECT_MEMBERS
 // Returns YES if any non-null delegates were found
 - (BOOL)_iterateDelegatesWithBlock:(void(NS_NOESCAPE ^ _Nullable)(MTRDeviceDelegateInfo * delegateInfo))block;
 
+// Returns the reports whose paths match interestedPaths: all of them for nil interestedPaths, and nil when none match.
+- (NSArray<NSDictionary<NSString *, id> *> * _Nullable)_filteredAttributes:(NSArray<NSDictionary<NSString *, id> *> *)attributes forInterestedPaths:(NSArray * _Nullable)interestedPaths;
+- (NSArray<NSDictionary<NSString *, id> *> * _Nullable)_filteredEvents:(NSArray<NSDictionary<NSString *, id> *> *)events forInterestedPaths:(NSArray * _Nullable)interestedPaths;
+
 // For subclasses to call while holding lock
 - (BOOL)_delegateExists;
 

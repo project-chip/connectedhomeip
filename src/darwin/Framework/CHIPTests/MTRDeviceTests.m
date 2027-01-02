@@ -10467,4 +10467,100 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     [controller shutdown];
 }
 
+- (void)test015_ReceivedReportsHonorDelegateInterestedPaths
+{
+    __auto_type * server = [[MTRXPCValidationTestServer alloc] init];
+    __auto_type * controller = [self createControllerWithServer:server];
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(kDeviceId1) controller:controller];
+
+    __auto_type * filteredDelegate = [[MTRDeviceTestDelegate alloc] init];
+    [device addDelegate:filteredDelegate
+                               queue:dispatch_get_main_queue()
+        interestedPathsForAttributes:@[ [MTRClusterPath clusterPathWithEndpointID:@(1) clusterID:@(MTRClusterIDTypeOnOffID)] ]
+            interestedPathsForEvents:@[ [MTRClusterPath clusterPathWithEndpointID:@(1) clusterID:@(MTRClusterIDTypeUnitTestingID)] ]];
+    __auto_type * unfilteredDelegate = [[MTRDeviceTestDelegate alloc] init];
+    [device addDelegate:unfilteredDelegate queue:dispatch_get_main_queue()];
+    [self _waitForConnectionToServer:server];
+
+    NSDictionary * onOffValue = @{
+        MTRAttributePathKey : [MTRAttributePath attributePathWithEndpointID:@(1) clusterID:@(MTRClusterIDTypeOnOffID) attributeID:@(MTRAttributeIDTypeClusterOnOffAttributeOnOffID)],
+        MTRDataKey : @ { MTRTypeKey : MTRBooleanValueType, MTRValueKey : @(YES) },
+    };
+    NSDictionary * levelValue = @{
+        MTRAttributePathKey : [MTRAttributePath attributePathWithEndpointID:@(2) clusterID:@(MTRClusterIDTypeLevelControlID) attributeID:@(MTRAttributeIDTypeClusterLevelControlAttributeCurrentLevelID)],
+        MTRDataKey : @ { MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : @(7) },
+    };
+    NSDictionary * (^event)(NSNumber *, NSNumber *, NSNumber *, NSNumber *) = ^(NSNumber * endpointID, NSNumber * clusterID, NSNumber * eventID, NSNumber * eventNumber) {
+        return @{
+            MTREventPathKey : [MTREventPath eventPathWithEndpointID:endpointID clusterID:clusterID eventID:eventID],
+            MTRDataKey : @ { MTRTypeKey : MTRStructureValueType, MTRValueKey : @[] },
+            MTREventIsHistoricalKey : @(NO),
+            MTREventNumberKey : eventNumber,
+            MTREventPriorityKey : @(MTREventPriorityInfo),
+            MTREventTimeTypeKey : @(MTREventTimeTypeTimestampDate),
+            MTREventTimestampDateKey : [NSDate date],
+        };
+    };
+    NSDictionary * testEvent = event(@(1), @(MTRClusterIDTypeUnitTestingID), @(MTREventIDTypeClusterUnitTestingEventTestEventID), @(2));
+    NSDictionary * startUpEvent = event(@(0), @(MTRClusterIDTypeBasicInformationID), @(MTREventIDTypeClusterBasicInformationEventStartUpID), @(1));
+
+    // Each delegate's callbacks run on the main queue in the order the reports arrive, so once a delegate has
+    // the last report it has been handed everything it will get.
+    NSArray * outsideAttributeReport = @[ levelValue ];
+    NSArray * mixedAttributeReport = @[ levelValue, onOffValue ];
+    NSArray * outsideEventReport = @[ startUpEvent ];
+    NSArray * mixedEventReport = @[ startUpEvent, testEvent ];
+
+    NSMutableArray * filteredAttributeReports = [NSMutableArray array];
+    NSMutableArray * filteredEventReports = [NSMutableArray array];
+    NSMutableArray * unfilteredAttributeReports = [NSMutableArray array];
+    NSMutableArray * unfilteredEventReports = [NSMutableArray array];
+    XCTestExpectation * filteredGotAttributes = [self expectationWithDescription:@"filtered delegate got the mixed attribute report"];
+    XCTestExpectation * filteredGotEvents = [self expectationWithDescription:@"filtered delegate got the mixed event report"];
+    XCTestExpectation * unfilteredGotAttributes = [self expectationWithDescription:@"unfiltered delegate got both attribute reports"];
+    XCTestExpectation * unfilteredGotEvents = [self expectationWithDescription:@"unfiltered delegate got both event reports"];
+    filteredDelegate.onAttributeDataReceived = ^(NSArray<NSDictionary<NSString *, id> *> * report) {
+        [filteredAttributeReports addObject:report];
+        if ([report containsObject:onOffValue]) {
+            [filteredGotAttributes fulfill];
+        }
+    };
+    filteredDelegate.onEventDataReceived = ^(NSArray<NSDictionary<NSString *, id> *> * report) {
+        [filteredEventReports addObject:report];
+        if ([report containsObject:testEvent]) {
+            [filteredGotEvents fulfill];
+        }
+    };
+    unfilteredDelegate.onAttributeDataReceived = ^(NSArray<NSDictionary<NSString *, id> *> * report) {
+        [unfilteredAttributeReports addObject:report];
+        if (unfilteredAttributeReports.count == 2) {
+            [unfilteredGotAttributes fulfill];
+        }
+    };
+    unfilteredDelegate.onEventDataReceived = ^(NSArray<NSDictionary<NSString *, id> *> * report) {
+        [unfilteredEventReports addObject:report];
+        if (unfilteredEventReports.count == 2) {
+            [unfilteredGotEvents fulfill];
+        }
+    };
+
+    id<MTRXPCClientProtocol> client = [server client];
+    [client device:@(kDeviceId1) receivedAttributeReport:outsideAttributeReport];
+    [client device:@(kDeviceId1) receivedAttributeReport:mixedAttributeReport];
+    [client device:@(kDeviceId1) receivedEventReport:outsideEventReport];
+    [client device:@(kDeviceId1) receivedEventReport:mixedEventReport];
+    [self waitForExpectations:@[ filteredGotAttributes, filteredGotEvents, unfilteredGotAttributes, unfilteredGotEvents ] timeout:kTimeoutInSeconds];
+
+    // A report with nothing on a delegate's interested paths does not reach it, and a mixed report reaches it
+    // holding only the entries on those paths. A delegate with no interested paths gets every report whole.
+    XCTAssertEqualObjects(filteredAttributeReports, @[ @[ onOffValue ] ]);
+    XCTAssertEqualObjects(filteredEventReports, @[ @[ testEvent ] ]);
+    XCTAssertEqualObjects(unfilteredAttributeReports, (@[ outsideAttributeReport, mixedAttributeReport ]));
+    XCTAssertEqualObjects(unfilteredEventReports, (@[ outsideEventReport, mixedEventReport ]));
+
+    [device removeDelegate:filteredDelegate];
+    [device removeDelegate:unfilteredDelegate];
+    [controller shutdown];
+}
+
 @end
