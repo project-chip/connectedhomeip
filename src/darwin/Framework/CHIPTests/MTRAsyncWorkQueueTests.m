@@ -729,7 +729,6 @@
         };
         [workQueue enqueueWorkItem:item description:description];
     }
-    [NSThread sleepForTimeInterval:0.5];
     [workQueue invalidate];
 
     NSString * expected = [NSString stringWithFormat:@"work item [%llu] running for ", stuckItem.uniqueID];
