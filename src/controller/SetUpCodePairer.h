@@ -169,6 +169,7 @@ private:
     void OnCommissioningComplete(NodeId deviceId, CHIP_ERROR error) override;
     void OnCommissioningSuccess(PeerId peerId) override;
     void OnCommissioningFailure(PeerId peerId, const CompletionStatus & completionStatus) override;
+    void OnCommissioneeReleased(NodeId deviceId, CHIP_ERROR reason) override;
 
 #if CHIP_DEVICE_CONFIG_ENABLE_NFC_BASED_COMMISSIONING
     // Nfc::NFCReaderTransportDelegate implementation
