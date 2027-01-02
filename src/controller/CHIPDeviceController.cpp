@@ -1261,6 +1261,12 @@ void DeviceCommissioner::CancelCommissioningInteractions()
     {
         ChipLogDetail(Controller, "Cancelling CASE setup for step '%s'", StageToString(mCommissioningStage));
         CancelCASECallbacks();
+        // Without us the session setup would go on trying to reach the device until it ran out of
+        // attempts, so stop it, unless someone else is waiting for it as well.
+        if (mDeviceBeingCommissioned != nullptr)
+        {
+            mSystemState->CASESessionMgr()->ReleaseSessionSetupIfUnused(GetPeerScopedId(mDeviceBeingCommissioned->GetDeviceId()));
+        }
     }
     if (mOnNetworkIdentityRequestCallback.IsRegistered())
     {

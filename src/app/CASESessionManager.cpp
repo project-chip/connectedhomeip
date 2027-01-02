@@ -215,6 +215,13 @@ void CASESessionManager::ReleaseSession(const ScopedNodeId & peerId)
     ReleaseSession(session);
 }
 
+void CASESessionManager::ReleaseSessionSetupIfUnused(const ScopedNodeId & peerId)
+{
+    auto * session = FindExistingSessionSetup(peerId);
+    VerifyOrReturn(session != nullptr);
+    session->ReleaseIfUnused();
+}
+
 void CASESessionManager::ReleaseSession(OperationalSessionSetup * session)
 {
     if (session != nullptr)

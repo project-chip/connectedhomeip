@@ -242,6 +242,25 @@ public:
     bool IsForAddressUpdate() const { return mPerformingAddressUpdate; }
     bool IsBeingReleased() const { return mIsBeingReleased; }
 
+    /**
+     * Returns true if anyone is still waiting for this session setup to complete, i.e. the callbacks
+     * passed to some Connect() call have been neither called nor cancelled.
+     */
+    bool HasConnectionCallbacks() { return !mCallbacks.IsEmpty(); }
+
+    /**
+     * Releases this session setup through its release delegate if nobody depends on it anymore:
+     * nobody is waiting for it to complete (see HasConnectionCallbacks) and nobody has a retry
+     * handler registered with it.
+     *
+     * If the setup is notifying its retry handlers (e.g. this is called from within one of them),
+     * the release is deferred until it is done notifying them, and only happens if nobody depends on
+     * the setup by then.
+     *
+     * Callers must not touch the setup after this returns.
+     */
+    void ReleaseIfUnused();
+
     //////////// SessionEstablishmentDelegate Implementation ///////////////
     void OnSessionEstablished(const SessionHandle & session) override;
     void OnSessionEstablishmentError(CHIP_ERROR error, SessionEstablishmentStage stage) override;
@@ -353,6 +372,13 @@ private:
     uint8_t mResolveAttemptsAllowed = 0;
 
     Callback::TypedCallbackDeque<OnDeviceConnectionRetry> mConnectionRetry;
+
+    // While NotifyRetryHandlers runs, holds a guard of it, which our destruction unregisters, so that
+    // it can tell whether a retry handler it called got us destroyed.
+    Callback::TypedCallbackDeque<Callback::CallFn> mRetryNotificationGuards;
+
+    // Set when ReleaseIfUnused is called while we are notifying retry handlers.
+    bool mReleaseAfterNotifyingRetryHandlers = false;
 #endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
 
 #if CHIP_CONFIG_ENABLE_ADDRESS_RESOLVE_FALLBACK
@@ -459,6 +485,9 @@ private:
     /**
      * Helper to notify our retry callbacks that a setup error occurred and we
      * will retry.
+     *
+     * The retry callbacks might get us released, so callers must not touch
+     * `this` after this returns.
      */
     void NotifyRetryHandlers(CHIP_ERROR error, const ReliableMessageProtocolConfig & remoteMrpConfig,
                              System::Clock::Seconds16 retryDelay);
