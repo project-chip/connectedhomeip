@@ -90,6 +90,7 @@ The application supports the following device types (specified via the
 -   `color-dimmer-switch`
 -   `commissioning-proxy`
 -   `contact-sensor`
+-   `control-bridge`
 -   `cooktop`
 -   `device-energy-management`
 -   `dimmable-light`
@@ -135,6 +136,7 @@ The application supports the following device types (specified via the
 -   `pressure-sensor`
 -   `pressure-sensor-simulated`
 -   `proximity-ranger`
+-   `pump-controller`
 -   `rain-sensor`
 -   `refrigerator`
 -   `refrigerator-2`

@@ -34,7 +34,8 @@ jobs:
         name: Tizen
 
         runs-on: ubuntu-latest
-        if: github.actor != 'restyled-io[bot]'
+        # Disabled until the Tizen author certificate can be created again: https://github.com/project-chip/connectedhomeip/issues/76279
+        if: false && github.actor != 'restyled-io[bot]'
 
         container:
             image: ghcr.io/project-chip/chip-build-tizen:200
