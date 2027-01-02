@@ -158,8 +158,16 @@ public:
 
     CompressedFabricId GetCompressedFabricId() const { return mPeerId.GetCompressedFabricId(); }
 
+    OperationalAdvertisingParameters & SetIncompleteCommissioning(bool v)
+    {
+        mIncompleteCommissioning = v;
+        return *this;
+    }
+    bool GetIncompleteCommissioning() const { return mIncompleteCommissioning; }
+
 private:
     PeerId mPeerId;
+    bool mIncompleteCommissioning = false;
 };
 
 class CommissionAdvertisingParameters : public BaseAdvertisingParams<CommissionAdvertisingParameters>

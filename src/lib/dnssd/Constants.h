@@ -40,12 +40,13 @@ inline constexpr size_t kHostNameMaxLength = 40;
  * Matter DNS service subtypes
  */
 
-inline constexpr size_t kSubTypeShortDiscriminatorMaxLength = 4;  // _S<dd>
-inline constexpr size_t kSubTypeLongDiscriminatorMaxLength  = 6;  // _L<dddd>
-inline constexpr size_t kSubTypeVendorIdMaxLength           = 7;  // _V<ddddd>
-inline constexpr size_t kSubTypeDeviceTypeMaxLength         = 12; // _T<dddddddddd>
-inline constexpr size_t kSubTypeCommissioningModeMaxLength  = 3;  // _CM
-inline constexpr size_t kSubTypeCompressedFabricIdMaxLength = 18; // _I<16-hex-digits>
+inline constexpr size_t kSubTypeShortDiscriminatorMaxLength      = 4;  // _S<dd>
+inline constexpr size_t kSubTypeLongDiscriminatorMaxLength       = 6;  // _L<dddd>
+inline constexpr size_t kSubTypeVendorIdMaxLength                = 7;  // _V<ddddd>
+inline constexpr size_t kSubTypeDeviceTypeMaxLength              = 12; // _T<dddddddddd>
+inline constexpr size_t kSubTypeCommissioningModeMaxLength       = 3;  // _CM
+inline constexpr size_t kSubTypeCompressedFabricIdMaxLength      = 18; // _I<16-hex-digits>
+inline constexpr size_t kSubTypeIncompleteCommissioningMaxLength = 3;  // _IC
 
 /*
  * Matter operational node service settings
@@ -53,7 +54,7 @@ inline constexpr size_t kSubTypeCompressedFabricIdMaxLength = 18; // _I<16-hex-d
 
 namespace Operational {
 
-#define SUBTYPES (std::initializer_list<size_t>{ kSubTypeCompressedFabricIdMaxLength })
+#define SUBTYPES (std::initializer_list<size_t>{ kSubTypeCompressedFabricIdMaxLength, kSubTypeIncompleteCommissioningMaxLength })
 
 inline constexpr size_t kInstanceNameMaxLength = 33; // <NodeId>-<FabricId> in hex (16 + 1 + 16)
 inline constexpr size_t kSubTypeMaxNumber      = SUBTYPES.size();

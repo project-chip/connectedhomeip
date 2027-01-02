@@ -38,6 +38,7 @@ static constexpr size_t kKeySessionActiveThresholdMaxLength      = 5; // [SAT] 0
 static constexpr System::Clock::Milliseconds32 kMaxRetryInterval = 3600000_ms32;
 static constexpr size_t kKeyTcpSupportedMaxLength                = 1;
 static constexpr size_t kKeyLongIdleTimeICDMaxLength             = 1;
+static constexpr size_t kKeyIncompleteCommissioningMaxLength     = 1;
 
 // Commissionable/commissioner node TXT entries
 static constexpr size_t kKeyLongDiscriminatorMaxLength    = 5;
@@ -81,6 +82,7 @@ enum class TxtFieldKey : uint8_t
 #if CHIP_DEVICE_CONFIG_ENABLE_JOINT_FABRIC
     kJointFabricMode,
 #endif // CHIP_DEVICE_CONFIG_ENABLE_JOINT_FABRIC
+    kIncompleteCommissioning,
     kCount,
 };
 
@@ -112,6 +114,7 @@ constexpr const TxtFieldInfo txtFieldInfo[static_cast<size_t>(TxtFieldKey::kCoun
 #if CHIP_DEVICE_CONFIG_ENABLE_JOINT_FABRIC
     { kKeyJointFabricModeMaxLength, TxtFieldKey::kJointFabricMode, TxtKeyUse::kCommission, "JF" },
 #endif // CHIP_DEVICE_CONFIG_ENABLE_JOINT_FABRIC
+    { kKeyIncompleteCommissioningMaxLength, TxtFieldKey::kIncompleteCommissioning, TxtKeyUse::kCommon, "IC" },
 };
 #ifdef CHIP_CONFIG_TEST
 

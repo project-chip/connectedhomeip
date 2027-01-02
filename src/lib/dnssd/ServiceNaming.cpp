@@ -140,6 +140,10 @@ CHIP_ERROR AddServiceSubtype(StringBuilderBase & builder, const DiscoveryFilter 
         builder.AddFormat("_I%08" PRIX32 "%08" PRIX32, static_cast<uint32_t>(filter.code >> 32),
                           static_cast<uint32_t>(filter.code));
         break;
+    case DiscoveryFilterType::kIncompleteCommissioning:
+        // No parameter, just "_IC"
+        requiredSize = snprintf(buffer, bufferLen, "_IC");
+        break;
     case DiscoveryFilterType::kNone:
         break;
     default:
