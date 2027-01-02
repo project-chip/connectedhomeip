@@ -7928,6 +7928,141 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     XCTAssertEqual(controller.concurrentSubscriptionPool.itemCount, baselinePoolItemCount);
 }
 
+#ifdef DEBUG
+// Puts a device that has a delegate into the state where it is Unsubscribed, has no ReadClient and no pending
+// reattempt, subscriptions are allowed and the controller is running. How a device ends up there in the field is
+// not known; skipSetupSubscription stands in for that step by making the delegate-added subscription setup do
+// nothing. Clearing it afterwards leaves nothing that would start a subscription.
+- (MTRDevice *)_idleDeviceWithDelegate:(MTRDeviceTestDelegateWithSubscriptionSetupOverride *)delegate queue:(dispatch_queue_t)queue
+{
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(kDeviceId1) controller:sController];
+
+    __block NSUInteger subscriptionSetupCount = 0;
+    delegate.skipSetupSubscription = YES;
+    delegate.onSubscriptionSetupStarted = ^{
+        subscriptionSetupCount++;
+    };
+    [device setDelegate:delegate queue:queue];
+    [self _waitForSubscriptionWorkOfDevice:device controller:sController];
+
+    __block BOOL reattempting = YES;
+    [sController syncRunOnWorkQueue:^{
+        reattempting = device.reattemptingSubscription;
+    } error:nil];
+    XCTAssertEqual(subscriptionSetupCount, 0u);
+    XCTAssertFalse(reattempting);
+    XCTAssertEqual([device _getInternalState], MTRInternalDeviceStateUnsubscribed);
+    delegate.onSubscriptionSetupStarted = nil;
+    return device;
+}
+
+- (void)test048r_MTRDeviceIdleWithDelegateSubscribesOnOperationalAdvertisement
+{
+    dispatch_queue_t queue = dispatch_queue_create("idle-device-queue", DISPATCH_QUEUE_SERIAL);
+    __auto_type * delegate = [[MTRDeviceTestDelegateWithSubscriptionSetupOverride alloc] init];
+    MTRDevice * device = [self _idleDeviceWithDelegate:delegate queue:queue];
+
+    XCTestExpectation * setupStarted = [self expectationWithDescription:@"Subscription setup started by the operational advertisement"];
+    setupStarted.assertForOverFulfill = NO;
+    delegate.onSubscriptionSetupStarted = ^{
+        [setupStarted fulfill];
+    };
+    XCTestExpectation * established = [self _expectationForSubscriptionEstablishedOfDevice:device delegate:delegate queue:queue description:@"Subscription established after the operational advertisement" onEstablished:nil];
+    delegate.skipSetupSubscription = NO;
+
+    // An operational advertisement for an idle device that has a delegate has to start a subscription.
+    [sController asyncDispatchToMatterQueue:^{
+        [device nodeMayBeAdvertisingOperational];
+    } errorHandler:nil];
+
+    [self waitForExpectations:@[ setupStarted ] timeout:kTimeoutInSeconds];
+    [self waitForExpectations:@[ established ] timeout:60];
+    [self _waitForSubscriptionWorkOfDevice:device controller:sController];
+    XCTAssertEqual([device _getInternalState], MTRInternalDeviceStateInitialSubscriptionEstablished);
+}
+
+- (void)test048t_MTRDeviceSuspendedDoesNotSubscribeOnOperationalAdvertisement
+{
+    dispatch_queue_t queue = dispatch_queue_create("idle-device-queue", DISPATCH_QUEUE_SERIAL);
+    __auto_type * delegate = [[MTRDeviceTestDelegate alloc] init];
+    MTRDevice * device = [self _subscribedDeviceWithNodeID:@(kDeviceId1) controller:sController delegate:delegate queue:queue];
+
+    [self addTeardownBlock:^{
+        [sController resume];
+    }];
+    XCTestExpectation * resetExpectation = [self expectationWithDescription:@"Subscription reset by controller suspend"];
+    __weak __auto_type weakDelegate = delegate;
+    delegate.onSubscriptionReset = ^{
+        weakDelegate.onSubscriptionReset = nil;
+        [resetExpectation fulfill];
+    };
+    [sController suspend];
+    [self waitForExpectations:@[ resetExpectation ] timeout:kTimeoutInSeconds];
+    [self _waitForSubscriptionWorkOfDevice:device controller:sController];
+    XCTAssertEqual([device _getInternalState], MTRInternalDeviceStateUnsubscribed);
+
+    XCTestExpectation * noSetup = [self expectationWithDescription:@"No subscription setup while suspended"];
+    noSetup.inverted = YES;
+    delegate.onSubscriptionSetupStarted = ^{
+        [noSetup fulfill];
+    };
+    [sController asyncDispatchToMatterQueue:^{
+        [device nodeMayBeAdvertisingOperational];
+    } errorHandler:nil];
+    [self waitForExpectations:@[ noSetup ] timeout:kTimeoutInSeconds];
+    [self _waitForSubscriptionWorkOfDevice:device controller:sController];
+    XCTAssertEqual([device _getInternalState], MTRInternalDeviceStateUnsubscribed);
+    delegate.onSubscriptionSetupStarted = nil;
+
+    XCTestExpectation * resubscribed = [self _expectationForSubscriptionEstablishedOfDevice:device delegate:delegate queue:queue description:@"Subscribed again after resume" onEstablished:nil];
+    [sController resume];
+    [self waitForExpectations:@[ resubscribed ] timeout:60];
+}
+
+- (void)test048u_MTRDeviceWithoutDelegateDoesNotSubscribeOnOperationalAdvertisement
+{
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(kDeviceId1) controller:sController];
+    XCTAssertEqual([device _getInternalState], MTRInternalDeviceStateUnsubscribed);
+
+    [sController asyncDispatchToMatterQueue:^{
+        [device nodeMayBeAdvertisingOperational];
+    } errorHandler:nil];
+    [self _waitForSubscriptionWorkOfDevice:device controller:sController];
+    [sController syncRunOnWorkQueue:^{
+        ;
+    } error:nil];
+    XCTAssertEqual([device _getInternalState], MTRInternalDeviceStateUnsubscribed);
+
+    // With no delegate there are no test hooks, so watch the state for a while instead.
+    __auto_type * left = [[XCTNSPredicateExpectation alloc] initWithPredicate:[NSPredicate predicateWithBlock:^BOOL(id _Nullable object, NSDictionary<NSString *, id> * _Nullable bindings) {
+        return [device _getInternalState] != MTRInternalDeviceStateUnsubscribed;
+    }] object:nil];
+    left.inverted = YES;
+    [self waitForExpectations:@[ left ] timeout:kTimeoutInSeconds];
+}
+
+- (void)test048v_MTRDeviceNotAllowedToSubscribeDoesNotSubscribeOnOperationalAdvertisement
+{
+    dispatch_queue_t queue = dispatch_queue_create("idle-device-queue", DISPATCH_QUEUE_SERIAL);
+    __auto_type * delegate = [[MTRDeviceTestDelegateWithSubscriptionSetupOverride alloc] init];
+    MTRDevice * device = [self _idleDeviceWithDelegate:delegate queue:queue];
+    // Keep subscription setup disallowed: the advertisement must not bypass that check.
+    delegate.skipSetupSubscription = YES;
+
+    XCTestExpectation * noSetup = [self expectationWithDescription:@"No subscription setup when not allowed"];
+    noSetup.inverted = YES;
+    delegate.onSubscriptionSetupStarted = ^{
+        [noSetup fulfill];
+    };
+    [sController asyncDispatchToMatterQueue:^{
+        [device nodeMayBeAdvertisingOperational];
+    } errorHandler:nil];
+    [self waitForExpectations:@[ noSetup ] timeout:kTimeoutInSeconds];
+    [self _waitForSubscriptionWorkOfDevice:device controller:sController];
+    XCTAssertEqual([device _getInternalState], MTRInternalDeviceStateUnsubscribed);
+}
+#endif // DEBUG
+
 - (void)test049_CorrectTimeOnDevice
 {
     MTRDeviceController * controller = [self createControllerOnTestFabric];
