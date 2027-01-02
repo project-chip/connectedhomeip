@@ -271,4 +271,82 @@ TEST_F(TestElectricalProtectionAlarmCluster, StartupStateNormalizedAgainstSuppor
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
 
+TEST_F(TestElectricalProtectionAlarmCluster, SetArcCauseReportsOnlyChanges)
+{
+    TestServerClusterContext context;
+    ElectricalProtectionAlarmCluster cluster(kEndpoint, AllFeaturesConfig());
+    ASSERT_EQ(cluster.Startup(context.Get()), CHIP_NO_ERROR);
+    ClusterTester tester(cluster);
+    auto & dirtyList = context.ChangeListener().DirtyList();
+    const ConcreteAttributePath arcCausePath(kEndpoint, ElectricalProtectionAlarm::Id, ArcCause::Id);
+
+    ArcCause::TypeInfo::DecodableType arcCause;
+    ASSERT_EQ(tester.ReadAttribute(ArcCause::Id, arcCause), CHIP_NO_ERROR);
+    EXPECT_TRUE(arcCause.IsNull());
+
+    const auto series = DataModel::MakeNullable(BitMask<ArcCauseBitmap>(ArcCauseBitmap::kSeries));
+    dirtyList.clear();
+    ASSERT_EQ(cluster.SetArcCause(series), CHIP_NO_ERROR);
+    ASSERT_EQ(dirtyList.size(), 1u);
+    EXPECT_EQ(dirtyList[0], arcCausePath);
+    ASSERT_EQ(tester.ReadAttribute(ArcCause::Id, arcCause), CHIP_NO_ERROR);
+    EXPECT_EQ(arcCause, series);
+    EXPECT_EQ(cluster.GetArcCause(), series);
+    EXPECT_FALSE(cluster.GetState().HasAny());
+
+    dirtyList.clear();
+    ASSERT_EQ(cluster.SetArcCause(series), CHIP_NO_ERROR);
+    EXPECT_TRUE(dirtyList.empty());
+
+    ASSERT_EQ(cluster.SetArcCause(DataModel::NullNullable), CHIP_NO_ERROR);
+    ASSERT_EQ(dirtyList.size(), 1u);
+    EXPECT_EQ(dirtyList[0], arcCausePath);
+    ASSERT_EQ(tester.ReadAttribute(ArcCause::Id, arcCause), CHIP_NO_ERROR);
+    EXPECT_TRUE(arcCause.IsNull());
+
+    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
+TEST_F(TestElectricalProtectionAlarmCluster, SetArcCauseRejectsReservedBits)
+{
+    TestServerClusterContext context;
+    ElectricalProtectionAlarmCluster cluster(kEndpoint, AllFeaturesConfig());
+    ASSERT_EQ(cluster.Startup(context.Get()), CHIP_NO_ERROR);
+
+    const auto allCauses = DataModel::MakeNullable(
+        BitMask<ArcCauseBitmap>(ArcCauseBitmap::kSeries, ArcCauseBitmap::kParallelToNeutral, ArcCauseBitmap::kParallelToGround));
+    ASSERT_EQ(cluster.SetArcCause(allCauses), CHIP_NO_ERROR);
+    context.ChangeListener().DirtyList().clear();
+
+    // Bit 3 is the first reserved bit.
+    EXPECT_EQ(cluster.SetArcCause(DataModel::MakeNullable(BitMask<ArcCauseBitmap>(static_cast<uint8_t>(0x09)))),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(cluster.GetArcCause(), allCauses);
+    EXPECT_TRUE(context.ChangeListener().DirtyList().empty());
+
+    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
+TEST_F(TestElectricalProtectionAlarmCluster, ArcCauseUnavailableWithoutArcFaultFeature)
+{
+    ElectricalProtectionAlarmCluster::StartupConfiguration config;
+    config.arcCause = DataModel::MakeNullable(BitMask<ArcCauseBitmap>(ArcCauseBitmap::kSeries));
+    config.featureMap.Set(Feature::kResidualCurrent);
+    config.supported.Set(AlarmBitmap::kResidualCurrentFault);
+    config.mask.Set(AlarmBitmap::kResidualCurrentFault);
+
+    TestServerClusterContext context;
+    ElectricalProtectionAlarmCluster cluster(kEndpoint, config);
+    ASSERT_EQ(cluster.Startup(context.Get()), CHIP_NO_ERROR);
+    context.ChangeListener().DirtyList().clear();
+    EXPECT_TRUE(cluster.GetArcCause().IsNull());
+
+    EXPECT_EQ(cluster.SetArcCause(DataModel::MakeNullable(BitMask<ArcCauseBitmap>(ArcCauseBitmap::kSeries))),
+              CHIP_ERROR_UNSUPPORTED_CHIP_FEATURE);
+    EXPECT_TRUE(cluster.GetArcCause().IsNull());
+    EXPECT_TRUE(context.ChangeListener().DirtyList().empty());
+
+    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
 } // namespace
