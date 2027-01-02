@@ -99,6 +99,7 @@ jobs:
               with:
                   filters: |
                       cirque_tests:
+                        - 'scripts/tests/cirque_tests.sh'
                         - 'src/test_driver/linux-cirque/**'
                         - '.github/workflows/unit_integration_test.yaml'
             - name: Run Cirque Python unit tests
