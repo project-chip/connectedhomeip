@@ -37,6 +37,21 @@ enum HeatingOp
     LeaveHeatingUnchanged
 };
 
+/**
+ * @brief Notified when the tank water temperature or the target water temperature or the heat demand
+ *        changes, so that the clusters exposing them (e.g. Thermostat LocalTemperature, OccupiedHeatingSetpoint and
+ *        ThermostatRunningState) can report it.
+ */
+class WaterTemperatureObserver
+{
+public:
+    virtual ~WaterTemperatureObserver() = default;
+
+    virtual void OnWaterTemperatureChanged(int16_t waterTemperature)             = 0;
+    virtual void OnTargetWaterTemperatureChanged(int16_t targetWaterTemperature) = 0;
+    virtual void OnHeatDemandChanged(bool heating)                               = 0;
+};
+
 // This is an application level delegate to handle operational state commands according to the specific business logic.
 class WaterHeaterManagementDelegate : public WaterHeaterManagement::Delegate
 {
@@ -48,6 +63,8 @@ public:
     void SetWaterHeaterManagementInstance(WaterHeaterManagement::Instance & instance);
 
     void SetWaterHeaterManufacturer(WaterHeaterManufacturer & WaterHeaterManufacturer);
+
+    void SetWaterTemperatureObserver(WaterTemperatureObserver * observer);
 
     /*********************************************************************************
      *
@@ -154,6 +171,8 @@ public:
      */
     void SetWaterTemperature(int16_t waterTemperature);
 
+    int16_t GetWaterTemperature() const { return mWaterTemperature; }
+
     /**
      * @brief Set the target water temperature of the tank
      *
@@ -168,6 +187,13 @@ public:
      *         code is returned if turning the heating on or off failed.
      */
     Protocols::InteractionModel::Status ChangeHeatingIfNecessary();
+
+    bool IsEmergencyBoostActive() const;
+
+    /**
+     * While heat is demanded, request the heat sources matching the current Boost and HeaterTypes.
+     */
+    Protocols::InteractionModel::Status UpdateHeatingSources();
 
     /**
      * @brief Static timer callback for when Boost timer expires.
@@ -249,6 +275,9 @@ private:
 
     // Pointer to the manufacturer specific object which understand the hardware
     WaterHeaterManufacturer * mpWaterHeaterManufacturer;
+
+    // Notified when mWaterTemperature or mTargetWaterTemperature changes
+    WaterTemperatureObserver * mpWaterTemperatureObserver = nullptr;
 
     // Target water temperature in 100ths of a C
     int16_t mTargetWaterTemperature;

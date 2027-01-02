@@ -18,8 +18,14 @@
 
 #include <app-common/zap-generated/ids/Attributes.h>
 #include <app-common/zap-generated/ids/Clusters.h>
+#include <app/MessageDef/StatusIB.h>
+#include <app/clusters/thermostat-server/CodegenIntegration.h>
 #include <app/clusters/water-heater-management-server/water-heater-management-server.h>
+#include <app/persistence/AttributePersistence.h>
+#include <app/server-cluster/ServerClusterContext.h>
+#include <app/server/Server.h>
 #include <lib/support/logging/CHIPLogging.h>
+#include <platform/CHIPDeviceLayer.h>
 
 #include <DeviceEnergyManagementDelegateImpl.h>
 #include <DeviceEnergyManagementManager.h>
@@ -75,6 +81,287 @@ std::unique_ptr<WaterHeaterManagementDelegate> gWaterHeaterMgmtDelegate;
 std::unique_ptr<WaterHeaterManagementInstance> gWaterHeaterMgmtInstance;
 std::unique_ptr<WaterHeaterManufacturer> gWaterHeaterManufacturer;
 
+using WaterHeaterThermostatCluster =
+    Thermostat::ThermostatCluster<Thermostat::Delegate, Thermostat::ThermostatHeatingSetpoints::Delegate>;
+
+// Heating-only Thermostat on the water heater endpoint. LocalTemperature is the tank water temperature and
+// OccupiedHeatingSetpoint is the tank's target temperature, kept in step with the Water Heater Management delegate.
+class WaterHeaterThermostatDelegate : public Thermostat::Delegate,
+                                      public Thermostat::ThermostatHeatingSetpoints::Delegate,
+                                      public WaterTemperatureObserver,
+                                      public WaterHeaterMode::ModeObserver
+{
+public:
+    static constexpr Thermostat::temperature kAbsMinHeatSetpointLimit = 0;
+    static constexpr Thermostat::temperature kAbsMaxHeatSetpointLimit = 10000;
+
+    void SetEndpointId(EndpointId endpointId) { mEndpointId = endpointId; }
+    Thermostat::temperature GetSetpoint() const { return mOccupiedHeatingSetpoint; }
+
+    // Thermostat::Delegate and Thermostat::ThermostatHeatingSetpoints::Delegate
+    CHIP_ERROR Startup(ServerClusterContext & context) override
+    {
+        mStorage = &context.attributeStorage;
+
+        AttributePersistence persistence(*mStorage);
+        persistence.LoadNativeEndianValue({ mEndpointId, Thermostat::Id, Thermostat::Attributes::OccupiedHeatingSetpoint::Id },
+                                          mOccupiedHeatingSetpoint, mOccupiedHeatingSetpoint);
+        persistence.LoadNativeEndianValue({ mEndpointId, Thermostat::Id, Thermostat::Attributes::SystemMode::Id }, mSystemMode,
+                                          mSystemMode);
+
+        if (gWaterHeaterMgmtDelegate)
+        {
+            gWaterHeaterMgmtDelegate->SetTargetWaterTemperature(mOccupiedHeatingSetpoint);
+        }
+        return CHIP_NO_ERROR;
+    }
+
+    void Shutdown(ClusterShutdownType) override { mStorage = nullptr; }
+
+    FabricTable & GetFabricTable() const override { return Server::GetInstance().GetFabricTable(); }
+
+    DataModel::Nullable<Thermostat::temperature> GetLocalTemperature() const override { return mLocalTemperature; }
+    Protocols::InteractionModel::Status SetLocalTemperature(DataModel::Nullable<Thermostat::temperature> localTemperature,
+                                                            bool & changed) override
+    {
+        changed           = (mLocalTemperature != localTemperature);
+        mLocalTemperature = localTemperature;
+        return Protocols::InteractionModel::Status::Success;
+    }
+
+    Thermostat::SystemModeEnum GetSystemMode() const override { return mSystemMode; }
+    Protocols::InteractionModel::Status SetSystemMode(Thermostat::SystemModeEnum systemMode, bool & changed) override
+    {
+        using Protocols::InteractionModel::Status;
+
+        changed = false;
+        VerifyOrReturnValue(systemMode == Thermostat::SystemModeEnum::kOff || systemMode == Thermostat::SystemModeEnum::kHeat,
+                            Status::ConstraintError);
+
+        Status status = Status::Success;
+        if (mReflectingWaterHeaterMode)
+        {
+            // The Water Heater Mode has already changed, so SystemMode follows it even if it cannot be stored
+            LogErrorOnFailure(StatusIB(StoreSystemMode(systemMode)).ToChipError());
+        }
+        else
+        {
+            VerifyOrReturnValue(gWaterHeaterMgmtDelegate && WaterHeaterMode::Instance() != nullptr, Status::InvalidInState);
+
+            // Stored before anything changes, so that a storage failure leaves the heater and SystemMode as they were
+            Status storeStatus = StoreSystemMode(systemMode);
+            VerifyOrReturnValue(storeStatus == Status::Success, storeStatus);
+
+            uint8_t currentMode = WaterHeaterMode::Instance()->GetCurrentMode();
+            uint8_t targetMode  = currentMode;
+            if (systemMode == Thermostat::SystemModeEnum::kOff)
+            {
+                targetMode = WaterHeaterMode::kModeOff;
+            }
+            else if (currentMode == WaterHeaterMode::kModeOff)
+            {
+                targetMode = mLastHeatingMode;
+            }
+
+            if (targetMode != currentMode)
+            {
+                mApplyingSystemMode = true;
+                status              = gWaterHeaterMgmtDelegate->SetWaterHeaterMode(targetMode);
+                mApplyingSystemMode = false;
+
+                if (status != Status::Success && WaterHeaterMode::Instance()->GetCurrentMode() != targetMode)
+                {
+                    LogErrorOnFailure(StatusIB(StoreSystemMode(mSystemMode)).ToChipError());
+                    return status;
+                }
+            }
+        }
+
+        changed     = (mSystemMode != systemMode);
+        mSystemMode = systemMode;
+
+        // The Mode can be applied and the heating still fail, and the cluster does not report a failed write
+        if (status != Status::Success && changed)
+        {
+            WaterHeaterThermostatCluster * cluster = Thermostat::FindClusterOnEndpoint<WaterHeaterThermostatCluster>(mEndpointId);
+            if (cluster != nullptr)
+            {
+                cluster->NotifyAttributeChanged(Thermostat::Attributes::SystemMode::Id);
+            }
+        }
+        return status;
+    }
+
+    Thermostat::ControlSequenceOfOperationEnum GetControlSequenceOfOperation() const override
+    {
+        return Thermostat::ControlSequenceOfOperationEnum::kHeatingOnly;
+    }
+    Protocols::InteractionModel::Status SetControlSequenceOfOperation(Thermostat::ControlSequenceOfOperationEnum sequence,
+                                                                      bool & changed) override
+    {
+        changed = false;
+        return sequence == Thermostat::ControlSequenceOfOperationEnum::kHeatingOnly
+            ? Protocols::InteractionModel::Status::Success
+            : Protocols::InteractionModel::Status::ConstraintError;
+    }
+
+    Protocols::InteractionModel::Status GetRunningMode(Thermostat::ThermostatRunningModeEnum &) const override
+    {
+        return Protocols::InteractionModel::Status::UnsupportedAttribute;
+    }
+    Protocols::InteractionModel::Status SetRunningMode(Thermostat::ThermostatRunningModeEnum, bool & changed) override
+    {
+        changed = false;
+        return Protocols::InteractionModel::Status::UnsupportedAttribute;
+    }
+    Protocols::InteractionModel::Status GetRunningState(BitMask<Thermostat::RelayStateBitmap> & runningState) const override
+    {
+        runningState = mRunningState;
+        return Protocols::InteractionModel::Status::Success;
+    }
+    Protocols::InteractionModel::Status SetRunningState(BitMask<Thermostat::RelayStateBitmap> runningState, bool & changed) override
+    {
+        changed       = (mRunningState != runningState);
+        mRunningState = runningState;
+        return Protocols::InteractionModel::Status::Success;
+    }
+    Protocols::InteractionModel::Status SetRemoteSensing(BitMask<Thermostat::RemoteSensingBitmap>, bool & changed) override
+    {
+        changed = false;
+        return Protocols::InteractionModel::Status::UnsupportedAttribute;
+    }
+
+    // Thermostat::ThermostatHeatingSetpoints::Delegate
+    Protocols::InteractionModel::Status GetOccupiedHeatingSetpoint(Thermostat::temperature & setpoint) const override
+    {
+        setpoint = mOccupiedHeatingSetpoint;
+        return Protocols::InteractionModel::Status::Success;
+    }
+    Protocols::InteractionModel::Status SetOccupiedHeatingSetpoint(Thermostat::temperature setpoint, bool & changed) override
+    {
+        changed = false;
+        VerifyOrReturnValue(StoreSetpoint(setpoint) == Protocols::InteractionModel::Status::Success,
+                            Protocols::InteractionModel::Status::Failure);
+
+        changed                  = (mOccupiedHeatingSetpoint != setpoint);
+        mOccupiedHeatingSetpoint = setpoint;
+        if (gWaterHeaterMgmtDelegate)
+        {
+            gWaterHeaterMgmtDelegate->SetTargetWaterTemperature(setpoint);
+        }
+        return Protocols::InteractionModel::Status::Success;
+    }
+    Protocols::InteractionModel::Status GetAbsMinHeatSetpointLimit(Thermostat::temperature & limit) const override
+    {
+        limit = kAbsMinHeatSetpointLimit;
+        return Protocols::InteractionModel::Status::Success;
+    }
+    Protocols::InteractionModel::Status GetAbsMaxHeatSetpointLimit(Thermostat::temperature & limit) const override
+    {
+        limit = kAbsMaxHeatSetpointLimit;
+        return Protocols::InteractionModel::Status::Success;
+    }
+
+    // WaterTemperatureObserver
+    void OnWaterTemperatureChanged(int16_t waterTemperature) override
+    {
+        WaterHeaterThermostatCluster * cluster = Thermostat::FindClusterOnEndpoint<WaterHeaterThermostatCluster>(mEndpointId);
+        if (cluster == nullptr)
+        {
+            mLocalTemperature = DataModel::MakeNullable(waterTemperature);
+            return;
+        }
+        LogErrorOnFailure(StatusIB(cluster->SetLocalTemperature(DataModel::MakeNullable(waterTemperature))).ToChipError());
+    }
+    void OnTargetWaterTemperatureChanged(int16_t targetWaterTemperature) override
+    {
+        VerifyOrReturn(mOccupiedHeatingSetpoint != targetWaterTemperature);
+        mOccupiedHeatingSetpoint = targetWaterTemperature;
+        LogErrorOnFailure(StatusIB(StoreSetpoint(targetWaterTemperature)).ToChipError());
+
+        WaterHeaterThermostatCluster * cluster = Thermostat::FindClusterOnEndpoint<WaterHeaterThermostatCluster>(mEndpointId);
+        VerifyOrReturn(cluster != nullptr);
+        cluster->NotifyAttributeChanged(Thermostat::Attributes::OccupiedHeatingSetpoint::Id);
+    }
+    void OnHeatDemandChanged(bool heating) override
+    {
+        BitMask<Thermostat::RelayStateBitmap> runningState;
+        runningState.Set(Thermostat::RelayStateBitmap::kHeat, heating);
+
+        WaterHeaterThermostatCluster * cluster = Thermostat::FindClusterOnEndpoint<WaterHeaterThermostatCluster>(mEndpointId);
+        if (cluster == nullptr)
+        {
+            mRunningState = runningState;
+            return;
+        }
+        LogErrorOnFailure(StatusIB(cluster->SetRunningState(runningState)).ToChipError());
+    }
+
+    // WaterHeaterMode::ModeObserver
+    void OnWaterHeaterModeChanged(uint8_t mode) override
+    {
+        if (mode != WaterHeaterMode::kModeOff)
+        {
+            mLastHeatingMode = mode;
+        }
+        VerifyOrReturn(!mApplyingSystemMode);
+
+        // The Mode cluster stores the new mode after this notification, so the heating is re-evaluated once it has.
+        LogErrorOnFailure(DeviceLayer::SystemLayer().ScheduleLambda([] {
+            if (gWaterHeaterMgmtDelegate)
+            {
+                LogErrorOnFailure(StatusIB(gWaterHeaterMgmtDelegate->ChangeHeatingIfNecessary()).ToChipError());
+            }
+        }));
+
+        Thermostat::SystemModeEnum systemMode =
+            (mode == WaterHeaterMode::kModeOff) ? Thermostat::SystemModeEnum::kOff : Thermostat::SystemModeEnum::kHeat;
+        VerifyOrReturn(mSystemMode != systemMode);
+
+        WaterHeaterThermostatCluster * cluster = Thermostat::FindClusterOnEndpoint<WaterHeaterThermostatCluster>(mEndpointId);
+        if (cluster == nullptr)
+        {
+            mSystemMode = systemMode;
+            LogErrorOnFailure(StatusIB(StoreSystemMode(systemMode)).ToChipError());
+            return;
+        }
+        mReflectingWaterHeaterMode = true;
+        LogErrorOnFailure(StatusIB(cluster->SetSystemMode(systemMode)).ToChipError());
+        mReflectingWaterHeaterMode = false;
+    }
+
+private:
+    EndpointId mEndpointId                                         = kInvalidEndpointId;
+    DataModel::Nullable<Thermostat::temperature> mLocalTemperature = DataModel::NullNullable;
+    Thermostat::SystemModeEnum mSystemMode                         = Thermostat::SystemModeEnum::kHeat;
+    Thermostat::temperature mOccupiedHeatingSetpoint               = 6000;
+    BitMask<Thermostat::RelayStateBitmap> mRunningState;
+    AttributePersistenceProvider * mStorage = nullptr;
+    uint8_t mLastHeatingMode                = WaterHeaterMode::kModeManual;
+    bool mApplyingSystemMode                = false;
+    bool mReflectingWaterHeaterMode         = false;
+
+    Protocols::InteractionModel::Status StoreSetpoint(Thermostat::temperature setpoint)
+    {
+        using Protocols::InteractionModel::Status;
+        VerifyOrReturnValue(mStorage != nullptr, Status::Success);
+        CHIP_ERROR err = AttributePersistence(*mStorage).StoreNativeEndianValue(
+            { mEndpointId, Thermostat::Id, Thermostat::Attributes::OccupiedHeatingSetpoint::Id }, setpoint);
+        return err == CHIP_NO_ERROR ? Status::Success : Status::Failure;
+    }
+
+    Protocols::InteractionModel::Status StoreSystemMode(Thermostat::SystemModeEnum systemMode)
+    {
+        using Protocols::InteractionModel::Status;
+        VerifyOrReturnValue(mStorage != nullptr, Status::Success);
+        CHIP_ERROR err = AttributePersistence(*mStorage).StoreNativeEndianValue(
+            { mEndpointId, Thermostat::Id, Thermostat::Attributes::SystemMode::Id }, systemMode);
+        return err == CHIP_NO_ERROR ? Status::Success : Status::Failure;
+    }
+};
+
+WaterHeaterThermostatDelegate gThermostatDelegate;
+
 /*
  *  @brief  Creates a Delegate and Instance for Water Heater Management cluster
  *
@@ -122,6 +409,14 @@ CHIP_ERROR WaterHeaterManagementInit(EndpointId endpointId)
     }
 
     gWaterHeaterMgmtDelegate->SetWaterHeaterManagementInstance(*gWaterHeaterMgmtInstance);
+    gWaterHeaterMgmtDelegate->SetWaterTemperatureObserver(&gThermostatDelegate);
+    gWaterHeaterMgmtDelegate->SetTargetWaterTemperature(gThermostatDelegate.GetSetpoint());
+    gThermostatDelegate.OnWaterTemperatureChanged(gWaterHeaterMgmtDelegate->GetWaterTemperature());
+    WaterHeaterMode::SetModeObserver(&gThermostatDelegate);
+    if (WaterHeaterMode::Instance() != nullptr)
+    {
+        gThermostatDelegate.OnWaterHeaterModeChanged(WaterHeaterMode::Instance()->GetCurrentMode());
+    }
 
     return CHIP_NO_ERROR;
 }
@@ -266,6 +561,17 @@ CHIP_ERROR EnergyManagementCommonClustersInit(chip::EndpointId endpointId)
 }
 
 } // namespace
+
+void MatterThermostatClusterInitCallback(EndpointId endpointId)
+{
+    gThermostatDelegate.SetEndpointId(endpointId);
+    Thermostat::ServerInit<WaterHeaterThermostatCluster>(endpointId, gThermostatDelegate, gThermostatDelegate);
+}
+
+void MatterThermostatClusterShutdownCallback(EndpointId endpointId, MatterClusterShutdownType shutdownType)
+{
+    Thermostat::ServerShutdown<WaterHeaterThermostatCluster>(endpointId, shutdownType);
+}
 
 DeviceEnergyManagement::DeviceEnergyManagementDelegate * GetDEMDelegate()
 {

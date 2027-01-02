@@ -28,8 +28,22 @@ namespace {
 
 ExampleWaterHeaterModeDelegate * gWaterHeaterModeDelegate = nullptr;
 ModeBase::Instance * gWaterHeaterModeInstance             = nullptr;
+ModeObserver * gModeObserver                              = nullptr;
 
 } // namespace
+
+void WaterHeaterMode::SetModeObserver(ModeObserver * observer)
+{
+    gModeObserver = observer;
+}
+
+void WaterHeaterMode::NotifyModeChanged(uint8_t mode)
+{
+    if (gModeObserver != nullptr)
+    {
+        gModeObserver->OnWaterHeaterModeChanged(mode);
+    }
+}
 
 CHIP_ERROR ExampleWaterHeaterModeDelegate::Init()
 {
@@ -39,6 +53,7 @@ CHIP_ERROR ExampleWaterHeaterModeDelegate::Init()
 // todo refactor code by making a parent class for all ModeInstance classes to reduce flash usage.
 void ExampleWaterHeaterModeDelegate::HandleChangeToMode(uint8_t NewMode, ModeBase::Commands::ChangeToModeResponse::Type & response)
 {
+    NotifyModeChanged(NewMode);
     response.status = to_underlying(ModeBase::StatusCode::kSuccess);
 }
 

@@ -30,6 +30,17 @@ constexpr uint8_t kModeOff    = 0;
 constexpr uint8_t kModeManual = 1;
 constexpr uint8_t kModeTimed  = 2;
 
+class ModeObserver
+{
+public:
+    virtual ~ModeObserver() = default;
+
+    virtual void OnWaterHeaterModeChanged(uint8_t mode) = 0;
+};
+
+void SetModeObserver(ModeObserver * observer);
+void NotifyModeChanged(uint8_t mode);
+
 /// This is an application level delegate to handle WaterHeaterMode commands according to the specific business logic.
 class ExampleWaterHeaterModeDelegate : public ModeBase::Delegate
 {
