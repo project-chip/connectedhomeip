@@ -33,8 +33,13 @@
 #include <app/data-model/Encode.h>
 #include <app/util/attribute-storage.h>
 #include <app/util/config.h>
+#include <crypto/CHIPCryptoPAL.h>
 #include <platform/CHIPDeviceConfig.h>
 #include <protocols/interaction_model/StatusCode.h>
+#include <system/SystemClock.h>
+
+#include <algorithm>
+#include <cstring>
 
 #if CHIP_DEVICE_CONFIG_APP_PLATFORM_ENABLED
 #include <app/app-platform/ContentAppPlatform.h>
@@ -66,6 +71,73 @@ static_assert(kAccountLoginDeletageTableSize <= kEmberInvalidEndpointIndex, "Acc
 namespace {
 
 Delegate * gDelegateTable[kAccountLoginDeletageTableSize] = { nullptr };
+
+// The spec requires a limit for GetSetupPIN and Login, to prevent brute force attacks: no more than 10 unique requests in a
+// 10 minute period. A request that repeats an earlier one is allowed and does not count again.
+class RequestLimiter
+{
+public:
+    // Returns false if the request exceeds the limit.
+    bool Allow(const CharSpan & tempAccountIdentifier, const CharSpan & setupPin)
+    {
+        uint64_t digest;
+        VerifyOrReturnValue(ComputeDigest(tempAccountIdentifier, setupPin, digest) == CHIP_NO_ERROR, false);
+
+        System::Clock::Timestamp now = System::SystemClock().GetMonotonicTimestamp();
+        Entry * begin                = mEntries;
+        Entry * end = std::remove_if(begin, begin + mCount, [now](const Entry & entry) { return now - entry.time >= kPeriod; });
+        mCount      = static_cast<size_t>(end - begin);
+
+        VerifyOrReturnValue(std::none_of(begin, end, [digest](const Entry & entry) { return entry.digest == digest; }), true);
+        VerifyOrReturnValue(mCount < kMaxRequests, false);
+        mEntries[mCount++] = { now, digest };
+        return true;
+    }
+
+    void Reset() { mCount = 0; }
+
+private:
+    static constexpr size_t kMaxRequests = 10;
+    static constexpr System::Clock::Seconds16 kPeriod{ 10 * 60 };
+
+    struct Entry
+    {
+        System::Clock::Timestamp time;
+        uint64_t digest; // Start of the SHA-256 of the identifier and the PIN.
+    };
+
+    static CHIP_ERROR ComputeDigest(const CharSpan & tempAccountIdentifier, const CharSpan & setupPin, uint64_t & digest)
+    {
+        const uint64_t identifierLength = tempAccountIdentifier.size();
+        uint8_t hash[Crypto::kSHA256_Hash_Length];
+        MutableByteSpan hashSpan(hash);
+
+        Crypto::Hash_SHA256_stream stream;
+        ReturnErrorOnFailure(stream.Begin());
+        ReturnErrorOnFailure(
+            stream.AddData(ByteSpan(reinterpret_cast<const uint8_t *>(&identifierLength), sizeof(identifierLength))));
+        ReturnErrorOnFailure(
+            stream.AddData(ByteSpan(Uint8::from_const_char(tempAccountIdentifier.data()), tempAccountIdentifier.size())));
+        ReturnErrorOnFailure(stream.AddData(ByteSpan(Uint8::from_const_char(setupPin.data()), setupPin.size())));
+        ReturnErrorOnFailure(stream.Finish(hashSpan));
+        memcpy(&digest, hash, sizeof(digest));
+        return CHIP_NO_ERROR;
+    }
+
+    Entry mEntries[kMaxRequests];
+    size_t mCount = 0;
+};
+
+RequestLimiter gGetSetupPinLimiters[kAccountLoginDeletageTableSize];
+RequestLimiter gLoginLimiters[kAccountLoginDeletageTableSize];
+
+bool IsRequestAllowed(RequestLimiter (&limiters)[kAccountLoginDeletageTableSize], EndpointId endpoint,
+                      const CharSpan & tempAccountIdentifier, const CharSpan & setupPin = CharSpan())
+{
+    uint16_t ep =
+        emberAfGetClusterServerEndpointIndex(endpoint, AccountLogin::Id, MATTER_DM_ACCOUNT_LOGIN_CLUSTER_SERVER_ENDPOINT_COUNT);
+    return ep < kAccountLoginDeletageTableSize && limiters[ep].Allow(tempAccountIdentifier, setupPin);
+}
 
 Delegate * GetDelegate(EndpointId endpoint)
 {
@@ -108,6 +180,8 @@ void SetDefaultDelegate(EndpointId endpoint, Delegate * delegate)
     if (ep < kAccountLoginDeletageTableSize)
     {
         gDelegateTable[ep] = delegate;
+        gGetSetupPinLimiters[ep].Reset();
+        gLoginLimiters[ep].Reset();
     }
     else
     {
@@ -195,6 +269,7 @@ bool emberAfAccountLoginClusterGetSetupPINCallback(app::CommandHandler * command
 
     Delegate * delegate = GetDelegate(endpoint);
     VerifyOrExit(isDelegateNull(delegate, endpoint) != true, err = CHIP_ERROR_INCORRECT_STATE);
+    VerifyOrExit(IsRequestAllowed(gGetSetupPinLimiters, endpoint, tempAccountIdentifier), err = CHIP_ERROR_ACCESS_DENIED);
 
     {
         delegate->HandleGetSetupPin(responder, tempAccountIdentifier);
@@ -254,6 +329,8 @@ bool emberAfAccountLoginClusterLoginCallback(app::CommandHandler * command, cons
         command->AddStatus(commandPath, Status::ConstraintError);
         return true;
     }
+
+    VerifyOrExit(IsRequestAllowed(gLoginLimiters, endpoint, tempAccountIdentifier, setupPin), err = CHIP_ERROR_ACCESS_DENIED);
 
     if (!delegate->HandleLogin(tempAccountIdentifier, setupPin, nodeId))
     {
