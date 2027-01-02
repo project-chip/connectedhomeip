@@ -521,8 +521,35 @@ kotlin_library("kotlin_matter_controller") {
   }
 }
 
+android_library("chip_device_controller_ble_connection_test") {
+  output_name = "ChipDeviceControllerBleConnectionTest.jar"
+
+  deps = [
+    ":android_chip_im",
+    ":java",
+    "${chip_root}/third_party/java_deps:annotation",
+    "${chip_root}/third_party/java_deps:junit-4",
+  ]
+
+  sources = [
+    "tests/chip/devicecontroller/ChipDeviceControllerBleConnectionTest.java",
+  ]
+
+  if (matter_enable_java_compilation) {
+    deps += [
+      "${chip_root}/third_party/java_deps:json",
+      "${chip_root}/third_party/java_deps/stub_src",
+    ]
+  } else {
+    deps += [ ":android" ]
+  }
+
+  javac_flags = [ "-Xlint:deprecation" ]
+}
+
 group("unit_tests") {
   deps = [
+    ":chip_device_controller_ble_connection_test",
     ":chipcluster_test",
     ":json_to_tlv_to_json_test",
     ":onboardingpayload_manual_code_test",

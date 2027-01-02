@@ -207,7 +207,7 @@ private:
     // Close functions:
     void DoCloseCallback(uint8_t state, uint8_t flags, CHIP_ERROR err);
     void FinalizeClose(uint8_t state, uint8_t flags, CHIP_ERROR err);
-    void ReleaseBleConnection();
+    static void ReleaseBleConnection(BleLayer * ble, BLE_CONNECTION_OBJECT connObj, bool autoClose);
     void Free();
     void FreeBtpEngine();
 

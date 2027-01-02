@@ -39,9 +39,9 @@ import android.os.Looper;
 import android.os.Message;
 import android.os.ParcelUuid;
 import android.util.Log;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.UUID;
 
 public class AndroidBleManager implements BleManager {
@@ -73,10 +73,11 @@ public class AndroidBleManager implements BleManager {
     }
   }
 
-  private final List<BluetoothGatt> mConnections;
-  private BleCallback mBleCallback;
+  private final Map<Integer, BluetoothGatt> mConnections;
+  private int mNextConnectionId = 1;
+  private volatile BleCallback mBleCallback;
   private BluetoothGattCallback mGattCallback;
-  private AndroidChipPlatform mPlatform;
+  private volatile AndroidChipPlatform mPlatform;
 
   private Context mContext;
   private BluetoothAdapter mBluetoothAdapter;
@@ -109,7 +110,7 @@ public class AndroidBleManager implements BleManager {
   }
 
   public AndroidBleManager() {
-    mConnections = new ArrayList<>(INITIAL_CONNECTIONS);
+    mConnections = new HashMap<>(INITIAL_CONNECTIONS);
 
     mGattCallback = new AndroidBluetoothGattCallback();
   }
@@ -123,7 +124,10 @@ public class AndroidBleManager implements BleManager {
         connId = getConnId(gatt);
         if (connId > 0) {
           Log.d(TAG, "onConnectionStateChange Disconnected");
-          mPlatform.handleConnectionError(connId);
+          AndroidChipPlatform platform = mPlatform;
+          if (platform != null) {
+            platform.handleConnectionError(connId);
+          }
         } else {
           Log.e(TAG, "onConnectionStateChange disconnected: no active connection");
         }
@@ -220,39 +224,39 @@ public class AndroidBleManager implements BleManager {
 
   @Override
   public synchronized int addConnection(BluetoothGatt bleGatt) {
-    int connIndex = 0;
-    while (connIndex < mConnections.size()) {
-      if (mConnections.get(connIndex) == null) {
-        mConnections.set(connIndex, bleGatt);
-        return connIndex + 1;
-      }
-      connIndex++;
+    if (bleGatt == null) {
+      Log.e(TAG, "Tried to add null BLE connection");
+      return 0;
     }
-    mConnections.add(connIndex, bleGatt);
-    return connIndex + 1;
+    int connId = mNextConnectionId;
+    while (connId <= 0 || mConnections.containsKey(connId)) {
+      connId = (connId == Integer.MAX_VALUE) ? 1 : (connId + 1);
+    }
+    mNextConnectionId = (connId == Integer.MAX_VALUE) ? 1 : (connId + 1);
+    mConnections.put(connId, bleGatt);
+    return connId;
+  }
+
+  private synchronized BluetoothGatt takeConnection(int connId) {
+    return mConnections.remove(connId);
   }
 
   @Override
   public synchronized BluetoothGatt removeConnection(int connId) {
-    int connIndex = connId - 1;
-    if (connIndex >= 0 && connIndex < mConnections.size()) {
-      // Set to null, rather than remove, so that other indexes are unchanged.
-      return mConnections.set(connIndex, null);
-    } else {
+    BluetoothGatt gatt = mConnections.remove(connId);
+    if (gatt == null) {
       Log.e(TAG, "Trying to remove unknown connId " + connId);
-      return null;
     }
+    return gatt;
   }
 
   @Override
   public synchronized BluetoothGatt getConnection(int connId) {
-    int connIndex = connId - 1;
-    if (connIndex >= 0 && connIndex < mConnections.size()) {
-      return mConnections.get(connIndex);
-    } else {
+    BluetoothGatt gatt = mConnections.get(connId);
+    if (gatt == null) {
       Log.e(TAG, "Unknown connId " + connId);
-      return null;
     }
+    return gatt;
   }
 
   @Override
@@ -271,14 +275,13 @@ public class AndroidBleManager implements BleManager {
   }
 
   private synchronized int getConnId(BluetoothGatt gatt) {
-    // Find callback given gatt
-    int connIndex = 0;
-    while (connIndex < mConnections.size()) {
-      BluetoothGatt inGatt = mConnections.get(connIndex);
-      if (inGatt == gatt && gatt != null) {
-        return connIndex + 1;
+    if (gatt == null) {
+      return 0;
+    }
+    for (Map.Entry<Integer, BluetoothGatt> entry : mConnections.entrySet()) {
+      if (entry.getValue() == gatt) {
+        return entry.getKey();
       }
-      connIndex++;
     }
     return 0;
   }
@@ -385,12 +388,12 @@ public class AndroidBleManager implements BleManager {
 
   @Override
   public boolean onCloseConnection(int connId) {
-    BluetoothGatt bluetoothGatt = getConnection(connId);
+    BluetoothGatt bluetoothGatt = takeConnection(connId);
     if (bluetoothGatt != null) {
       bluetoothGatt.close();
-      removeConnection(connId);
-      if (mBleCallback != null) {
-        mBleCallback.onCloseBleComplete(connId);
+      BleCallback callback = mBleCallback;
+      if (callback != null) {
+        callback.onCloseBleComplete(connId);
       }
     } else {
       Log.i(TAG, "Tried to close BLE connection, but connection was not found.");
@@ -449,11 +452,11 @@ public class AndroidBleManager implements BleManager {
 
   @Override
   public void onNotifyChipConnectionClosed(int connId) {
-    BluetoothGatt gatt = getConnection(connId);
+    BluetoothGatt gatt = takeConnection(connId);
     if (gatt != null) {
-      removeConnection(connId);
-      if (mBleCallback != null) {
-        mBleCallback.onNotifyChipConnectionClosed(connId);
+      BleCallback callback = mBleCallback;
+      if (callback != null) {
+        callback.onNotifyChipConnectionClosed(connId);
       }
     } else {
       Log.i(TAG, "Tried to notify connection closed, but BLE connection was not found.");

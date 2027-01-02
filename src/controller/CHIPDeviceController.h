@@ -913,7 +913,13 @@ private:
     // Stores the PASE session address to use as fallback during operational discovery
     Optional<AddressResolve::ResolveResult> mFallbackOperationalResolveResult;
 
-    bool mRunCommissioningAfterConnection = false;
+    enum class PendingCommissioning : uint8_t
+    {
+        kNone,
+        kBle,
+        kNonBle,
+    };
+    PendingCommissioning mPendingCommissioning = PendingCommissioning::kNone;
     Internal::InvokeCancelFn mInvokeCancelFn;
     Internal::WriteCancelFn mWriteCancelFn;
 

@@ -14,6 +14,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -573,6 +574,7 @@ public:
     unsigned invalidUses    = 0;
     CHIP_ERROR cancelResult = CHIP_NO_ERROR;
     std::unique_ptr<DeviceLayer::Internal::BluezConnection> closingConnection;
+    std::function<void(BLE_CONNECTION_OBJECT)> onCloseConnection;
     SetupDiscriminator discriminator;
     bool active = false;
 
@@ -644,6 +646,12 @@ private:
         auto & connection = Use(object);
         ++connection.closes;
         connection.retired = true;
+        if (onCloseConnection)
+        {
+            auto callback     = std::move(onCloseConnection);
+            onCloseConnection = nullptr;
+            callback(object);
+        }
         if (closingConnection)
         {
             CHIP_ERROR error = closingConnection->CloseConnection();
@@ -673,6 +681,55 @@ class FallbackCredentials : public OperationalCredentialsDelegate
     {
         return CHIP_ERROR_NOT_IMPLEMENTED;
     }
+};
+
+class CallbackPairingDelegate : public DevicePairingDelegate
+{
+public:
+    using DevicePairingDelegate::OnPairingComplete;
+
+    explicit CallbackPairingDelegate(DeviceCommissioner & commissioner) : mCommissioner(commissioner)
+    {
+        mCommissioner.RegisterPairingDelegate(this);
+    }
+    ~CallbackPairingDelegate() override { mCommissioner.RegisterPairingDelegate(nullptr); }
+
+    std::function<void(CHIP_ERROR)> onPairingComplete;
+    std::function<void(PeerId, CommissioningStage)> onCommissioningStageStart;
+    std::function<void(NodeId, CHIP_ERROR)> onCommissioningComplete;
+
+    void OnPairingComplete(CHIP_ERROR error) override
+    {
+        if (onPairingComplete)
+        {
+            auto callback     = std::move(onPairingComplete);
+            onPairingComplete = nullptr;
+            callback(error);
+        }
+    }
+
+    void OnCommissioningStageStart(PeerId peerId, CommissioningStage stageStarting) override
+    {
+        if (onCommissioningStageStart)
+        {
+            auto callback             = std::move(onCommissioningStageStart);
+            onCommissioningStageStart = nullptr;
+            callback(peerId, stageStarting);
+        }
+    }
+
+    void OnCommissioningComplete(NodeId deviceId, CHIP_ERROR error) override
+    {
+        if (onCommissioningComplete)
+        {
+            auto callback           = std::move(onCommissioningComplete);
+            onCommissioningComplete = nullptr;
+            callback(deviceId, error);
+        }
+    }
+
+private:
+    DeviceCommissioner & mCommissioner;
 };
 
 class TestBleFallback : public ::testing::Test
@@ -749,6 +806,14 @@ public:
         SetupDiscriminator discriminator;
         discriminator.SetLongValue(kDiscriminator);
         return params.SetPeerAddress(Transport::PeerAddress::BLE()).SetSetupPINCode(20202021).SetSetupDiscriminator(discriminator);
+    }
+
+    RendezvousParameters UdpParameters()
+    {
+        Inet::IPAddress loopback;
+        EXPECT_TRUE(Inet::IPAddress::FromString("::1", loopback));
+        RendezvousParameters params;
+        return params.SetPeerAddress(Transport::PeerAddress::UDP(loopback, 9)).SetSetupPINCode(20202021);
     }
 
     void BeginUdp(DeviceCommissioner & commissioner)
@@ -1656,6 +1721,770 @@ TEST_F(TestBleFallback, LinuxFactoryShutdownWithQueuedCancelledCompletion)
     EXPECT_EQ(layer->CancelBleIncompleteConnection(&newCallbacks), CHIP_NO_ERROR);
     BLEManagerImplTestAccess::RestorePeripheral(BLEMgrImpl());
 }
+
+TEST_F(TestBleFallback, CloseBleConnectionReleasesIdleCommissioneeAndClosesEndpoint)
+{
+    Testing::DeviceCommissionerTestAccess access(&state->commissioner);
+
+    auto firstParams = Parameters();
+    firstParams.SetConnectionObject(state->discarded.Object());
+    ASSERT_EQ(state->commissioner.EstablishPASEConnection(1, firstParams), CHIP_NO_ERROR);
+    ASSERT_EQ(access.CompletePASEForTest(1, 1), CHIP_NO_ERROR);
+    ASSERT_TRUE(access.HasBleCommissionee());
+    EXPECT_EQ(state->discarded.closes, 0u);
+
+    state->commissioner.CloseBleConnection();
+
+    EXPECT_EQ(state->discarded.closes, 1u);
+    EXPECT_FALSE(access.HasBleCommissionee());
+
+    auto retryParams = Parameters();
+    retryParams.SetConnectionObject(state->fresh.Object());
+    ASSERT_EQ(state->commissioner.EstablishPASEConnection(1, retryParams), CHIP_NO_ERROR);
+    EXPECT_EQ(access.GetPASEConnectionObject(), state->fresh.Object());
+    EXPECT_GT(state->fresh.writes, 0u);
+    EXPECT_EQ(state->fresh.closes, 0u);
+}
+
+TEST_F(TestBleFallback, ExplicitBleConnectionReplacesRetainedCommissioneeSameNodeId)
+{
+    Testing::DeviceCommissionerTestAccess access(&state->commissioner);
+
+    auto firstParams = Parameters();
+    firstParams.SetConnectionObject(state->discarded.Object());
+    ASSERT_EQ(state->commissioner.EstablishPASEConnection(1, firstParams), CHIP_NO_ERROR);
+    ASSERT_EQ(access.CompletePASEForTest(1, 1), CHIP_NO_ERROR);
+    ASSERT_TRUE(access.HasBleCommissionee());
+    EXPECT_EQ(state->discarded.closes, 0u);
+
+    auto retryParams = Parameters();
+    retryParams.SetConnectionObject(state->fresh.Object());
+    ASSERT_EQ(state->commissioner.EstablishPASEConnection(1, retryParams), CHIP_NO_ERROR);
+
+    EXPECT_EQ(state->discarded.closes, 1u);
+    EXPECT_EQ(access.GetPASEConnectionObject(), state->fresh.Object());
+    EXPECT_GT(state->fresh.writes, 0u);
+    EXPECT_EQ(state->fresh.closes, 0u);
+}
+
+TEST_F(TestBleFallback, PairDeviceReleasesBleConnectionWhenCommissionFailsSynchronously)
+{
+    Testing::DeviceCommissionerTestAccess access(&state->commissioner);
+
+    auto firstParams = Parameters();
+    firstParams.SetConnectionObject(state->discarded.Object());
+    const uint8_t shortCsrNonce[1] = { 0 };
+    CommissioningParameters invalidCommissioningParams;
+    invalidCommissioningParams.SetCSRNonce(ByteSpan(shortCsrNonce));
+
+    EXPECT_NE(state->commissioner.PairDevice(1, firstParams, invalidCommissioningParams), CHIP_NO_ERROR);
+    EXPECT_EQ(state->discarded.closes, 1u);
+    EXPECT_FALSE(access.HasBleCommissionee());
+    EXPECT_FALSE(access.HasPASERendezvousParameters());
+    EXPECT_EQ(access.GetPASEConnectionObject(), BLE_CONNECTION_UNINITIALIZED);
+
+    auto retryParams = Parameters();
+    retryParams.SetConnectionObject(state->fresh.Object());
+    CommissioningParameters validCommissioningParams;
+    EXPECT_EQ(state->commissioner.PairDevice(1, retryParams, validCommissioningParams), CHIP_NO_ERROR);
+    EXPECT_EQ(access.GetPASEConnectionObject(), state->fresh.Object());
+    EXPECT_GT(state->fresh.writes, 0u);
+    EXPECT_EQ(state->fresh.closes, 0u);
+}
+
+TEST_F(TestBleFallback, TwoArgPairDeviceReleasesBleConnectionWhenCommissionFailsSynchronously)
+{
+    Testing::DeviceCommissionerTestAccess access(&state->commissioner);
+    access.SetCommissioningStage(CommissioningStage::kWiFiNetworkSetup);
+
+    auto firstParams = Parameters();
+    firstParams.SetConnectionObject(state->discarded.Object());
+
+    EXPECT_EQ(state->commissioner.PairDevice(1, firstParams), CHIP_ERROR_INCORRECT_STATE);
+    EXPECT_EQ(state->discarded.closes, 1u);
+    EXPECT_FALSE(access.HasBleCommissionee());
+    EXPECT_FALSE(access.HasPASERendezvousParameters());
+    EXPECT_EQ(access.GetPASEConnectionObject(), BLE_CONNECTION_UNINITIALIZED);
+
+    access.SetCommissioningStage(CommissioningStage::kSecurePairing);
+    auto retryParams = Parameters();
+    retryParams.SetConnectionObject(state->fresh.Object());
+    EXPECT_EQ(state->commissioner.PairDevice(1, retryParams), CHIP_NO_ERROR);
+    EXPECT_EQ(access.GetPASEConnectionObject(), state->fresh.Object());
+    EXPECT_GT(state->fresh.writes, 0u);
+    EXPECT_EQ(state->fresh.closes, 0u);
+}
+
+TEST_F(TestBleFallback, ReentrantCloseBleConnectionDuringReleaseDoesNotDoubleFree)
+{
+    Testing::DeviceCommissionerTestAccess access(&state->commissioner);
+
+    auto firstParams = Parameters();
+    firstParams.SetConnectionObject(state->discarded.Object());
+    ASSERT_EQ(state->commissioner.EstablishPASEConnection(1, firstParams), CHIP_NO_ERROR);
+    ASSERT_EQ(access.CompletePASEForTest(1, 1), CHIP_NO_ERROR);
+    ASSERT_TRUE(access.HasBleCommissionee());
+
+    CHIP_ERROR reentrantPaseErr  = CHIP_ERROR_INTERNAL;
+    state->ble.onCloseConnection = [this, &reentrantPaseErr](BLE_CONNECTION_OBJECT) {
+        // Re-entrantly calling CloseBleConnection() must not double-free the commissionee pool entry.
+        state->commissioner.CloseBleConnection();
+        auto retryParams = Parameters();
+        retryParams.SetConnectionObject(state->fresh.Object());
+        reentrantPaseErr = state->commissioner.EstablishPASEConnection(1, retryParams);
+    };
+
+    state->commissioner.CloseBleConnection();
+
+    EXPECT_EQ(reentrantPaseErr, CHIP_NO_ERROR);
+    EXPECT_EQ(state->discarded.closes, 1u);
+    EXPECT_EQ(state->fresh.closes, 0u);
+    EXPECT_GT(state->fresh.writes, 0u);
+    EXPECT_EQ(access.GetPASEConnectionObject(), state->fresh.Object());
+}
+
+TEST_F(TestBleFallback, CloseBleConnectionDoesNotFreeProxyDuringActiveOperationalStage)
+{
+    Testing::DeviceCommissionerTestAccess access(&state->commissioner);
+
+    auto firstParams = Parameters();
+    firstParams.SetConnectionObject(state->discarded.Object());
+    ASSERT_EQ(state->commissioner.EstablishPASEConnection(1, firstParams), CHIP_NO_ERROR);
+    ASSERT_EQ(access.CompletePASEForTest(1, 1), CHIP_NO_ERROR);
+    ASSERT_TRUE(access.HasBleCommissionee());
+
+    // During kSendComplete / kICDSendStayActive, mDeviceBeingCommissioned points to an operational
+    // proxy (not the BLE proxy), while AutoCommissioner still references the BLE proxy.
+    access.SetCommissioningStage(CommissioningStage::kSendComplete);
+    state->commissioner.CloseBleConnection();
+
+    EXPECT_TRUE(access.HasBleCommissionee());
+    EXPECT_EQ(state->discarded.closes, 1u);
+
+    access.SetCommissioningStage(CommissioningStage::kSecurePairing);
+}
+
+TEST_F(TestBleFallback, EstablishPASEConnectionRejectsActiveBleCommissioning)
+{
+    Testing::DeviceCommissionerTestAccess access(&state->commissioner);
+
+    auto firstParams = Parameters();
+    firstParams.SetConnectionObject(state->discarded.Object());
+    ASSERT_EQ(state->commissioner.EstablishPASEConnection(1, firstParams), CHIP_NO_ERROR);
+    ASSERT_EQ(access.CompletePASEForTest(1, 1), CHIP_NO_ERROR);
+    auto * bleProxy = access.GetBleCommissionee();
+    ASSERT_NE(bleProxy, nullptr);
+
+    auto retryParams = Parameters();
+    retryParams.SetConnectionObject(state->fresh.Object());
+
+    // Case 1: BLE proxy is actively being commissioned.
+    access.SetDeviceBeingCommissioned(bleProxy);
+    access.SetCommissioningStage(CommissioningStage::kWiFiNetworkSetup);
+    EXPECT_EQ(state->commissioner.EstablishPASEConnection(1, retryParams), CHIP_ERROR_INCORRECT_STATE);
+    EXPECT_EQ(state->discarded.closes, 0u);
+    EXPECT_TRUE(access.HasBleCommissionee());
+
+    // Case 2: Operational stage where mDeviceBeingCommissioned is not the BLE proxy, but stage != kSecurePairing.
+    access.SetDeviceBeingCommissioned(nullptr);
+    access.SetCommissioningStage(CommissioningStage::kICDSendStayActive);
+    EXPECT_EQ(state->commissioner.EstablishPASEConnection(1, retryParams), CHIP_ERROR_INCORRECT_STATE);
+    EXPECT_EQ(state->discarded.closes, 0u);
+    EXPECT_TRUE(access.HasBleCommissionee());
+
+    access.SetCommissioningStage(CommissioningStage::kSecurePairing);
+}
+
+TEST_F(TestBleFallback, SameActiveBleConnectionReusesRetainedCommissioneeWithoutClosing)
+{
+    Testing::DeviceCommissionerTestAccess access(&state->commissioner);
+
+    auto firstParams = Parameters();
+    firstParams.SetConnectionObject(state->discarded.Object());
+    ASSERT_EQ(state->commissioner.EstablishPASEConnection(1, firstParams), CHIP_NO_ERROR);
+    ASSERT_EQ(access.CompletePASEForTest(1, 1), CHIP_NO_ERROR);
+    ASSERT_TRUE(access.HasBleCommissionee());
+    EXPECT_EQ(state->discarded.closes, 0u);
+
+    auto sameConnParams = Parameters();
+    sameConnParams.SetConnectionObject(state->discarded.Object());
+    ASSERT_EQ(state->commissioner.EstablishPASEConnection(1, sameConnParams), CHIP_NO_ERROR);
+
+    EXPECT_EQ(state->discarded.closes, 0u);
+    EXPECT_TRUE(access.HasBleCommissionee());
+}
+
+TEST_F(TestBleFallback, PairDeviceByDiscriminatorClearsDiscoveryParametersWhenCommissionFailsSynchronously)
+{
+    Testing::DeviceCommissionerTestAccess access(&state->commissioner);
+
+    auto params                    = Parameters();
+    const uint8_t shortCsrNonce[1] = { 0 };
+    CommissioningParameters invalidCommissioningParams;
+    invalidCommissioningParams.SetCSRNonce(ByteSpan(shortCsrNonce));
+
+    EXPECT_NE(state->commissioner.PairDevice(1, params, invalidCommissioningParams), CHIP_NO_ERROR);
+    EXPECT_FALSE(access.HasBleCommissionee());
+    EXPECT_FALSE(access.HasPASERendezvousParameters());
+    EXPECT_FALSE(access.HasBleDiscoveryRendezvousParameters());
+    EXPECT_EQ(state->ble.cancellations, 1u);
+}
+
+TEST_F(TestBleFallback, OnPairingCompleteWithPendingCommissioningKeepsBleProxyAlive)
+{
+    Testing::DeviceCommissionerTestAccess access(&state->commissioner);
+    CallbackPairingDelegate delegate(state->commissioner);
+
+    auto firstParams = Parameters();
+    firstParams.SetConnectionObject(state->discarded.Object());
+    ASSERT_EQ(state->commissioner.PairDevice(1, firstParams), CHIP_NO_ERROR);
+    auto * bleProxy = access.GetBleCommissionee();
+    ASSERT_NE(bleProxy, nullptr);
+
+    bool callbackRan           = false;
+    CHIP_ERROR reentrantErr    = CHIP_NO_ERROR;
+    bool proxyAliveAfterPase   = false;
+    bool proxyAliveAfterClose  = false;
+    unsigned closesInCallback  = 0;
+    delegate.onPairingComplete = [&](CHIP_ERROR error) {
+        callbackRan = true;
+        EXPECT_EQ(error, CHIP_NO_ERROR);
+        auto retryParams = Parameters();
+        retryParams.SetConnectionObject(state->fresh.Object());
+        reentrantErr        = state->commissioner.EstablishPASEConnection(1, retryParams);
+        proxyAliveAfterPase = (access.GetBleCommissionee() == bleProxy);
+        state->commissioner.CloseBleConnection();
+        proxyAliveAfterClose = (access.GetBleCommissionee() == bleProxy);
+        closesInCallback     = state->discarded.closes;
+    };
+
+    ASSERT_EQ(access.CompletePASEForTest(1, 1), CHIP_NO_ERROR);
+
+    EXPECT_TRUE(callbackRan);
+    EXPECT_EQ(reentrantErr, CHIP_ERROR_INCORRECT_STATE);
+    EXPECT_TRUE(proxyAliveAfterPase);
+    EXPECT_TRUE(proxyAliveAfterClose);
+    EXPECT_EQ(closesInCallback, 1u);
+    EXPECT_EQ(state->fresh.writes, 0u);
+}
+
+TEST_F(TestBleFallback, OnCommissioningStageStartKeepsBleProxyAlive)
+{
+    Testing::DeviceCommissionerTestAccess access(&state->commissioner);
+    CallbackPairingDelegate delegate(state->commissioner);
+
+    auto firstParams = Parameters();
+    firstParams.SetConnectionObject(state->discarded.Object());
+    ASSERT_EQ(state->commissioner.EstablishPASEConnection(1, firstParams), CHIP_NO_ERROR);
+    ASSERT_EQ(access.CompletePASEForTest(1, 1), CHIP_NO_ERROR);
+    auto * bleProxy = access.GetBleCommissionee();
+    ASSERT_NE(bleProxy, nullptr);
+
+    bool callbackRan                   = false;
+    CHIP_ERROR reentrantErr            = CHIP_NO_ERROR;
+    bool proxyAliveAfterPase           = false;
+    bool proxyAliveAfterClose          = false;
+    unsigned closesInCallback          = 0;
+    delegate.onCommissioningStageStart = [&](PeerId, CommissioningStage stage) {
+        callbackRan = true;
+        EXPECT_EQ(stage, CommissioningStage::kReadCommissioningInfo);
+        auto retryParams = Parameters();
+        retryParams.SetConnectionObject(state->fresh.Object());
+        reentrantErr        = state->commissioner.EstablishPASEConnection(1, retryParams);
+        proxyAliveAfterPase = (access.GetBleCommissionee() == bleProxy);
+        state->commissioner.CloseBleConnection();
+        proxyAliveAfterClose = (access.GetBleCommissionee() == bleProxy);
+        closesInCallback     = state->discarded.closes;
+    };
+
+    ASSERT_EQ(state->commissioner.Commission(1), CHIP_NO_ERROR);
+
+    EXPECT_TRUE(callbackRan);
+    EXPECT_EQ(reentrantErr, CHIP_ERROR_INCORRECT_STATE);
+    EXPECT_TRUE(proxyAliveAfterPase);
+    EXPECT_TRUE(proxyAliveAfterClose);
+    EXPECT_EQ(closesInCallback, 1u);
+    EXPECT_EQ(state->fresh.writes, 0u);
+}
+
+TEST_F(TestBleFallback, StopPairingDuringOnCommissioningStageStartCancelsStep)
+{
+    Testing::DeviceCommissionerTestAccess access(&state->commissioner);
+    CallbackPairingDelegate delegate(state->commissioner);
+
+    auto firstParams = Parameters();
+    firstParams.SetConnectionObject(state->discarded.Object());
+    ASSERT_EQ(state->commissioner.EstablishPASEConnection(1, firstParams), CHIP_NO_ERROR);
+    ASSERT_EQ(access.CompletePASEForTest(1, 1), CHIP_NO_ERROR);
+
+    CHIP_ERROR stopErr                 = CHIP_ERROR_INTERNAL;
+    CHIP_ERROR completionErr           = CHIP_NO_ERROR;
+    bool completed                     = false;
+    delegate.onCommissioningStageStart = [&](PeerId, CommissioningStage) { stopErr = state->commissioner.StopPairing(1); };
+    delegate.onCommissioningComplete   = [&](NodeId, CHIP_ERROR error) {
+        completed     = true;
+        completionErr = error;
+    };
+
+    ASSERT_EQ(state->commissioner.Commission(1), CHIP_NO_ERROR);
+
+    EXPECT_EQ(stopErr, CHIP_NO_ERROR);
+    EXPECT_TRUE(completed);
+    EXPECT_EQ(completionErr, CHIP_ERROR_CANCELLED);
+    EXPECT_FALSE(access.HasBleCommissionee());
+    EXPECT_EQ(state->commissioner.GetCommissioningStage(), CommissioningStage::kSecurePairing);
+    EXPECT_EQ(state->discarded.closes, 1u);
+}
+
+TEST_F(TestBleFallback, EstablishPASEConnectionRejectsWhenReentrantCloseCompletesNewPASE)
+{
+    Testing::DeviceCommissionerTestAccess access(&state->commissioner);
+    Connection replacement;
+
+    auto firstParams = Parameters();
+    firstParams.SetConnectionObject(state->discarded.Object());
+    ASSERT_EQ(state->commissioner.EstablishPASEConnection(1, firstParams), CHIP_NO_ERROR);
+    ASSERT_EQ(access.CompletePASEForTest(1, 1), CHIP_NO_ERROR);
+
+    CHIP_ERROR reentrantErr      = CHIP_ERROR_INTERNAL;
+    CHIP_ERROR reentrantComplete = CHIP_ERROR_INTERNAL;
+    state->ble.onCloseConnection = [&](BLE_CONNECTION_OBJECT) {
+        auto replacementParams = Parameters();
+        replacementParams.SetConnectionObject(replacement.Object());
+        reentrantErr = state->commissioner.EstablishPASEConnection(1, replacementParams);
+        if (reentrantErr == CHIP_NO_ERROR)
+        {
+            reentrantComplete = access.CompletePASEForTest(2, 2);
+        }
+    };
+
+    auto retryParams = Parameters();
+    retryParams.SetConnectionObject(state->fresh.Object());
+    EXPECT_EQ(state->commissioner.EstablishPASEConnection(1, retryParams), CHIP_ERROR_INCORRECT_STATE);
+
+    EXPECT_EQ(reentrantErr, CHIP_NO_ERROR);
+    EXPECT_EQ(reentrantComplete, CHIP_NO_ERROR);
+    EXPECT_EQ(state->discarded.closes, 1u);
+    EXPECT_EQ(replacement.closes, 0u);
+    EXPECT_EQ(state->fresh.writes, 0u);
+    EXPECT_TRUE(access.HasBleCommissionee());
+
+    // Close the stack-allocated replacement connection before it leaves scope.
+    state->commissioner.CloseBleConnection();
+}
+
+TEST_F(TestBleFallback, EstablishPASEConnectionRejectsWhenReentrantCloseStartsCommissioning)
+{
+    Testing::DeviceCommissionerTestAccess access(&state->commissioner);
+
+    auto firstParams = Parameters();
+    firstParams.SetConnectionObject(state->discarded.Object());
+    ASSERT_EQ(state->commissioner.EstablishPASEConnection(1, firstParams), CHIP_NO_ERROR);
+    ASSERT_EQ(access.CompletePASEForTest(1, 1), CHIP_NO_ERROR);
+
+    state->ble.onCloseConnection = [&](BLE_CONNECTION_OBJECT) {
+        access.SetCommissioningStage(CommissioningStage::kWiFiNetworkSetup);
+    };
+
+    auto retryParams = Parameters();
+    retryParams.SetConnectionObject(state->fresh.Object());
+    EXPECT_EQ(state->commissioner.EstablishPASEConnection(1, retryParams), CHIP_ERROR_INCORRECT_STATE);
+    EXPECT_EQ(state->discarded.closes, 1u);
+    EXPECT_EQ(state->fresh.writes, 0u);
+    EXPECT_FALSE(access.HasBleCommissionee());
+
+    access.SetCommissioningStage(CommissioningStage::kSecurePairing);
+}
+
+TEST_F(TestBleFallback, FailedNonBlePairDeviceAllowsBleCleanupAndRetry)
+{
+    Testing::DeviceCommissionerTestAccess access(&state->commissioner);
+    CallbackPairingDelegate delegate(state->commissioner);
+
+    auto firstParams = Parameters();
+    firstParams.SetConnectionObject(state->discarded.Object());
+    ASSERT_EQ(state->commissioner.EstablishPASEConnection(1, firstParams), CHIP_NO_ERROR);
+    ASSERT_EQ(access.CompletePASEForTest(1, 1), CHIP_NO_ERROR);
+    ASSERT_TRUE(access.HasBleCommissionee());
+
+    auto udpParams = UdpParameters();
+    ASSERT_EQ(state->commissioner.PairDevice(2, udpParams), CHIP_NO_ERROR);
+    access.FailPASE(CHIP_ERROR_TIMEOUT);
+    EXPECT_TRUE(access.HasBleCommissionee());
+    EXPECT_EQ(state->discarded.closes, 0u);
+
+    state->commissioner.CloseBleConnection();
+    EXPECT_EQ(state->discarded.closes, 1u);
+    EXPECT_FALSE(access.HasBleCommissionee());
+
+    auto retryParams = Parameters();
+    retryParams.SetConnectionObject(state->fresh.Object());
+    ASSERT_EQ(state->commissioner.EstablishPASEConnection(1, retryParams), CHIP_NO_ERROR);
+    EXPECT_EQ(access.GetPASEConnectionObject(), state->fresh.Object());
+    EXPECT_GT(state->fresh.writes, 0u);
+
+    bool stageStarted                  = false;
+    delegate.onCommissioningStageStart = [&](PeerId, CommissioningStage) { stageStarted = true; };
+    ASSERT_EQ(access.CompletePASEForTest(2, 2), CHIP_NO_ERROR);
+    EXPECT_FALSE(stageStarted);
+    EXPECT_EQ(state->commissioner.GetCommissioningStage(), CommissioningStage::kSecurePairing);
+}
+
+TEST_F(TestBleFallback, FailedNonBlePairDeviceAllowsDirectBleRetryInCallback)
+{
+    Testing::DeviceCommissionerTestAccess access(&state->commissioner);
+    CallbackPairingDelegate delegate(state->commissioner);
+
+    auto firstParams = Parameters();
+    firstParams.SetConnectionObject(state->discarded.Object());
+    ASSERT_EQ(state->commissioner.EstablishPASEConnection(1, firstParams), CHIP_NO_ERROR);
+    ASSERT_EQ(access.CompletePASEForTest(1, 1), CHIP_NO_ERROR);
+    ASSERT_TRUE(access.HasBleCommissionee());
+
+    auto udpParams = UdpParameters();
+    ASSERT_EQ(state->commissioner.PairDevice(2, udpParams), CHIP_NO_ERROR);
+
+    CHIP_ERROR retryErr        = CHIP_ERROR_INTERNAL;
+    delegate.onPairingComplete = [&](CHIP_ERROR error) {
+        EXPECT_EQ(error, CHIP_ERROR_TIMEOUT);
+        auto retryParams = Parameters();
+        retryParams.SetConnectionObject(state->fresh.Object());
+        retryErr = state->commissioner.PairDevice(3, retryParams);
+    };
+    access.FailPASE(CHIP_ERROR_TIMEOUT);
+
+    ASSERT_EQ(retryErr, CHIP_NO_ERROR);
+    EXPECT_EQ(state->discarded.closes, 1u);
+    EXPECT_EQ(access.GetPASEConnectionObject(), state->fresh.Object());
+    EXPECT_GT(state->fresh.writes, 0u);
+
+    bool stageStarted                  = false;
+    delegate.onCommissioningStageStart = [&](PeerId, CommissioningStage stage) {
+        stageStarted = true;
+        EXPECT_EQ(stage, CommissioningStage::kReadCommissioningInfo);
+    };
+    ASSERT_EQ(access.CompletePASEForTest(2, 2), CHIP_NO_ERROR);
+    EXPECT_TRUE(stageStarted);
+}
+
+TEST_F(TestBleFallback, StoppedNonBlePairDeviceAllowsBleCleanupAndRetry)
+{
+    Testing::DeviceCommissionerTestAccess access(&state->commissioner);
+    CallbackPairingDelegate delegate(state->commissioner);
+
+    auto firstParams = Parameters();
+    firstParams.SetConnectionObject(state->discarded.Object());
+    ASSERT_EQ(state->commissioner.EstablishPASEConnection(1, firstParams), CHIP_NO_ERROR);
+    ASSERT_EQ(access.CompletePASEForTest(1, 1), CHIP_NO_ERROR);
+    ASSERT_TRUE(access.HasBleCommissionee());
+
+    auto udpParams = UdpParameters();
+    ASSERT_EQ(state->commissioner.PairDevice(2, udpParams), CHIP_NO_ERROR);
+    ASSERT_EQ(state->commissioner.StopPairing(2), CHIP_NO_ERROR);
+    EXPECT_TRUE(access.HasBleCommissionee());
+    EXPECT_EQ(state->discarded.closes, 0u);
+
+    state->commissioner.CloseBleConnection();
+    EXPECT_EQ(state->discarded.closes, 1u);
+    EXPECT_FALSE(access.HasBleCommissionee());
+
+    auto retryParams = Parameters();
+    retryParams.SetConnectionObject(state->fresh.Object());
+    ASSERT_EQ(state->commissioner.EstablishPASEConnection(1, retryParams), CHIP_NO_ERROR);
+    EXPECT_EQ(access.GetPASEConnectionObject(), state->fresh.Object());
+    EXPECT_GT(state->fresh.writes, 0u);
+
+    bool stageStarted                  = false;
+    delegate.onCommissioningStageStart = [&](PeerId, CommissioningStage) { stageStarted = true; };
+    ASSERT_EQ(access.CompletePASEForTest(2, 2), CHIP_NO_ERROR);
+    EXPECT_FALSE(stageStarted);
+    EXPECT_EQ(state->commissioner.GetCommissioningStage(), CommissioningStage::kSecurePairing);
+}
+
+TEST_F(TestBleFallback, StoppingRetainedBleProxyPreservesPendingNonBleCommissioning)
+{
+    Testing::DeviceCommissionerTestAccess access(&state->commissioner);
+    CallbackPairingDelegate delegate(state->commissioner);
+
+    auto firstParams = Parameters();
+    firstParams.SetConnectionObject(state->discarded.Object());
+    ASSERT_EQ(state->commissioner.EstablishPASEConnection(1, firstParams), CHIP_NO_ERROR);
+    ASSERT_EQ(access.CompletePASEForTest(1, 1), CHIP_NO_ERROR);
+
+    auto udpParams = UdpParameters();
+    ASSERT_EQ(state->commissioner.PairDevice(2, udpParams), CHIP_NO_ERROR);
+    ASSERT_EQ(state->commissioner.StopPairing(1), CHIP_NO_ERROR);
+    EXPECT_FALSE(access.HasBleCommissionee());
+    EXPECT_EQ(state->discarded.closes, 1u);
+
+    bool stageStarted                  = false;
+    delegate.onCommissioningStageStart = [&](PeerId, CommissioningStage stage) {
+        stageStarted = true;
+        EXPECT_EQ(stage, CommissioningStage::kReadCommissioningInfo);
+    };
+    ASSERT_EQ(access.CompletePASEForTest(2, 2), CHIP_NO_ERROR);
+    EXPECT_TRUE(stageStarted);
+}
+
+TEST_F(TestBleFallback, BleDiscoveryErrorClearsPendingCommissioning)
+{
+    Testing::DeviceCommissionerTestAccess access(&state->commissioner);
+    CallbackPairingDelegate delegate(state->commissioner);
+
+    auto discoveryParams = Parameters();
+    ASSERT_EQ(state->commissioner.PairDevice(1, discoveryParams), CHIP_NO_ERROR);
+
+    CHIP_ERROR pairingErr      = CHIP_NO_ERROR;
+    delegate.onPairingComplete = [&](CHIP_ERROR error) { pairingErr = error; };
+    state->ble.Fail();
+    EXPECT_EQ(pairingErr, CHIP_ERROR_TIMEOUT);
+    EXPECT_FALSE(access.HasBleCommissionee());
+
+    auto retryParams = Parameters();
+    retryParams.SetConnectionObject(state->fresh.Object());
+    ASSERT_EQ(state->commissioner.EstablishPASEConnection(1, retryParams), CHIP_NO_ERROR);
+
+    bool stageStarted                  = false;
+    delegate.onCommissioningStageStart = [&](PeerId, CommissioningStage) { stageStarted = true; };
+    ASSERT_EQ(access.CompletePASEForTest(1, 1), CHIP_NO_ERROR);
+    EXPECT_FALSE(stageStarted);
+    EXPECT_EQ(state->commissioner.GetCommissioningStage(), CommissioningStage::kSecurePairing);
+}
+
+TEST_F(TestBleFallback, BleDiscoveryHandoffFailureClearsPendingCommissioning)
+{
+    Testing::DeviceCommissionerTestAccess access(&state->commissioner);
+    CallbackPairingDelegate delegate(state->commissioner);
+
+    // Exceed the 27-bit setup passcode limit so PASE setup fails during discovery handoff.
+    auto invalidParams = Parameters();
+    invalidParams.SetSetupPINCode(UINT32_MAX);
+    ASSERT_EQ(state->commissioner.PairDevice(1, invalidParams), CHIP_NO_ERROR);
+
+    size_t pairingCompleteCalls = 0;
+    CHIP_ERROR pairingErr       = CHIP_NO_ERROR;
+    delegate.onPairingComplete  = [&](CHIP_ERROR error) {
+        pairingCompleteCalls++;
+        pairingErr = error;
+    };
+
+    state->ble.Complete(state->discarded);
+    EXPECT_EQ(pairingCompleteCalls, 1u);
+    EXPECT_NE(pairingErr, CHIP_NO_ERROR);
+    EXPECT_EQ(state->discarded.closes, 1u);
+    EXPECT_FALSE(access.HasBleCommissionee());
+
+    delegate.onPairingComplete = nullptr;
+    auto retryParams           = Parameters();
+    retryParams.SetConnectionObject(state->fresh.Object());
+    ASSERT_EQ(state->commissioner.EstablishPASEConnection(1, retryParams), CHIP_NO_ERROR);
+
+    bool stageStarted                  = false;
+    delegate.onCommissioningStageStart = [&](PeerId, CommissioningStage) { stageStarted = true; };
+    ASSERT_EQ(access.CompletePASEForTest(1, 1), CHIP_NO_ERROR);
+    EXPECT_FALSE(stageStarted);
+    EXPECT_EQ(state->commissioner.GetCommissioningStage(), CommissioningStage::kSecurePairing);
+}
+
+TEST_F(TestBleFallback, BleDiscoveryHandoffFailurePreservesReentrantPairDevice)
+{
+    Testing::DeviceCommissionerTestAccess access(&state->commissioner);
+    CallbackPairingDelegate delegate(state->commissioner);
+
+    auto invalidParams = Parameters();
+    invalidParams.SetSetupPINCode(UINT32_MAX);
+    ASSERT_EQ(state->commissioner.PairDevice(1, invalidParams), CHIP_NO_ERROR);
+
+    size_t pairingErrorCalls   = 0;
+    delegate.onPairingComplete = [&](CHIP_ERROR error) {
+        if (error != CHIP_NO_ERROR)
+        {
+            pairingErrorCalls++;
+        }
+    };
+
+    CHIP_ERROR reentrantErr      = CHIP_ERROR_INTERNAL;
+    state->ble.onCloseConnection = [&](BLE_CONNECTION_OBJECT) {
+        auto retryParams = Parameters();
+        retryParams.SetConnectionObject(state->fresh.Object());
+        reentrantErr = state->commissioner.PairDevice(2, retryParams);
+    };
+    state->ble.Complete(state->discarded);
+
+    ASSERT_EQ(reentrantErr, CHIP_NO_ERROR);
+    EXPECT_EQ(pairingErrorCalls, 0u);
+    EXPECT_EQ(state->discarded.closes, 1u);
+    EXPECT_EQ(state->fresh.closes, 0u);
+
+    bool stageStarted                  = false;
+    delegate.onCommissioningStageStart = [&](PeerId, CommissioningStage stage) {
+        stageStarted = true;
+        EXPECT_EQ(stage, CommissioningStage::kReadCommissioningInfo);
+    };
+    ASSERT_EQ(access.CompletePASEForTest(1, 1), CHIP_NO_ERROR);
+    EXPECT_TRUE(stageStarted);
+}
+
+TEST_F(TestBleFallback, BleDiscoveryHandoffFailureAfterReentrantShutdownDoesNotNotifyDelegate)
+{
+    Testing::DeviceCommissionerTestAccess access(&state->commissioner);
+    CallbackPairingDelegate delegate(state->commissioner);
+
+    auto invalidParams = Parameters();
+    invalidParams.SetSetupPINCode(UINT32_MAX);
+    ASSERT_EQ(state->commissioner.PairDevice(1, invalidParams), CHIP_NO_ERROR);
+
+    size_t pairingCompleteCalls  = 0;
+    delegate.onPairingComplete   = [&](CHIP_ERROR) { pairingCompleteCalls++; };
+    state->ble.onCloseConnection = [&](BLE_CONNECTION_OBJECT) { state->commissioner.Shutdown(); };
+
+    state->ble.Complete(state->discarded);
+    EXPECT_EQ(pairingCompleteCalls, 0u);
+    EXPECT_EQ(state->discarded.closes, 1u);
+    EXPECT_FALSE(access.HasBleCommissionee());
+}
+
+TEST_F(TestBleFallback, CloseBleConnectionReleasesIdleBleProxyDuringPendingNonBlePairDevice)
+{
+    Testing::DeviceCommissionerTestAccess access(&state->commissioner);
+    CallbackPairingDelegate delegate(state->commissioner);
+
+    auto firstParams = Parameters();
+    firstParams.SetConnectionObject(state->discarded.Object());
+    ASSERT_EQ(state->commissioner.EstablishPASEConnection(1, firstParams), CHIP_NO_ERROR);
+    ASSERT_EQ(access.CompletePASEForTest(1, 1), CHIP_NO_ERROR);
+    ASSERT_TRUE(access.HasBleCommissionee());
+
+    auto udpParams = UdpParameters();
+    ASSERT_EQ(state->commissioner.PairDevice(2, udpParams), CHIP_NO_ERROR);
+
+    state->commissioner.CloseBleConnection();
+    EXPECT_EQ(state->discarded.closes, 1u);
+    EXPECT_FALSE(access.HasBleCommissionee());
+
+    bool stageStarted                  = false;
+    delegate.onCommissioningStageStart = [&](PeerId, CommissioningStage stage) {
+        stageStarted = true;
+        EXPECT_EQ(stage, CommissioningStage::kReadCommissioningInfo);
+    };
+    ASSERT_EQ(access.CompletePASEForTest(2, 2), CHIP_NO_ERROR);
+    EXPECT_TRUE(stageStarted);
+}
+
+TEST_F(TestBleFallback, CloseBleConnectionDuringPendingNonBleFailureAllowsDiscriminatorRetry)
+{
+    Testing::DeviceCommissionerTestAccess access(&state->commissioner);
+    CallbackPairingDelegate delegate(state->commissioner);
+
+    auto firstParams = Parameters();
+    firstParams.SetConnectionObject(state->discarded.Object());
+    ASSERT_EQ(state->commissioner.EstablishPASEConnection(1, firstParams), CHIP_NO_ERROR);
+    ASSERT_EQ(access.CompletePASEForTest(1, 1), CHIP_NO_ERROR);
+
+    auto udpParams = UdpParameters();
+    ASSERT_EQ(state->commissioner.PairDevice(2, udpParams), CHIP_NO_ERROR);
+
+    state->commissioner.CloseBleConnection();
+    EXPECT_EQ(state->discarded.closes, 1u);
+    EXPECT_FALSE(access.HasBleCommissionee());
+
+    access.FailPASE(CHIP_ERROR_TIMEOUT);
+
+    size_t pairingCompleteCalls = 0;
+    delegate.onPairingComplete  = [&](CHIP_ERROR) { pairingCompleteCalls++; };
+
+    // Discriminator-based retry has no explicit connection object; must start BLE discovery
+    // instead of returning immediate OnPairingComplete(CHIP_NO_ERROR) on a closed BLE proxy.
+    auto discParams = Parameters();
+    ASSERT_EQ(state->commissioner.EstablishPASEConnection(1, discParams), CHIP_NO_ERROR);
+    EXPECT_EQ(pairingCompleteCalls, 0u);
+    EXPECT_TRUE(access.HasBleCommissionee());
+}
+
+TEST_F(TestBleFallback, BleDiscoveryHandoffSuccessPreservesPendingCommissioning)
+{
+    Testing::DeviceCommissionerTestAccess access(&state->commissioner);
+    CallbackPairingDelegate delegate(state->commissioner);
+
+    auto discoveryParams = Parameters();
+    ASSERT_EQ(state->commissioner.PairDevice(1, discoveryParams), CHIP_NO_ERROR);
+    state->ble.Complete(state->fresh);
+    EXPECT_EQ(access.GetPASEConnectionObject(), state->fresh.Object());
+
+    bool stageStarted                  = false;
+    delegate.onCommissioningStageStart = [&](PeerId, CommissioningStage stage) {
+        stageStarted = true;
+        EXPECT_EQ(stage, CommissioningStage::kReadCommissioningInfo);
+    };
+    ASSERT_EQ(access.CompletePASEForTest(1, 1), CHIP_NO_ERROR);
+    EXPECT_TRUE(stageStarted);
+}
+
+#if CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
+TEST_F(TestBleFallback, WiFiPAFSubscribeErrorAllowsBleCleanupAndRetry)
+{
+    Testing::DeviceCommissionerTestAccess access(&state->commissioner);
+
+    auto firstParams = Parameters();
+    firstParams.SetConnectionObject(state->discarded.Object());
+    ASSERT_EQ(state->commissioner.EstablishPASEConnection(1, firstParams), CHIP_NO_ERROR);
+    ASSERT_EQ(access.CompletePASEForTest(1, 1), CHIP_NO_ERROR);
+
+    RendezvousParameters pafParams;
+    pafParams.SetPeerAddress(Transport::PeerAddress::WiFiPAF(2)).SetSetupPINCode(20202021);
+    ASSERT_EQ(access.BeginWiFiPAFDiscoveryForTest(2, pafParams), CHIP_NO_ERROR);
+    ASSERT_EQ(state->commissioner.Commission(2), CHIP_NO_ERROR);
+
+    access.FailWiFiPAFSubscribe(CHIP_ERROR_TIMEOUT);
+    state->commissioner.CloseBleConnection();
+    EXPECT_EQ(state->discarded.closes, 1u);
+    EXPECT_FALSE(access.HasBleCommissionee());
+
+    auto retryParams = Parameters();
+    retryParams.SetConnectionObject(state->fresh.Object());
+    ASSERT_EQ(state->commissioner.EstablishPASEConnection(1, retryParams), CHIP_NO_ERROR);
+    EXPECT_EQ(access.GetPASEConnectionObject(), state->fresh.Object());
+    EXPECT_GT(state->fresh.writes, 0u);
+}
+
+TEST_F(TestBleFallback, WiFiPAFSubscribeHandoffFailureAllowsBleCleanupAndRetry)
+{
+    Testing::DeviceCommissionerTestAccess access(&state->commissioner);
+    CallbackPairingDelegate delegate(state->commissioner);
+
+    auto firstParams = Parameters();
+    firstParams.SetConnectionObject(state->discarded.Object());
+    ASSERT_EQ(state->commissioner.EstablishPASEConnection(1, firstParams), CHIP_NO_ERROR);
+    ASSERT_EQ(access.CompletePASEForTest(1, 1), CHIP_NO_ERROR);
+
+    // Omit the setup discriminator so EstablishPASEConnection fails without calling D-Bus.
+    RendezvousParameters pafParams;
+    pafParams.SetPeerAddress(Transport::PeerAddress::WiFiPAF(2)).SetSetupPINCode(20202021);
+    ASSERT_EQ(access.BeginWiFiPAFDiscoveryForTest(2, pafParams), CHIP_NO_ERROR);
+    ASSERT_EQ(state->commissioner.Commission(2), CHIP_NO_ERROR);
+
+    size_t pairingCompleteCalls = 0;
+    CHIP_ERROR pairingErr       = CHIP_NO_ERROR;
+    delegate.onPairingComplete  = [&](CHIP_ERROR error) {
+        pairingCompleteCalls++;
+        pairingErr = error;
+    };
+
+    access.CompleteWiFiPAFSubscribe();
+    EXPECT_EQ(pairingCompleteCalls, 1u);
+    EXPECT_EQ(pairingErr, CHIP_ERROR_INVALID_ARGUMENT);
+    state->commissioner.CloseBleConnection();
+    EXPECT_EQ(state->discarded.closes, 1u);
+    EXPECT_FALSE(access.HasBleCommissionee());
+
+    delegate.onPairingComplete = nullptr;
+    auto retryParams           = Parameters();
+    retryParams.SetConnectionObject(state->fresh.Object());
+    ASSERT_EQ(state->commissioner.EstablishPASEConnection(1, retryParams), CHIP_NO_ERROR);
+    EXPECT_EQ(access.GetPASEConnectionObject(), state->fresh.Object());
+    EXPECT_GT(state->fresh.writes, 0u);
+}
+#endif // CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
 
 } // namespace
 #else

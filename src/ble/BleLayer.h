@@ -293,6 +293,7 @@ public:
 
     void CloseAllBleConnections();
     void CloseBleConnection(BLE_CONNECTION_OBJECT connObj);
+    bool HasActiveBleConnection(BLE_CONNECTION_OBJECT connObj) const;
 
     /**< Platform interface functions:
 
