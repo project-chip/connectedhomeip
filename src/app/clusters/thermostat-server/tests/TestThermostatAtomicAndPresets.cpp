@@ -140,6 +140,30 @@ TEST_F(ThermostatTestFixture, TestPresetsAttributesReading)
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
 
+TEST_F(ThermostatTestFixture, TestStartupRejectsDuplicatePresetTypes)
+{
+    BitFlags<Feature> features(Feature::kHeating, Feature::kCooling, Feature::kPresets);
+
+    for (auto scenario : { PresetScenarioEnum::kOccupied, PresetScenarioEnum::kSleep, PresetScenarioEnum::kSleep })
+    {
+        Structs::PresetTypeStruct::Type presetType;
+        presetType.presetScenario  = scenario;
+        presetType.numberOfPresets = 1;
+        mPresetsDelegate.mPresetTypes.push_back(presetType);
+    }
+
+    ThermostatCluster cluster(kTestEndpointId, features, MakeConfig(), mThermostatDelegate, mHeatingDelegate, mCoolingDelegate,
+                              mPresetsDelegate);
+    ClusterTester tester(cluster);
+
+    EXPECT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_ERROR_DUPLICATE_KEY_ID);
+    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+
+    mPresetsDelegate.mPresetTypes.back().presetScenario = PresetScenarioEnum::kWake;
+    EXPECT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
 TEST_F(ThermostatTestFixture, TestAtomicWriteSessionFullLifecycle)
 {
     BitFlags<Feature> features(Feature::kHeating, Feature::kCooling, Feature::kPresets);

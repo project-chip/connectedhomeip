@@ -489,6 +489,32 @@ CHIP_ERROR ValidateTransitionsPerDay(ThermostatSchedules::Delegate & delegate, c
 
 } // namespace
 
+CHIP_ERROR ThermostatSchedules::Startup()
+{
+    for (uint8_t i = 0; true; i++)
+    {
+        ScheduleTypeStruct::Type scheduleType;
+        CHIP_ERROR err = mDelegate.GetScheduleTypeAtIndex(i, scheduleType);
+        if (err == CHIP_ERROR_PROVIDER_LIST_EXHAUSTED)
+        {
+            return CHIP_NO_ERROR;
+        }
+        ReturnErrorOnFailure(err);
+
+        for (uint8_t j = 0; j < i; j++)
+        {
+            ScheduleTypeStruct::Type otherType;
+            ReturnErrorOnFailure(mDelegate.GetScheduleTypeAtIndex(j, otherType));
+            if (scheduleType.systemMode == otherType.systemMode)
+            {
+                ChipLogError(Zcl, "ScheduleTypes has more than one entry for SystemMode %u",
+                             to_underlying(scheduleType.systemMode));
+                return CHIP_ERROR_DUPLICATE_KEY_ID;
+            }
+        }
+    }
+}
+
 std::optional<DataModel::ActionReturnStatus> ThermostatSchedules::ReadAttribute(const DataModel::ReadAttributeRequest & request,
                                                                                 AttributeValueEncoder & encoder)
 {

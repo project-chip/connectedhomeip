@@ -158,6 +158,14 @@ public:
         mCluster(cluster), mAtomicWriteSession(atomicWriteSession), mDelegate(delegate)
     {}
 
+    /**
+     * @brief Checks that the ScheduleTypes reported by the delegate are valid.
+     *
+     * @return CHIP_ERROR_DUPLICATE_KEY_ID if two entries have the same SystemMode, which the spec forbids.
+     * @return Any other error returned by the delegate while reading the list.
+     */
+    CHIP_ERROR Startup();
+
     std::optional<DataModel::ActionReturnStatus> ReadAttribute(const DataModel::ReadAttributeRequest & request,
                                                                AttributeValueEncoder & encoder);
     std::optional<DataModel::ActionReturnStatus> WriteAttribute(const DataModel::WriteAttributeRequest & request,

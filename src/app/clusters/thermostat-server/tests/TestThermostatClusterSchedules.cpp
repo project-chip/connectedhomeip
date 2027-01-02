@@ -113,6 +113,21 @@ TEST_F(ThermostatSchedulesTestFixture, SchedulesAttributePresentWhenFeatureEnabl
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
 
+TEST_F(ThermostatSchedulesTestFixture, StartupRejectsDuplicateScheduleTypes)
+{
+    mSchedulesDelegate.mScheduleTypes.push_back(mSchedulesDelegate.mScheduleTypes[0]);
+
+    ThermostatCluster cluster(kTestEndpointId, Features(), MakeConfig(), mThermostatDelegate, mHeatingDelegate, mSchedulesDelegate);
+    ClusterTester tester(cluster);
+
+    EXPECT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_ERROR_DUPLICATE_KEY_ID);
+    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+
+    mSchedulesDelegate.mScheduleTypes.back().systemMode = SystemModeEnum::kCool;
+    EXPECT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
 TEST_F(ThermostatSchedulesTestFixture, ReadNumberOfSchedulesAndTransitions)
 {
     ThermostatCluster cluster(kTestEndpointId, Features(), MakeConfig(), mThermostatDelegate, mHeatingDelegate, mSchedulesDelegate);
@@ -901,7 +916,7 @@ TEST_F(ThermostatSchedulesTestFixture, AppendPendingScheduleReportsDelegateError
     // the delegate for the second scan performed by ScheduleTypeSupportsNames(). A delegate failure here must be
     // reported as InvalidInState, not misclassified as the ConstraintError used when names are genuinely unsupported.
     mSchedulesDelegate.mGetScheduleTypeAtIndexError               = CHIP_ERROR_INTERNAL;
-    mSchedulesDelegate.mGetScheduleTypeAtIndexErrorAfterCallCount = 1;
+    mSchedulesDelegate.mGetScheduleTypeAtIndexErrorAfterCallCount = mSchedulesDelegate.mGetScheduleTypeAtIndexCallCount + 1;
 
     ScheduleStruct::Type list[] = { MakeSchedule(DataModel::NullNullable, DataModel::NullNullable, MakeOptional("name"_span),
                                                  DataModel::List<const ScheduleTransitionStruct::Type>()) };
