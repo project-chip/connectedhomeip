@@ -38,11 +38,11 @@ behave like a master push; scheduled (nightly) workflows do not run on them.
 
 ## Embedded targets
 
-| Configuration          | Job (workflow)                               | PR         | Master push | Why          |
-| ---------------------- | -------------------------------------------- | ---------- | ----------- | ------------ |
-| ESP32 QEMU, mbedTLS    | ESP32_QEMU (`qemu.yaml`)                     | yes        | yes         | ESP32 target |
-| Tizen QEMU             | Tizen (`qemu.yaml`)                          | yes        | yes         | Tizen target |
-| Zephyr native_sim, PSA | nRF Connect SDK (`examples-nrfconnect.yaml`) | some paths | yes         | nRF target   |
+| Configuration          | Job (workflow)                               | PR         | Master push | Why                            |
+| ---------------------- | -------------------------------------------- | ---------- | ----------- | ------------------------------ |
+| ESP32 QEMU, mbedTLS    | ESP32_QEMU (`qemu.yaml`)                     | yes        | yes         | ESP32 target                   |
+| Tizen QEMU             | Tizen (`qemu.yaml`)                          | –          | –           | Tizen target, disabled: #76279 |
+| Zephyr native_sim, PSA | nRF Connect SDK (`examples-nrfconnect.yaml`) | some paths | yes         | nRF target                     |
 
 ## Open questions
 
