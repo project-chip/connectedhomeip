@@ -25,6 +25,8 @@
 #include <lib/support/ScopedMemoryBuffer.h>
 #include <protocols/secure_channel/RendezvousParameters.h>
 
+#include <optional>
+
 namespace chip {
 
 namespace Testing {
@@ -159,9 +161,17 @@ private:
     bool TryingPrimaryNetwork() const { return mTryingNetworkType == NetworkAttemptType::kPrimary; }
     void TrySecondaryNetwork() { mTryingNetworkType = NetworkAttemptType::kSecondary; }
     bool TryingSecondaryNetwork() const { return mTryingNetworkType == NetworkAttemptType::kSecondary; }
-    void ResetNetworkAttemptType() { mTryingNetworkType = NetworkAttemptType::kSingle; }
+    void ResetNetworkAttemptType()
+    {
+        mTryingNetworkType = NetworkAttemptType::kSingle;
+        mPrimaryNetworkFailure.reset();
+    }
 
     NetworkAttemptType mTryingNetworkType = NetworkAttemptType::kSingle;
+
+    // The completion status of the primary network's failure, reported if the secondary network also
+    // fails before it connects: the commissionee prefers the primary network.
+    std::optional<CompletionStatus> mPrimaryNetworkFailure;
 
     // Whether the commissionee is holding a network configuration we wrote, which we would have to
     // remove before we can put it on a different network. Only set once AddOrUpdateWiFiNetwork or
