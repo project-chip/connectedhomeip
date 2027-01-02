@@ -33,6 +33,10 @@ android {
         jvmTarget = "17"
     }
 
+    testOptions {
+        unitTests.returnDefaultValues = true
+    }
+
     sourceSets {
         main {
             java.srcDirs = [
@@ -45,6 +49,11 @@ android {
             java.exclude 'chip/devicecontroller/GetConnectedDeviceCallbackForTestJni.java'
 
             kotlin.srcDirs = java.srcDirs
+        }
+        test {
+            java.srcDirs = [
+                    '../../../../src/platform/android/tests'
+            ]
         }
     }
     packagingOptions {
@@ -63,4 +72,6 @@ dependencies {
     configurations.chipDeps.dependencies.each {
         project.dependencies.add("implementation", "${it.group}:${it.name}:${it.version}")
     }
+    testImplementation 'junit:junit:4.12'
+    testImplementation 'org.mockito:mockito-core:4.11.0'
 }
