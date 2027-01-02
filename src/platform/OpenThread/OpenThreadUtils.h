@@ -27,8 +27,13 @@
 #include <string.h>
 
 #include <openthread/error.h>
+#include <openthread/instance.h>
 #include <openthread/ip6.h>
 #include <openthread/thread.h>
+
+#if OPENTHREAD_API_VERSION >= 630 && defined(__ZEPHYR__)
+#include <zephyr/net/openthread.h>
+#endif
 
 #include <inet/IPAddress.h>
 #include <inet/IPPrefix.h>
@@ -57,6 +62,36 @@ namespace Internal {
 #ifndef CHIP_CONFIG_OPENTHREAD_ERROR_MAX
 #define CHIP_CONFIG_OPENTHREAD_ERROR_MAX 9000999
 #endif // CHIP_CONFIG_OPENTHREAD_ERROR_MAX
+
+#if OPENTHREAD_API_VERSION >= 630
+/**
+ * Returns the single OpenThread instance, creating it on the first call.
+ *
+ * Starting with OPENTHREAD_API_VERSION 630, otInstanceInitSingle() is no longer
+ * guarded against repeated calls and otInstanceIsInitialized() was removed: a
+ * second call re-constructs the live instance in place.
+ *
+ * On Zephyr the instance is owned and created by the Zephyr OpenThread module,
+ * so it is never created here.
+ *
+ * Not thread-safe: call only from the platform/application init context.
+ */
+inline otInstance * GetOrInitOpenThreadSingleInstance()
+{
+#if defined(__ZEPHYR__)
+    return openthread_get_default_instance();
+#else
+    static otInstance * sInstance = nullptr;
+
+    if (sInstance == nullptr)
+    {
+        sInstance = otInstanceInitSingle();
+    }
+
+    return sInstance;
+#endif
+}
+#endif // OPENTHREAD_API_VERSION >= 630
 
 extern CHIP_ERROR MapOpenThreadError(otError otErr);
 extern void RegisterOpenThreadErrorFormatter();
