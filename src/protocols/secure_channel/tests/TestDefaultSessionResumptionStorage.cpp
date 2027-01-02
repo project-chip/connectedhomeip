@@ -45,7 +45,6 @@ TEST(TestDefaultSessionResumptionStorage, TestSave)
         EXPECT_EQ(chip::Crypto::DRBG_get_bytes(vectors[i].resumptionId.data(), vectors[i].resumptionId.size()), CHIP_NO_ERROR);
         *vectors[i].resumptionId.data() =
             static_cast<uint8_t>(i); // set first byte to our index to ensure uniqueness for the FindByResumptionId call
-        EXPECT_SUCCESS(vectors[i].sharedSecret.SetLength(vectors[i].sharedSecret.Capacity()));
         EXPECT_EQ(chip::Crypto::DRBG_get_bytes(vectors[i].sharedSecret.Bytes(), vectors[i].sharedSecret.Length()), CHIP_NO_ERROR);
         vectors[i].node           = chip::ScopedNodeId(static_cast<chip::NodeId>(i + 1), static_cast<chip::FabricIndex>(i + 1));
         vectors[i].cats.values[0] = static_cast<chip::CASEAuthTag>(rand());
@@ -140,7 +139,6 @@ TEST(TestDefaultSessionResumptionStorage, TestInPlaceSave)
         EXPECT_EQ(chip::Crypto::DRBG_get_bytes(vectors[i].resumptionId.data(), vectors[i].resumptionId.size()), CHIP_NO_ERROR);
         *vectors[i].resumptionId.data() =
             static_cast<uint8_t>(i); // set first byte to our index to ensure uniqueness for the FindByResumptionId call
-        EXPECT_SUCCESS(vectors[i].sharedSecret.SetLength(vectors[i].sharedSecret.Capacity()));
         EXPECT_EQ(chip::Crypto::DRBG_get_bytes(vectors[i].sharedSecret.Bytes(), vectors[i].sharedSecret.Length()), CHIP_NO_ERROR);
         vectors[i].node           = nodes[i % MATTER_ARRAY_SIZE(nodes)];
         vectors[i].cats.values[0] = static_cast<chip::CASEAuthTag>(rand());
@@ -265,7 +263,6 @@ TEST(TestDefaultSessionResumptionStorage, TestDelete)
     } vectors[CHIP_CONFIG_CASE_SESSION_RESUME_CACHE_SIZE];
 
     // Create a shared secret.  We can use the same one for all entries.
-    EXPECT_SUCCESS(sharedSecret.SetLength(sharedSecret.Capacity()));
     EXPECT_EQ(chip::Crypto::DRBG_get_bytes(sharedSecret.Bytes(), sharedSecret.Length()), CHIP_NO_ERROR);
 
     // Populate test vectors.
@@ -329,7 +326,6 @@ TEST(TestDefaultSessionResumptionStorage, TestDeleteAll)
     } vectors[CHIP_CONFIG_CASE_SESSION_RESUME_CACHE_SIZE / 3];
 
     // Create a shared secret.  We can use the same one for all entries.
-    EXPECT_SUCCESS(sharedSecret.SetLength(sharedSecret.Capacity()));
     EXPECT_EQ(chip::Crypto::DRBG_get_bytes(sharedSecret.Bytes(), sharedSecret.Length()), CHIP_NO_ERROR);
 
     // Populate test vectors.
@@ -453,7 +449,6 @@ TEST(TestDefaultSessionResumptionStorage, TestSaveIntoFullCacheWhenEvictionIndex
     chip::TestPersistentStorageDelegate storage;
     ASSERT_SUCCESS(sessionStorage.Init(&storage));
     chip::Crypto::P256ECDHDerivedSecret sharedSecret;
-    ASSERT_SUCCESS(sharedSecret.SetLength(sharedSecret.Capacity()));
     ASSERT_SUCCESS(chip::Crypto::DRBG_get_bytes(sharedSecret.Bytes(), sharedSecret.Length()));
     ResumptionIds resumptionIds;
     FillCache(sessionStorage, resumptionIds, sharedSecret);
@@ -491,7 +486,6 @@ TEST(TestDefaultSessionResumptionStorage, TestSaveIntoFullCacheWhenEvictionDoesN
     chip::TestPersistentStorageDelegate storage;
     ASSERT_SUCCESS(sessionStorage.Init(&storage));
     chip::Crypto::P256ECDHDerivedSecret sharedSecret;
-    ASSERT_SUCCESS(sharedSecret.SetLength(sharedSecret.Capacity()));
     ResumptionIds resumptionIds;
     FillCache(sessionStorage, resumptionIds, sharedSecret);
 

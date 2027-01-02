@@ -154,7 +154,6 @@ CHIP_ERROR ESP32TEEOpKeyNewCSR(const char * keyId, MutableByteSpan & outCsr)
     // Sign the CertificationRequestInfo inside the TEE.
     Crypto::P256ECDSASignature rawSig;
     ReturnErrorOnFailure(ESP32TEEOpKeySign(keyId, ByteSpan(cri, criLen), rawSig));
-    VerifyOrReturnError(rawSig.Length() == 2 * kP256FieldLength, CHIP_ERROR_INTERNAL);
 
     // signature: BIT STRING wrapping ECDSA-Sig-Value ::= SEQUENCE { INTEGER r, INTEGER s }.
     // A DER INTEGER for a 32-byte value can be up to 35 bytes (tag + len + sign pad + 32).

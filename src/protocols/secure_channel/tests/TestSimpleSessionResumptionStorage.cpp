@@ -59,7 +59,6 @@ TEST(TestSimpleSessionResumptionStorage, TestState)
     EXPECT_EQ(chip::Crypto::DRBG_get_bytes(resumptionId.data(), resumptionId.size()), CHIP_NO_ERROR);
 
     chip::Crypto::P256ECDHDerivedSecret sharedSecret;
-    EXPECT_SUCCESS(sharedSecret.SetLength(sharedSecret.Capacity()));
     EXPECT_EQ(chip::Crypto::DRBG_get_bytes(sharedSecret.Bytes(), sharedSecret.Length()), CHIP_NO_ERROR);
 
     chip::CATValues peerCATs;

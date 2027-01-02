@@ -230,7 +230,6 @@ CHIP_ERROR VerifySignatureWithNocPublicKey(FabricTable & fabricTable, FabricInde
     VerifyOrReturnError(signatureBytes.size() >= Crypto::P256ECDSASignature::Capacity(), CHIP_ERROR_BUFFER_TOO_SMALL);
     Crypto::P256ECDSASignature signature;
     memcpy(signature.Bytes(), signatureBytes.data(), signature.Capacity());
-    EXPECT_SUCCESS(signature.SetLength(signature.Capacity()));
 
     return nocPublicKey.ECDSA_validate_msg_signature(message.data(), message.size(), signature);
 }

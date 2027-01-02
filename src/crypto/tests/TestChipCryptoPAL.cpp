@@ -1505,7 +1505,6 @@ TEST_F(TestChipCryptoPAL, TestECDSA_ValidationTestVectors)
         P256ECDSASignature signature;
         memcpy(signature.Bytes(), tv.r, kP256_FE_Length);
         memcpy(signature.Bytes() + kP256_FE_Length, tv.s, kP256_FE_Length);
-        ASSERT_SUCCESS(signature.SetLength(kP256_ECDSA_Signature_Length_Raw));
 
         CharSpan message = CharSpan::fromCharString(tv.message);
         EXPECT_SUCCESS(public_key.ECDSA_validate_msg_signature(Uint8::from_const_char(message.data()), message.size(), signature));
@@ -1548,7 +1547,6 @@ TEST_F(TestChipCryptoPAL, TestECDSA_ValidationFailsSignatureOutOfRange)
         P256ECDSASignature signature;
         memcpy(signature.Bytes(), testCase.r, kP256_FE_Length);
         memcpy(signature.Bytes() + kP256_FE_Length, testCase.s, kP256_FE_Length);
-        ASSERT_SUCCESS(signature.SetLength(kP256_ECDSA_Signature_Length_Raw));
 
         EXPECT_EQ(public_key.ECDSA_validate_msg_signature(Uint8::from_const_char(message.data()), message.size(), signature),
                   CHIP_ERROR_INVALID_SIGNATURE);
@@ -1573,7 +1571,6 @@ TEST_F(TestChipCryptoPAL, TestECDSA_ValidationFailsPublicKeyNotOnCurve)
 
     P256ECDSASignature signature;
     memcpy(signature.Bytes(), kSignatureForOffCurveKey, sizeof(kSignatureForOffCurveKey));
-    ASSERT_SUCCESS(signature.SetLength(sizeof(kSignatureForOffCurveKey)));
 
     EXPECT_NE(offCurveKey.ECDSA_validate_hash_signature(kZeroHash, sizeof(kZeroHash), signature), CHIP_NO_ERROR);
 }
@@ -1705,7 +1702,6 @@ TEST_F(TestChipCryptoPAL, TestP256_DeterministicECDSA_TestVectors)
         EXPECT_SUCCESS(keypair.Pubkey().ECDSA_validate_msg_signature(Uint8::from_const_char(message.data()), message.size(), sig));
 
         // Compare r and s against expected values
-        EXPECT_EQ(sig.Length(), kP256_ECDSA_Signature_Length_Raw);
         EXPECT_EQ(memcmp(sig.ConstBytes(), tv.r, kP256_FE_Length), 0);
         EXPECT_EQ(memcmp(sig.ConstBytes() + kP256_FE_Length, tv.s, kP256_FE_Length), 0);
     }
@@ -1736,9 +1732,6 @@ TEST_F(TestChipCryptoPAL, TestECDH_EstablishSecret)
 
     error = keypair1.ECDH_derive_secret(keypair2.Pubkey(), out_secret2);
     EXPECT_EQ(error, CHIP_NO_ERROR);
-
-    bool signature_lengths_match = out_secret1.Length() == out_secret2.Length();
-    EXPECT_TRUE(signature_lengths_match);
 
     bool signatures_match = (memcmp(out_secret1.ConstBytes(), out_secret2.ConstBytes(), out_secret1.Length()) == 0);
     EXPECT_TRUE(signatures_match);
