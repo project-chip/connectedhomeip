@@ -29,7 +29,6 @@ namespace chip::app::Clusters::ContentLauncher::Chef {
 
 // Default application constants.
 static constexpr uint32_t kEndpointFeatureMap = to_underlying(Feature::kContentSearch) | to_underlying(Feature::kURLPlayback);
-static constexpr uint16_t kClusterRevision    = 1;
 static constexpr uint32_t kSupportedStreamingProtocols = 0;
 static constexpr chip::CharSpan kAcceptHeaderList[]    = { "application/dash+xml"_span,
                                                            "application/vnd.apple.mpegurl"_span,
@@ -97,14 +96,13 @@ static const ContentEntry kLaunchableContent[] = {
 class ChefDelegate : public Delegate
 {
 public:
-    ChefDelegate(const chip::EndpointId endpointId, const uint32_t featureMap, const uint16_t clusterRevision,
-                 const uint32_t supportedStreamingProtocols, const chip::Span<const chip::CharSpan> acceptHeaderList,
-                 const chip::Span<const ContentEntry> launchableContent) :
+    ChefDelegate(const chip::EndpointId endpointId, const uint32_t featureMap, const uint32_t supportedStreamingProtocols,
+                 const chip::Span<const chip::CharSpan> acceptHeaderList, const chip::Span<const ContentEntry> launchableContent) :
         mEndpointId(endpointId),
-        mFeaturemap(featureMap), mClusterRevision(clusterRevision), mSupportedStreamingProtocols(supportedStreamingProtocols),
-        mAcceptHeaderList(acceptHeaderList), mLaunchableContent(launchableContent){};
+        mFeaturemap(featureMap), mSupportedStreamingProtocols(supportedStreamingProtocols), mAcceptHeaderList(acceptHeaderList),
+        mLaunchableContent(launchableContent){};
     ChefDelegate(chip::EndpointId endpointId) :
-        ChefDelegate(endpointId, kEndpointFeatureMap, kClusterRevision, kSupportedStreamingProtocols,
+        ChefDelegate(endpointId, kEndpointFeatureMap, kSupportedStreamingProtocols,
                      chip::Span<const chip::CharSpan>(kAcceptHeaderList), chip::Span<const ContentEntry>(kLaunchableContent)){};
     ~ChefDelegate() = default;
 
@@ -121,7 +119,6 @@ public:
     uint32_t HandleGetSupportedStreamingProtocols() override;
 
     uint32_t GetFeatureMap(chip::EndpointId endpoint) override;
-    uint16_t GetClusterRevision(chip::EndpointId endpoint) override;
 
     chip::EndpointId GetEndpointId() { return mEndpointId; }
 
@@ -130,7 +127,6 @@ public:
 private:
     chip::EndpointId mEndpointId;
     uint32_t mFeaturemap;
-    uint16_t mClusterRevision;
     uint32_t mSupportedStreamingProtocols;
     chip::Span<const chip::CharSpan> mAcceptHeaderList;
     chip::Span<const ContentEntry> mLaunchableContent;

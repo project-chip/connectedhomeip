@@ -146,19 +146,6 @@ uint32_t ChefDelegate::GetFeatureMap(chip::EndpointId endpoint)
     return mFeaturemap;
 }
 
-uint16_t ChefDelegate::GetClusterRevision(chip::EndpointId endpoint)
-{
-    ChipLogProgress(Zcl, "ContentLauncher::ChefDelegate::GetClusterRevision");
-    if (endpoint != mEndpointId)
-    {
-        ChipLogError(Zcl,
-                     "ContentLauncher::ChefDelegate::GetClusterRevision I am delegate for endpoint %d but got GetClusterRevision "
-                     "with endpoint %d",
-                     mEndpointId, endpoint);
-    }
-    return mClusterRevision;
-}
-
 void ChefDelegate::Register()
 {
     SetDefaultDelegate(mEndpointId, this);

@@ -56,7 +56,6 @@ public:
     CHIP_ERROR HandleGetPresets(chip::app::AttributeValueEncoder & aEncoder) override;
 
     uint32_t GetFeatureMap(chip::EndpointId endpoint) override;
-    uint16_t GetClusterRevision(chip::EndpointId endpoint) override;
 
 private:
     chip::JniGlobalReference mContentLauncherManagerObject;

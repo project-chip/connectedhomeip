@@ -161,31 +161,6 @@ uint32_t AppContentLauncherManager::HandleGetSupportedStreamingProtocols()
     return mSupportedStreamingProtocols;
 }
 
-bool AppContentLauncherManager::HandleGetMovable()
-{
-    ChipLogProgress(Zcl, "AppContentLauncherManager::HandleGetMovable");
-    return true;
-}
-
-CHIP_ERROR AppContentLauncherManager::HandleGetPresets(chip::app::AttributeValueEncoder & aEncoder)
-{
-    using namespace chip::literals;
-    ChipLogProgress(Zcl, "AppContentLauncherManager::HandleGetPresets");
-    return aEncoder.EncodeList([](const auto & encoder) -> CHIP_ERROR {
-        chip::app::Clusters::ContentLauncher::Structs::ContentPresetStruct::Type preset1;
-        preset1.presetID   = 1;
-        preset1.presetName = "Morning News"_span;
-        ReturnErrorOnFailure(encoder.Encode(preset1));
-
-        chip::app::Clusters::ContentLauncher::Structs::ContentPresetStruct::Type preset2;
-        preset2.presetID   = 2;
-        preset2.presetName = "Evening Playlist"_span;
-        ReturnErrorOnFailure(encoder.Encode(preset2));
-
-        return CHIP_NO_ERROR;
-    });
-}
-
 uint32_t AppContentLauncherManager::GetFeatureMap(chip::EndpointId endpoint)
 {
     if (endpoint >= MATTER_DM_CONTENT_LAUNCHER_CLUSTER_SERVER_ENDPOINT_COUNT)
@@ -194,23 +169,6 @@ uint32_t AppContentLauncherManager::GetFeatureMap(chip::EndpointId endpoint)
     }
 
     uint32_t featureMap = 0;
-    Attributes::FeatureMap::Get(endpoint, &featureMap);
+    Attributes::FeatureMap::GetDefault(endpoint, featureMap);
     return featureMap;
-}
-
-uint16_t AppContentLauncherManager::GetClusterRevision(chip::EndpointId endpoint)
-{
-    if (endpoint >= MATTER_DM_CONTENT_LAUNCHER_CLUSTER_SERVER_ENDPOINT_COUNT)
-    {
-        return chip::app::Clusters::ContentLauncher::kRevision;
-    }
-
-    uint16_t clusterRevision = 0;
-    bool success =
-        (Attributes::ClusterRevision::Get(endpoint, &clusterRevision) == chip::Protocols::InteractionModel::Status::Success);
-    if (!success)
-    {
-        ChipLogError(Zcl, "AppContentLauncherManager::GetClusterRevision error reading cluster revision");
-    }
-    return clusterRevision;
 }
