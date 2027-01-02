@@ -665,6 +665,19 @@ CHIP_ERROR ThermostatPresets::AppendPendingPreset(const PresetStruct::Type & new
         return CHIP_IM_GLOBAL_STATUS(ResourceExhausted);
     }
 
+    // The preset's setpoints must be within the setpoint limits, as for the setpoint attributes and schedule transitions.
+    auto setpoints = mCluster.GetSetpoints();
+    if (preset.GetHeatingSetpoint().HasValue() &&
+        !setpoints.GetLimits(SystemModeEnum::kHeat).Valid(preset.GetHeatingSetpoint().Value()))
+    {
+        return CHIP_IM_GLOBAL_STATUS(ConstraintError);
+    }
+    if (preset.GetCoolingSetpoint().HasValue() &&
+        !setpoints.GetLimits(SystemModeEnum::kCool).Valid(preset.GetCoolingSetpoint().Value()))
+    {
+        return CHIP_IM_GLOBAL_STATUS(ConstraintError);
+    }
+
     return mDelegate.AppendToPendingPresetList(preset);
 }
 
@@ -750,41 +763,6 @@ Status ThermostatPresets::PrecommitPresets()
         if (count == 0)
         {
             return Status::InvalidInState;
-        }
-    }
-
-    auto setpoints  = mCluster.GetSetpoints();
-    auto heatLimits = setpoints.GetLimits(SystemModeEnum::kHeat);
-    auto coolLimits = setpoints.GetLimits(SystemModeEnum::kCool);
-
-    // For each preset in the pending presets list, check that the preset does not violate any spec constraints.
-    for (uint8_t i = 0; true; i++)
-    {
-        PresetStructWithOwnedMembers pendingPreset;
-        err = mDelegate.GetPendingPresetAtIndex(i, pendingPreset);
-
-        if (err == CHIP_ERROR_PROVIDER_LIST_EXHAUSTED)
-        {
-            break;
-        }
-        if (err != CHIP_NO_ERROR)
-        {
-            ChipLogError(Zcl, "PrecommitPresets: GetPendingPresetAtIndex failed with error %" CHIP_ERROR_FORMAT, err.Format());
-            return Status::InvalidInState;
-        }
-
-        // Enforce the Setpoint Limits for both the cooling and heating setpoints in the pending preset.
-        // TODO: This code does not work, because it's modifying our temporary copy.
-        Optional<int16_t> coolingSetpoint = pendingPreset.GetCoolingSetpoint();
-        if (coolingSetpoint.HasValue())
-        {
-            pendingPreset.SetCoolingSetpoint(MakeOptional(coolLimits.Clamp(coolingSetpoint.Value())));
-        }
-
-        Optional<int16_t> heatingSetpoint = pendingPreset.GetHeatingSetpoint();
-        if (heatingSetpoint.HasValue())
-        {
-            pendingPreset.SetHeatingSetpoint(MakeOptional(heatLimits.Clamp(heatingSetpoint.Value())));
         }
     }
 

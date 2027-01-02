@@ -225,6 +225,78 @@ TEST_F(ThermostatTestFixture, TestAtomicWriteSessionFullLifecycle)
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
 
+TEST_F(ThermostatTestFixture, TestPresetSetpointsOutsideLimitsRejected)
+{
+    BitFlags<Feature> features(Feature::kHeating, Feature::kCooling, Feature::kPresets);
+
+    Structs::PresetTypeStruct::Type ptype;
+    ptype.presetScenario  = PresetScenarioEnum::kOccupied;
+    ptype.numberOfPresets = 5;
+    mPresetsDelegate.mPresetTypes.push_back(ptype);
+
+    PresetStructWithOwnedMembers preset;
+    preset.SetPresetScenario(PresetScenarioEnum::kOccupied);
+    uint8_t handle[4] = { 1, 2, 3, 4 };
+    EXPECT_EQ(preset.SetPresetHandle(DataModel::MakeNullable(ByteSpan(handle))), CHIP_NO_ERROR);
+    preset.SetBuiltIn(DataModel::MakeNullable(true));
+    preset.SetHeatingSetpoint(MakeOptional<int16_t>(static_cast<int16_t>(2000)));
+    preset.SetCoolingSetpoint(MakeOptional<int16_t>(static_cast<int16_t>(2600)));
+    mPresetsDelegate.mPresets.push_back(preset);
+
+    ThermostatCluster cluster(kTestEndpointId, features, MakeConfig(), mThermostatDelegate, mHeatingDelegate, mCoolingDelegate,
+                              mPresetsDelegate);
+    ClusterTester tester(cluster);
+    SetupTesterSubject(tester);
+    ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+
+    Commands::AtomicRequest::Type beginReq;
+    beginReq.requestType        = AtomicRequestTypeEnum::kBeginWrite;
+    chip::AttributeId attrIds[] = { Presets::Id };
+    beginReq.attributeRequests  = DataModel::List<const chip::AttributeId>(attrIds, 1);
+    beginReq.timeout            = MakeOptional<uint16_t>(static_cast<uint16_t>(5000));
+    auto result                 = tester.Invoke(beginReq);
+    EXPECT_TRUE(result.IsSuccess());
+
+    Structs::PresetStruct::Type updateEntry;
+    updateEntry.presetScenario = PresetScenarioEnum::kOccupied;
+    updateEntry.presetHandle   = DataModel::MakeNullable(ByteSpan(handle));
+    updateEntry.builtIn        = DataModel::MakeNullable(true);
+    auto listPayload           = DataModel::List<const Structs::PresetStruct::Type>(&updateEntry, 1);
+
+    // Heating setpoint above MaxHeatSetpointLimit (3000) -> ConstraintError
+    updateEntry.heatingSetpoint = MakeOptional<int16_t>(static_cast<int16_t>(3001));
+    updateEntry.coolingSetpoint = MakeOptional<int16_t>(static_cast<int16_t>(3200));
+    EXPECT_EQ(tester.WriteAttribute(Presets::Id, listPayload, ListWritingPattern::ReplaceAll), Status::ConstraintError);
+
+    // Cooling setpoint below MinCoolSetpointLimit (1600) -> ConstraintError
+    updateEntry.heatingSetpoint = MakeOptional<int16_t>(static_cast<int16_t>(700));
+    updateEntry.coolingSetpoint = MakeOptional<int16_t>(static_cast<int16_t>(1599));
+    EXPECT_EQ(tester.WriteAttribute(Presets::Id, listPayload, ListWritingPattern::ReplaceAll), Status::ConstraintError);
+    EXPECT_EQ(mPresetsDelegate.mPendingPresets.size(), 0u);
+
+    // Setpoints on the limits are accepted and committed as written
+    updateEntry.heatingSetpoint = MakeOptional<int16_t>(static_cast<int16_t>(3000));
+    updateEntry.coolingSetpoint = MakeOptional<int16_t>(static_cast<int16_t>(3200));
+    EXPECT_EQ(tester.WriteAttribute(Presets::Id, listPayload, ListWritingPattern::ReplaceAll), Status::Success);
+
+    Commands::AtomicRequest::Type commitReq;
+    commitReq.requestType       = AtomicRequestTypeEnum::kCommitWrite;
+    commitReq.attributeRequests = DataModel::List<const chip::AttributeId>(attrIds, 1);
+    result                      = tester.Invoke(commitReq);
+    EXPECT_TRUE(result.IsSuccess());
+    ASSERT_TRUE(result.response.has_value());
+    if (result.response.has_value())
+    {
+        EXPECT_EQ(result.response.value().statusCode, to_underlying(Status::Success));
+    }
+
+    ASSERT_EQ(mPresetsDelegate.mPresets.size(), 1u);
+    EXPECT_EQ(mPresetsDelegate.mPresets[0].GetHeatingSetpoint().Value(), 3000);
+    EXPECT_EQ(mPresetsDelegate.mPresets[0].GetCoolingSetpoint().Value(), 3200);
+
+    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
 TEST_F(ThermostatTestFixture, TestAtomicWriteRollback)
 {
     BitFlags<Feature> features(Feature::kHeating, Feature::kCooling, Feature::kPresets);
