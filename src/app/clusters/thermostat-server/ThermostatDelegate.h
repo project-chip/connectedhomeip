@@ -72,6 +72,17 @@ public:
 
     virtual Protocols::InteractionModel::Status GetRemoteSensing(BitMask<RemoteSensingBitmap> & remoteSensing) const;
     virtual Protocols::InteractionModel::Status SetRemoteSensing(BitMask<RemoteSensingBitmap> remoteSensing, bool & changed) = 0;
+
+    /**
+     * @brief Get the source to report in SetpointChangeSource for the setpoint change currently being applied.
+     *        Called whenever OccupiedHeatingSetpoint or OccupiedCoolingSetpoint changes through an attribute write
+     *        or a SetpointRaiseLower command.
+     *        The default implementation reports External, because both are initiated by a remote client. A delegate
+     *        that applies changes from its local UI (Manual) or a schedule (Schedule) should override this.
+     *
+     * @return The SetpointChangeSourceEnum value to report.
+     */
+    virtual SetpointChangeSourceEnum GetSetpointChangeSource() { return SetpointChangeSourceEnum::kExternal; }
 };
 
 } // namespace Thermostat
