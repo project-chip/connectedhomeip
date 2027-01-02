@@ -53,6 +53,8 @@ public:
 
         /**
          * Called when CASE setup fails or the manager cancels the request. The binding is a copy.
+         * @p error is CHIP_ERROR_NOT_FOUND when the binding is removed from the table, and CHIP_ERROR_CANCELLED
+         * when the manager shuts down or FabricRemoved cancels the request.
          */
         virtual void OnSessionFailure(const TableEntry & binding, CHIP_ERROR error) = 0;
     };

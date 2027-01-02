@@ -451,7 +451,7 @@ TEST_F(TestBindingManager, ConnectBindingRejectsInactiveAndGroupEntries)
     EXPECT_EQ(delegate.failureCount, 0);
 }
 
-TEST_F(TestBindingManager, BindingRemovalCancelsSessionRequests)
+TEST_F(TestBindingManager, BindingRemovalFailsSessionRequestsWithNotFound)
 {
     PendingResolver resolver;
     const ScopedNodeId peer(GetAliceFabric()->GetNodeId(), GetBobFabricIndex());
@@ -486,12 +486,12 @@ TEST_F(TestBindingManager, BindingRemovalCancelsSessionRequests)
     mSessionSetupPool.ReleaseAllSessionSetup();
 
     EXPECT_EQ(delegate.failureCount, 1);
-    EXPECT_EQ(delegate.lastError, CHIP_ERROR_CANCELLED);
+    EXPECT_EQ(delegate.lastError, CHIP_ERROR_NOT_FOUND);
     EXPECT_EQ(unrelatedDelegate.failureCount, 1);
     EXPECT_FALSE(unrelatedRequest.IsPending());
 }
 
-TEST_F(TestBindingManager, FabricRemovalCancelsSessionRequests)
+TEST_F(TestBindingManager, FabricRemovalFailsSessionRequestsWithNotFound)
 {
     const FabricIndex fabricIndex = GetBobFabricIndex();
     PendingResolver resolver;
@@ -520,7 +520,7 @@ TEST_F(TestBindingManager, FabricRemovalCancelsSessionRequests)
     static_cast<FabricTable::Delegate &>(mManager).OnFabricRemoved(GetFabricTable(), fabricIndex);
 
     EXPECT_EQ(delegate.failureCount, 1);
-    EXPECT_EQ(delegate.lastError, CHIP_ERROR_CANCELLED);
+    EXPECT_EQ(delegate.lastError, CHIP_ERROR_NOT_FOUND);
     EXPECT_EQ(delegate.lastBinding.nodeId, GetAliceFabric()->GetNodeId());
     EXPECT_FALSE(request.IsPending());
     EXPECT_EQ(observation.bindingTableSize, 1u);
@@ -617,7 +617,7 @@ TEST_F(TestBindingManager, FailureCallbackCanDestroySiblingRequest)
     ASSERT_SUCCESS(mManager.UnicastBindingRemoved(bindingEntryId));
 
     EXPECT_EQ(firstDelegate.failureCount, 1);
-    EXPECT_EQ(firstDelegate.lastError, CHIP_ERROR_CANCELLED);
+    EXPECT_EQ(firstDelegate.lastError, CHIP_ERROR_NOT_FOUND);
     EXPECT_FALSE(siblingRequest.has_value());
     EXPECT_EQ(siblingDelegate.failureCount, 0);
     EXPECT_FALSE(firstRequest.IsPending());

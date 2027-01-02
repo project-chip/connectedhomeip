@@ -82,10 +82,11 @@ public:
     {}
 
     ClusterId GetClusterId() const override { return CommandType::GetClusterId(); }
+    CommandId GetCommandId() const override { return CommandType::GetCommandId(); }
 
-    void Dispatch(const BindingTarget & target) override
+    CHIP_ERROR Dispatch(const BindingTarget & target) override
     {
-        SimpleBindingCommand<EncodedCommand<CommandType>>(EncodedCommand<CommandType>{ ByteSpan(mFields.Get(), mLength) })
+        return SimpleBindingCommand<EncodedCommand<CommandType>>(EncodedCommand<CommandType>{ ByteSpan(mFields.Get(), mLength) })
             .Dispatch(target);
     }
 
