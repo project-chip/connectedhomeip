@@ -820,6 +820,57 @@ TEST_F(ThermostatTestFixture, TestManualSetpointChangeClearsActivePreset)
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
 
+TEST_F(ThermostatTestFixture, TestActivePresetChangeOnlyWhenHandleChanges)
+{
+    BitFlags<Feature> features(Feature::kHeating, Feature::kCooling, Feature::kPresets, Feature::kEvents);
+
+    PresetStructWithOwnedMembers preset;
+    preset.SetPresetScenario(PresetScenarioEnum::kOccupied);
+    uint8_t handle[4] = { 1, 2, 3, 4 };
+    EXPECT_EQ(preset.SetPresetHandle(DataModel::MakeNullable(ByteSpan(handle))), CHIP_NO_ERROR);
+    mPresetsDelegate.mPresets.push_back(preset);
+
+    ThermostatCluster cluster(kTestEndpointId, features, MakeConfig(), mThermostatDelegate, mHeatingDelegate, mCoolingDelegate,
+                              mPresetsDelegate);
+    ClusterTester tester(cluster);
+    SetupTesterSubject(tester);
+    ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+
+    auto takeActivePresetChangeEvents = [&tester]() {
+        unsigned count = 0;
+        for (auto event = tester.GetNextGeneratedEvent(); event.has_value(); event = tester.GetNextGeneratedEvent())
+        {
+            if (event->eventOptions.mPath.mEventId == Events::ActivePresetChange::Id)
+            {
+                count++;
+            }
+        }
+        return count;
+    };
+
+    ASSERT_TRUE(mPresetsDelegate.mActivePresetHandle.IsNull());
+    EXPECT_EQ(tester.WriteAttribute(OccupiedHeatingSetpoint::Id, static_cast<temperature>(2100)), Status::Success);
+    EXPECT_FALSE(tester.IsAttributeDirty(ActivePresetHandle::Id));
+    EXPECT_EQ(takeActivePresetChangeEvents(), 0u);
+
+    Commands::SetActivePresetRequest::Type cmd;
+    cmd.presetHandle = DataModel::MakeNullable(ByteSpan(handle));
+    EXPECT_TRUE(tester.Invoke(cmd).IsSuccess());
+    EXPECT_EQ(takeActivePresetChangeEvents(), 1u);
+
+    tester.GetDirtyList().clear();
+    EXPECT_TRUE(tester.Invoke(cmd).IsSuccess());
+    EXPECT_FALSE(tester.IsAttributeDirty(ActivePresetHandle::Id));
+    EXPECT_EQ(takeActivePresetChangeEvents(), 0u);
+
+    EXPECT_EQ(tester.WriteAttribute(OccupiedHeatingSetpoint::Id, static_cast<temperature>(2200)), Status::Success);
+    EXPECT_TRUE(mPresetsDelegate.mActivePresetHandle.IsNull());
+    EXPECT_TRUE(tester.IsAttributeDirty(ActivePresetHandle::Id));
+    EXPECT_EQ(takeActivePresetChangeEvents(), 1u);
+
+    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
 TEST_F(ThermostatTestFixture, PrecommitPresetsFailsWhenMatchingPendingPresetLookupErrors)
 {
     BitFlags<Feature> features(Feature::kHeating, Feature::kPresets);
