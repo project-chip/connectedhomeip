@@ -201,10 +201,18 @@ namespace CommodityTariff {
  * - Populated during attribute parsing/processing
  * - Used for validation before committing changes
  * - Destroyed after update completion
+ *
+ * @note This structure is larger than 13 KB. Allocate it on the heap, not on the stack.
  */
 struct TariffUpdateCtx
 {
-    BlockModeEnum blockMode;
+    TariffUpdateCtx(DataModel::Nullable<uint32_t> & aTariffStartTimestamp, BitMask<Feature> aFeature,
+                    uint32_t aTariffUpdateTimestamp) :
+        TariffStartTimestamp(aTariffStartTimestamp),
+        mFeature(aFeature), TariffUpdateTimestamp(aTariffUpdateTimestamp)
+    {}
+
+    BlockModeEnum blockMode = BlockModeEnum::kNoBlock;
 
     /**
      * @brief Reference to the tariff's start timestamp

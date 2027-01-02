@@ -24,9 +24,13 @@ chip_test_suite("tests") {
   test_sources = [
     "TestCommodityTariffBaseDataClass.cpp",
     "TestCommodityTariffContainers.cpp",
+    "TestCommodityTariffUpdate.cpp",
   ]
 
-  sources = []
+  sources = [
+    "../commodity-tariff-server.cpp",
+    "../commodity-tariff-server.h",
+  ]
 
   cflags = [ "-Wconversion" ]
 
@@ -34,5 +38,6 @@ chip_test_suite("tests") {
     "${chip_root}/src/app/clusters/commodity-tariff-server",
     "${chip_root}/src/app/server-cluster/testing",
     "${chip_root}/src/lib/support",
+    "${chip_root}/src/platform",
   ]
 }
