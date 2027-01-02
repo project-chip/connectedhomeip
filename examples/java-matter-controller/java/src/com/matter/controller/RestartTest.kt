@@ -28,24 +28,24 @@ private const val FABRIC_COUNT = 20L
 fun runRestartTest() {
   // Keeps stopped controllers from being finalized while a later one is running.
   val controllers = mutableListOf<ChipDeviceController>()
-  fun start(fabricId: Long, deleteFabricOnShutdown: Boolean): ChipDeviceController {
-    val params =
+  // Leaves the option unset when deleteFabricOnShutdown is null, to cover the builder's default.
+  fun start(fabricId: Long, deleteFabricOnShutdown: Boolean? = null): ChipDeviceController {
+    val builder =
       ControllerParams.newBuilder()
         .setFabricId(fabricId)
         .setUdpListenPort(0)
         .setControllerVendorId(0xFFF1)
-        .setDeleteFabricOnShutdown(deleteFabricOnShutdown)
-        .build()
-    return ChipDeviceController(params).also { controllers.add(it) }
+    deleteFabricOnShutdown?.let { builder.setDeleteFabricOnShutdown(it) }
+    return ChipDeviceController(builder.build()).also { controllers.add(it) }
   }
 
-  // Default: the fabric index and group data survive restarts.
-  val first = start(1, false)
+  // Unset or false: the fabric index and group data survive restarts.
+  val first = start(1)
   val fabricIndex = first.getFabricIndex()
   check(first.addGroup(GROUP_ID, "restart")) { "Failed to add group" }
   first.shutdownCommissioning()
-  repeat(3) {
-    val controller = start(1, false)
+  for (option in listOf(null, false, null)) {
+    val controller = start(1, option)
     check(controller.getFabricIndex() == fabricIndex) { "Fabric index changed after restart" }
     check(GROUP_ID in controller.getAvailableGroupIds()) { "Group lost after restart" }
     controller.shutdownCommissioning()
