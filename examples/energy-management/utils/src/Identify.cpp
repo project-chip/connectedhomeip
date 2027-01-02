@@ -34,13 +34,15 @@ RegisteredServerCluster<Clusters::IdentifyCluster>
 
 } // namespace
 
-CHIP_ERROR IdentifyInit()
+CHIP_ERROR IdentifyInit(bool triggerEffectEnabled)
 {
     if (CodegenDataModelProvider::Instance().Registry().Get({ GetIdentifyEndpointId(), Clusters::Identify::Id }) != nullptr)
     {
         // Already registered
         return CHIP_NO_ERROR;
     }
+
+    sIdentifyDelegate.SetTriggerEffectEnabled(triggerEffectEnabled);
 
     return CodegenDataModelProvider::Instance().Registry().Register(gIdentifyCluster1.Registration());
 }
