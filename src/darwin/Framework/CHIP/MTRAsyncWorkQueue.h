@@ -235,4 +235,11 @@ MTR_TESTABLE
 - (void)invalidate;
 @end
 
+#ifdef DEBUG
+@interface MTRAsyncWorkQueue (TestSupport)
+/// Sets how long a running work item may run before an enqueue behind it logs the item; 0 restores the default.
++ (void)setRunningWorkItemLogThresholdForTesting:(NSTimeInterval)threshold;
+@end
+#endif
+
 NS_ASSUME_NONNULL_END
