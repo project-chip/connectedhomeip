@@ -24,7 +24,6 @@ static_library("telink") {
     "../SingletonConfigurationManager.cpp",
     "../Zephyr/BLEAdvertisingArbiter.cpp",
     "../Zephyr/BLEAdvertisingArbiter.h",
-    "../Zephyr/BLEManagerImpl.cpp",
     "../Zephyr/ConfigurationManagerImpl.cpp",
     "../Zephyr/DiagnosticDataProviderImpl.cpp",
     "../Zephyr/DiagnosticDataProviderImpl.h",
@@ -35,6 +34,7 @@ static_library("telink") {
     "../Zephyr/SystemTimeSupport.cpp",
     "../Zephyr/ZephyrConfig.cpp",
     "../Zephyr/ZephyrConfig.h",
+    "BLEManagerImpl.cpp",
     "BLEManagerImpl.h",
     "BlePlatformConfig.h",
     "CHIPDevicePlatformConfig.h",
@@ -45,6 +45,8 @@ static_library("telink") {
     "ConnectivityManagerImpl.h",
     "InetPlatformConfig.h",
     "KeyValueStoreManagerImpl.h",
+    "NFCDevice.c",
+    "NFCDevice.h",
     "PlatformManagerImpl.h",
     "Reboot.cpp",
     "Reboot.h",
@@ -96,6 +98,8 @@ static_library("telink") {
         "../OpenThread/DnssdImpl.cpp",
         "../OpenThread/OpenThreadDnssdImpl.cpp",
         "../OpenThread/OpenThreadDnssdImpl.h",
+        "../OpenThread/OpenThreadTxtEntries.h",
+        "../OpenThread/TxtEntries.h",
       ]
       deps += [ "${chip_root}/src/lib/dnssd:platform_header" ]
     }
@@ -117,6 +121,17 @@ static_library("telink") {
     sources += [
       "NFCOnboardingPayloadManagerImpl.cpp",
       "NFCOnboardingPayloadManagerImpl.h",
+    ]
+  }
+
+  if (chip_enable_nfc_based_commissioning) {
+    sources += [
+      "NFCCommissioningManagerImpl.cpp",
+      "NFCCommissioningManagerImpl.h",
+    ]
+    deps += [
+      "${chip_root}/src/setup_payload",
+      "${chip_root}/src/transport/raw:nfc-application-delegate",
     ]
   }
 

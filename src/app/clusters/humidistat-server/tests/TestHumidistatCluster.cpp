@@ -20,6 +20,7 @@
 #include <optional>
 
 #include <app/clusters/humidistat-server/HumidistatCluster.h>
+#include <app/persistence/AttributePersistence.h>
 #include <app/server-cluster/testing/ClusterTester.h>
 #include <app/server-cluster/testing/TestServerClusterContext.h>
 #include <app/server-cluster/testing/ValidateGlobalAttributes.h>
@@ -552,8 +553,8 @@ TEST_F(TestHumidistatCluster, SetSettingsMultipleFields)
     config.step         = 5;
     config.userSetpoint = 50;
 
-    const BitFlags<Feature> features{ Feature::kHumidifier, Feature::kSensor, Feature::kContinuous, Feature::kOptimal,
-                                      Feature::kColdMist };
+    const BitFlags<Feature> features{ Feature::kHumidifier, Feature::kSensor,   Feature::kContinuous,
+                                      Feature::kOptimal,    Feature::kColdMist, Feature::kWarmMist };
 
     HumidistatCluster::OptionalAttributeSet optionalAttrs;
     optionalAttrs.Set<Sleep::Id>();
@@ -567,7 +568,7 @@ TEST_F(TestHumidistatCluster, SetSettingsMultipleFields)
         Commands::SetSettings::Type request;
         request.humidistatMode.SetValue(HumidistatModeEnum::kHumidifier);
         request.userSetpoint.SetValue(65);
-        request.mistType.SetValue(chip::BitMask<MistTypeBitmap>(MistTypeBitmap::kMistCold));
+        request.mistType.SetValue(chip::BitMask<MistTypeBitmap>(MistTypeBitmap::kMistWarm));
         request.continuous.SetValue(true);
         request.sleep.SetValue(true);
         request.optimal.SetValue(true);
@@ -577,7 +578,7 @@ TEST_F(TestHumidistatCluster, SetSettingsMultipleFields)
 
         EXPECT_EQ(cluster.GetMode(), HumidistatModeEnum::kHumidifier);
         EXPECT_EQ(cluster.GetUserSetpoint(), 65);
-        EXPECT_EQ(cluster.GetMistType().Raw(), chip::BitMask<MistTypeBitmap>(MistTypeBitmap::kMistCold).Raw());
+        EXPECT_EQ(cluster.GetMistType().Raw(), chip::BitMask<MistTypeBitmap>(MistTypeBitmap::kMistWarm).Raw());
         EXPECT_TRUE(cluster.GetContinuous());
         EXPECT_TRUE(cluster.GetSleep());
         EXPECT_TRUE(cluster.GetOptimal());
@@ -624,19 +625,20 @@ TEST_F(TestHumidistatCluster, SetSettingsMistTypeValidation)
         EXPECT_EQ(cluster.GetMistType().Raw(), chip::BitMask<MistTypeBitmap>(MistTypeBitmap::kMistCold).Raw());
     }
 
-    // Setting an empty MistType while mode is Humidifier is allowed (no Mode/MistType relationship in the spec).
+    // An empty MistType is outside the attribute's 1 to 3 constraint.
     {
         Commands::SetSettings::Type request;
         request.mistType.SetValue(chip::BitMask<MistTypeBitmap>());
         auto result = tester.Invoke(request);
-        EXPECT_TRUE(result.IsSuccess());
-        EXPECT_EQ(cluster.GetMistType().Raw(), 0u);
+        EXPECT_FALSE(result.IsSuccess());
+        EXPECT_EQ(result.GetStatusCode(), std::make_optional(CSC(Status::ConstraintError)));
+        EXPECT_EQ(cluster.GetMistType().Raw(), chip::BitMask<MistTypeBitmap>(MistTypeBitmap::kMistCold).Raw());
     }
 
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
 
-TEST_F(TestHumidistatCluster, SetMistTypeAllowsEmptyValueInHumidifierMode)
+TEST_F(TestHumidistatCluster, SetMistTypeRejectsEmptyValue)
 {
     const BitFlags<Feature> features{ Feature::kHumidifier, Feature::kColdMist };
     HumidistatCluster cluster(kTestEndpointId, features, {});
@@ -647,18 +649,47 @@ TEST_F(TestHumidistatCluster, SetMistTypeAllowsEmptyValueInHumidifierMode)
     ASSERT_EQ(cluster.SetMistType(chip::BitMask<MistTypeBitmap>(MistTypeBitmap::kMistCold)), CHIP_NO_ERROR);
     tester.GetDirtyList().clear();
 
-    EXPECT_EQ(cluster.SetMistType(chip::BitMask<MistTypeBitmap>()), CHIP_NO_ERROR);
-    EXPECT_EQ(cluster.GetMistType().Raw(), 0u);
-    EXPECT_TRUE(tester.IsAttributeDirty(MistType::Id));
+    EXPECT_EQ(cluster.SetMistType(chip::BitMask<MistTypeBitmap>()), CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    EXPECT_EQ(cluster.GetMistType().Raw(), chip::BitMask<MistTypeBitmap>(MistTypeBitmap::kMistCold).Raw());
+    EXPECT_FALSE(tester.IsAttributeDirty(MistType::Id));
 
     ASSERT_EQ(cluster.SetMistType(chip::BitMask<MistTypeBitmap>(MistTypeBitmap::kMistCold)), CHIP_NO_ERROR);
     tester.GetDirtyList().clear();
 
     // Exercise the WriteAttribute path as well, not just the direct setter.
-    EXPECT_EQ(tester.WriteAttribute(MistType::Id, chip::BitMask<MistTypeBitmap>()), CHIP_NO_ERROR);
-    EXPECT_EQ(cluster.GetMistType().Raw(), 0u);
-    EXPECT_TRUE(tester.IsAttributeDirty(MistType::Id));
+    EXPECT_EQ(tester.WriteAttribute(MistType::Id, chip::BitMask<MistTypeBitmap>()), CHIP_IM_GLOBAL_STATUS(ConstraintError));
+    EXPECT_EQ(cluster.GetMistType().Raw(), chip::BitMask<MistTypeBitmap>(MistTypeBitmap::kMistCold).Raw());
+    EXPECT_FALSE(tester.IsAttributeDirty(MistType::Id));
 
+    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
+TEST_F(TestHumidistatCluster, EmptyStartupMistTypeDefaultsToSupportedFeature)
+{
+    {
+        HumidistatCluster cluster(kTestEndpointId, { Feature::kHumidifier, Feature::kColdMist }, {});
+        EXPECT_EQ(cluster.GetMistType().Raw(), chip::BitMask<MistTypeBitmap>(MistTypeBitmap::kMistCold).Raw());
+    }
+
+    {
+        HumidistatCluster cluster(kTestEndpointId, { Feature::kHumidifier, Feature::kWarmMist }, {});
+        EXPECT_EQ(cluster.GetMistType().Raw(), chip::BitMask<MistTypeBitmap>(MistTypeBitmap::kMistWarm).Raw());
+    }
+}
+
+TEST_F(TestHumidistatCluster, PersistedMistTypeFallsBackWhenNoSupportedBitsRemain)
+{
+    const BitFlags<Feature> features{ Feature::kHumidifier, Feature::kWarmMist };
+    TestServerClusterContext context;
+    AttributePersistence persistence{ context.AttributePersistenceProvider() };
+
+    ASSERT_EQ(persistence.StoreNativeEndianValue(ConcreteAttributePath(kTestEndpointId, Humidistat::Id, MistType::Id),
+                                                 chip::BitMask<MistTypeBitmap>(MistTypeBitmap::kMistCold).Raw()),
+              CHIP_NO_ERROR);
+
+    HumidistatCluster cluster(kTestEndpointId, features, {});
+    ASSERT_EQ(cluster.Startup(context.Get()), CHIP_NO_ERROR);
+    EXPECT_EQ(cluster.GetMistType().Raw(), chip::BitMask<MistTypeBitmap>(MistTypeBitmap::kMistWarm).Raw());
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
 
@@ -784,8 +815,8 @@ TEST_F(TestHumidistatCluster, SetSettingsCanDisallowOptimalTrueIndependently)
 
 TEST_F(TestHumidistatCluster, TestPersistence)
 {
-    const BitFlags<Feature> features{ Feature::kHumidifier, Feature::kSensor, Feature::kContinuous, Feature::kOptimal,
-                                      Feature::kColdMist };
+    const BitFlags<Feature> features{ Feature::kHumidifier, Feature::kSensor,   Feature::kContinuous,
+                                      Feature::kOptimal,    Feature::kColdMist, Feature::kWarmMist };
 
     HumidistatCluster::OptionalAttributeSet optionalAttrs;
     optionalAttrs.Set<Sleep::Id>();
@@ -806,7 +837,7 @@ TEST_F(TestHumidistatCluster, TestPersistence)
         EXPECT_EQ(cluster.SetMode(HumidistatModeEnum::kHumidifier), CHIP_NO_ERROR);
         EXPECT_EQ(cluster.SetSystemState(HumidistatSystemStateEnum::kHumidifying), CHIP_NO_ERROR);
         EXPECT_EQ(cluster.SetUserSetpoint(75), CHIP_NO_ERROR);
-        EXPECT_EQ(cluster.SetMistType(chip::BitMask<MistTypeBitmap>(MistTypeBitmap::kMistCold)), CHIP_NO_ERROR);
+        EXPECT_EQ(cluster.SetMistType(chip::BitMask<MistTypeBitmap>(MistTypeBitmap::kMistWarm)), CHIP_NO_ERROR);
         EXPECT_EQ(cluster.SetContinuous(true), CHIP_NO_ERROR);
         EXPECT_EQ(cluster.SetSleep(true), CHIP_NO_ERROR);
         EXPECT_EQ(cluster.SetOptimal(true), CHIP_NO_ERROR);
@@ -821,7 +852,7 @@ TEST_F(TestHumidistatCluster, TestPersistence)
         EXPECT_EQ(cluster.GetMode(), HumidistatModeEnum::kHumidifier);
         EXPECT_EQ(cluster.GetSystemState(), HumidistatSystemStateEnum::kHumidifying);
         EXPECT_EQ(cluster.GetUserSetpoint(), 75);
-        EXPECT_EQ(cluster.GetMistType().Raw(), chip::BitMask<MistTypeBitmap>(MistTypeBitmap::kMistCold).Raw());
+        EXPECT_EQ(cluster.GetMistType().Raw(), chip::BitMask<MistTypeBitmap>(MistTypeBitmap::kMistWarm).Raw());
         EXPECT_TRUE(cluster.GetContinuous());
         EXPECT_TRUE(cluster.GetSleep());
         EXPECT_TRUE(cluster.GetOptimal());

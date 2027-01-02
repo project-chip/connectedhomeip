@@ -148,7 +148,7 @@ private:
     // same source, as the event definitions require.
     NodeId mSourceNodeId             = kUndefinedNodeId;
     uint64_t mSourceStartTimestampUs = 0;
-    std::vector<Structs::TrackedContext::Type> mTrackedContexts;
+    std::vector<Structs::TrackedContextStruct::Type> mTrackedContexts;
 
 public:
     ActiveAmbientContextSession() = default;
@@ -164,18 +164,18 @@ public:
     NodeId GetSourceNodeId() const { return mSourceNodeId; }
     uint64_t GetSourceStartTimestampUs() const { return mSourceStartTimestampUs; }
 
-    void AddTrackedContext(const std::vector<Structs::TrackedContext::Type> & aTrackedContext)
+    void AddTrackedContext(const std::vector<Structs::TrackedContextStruct::Type> & aTrackedContext)
     {
         // Update the current set of tracked contexts with those newly provided
         //
         mTrackedContexts.insert(mTrackedContexts.end(), aTrackedContext.begin(), aTrackedContext.end());
     }
 
-    void RemoveTrackedContext(const std::vector<Structs::TrackedContext::Type> & aTrackedContext)
+    void RemoveTrackedContext(const std::vector<Structs::TrackedContextStruct::Type> & aTrackedContext)
     {
         // Remove the provided contexts from our current set
         mTrackedContexts.erase(std::remove_if(mTrackedContexts.begin(), mTrackedContexts.end(),
-                                              [&](const Structs::TrackedContext::Type & context1) {
+                                              [&](const Structs::TrackedContextStruct::Type & context1) {
                                                   for (const auto & context2 : aTrackedContext)
                                                   {
                                                       if (context1.identifiedContext.namespaceID ==
@@ -190,7 +190,7 @@ public:
                                mTrackedContexts.end());
     }
 
-    const std::vector<Structs::TrackedContext::Type> & GetTrackedContexts() const { return mTrackedContexts; }
+    const std::vector<Structs::TrackedContextStruct::Type> & GetTrackedContexts() const { return mTrackedContexts; }
 };
 
 } // namespace AvAnalysis

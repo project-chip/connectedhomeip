@@ -23,21 +23,41 @@
 #include <posix/named_pipe/translators/AmbientContextTranslator.h>
 #include <posix/named_pipe/translators/BasicInformationTranslator.h>
 #include <posix/named_pipe/translators/BooleanStateTranslator.h>
+#include <posix/named_pipe/translators/BridgedDeviceTranslator.h>
+#include <posix/named_pipe/translators/ClosureControllerTranslator.h>
+#include <posix/named_pipe/translators/ControlBridgeTranslator.h>
+#include <posix/named_pipe/translators/DoorLockControllerTranslator.h>
 #include <posix/named_pipe/translators/DoorbellTranslator.h>
 #include <posix/named_pipe/translators/ElectricalEnergyMeasurementTranslator.h>
+#include <posix/named_pipe/translators/HeatPumpTranslator.h>
 #include <posix/named_pipe/translators/ModeSelectTranslator.h>
 #include <posix/named_pipe/translators/OccupancyTranslator.h>
+#include <posix/named_pipe/translators/OnOffLightSwitchTranslator.h>
+#include <posix/named_pipe/translators/OnOffSensorTranslator.h>
 #include <posix/named_pipe/translators/OnOffTranslator.h>
 #include <posix/named_pipe/translators/ProximityRangingTranslator.h>
+#include <posix/named_pipe/translators/PumpControllerTranslator.h>
 #include <posix/named_pipe/translators/RvcTranslator.h>
+#include <posix/named_pipe/translators/ThermostatControllerTranslator.h>
+#include <posix/named_pipe/translators/WindowCoveringControllerTranslator.h>
 
+#include <clusters/ColorControl/Commands.h>
+#include <clusters/ColorControl/Ids.h>
+#include <clusters/DoorLock/Commands.h>
+#include <clusters/Groups/Commands.h>
+#include <clusters/LevelControl/Commands.h>
+#include <clusters/OnOff/Commands.h>
+#include <clusters/ScenesManagement/Commands.h>
+#include <clusters/Thermostat/Commands.h>
 #include <lib/core/CHIPError.h>
 #include <lib/core/TLV.h>
 #include <lib/support/Span.h>
+#include <lib/support/tests/ExtraPwTestMacros.h>
 #include <pw_unit_test/framework.h>
 
 #include <json/json.h>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -415,6 +435,51 @@ TEST_F(TestNamedPipeTranslators, RvcTranslator)
     EXPECT_EQ(translator.TranslateAndExecute(1, unknown, mRegistry), CHIP_ERROR_NOT_FOUND);
 }
 
+TEST_F(TestNamedPipeTranslators, BridgedDeviceTranslator)
+{
+    BridgedDeviceTranslator translator;
+
+    // Valid AddBridgedDevice action
+    Json::Value validAddJson =
+        ParseJson(R"({"Name": "AddBridgedDevice", "Device": "electrical-sensor", "DeviceInterfaceId": "sensor-1"})");
+    EXPECT_EQ(translator.TranslateAndExecute(1, validAddJson, mRegistry), CHIP_NO_ERROR);
+    EXPECT_EQ(mMockAccessor->mLastAction, "AddBridgedDevice");
+
+    // With AggregatorEndpointId
+    Json::Value parentJson = ParseJson(
+        R"({"Name": "AddBridgedDevice", "Device": "electrical-sensor", "DeviceInterfaceId": "sensor-2", "AggregatorEndpointId": 5})");
+    EXPECT_EQ(translator.TranslateAndExecute(1, parentJson, mRegistry), CHIP_NO_ERROR);
+    EXPECT_EQ(mMockAccessor->mLastAction, "AddBridgedDevice");
+
+    // Missing Device field
+    Json::Value missingDevice = ParseJson(R"({"Name": "AddBridgedDevice"})");
+    EXPECT_EQ(translator.TranslateAndExecute(1, missingDevice, mRegistry), CHIP_ERROR_INVALID_ARGUMENT);
+
+    Json::Value missingAddId = ParseJson(R"({"Name": "AddBridgedDevice", "Device": "electrical-sensor"})");
+    EXPECT_EQ(translator.TranslateAndExecute(1, missingAddId, mRegistry), CHIP_NO_ERROR);
+    EXPECT_EQ(mMockAccessor->mLastAction, "AddBridgedDevice");
+
+    Json::Value mistypedAddId = ParseJson(R"({"Name": "AddBridgedDevice", "Device": "electrical-sensor", "DeviceInterfaceId": 1})");
+    EXPECT_EQ(translator.TranslateAndExecute(1, mistypedAddId, mRegistry), CHIP_ERROR_INVALID_ARGUMENT);
+    Json::Value emptyAddId = ParseJson(R"({"Name": "AddBridgedDevice", "Device": "electrical-sensor", "DeviceInterfaceId": ""})");
+    EXPECT_EQ(translator.TranslateAndExecute(1, emptyAddId, mRegistry), CHIP_ERROR_INVALID_ARGUMENT);
+
+    // Valid RemoveBridgedDevice action
+    Json::Value validRemoveJson = ParseJson(R"({"Name": "RemoveBridgedDevice", "DeviceInterfaceId": "sensor-1"})");
+    EXPECT_EQ(translator.TranslateAndExecute(1, validRemoveJson, mRegistry), CHIP_NO_ERROR);
+    EXPECT_EQ(mMockAccessor->mLastAction, "RemoveBridgedDevice");
+
+    // Missing DeviceInterfaceId field
+    Json::Value missingDeviceInterfaceId = ParseJson(R"({"Name": "RemoveBridgedDevice"})");
+    EXPECT_EQ(translator.TranslateAndExecute(1, missingDeviceInterfaceId, mRegistry), CHIP_ERROR_INVALID_ARGUMENT);
+    Json::Value mistypedDeviceInterfaceId = ParseJson(R"({"Name": "RemoveBridgedDevice", "DeviceInterfaceId": 10})");
+    EXPECT_EQ(translator.TranslateAndExecute(1, mistypedDeviceInterfaceId, mRegistry), CHIP_ERROR_INVALID_ARGUMENT);
+
+    // Unknown action
+    Json::Value unknown = ParseJson(R"({"Name": "UnknownAction"})");
+    EXPECT_EQ(translator.TranslateAndExecute(1, unknown, mRegistry), CHIP_ERROR_NOT_FOUND);
+}
+
 TEST_F(TestNamedPipeTranslators, DoorbellTranslator)
 {
     DoorbellTranslator translator;
@@ -434,6 +499,803 @@ TEST_F(TestNamedPipeTranslators, DoorbellTranslator)
     // Unknown action
     Json::Value unknown = ParseJson(R"({"Name": "UnknownAction"})");
     EXPECT_EQ(translator.TranslateAndExecute(1, unknown, mRegistry), CHIP_ERROR_NOT_FOUND);
+}
+
+TEST_F(TestNamedPipeTranslators, OnOffLightSwitchTranslator)
+{
+    OnOffLightSwitchTranslator translator;
+    auto names = translator.GetActionNames();
+    EXPECT_EQ(names.size(), 5U);
+
+    // Reads the anonymous structure written by the translator and returns its context-tagged unsigned fields.
+    auto decode = [this](std::optional<uint64_t>(&fields)[4]) {
+        TLV::TLVReader reader;
+        reader.Init(mMockAccessor->mLastData.data(), mMockAccessor->mLastData.size());
+        ASSERT_EQ(reader.Next(TLV::kTLVType_Structure, TLV::AnonymousTag()), CHIP_NO_ERROR);
+        TLV::TLVType outerType;
+        ASSERT_EQ(reader.EnterContainer(outerType), CHIP_NO_ERROR);
+        while (reader.Next() == CHIP_NO_ERROR)
+        {
+            uint64_t value;
+            ASSERT_EQ(reader.Get(value), CHIP_NO_ERROR);
+            uint32_t tagNum = TLV::TagNumFromTag(reader.GetTag());
+            ASSERT_LT(tagNum, 4U);
+            fields[tagNum] = value;
+        }
+        ASSERT_EQ(reader.ExitContainer(outerType), CHIP_NO_ERROR);
+    };
+
+    for (const char * action : { "SwitchOn", "SwitchOff", "SwitchToggle" })
+    {
+        Json::Value json = ParseJson(std::string(R"({"Name": ")") + action + R"("})");
+        EXPECT_EQ(translator.TranslateAndExecute(1, json, mRegistry), CHIP_NO_ERROR);
+        EXPECT_EQ(mMockAccessor->mLastAction, action);
+        std::optional<uint64_t> fields[4];
+        decode(fields);
+        EXPECT_EQ(fields[1], std::make_optional<uint64_t>(1));
+        EXPECT_FALSE(fields[2].has_value());
+    }
+
+    // SwitchIdentify
+    Json::Value identify = ParseJson(R"({"Name": "SwitchIdentify", "IdentifyTime": 10})");
+    EXPECT_EQ(translator.TranslateAndExecute(1, identify, mRegistry), CHIP_NO_ERROR);
+    EXPECT_EQ(mMockAccessor->mLastAction, "SwitchIdentify");
+    {
+        std::optional<uint64_t> fields[4];
+        decode(fields);
+        EXPECT_EQ(fields[2], std::make_optional<uint64_t>(10));
+    }
+    EXPECT_EQ(translator.TranslateAndExecute(1, ParseJson(R"({"Name": "SwitchIdentify"})"), mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(translator.TranslateAndExecute(1, ParseJson(R"({"Name": "SwitchIdentify", "IdentifyTime": 70000})"), mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+
+    // SwitchTriggerEffect with explicit and default EffectVariant
+    Json::Value effect = ParseJson(R"({"Name": "SwitchTriggerEffect", "EffectIdentifier": 2, "EffectVariant": 0})");
+    EXPECT_EQ(translator.TranslateAndExecute(1, effect, mRegistry), CHIP_NO_ERROR);
+    EXPECT_EQ(mMockAccessor->mLastAction, "SwitchTriggerEffect");
+    {
+        std::optional<uint64_t> fields[4];
+        decode(fields);
+        EXPECT_EQ(fields[2], std::make_optional<uint64_t>(2));
+        EXPECT_EQ(fields[3], std::make_optional<uint64_t>(0));
+    }
+    Json::Value effectDefaultVariant = ParseJson(R"({"Name": "SwitchTriggerEffect", "EffectIdentifier": 1})");
+    EXPECT_EQ(translator.TranslateAndExecute(1, effectDefaultVariant, mRegistry), CHIP_NO_ERROR);
+    {
+        std::optional<uint64_t> fields[4];
+        decode(fields);
+        EXPECT_EQ(fields[3], std::make_optional<uint64_t>(0));
+    }
+    EXPECT_EQ(translator.TranslateAndExecute(1, ParseJson(R"({"Name": "SwitchTriggerEffect"})"), mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(translator.TranslateAndExecute(
+                  1, ParseJson(R"({"Name": "SwitchTriggerEffect", "EffectIdentifier": 1, "EffectVariant": 256})"), mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+
+    // Unknown action
+    Json::Value unknown = ParseJson(R"({"Name": "UnknownAction"})");
+    EXPECT_EQ(translator.TranslateAndExecute(1, unknown, mRegistry), CHIP_ERROR_NOT_FOUND);
+}
+
+TEST_F(TestNamedPipeTranslators, OnOffSensorTranslator)
+{
+    OnOffSensorTranslator translator;
+    auto names = translator.GetActionNames();
+    EXPECT_EQ(names.size(), 4U);
+
+    auto decode = [this](std::optional<uint64_t>(&fields)[4]) {
+        TLV::TLVReader reader;
+        reader.Init(mMockAccessor->mLastData.data(), mMockAccessor->mLastData.size());
+        ASSERT_EQ(reader.Next(TLV::kTLVType_Structure, TLV::AnonymousTag()), CHIP_NO_ERROR);
+        TLV::TLVType outerType;
+        ASSERT_EQ(reader.EnterContainer(outerType), CHIP_NO_ERROR);
+        while (reader.Next() == CHIP_NO_ERROR)
+        {
+            uint64_t value;
+            ASSERT_EQ(reader.Get(value), CHIP_NO_ERROR);
+            uint32_t tagNum = TLV::TagNumFromTag(reader.GetTag());
+            ASSERT_LT(tagNum, 4U);
+            fields[tagNum] = value;
+        }
+        ASSERT_EQ(reader.ExitContainer(outerType), CHIP_NO_ERROR);
+    };
+
+    for (const char * action : { "SensorOn", "SensorOff", "SensorToggle" })
+    {
+        Json::Value json = ParseJson(std::string(R"({"Name": ")") + action + R"("})");
+        EXPECT_EQ(translator.TranslateAndExecute(1, json, mRegistry), CHIP_NO_ERROR);
+        EXPECT_EQ(mMockAccessor->mLastAction, action);
+        std::optional<uint64_t> fields[4];
+        decode(fields);
+        EXPECT_EQ(fields[1], std::make_optional<uint64_t>(1));
+        EXPECT_FALSE(fields[2].has_value());
+    }
+
+    Json::Value identify = ParseJson(R"({"Name": "SensorIdentify", "IdentifyTime": 10})");
+    EXPECT_EQ(translator.TranslateAndExecute(1, identify, mRegistry), CHIP_NO_ERROR);
+    EXPECT_EQ(mMockAccessor->mLastAction, "SensorIdentify");
+    {
+        std::optional<uint64_t> fields[4];
+        decode(fields);
+        EXPECT_EQ(fields[2], std::make_optional<uint64_t>(10));
+    }
+    EXPECT_EQ(translator.TranslateAndExecute(1, ParseJson(R"({"Name": "SensorIdentify"})"), mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(translator.TranslateAndExecute(1, ParseJson(R"({"Name": "SensorIdentify", "IdentifyTime": 70000})"), mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+
+    EXPECT_EQ(translator.TranslateAndExecute(1, ParseJson(R"({"Name": "SensorIdentify", "IdentifyTime": -1})"), mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(translator.TranslateAndExecute(1, ParseJson(R"({"Name": "SensorIdentify", "IdentifyTime": "10"})"), mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    mMockAccessor->mResultToReturn = CHIP_ERROR_INCORRECT_STATE;
+    EXPECT_EQ(translator.TranslateAndExecute(1, ParseJson(R"({"Name": "SensorOn"})"), mRegistry), CHIP_ERROR_INCORRECT_STATE);
+}
+
+TEST_F(TestNamedPipeTranslators, HeatPumpTranslator)
+{
+    HeatPumpTranslator translator;
+    EXPECT_EQ(translator.GetActionNames().size(), 1U);
+
+    Json::Value json = ParseJson(R"({"Name": "HeatPumpSetpointRaiseLower", "Mode": 2, "Amount": -15})");
+    EXPECT_EQ(translator.TranslateAndExecute(3, json, mRegistry), CHIP_NO_ERROR);
+    EXPECT_EQ(mMockAccessor->mLastAction, "HeatPumpSetpointRaiseLower");
+
+    TLV::TLVReader reader;
+    reader.Init(mMockAccessor->mLastData.data(), mMockAccessor->mLastData.size());
+    ASSERT_EQ(reader.Next(TLV::kTLVType_Structure, TLV::AnonymousTag()), CHIP_NO_ERROR);
+    TLV::TLVType outerType;
+    ASSERT_EQ(reader.EnterContainer(outerType), CHIP_NO_ERROR);
+    EndpointId endpointId = kInvalidEndpointId;
+    uint8_t mode          = 0;
+    int8_t amount         = 0;
+    ASSERT_EQ(reader.Next(TLV::ContextTag(1)), CHIP_NO_ERROR);
+    ASSERT_EQ(reader.Get(endpointId), CHIP_NO_ERROR);
+    ASSERT_EQ(reader.Next(TLV::ContextTag(2)), CHIP_NO_ERROR);
+    ASSERT_EQ(reader.Get(mode), CHIP_NO_ERROR);
+    ASSERT_EQ(reader.Next(TLV::ContextTag(3)), CHIP_NO_ERROR);
+    ASSERT_EQ(reader.Get(amount), CHIP_NO_ERROR);
+    EXPECT_EQ(endpointId, 3);
+    EXPECT_EQ(mode, 2);
+    EXPECT_EQ(amount, -15);
+
+    // Amount is an int8 step and Mode a uint8 enum: out-of-range or missing values are rejected.
+    EXPECT_EQ(translator.TranslateAndExecute(3, ParseJson(R"({"Name": "HeatPumpSetpointRaiseLower", "Mode": 0, "Amount": 200})"),
+                                             mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(translator.TranslateAndExecute(
+                  3, ParseJson(R"({"Name": "HeatPumpSetpointRaiseLower", "Mode": 0, "Amount": 18446744073709551615})"), mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(translator.TranslateAndExecute(3, ParseJson(R"({"Name": "HeatPumpSetpointRaiseLower", "Mode": -1, "Amount": 5})"),
+                                             mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(translator.TranslateAndExecute(3, ParseJson(R"({"Name": "HeatPumpSetpointRaiseLower", "Mode": 0})"), mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(translator.TranslateAndExecute(3, ParseJson(R"({"Name": "UnknownAction"})"), mRegistry), CHIP_ERROR_NOT_FOUND);
+}
+
+TEST_F(TestNamedPipeTranslators, ClosureControllerTranslator)
+{
+    ClosureControllerTranslator translator;
+    auto names = translator.GetActionNames();
+    EXPECT_EQ(names.size(), 10U);
+
+    // Reads the anonymous structure written by the translator and returns its context-tagged fields, booleans as 0/1.
+    auto decode = [this](std::optional<uint64_t>(&fields)[6]) {
+        TLV::TLVReader reader;
+        reader.Init(mMockAccessor->mLastData.data(), mMockAccessor->mLastData.size());
+        ASSERT_EQ(reader.Next(TLV::kTLVType_Structure, TLV::AnonymousTag()), CHIP_NO_ERROR);
+        TLV::TLVType outerType;
+        ASSERT_EQ(reader.EnterContainer(outerType), CHIP_NO_ERROR);
+        while (reader.Next() == CHIP_NO_ERROR)
+        {
+            uint32_t tagNum = TLV::TagNumFromTag(reader.GetTag());
+            ASSERT_LT(tagNum, 6U);
+            if (reader.GetType() == TLV::kTLVType_Boolean)
+            {
+                bool value;
+                ASSERT_EQ(reader.Get(value), CHIP_NO_ERROR);
+                fields[tagNum] = static_cast<uint64_t>(value);
+            }
+            else
+            {
+                uint64_t value;
+                ASSERT_EQ(reader.Get(value), CHIP_NO_ERROR);
+                fields[tagNum] = value;
+            }
+        }
+        ASSERT_EQ(reader.ExitContainer(outerType), CHIP_NO_ERROR);
+    };
+
+    // MoveTo: Position -> tag 2, Speed -> tag 3, Latch -> tag 5
+    for (const char * action : { "ClosureMoveTo", "ClosureGroupedMoveTo" })
+    {
+        Json::Value json = ParseJson(std::string(R"({"Name": ")") + action + R"(", "Position": 3, "Latch": true, "Speed": 2})");
+        EXPECT_EQ(translator.TranslateAndExecute(1, json, mRegistry), CHIP_NO_ERROR);
+        EXPECT_EQ(mMockAccessor->mLastAction, action);
+        std::optional<uint64_t> fields[6];
+        decode(fields);
+        EXPECT_EQ(fields[1], std::make_optional<uint64_t>(1));
+        EXPECT_EQ(fields[2], std::make_optional<uint64_t>(3));
+        EXPECT_EQ(fields[3], std::make_optional<uint64_t>(2));
+        EXPECT_FALSE(fields[4].has_value());
+        EXPECT_EQ(fields[5], std::make_optional<uint64_t>(1));
+    }
+    EXPECT_EQ(translator.TranslateAndExecute(1, ParseJson(R"({"Name": "ClosureMoveTo"})"), mRegistry), CHIP_NO_ERROR);
+    {
+        std::optional<uint64_t> fields[6];
+        decode(fields);
+        EXPECT_FALSE(fields[2].has_value());
+        EXPECT_FALSE(fields[3].has_value());
+        EXPECT_FALSE(fields[5].has_value());
+    }
+    EXPECT_EQ(translator.TranslateAndExecute(1, ParseJson(R"({"Name": "ClosureMoveTo", "Position": 256})"), mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(translator.TranslateAndExecute(1, ParseJson(R"({"Name": "ClosureMoveTo", "Latch": "yes"})"), mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+
+    // SetTarget: Position -> tag 4, Speed -> tag 3, Latch -> tag 5
+    for (const char * action : { "ClosureSetTarget", "ClosureGroupedSetTarget" })
+    {
+        Json::Value json = ParseJson(std::string(R"({"Name": ")") + action + R"(", "Position": 5000, "Latch": false, "Speed": 1})");
+        EXPECT_EQ(translator.TranslateAndExecute(1, json, mRegistry), CHIP_NO_ERROR);
+        EXPECT_EQ(mMockAccessor->mLastAction, action);
+        std::optional<uint64_t> fields[6];
+        decode(fields);
+        EXPECT_FALSE(fields[2].has_value());
+        EXPECT_EQ(fields[3], std::make_optional<uint64_t>(1));
+        EXPECT_EQ(fields[4], std::make_optional<uint64_t>(5000));
+        EXPECT_EQ(fields[5], std::make_optional<uint64_t>(0));
+    }
+    EXPECT_EQ(translator.TranslateAndExecute(1, ParseJson(R"({"Name": "ClosureSetTarget", "Position": 70000})"), mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+
+    // Step: Direction -> tag 2, Speed -> tag 3, NumberOfSteps -> tag 4
+    for (const char * action : { "ClosureStep", "ClosureGroupedStep" })
+    {
+        Json::Value json =
+            ParseJson(std::string(R"({"Name": ")") + action + R"(", "Direction": 1, "NumberOfSteps": 2, "Speed": 3})");
+        EXPECT_EQ(translator.TranslateAndExecute(1, json, mRegistry), CHIP_NO_ERROR);
+        EXPECT_EQ(mMockAccessor->mLastAction, action);
+        std::optional<uint64_t> fields[6];
+        decode(fields);
+        EXPECT_EQ(fields[2], std::make_optional<uint64_t>(1));
+        EXPECT_EQ(fields[3], std::make_optional<uint64_t>(3));
+        EXPECT_EQ(fields[4], std::make_optional<uint64_t>(2));
+        EXPECT_FALSE(fields[5].has_value());
+    }
+    EXPECT_EQ(translator.TranslateAndExecute(1, ParseJson(R"({"Name": "ClosureStep", "Direction": 1})"), mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+
+    // Parameterless actions
+    for (const char * action : { "ClosureStop", "ClosureCalibrate" })
+    {
+        Json::Value json = ParseJson(std::string(R"({"Name": ")") + action + R"("})");
+        EXPECT_EQ(translator.TranslateAndExecute(1, json, mRegistry), CHIP_NO_ERROR);
+        EXPECT_EQ(mMockAccessor->mLastAction, action);
+    }
+
+    // Identify: IdentifyTime -> tag 4
+    EXPECT_EQ(translator.TranslateAndExecute(1, ParseJson(R"({"Name": "ClosureIdentify", "IdentifyTime": 10})"), mRegistry),
+              CHIP_NO_ERROR);
+    EXPECT_EQ(mMockAccessor->mLastAction, "ClosureIdentify");
+    {
+        std::optional<uint64_t> fields[6];
+        decode(fields);
+        EXPECT_EQ(fields[4], std::make_optional<uint64_t>(10));
+    }
+    EXPECT_EQ(translator.TranslateAndExecute(1, ParseJson(R"({"Name": "ClosureIdentify"})"), mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+
+    // TriggerEffect: EffectIdentifier -> tag 2, EffectVariant -> tag 3 (defaults to 0)
+    EXPECT_EQ(translator.TranslateAndExecute(1, ParseJson(R"({"Name": "ClosureTriggerEffect", "EffectIdentifier": 1})"), mRegistry),
+              CHIP_NO_ERROR);
+    EXPECT_EQ(mMockAccessor->mLastAction, "ClosureTriggerEffect");
+    {
+        std::optional<uint64_t> fields[6];
+        decode(fields);
+        EXPECT_EQ(fields[2], std::make_optional<uint64_t>(1));
+        EXPECT_EQ(fields[3], std::make_optional<uint64_t>(0));
+    }
+    EXPECT_EQ(translator.TranslateAndExecute(1, ParseJson(R"({"Name": "ClosureTriggerEffect"})"), mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(translator.TranslateAndExecute(
+                  1, ParseJson(R"({"Name": "ClosureTriggerEffect", "EffectIdentifier": 1, "EffectVariant": 256})"), mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+
+    // Unknown action
+    Json::Value unknown = ParseJson(R"({"Name": "UnknownAction"})");
+    EXPECT_EQ(translator.TranslateAndExecute(1, unknown, mRegistry), CHIP_ERROR_NOT_FOUND);
+}
+
+TEST_F(TestNamedPipeTranslators, WindowCoveringControllerTranslator)
+{
+    WindowCoveringControllerTranslator translator;
+    auto names = translator.GetActionNames();
+    EXPECT_EQ(names.size(), 5U);
+
+    constexpr EndpointId kEndpoint = 7;
+
+    // Reads the anonymous structure written by the translator and returns its context-tagged fields.
+    auto decode = [this](std::optional<uint64_t>(&fields)[3]) {
+        TLV::TLVReader reader;
+        reader.Init(mMockAccessor->mLastData.data(), mMockAccessor->mLastData.size());
+        ASSERT_EQ(reader.Next(TLV::kTLVType_Structure, TLV::AnonymousTag()), CHIP_NO_ERROR);
+        TLV::TLVType outerType;
+        ASSERT_EQ(reader.EnterContainer(outerType), CHIP_NO_ERROR);
+        while (reader.Next() == CHIP_NO_ERROR)
+        {
+            uint32_t tagNum = TLV::TagNumFromTag(reader.GetTag());
+            ASSERT_LT(tagNum, 3U);
+            uint64_t value;
+            ASSERT_EQ(reader.Get(value), CHIP_NO_ERROR);
+            fields[tagNum] = value;
+        }
+        ASSERT_EQ(reader.ExitContainer(outerType), CHIP_NO_ERROR);
+    };
+
+    // Parameterless actions: only the endpoint is sent, as tag 1.
+    for (const char * action : { "WindowCoveringUpOrOpen", "WindowCoveringDownOrClose", "WindowCoveringStopMotion" })
+    {
+        Json::Value json = ParseJson(std::string(R"({"Name": ")") + action + R"("})");
+        EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, json, mRegistry), CHIP_NO_ERROR);
+        EXPECT_EQ(mMockAccessor->mLastAction, action);
+        std::optional<uint64_t> fields[3];
+        decode(fields);
+        EXPECT_EQ(fields[1], std::make_optional<uint64_t>(kEndpoint));
+        EXPECT_FALSE(fields[2].has_value());
+    }
+
+    // GoToLiftPercentage: LiftPercent100thsValue -> tag 2
+    EXPECT_EQ(
+        translator.TranslateAndExecute(
+            kEndpoint, ParseJson(R"({"Name": "WindowCoveringGoToLiftPercentage", "LiftPercent100thsValue": 5000})"), mRegistry),
+        CHIP_NO_ERROR);
+    EXPECT_EQ(mMockAccessor->mLastAction, "WindowCoveringGoToLiftPercentage");
+    {
+        std::optional<uint64_t> fields[3];
+        decode(fields);
+        EXPECT_EQ(fields[1], std::make_optional<uint64_t>(kEndpoint));
+        EXPECT_EQ(fields[2], std::make_optional<uint64_t>(5000));
+    }
+
+    // GoToTiltPercentage: TiltPercent100thsValue -> tag 2
+    EXPECT_EQ(
+        translator.TranslateAndExecute(
+            kEndpoint, ParseJson(R"({"Name": "WindowCoveringGoToTiltPercentage", "TiltPercent100thsValue": 10000})"), mRegistry),
+        CHIP_NO_ERROR);
+    EXPECT_EQ(mMockAccessor->mLastAction, "WindowCoveringGoToTiltPercentage");
+    {
+        std::optional<uint64_t> fields[3];
+        decode(fields);
+        EXPECT_EQ(fields[1], std::make_optional<uint64_t>(kEndpoint));
+        EXPECT_EQ(fields[2], std::make_optional<uint64_t>(10000));
+    }
+
+    // Missing value, value of the wrong type, out of the uint16_t range, and the other action's key.
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "WindowCoveringGoToLiftPercentage"})"), mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(
+        translator.TranslateAndExecute(
+            kEndpoint, ParseJson(R"({"Name": "WindowCoveringGoToLiftPercentage", "LiftPercent100thsValue": "half"})"), mRegistry),
+        CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(
+        translator.TranslateAndExecute(
+            kEndpoint, ParseJson(R"({"Name": "WindowCoveringGoToTiltPercentage", "TiltPercent100thsValue": 65536})"), mRegistry),
+        CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(
+        translator.TranslateAndExecute(
+            kEndpoint, ParseJson(R"({"Name": "WindowCoveringGoToTiltPercentage", "LiftPercent100thsValue": 5000})"), mRegistry),
+        CHIP_ERROR_INVALID_ARGUMENT);
+
+    // Missing Name
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({})"), mRegistry), CHIP_ERROR_INVALID_ARGUMENT);
+
+    // Unknown action
+    Json::Value unknown = ParseJson(R"({"Name": "UnknownAction"})");
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, unknown, mRegistry), CHIP_ERROR_NOT_FOUND);
+}
+
+TEST_F(TestNamedPipeTranslators, ThermostatControllerTranslator)
+{
+    using namespace chip::app::Clusters;
+    static constexpr EndpointId kEndpoint = 3;
+    ThermostatControllerTranslator translator;
+    EXPECT_EQ(translator.GetActionNames().size(), 25U);
+
+    // Positions `reader` on the command fields (tag 2) of the last action, which the bound server decodes.
+    auto readFields = [this](TLV::TLVReader & reader) {
+        reader.Init(mMockAccessor->mLastData.data(), mMockAccessor->mLastData.size());
+        ASSERT_EQ(reader.Next(TLV::kTLVType_Structure, TLV::AnonymousTag()), CHIP_NO_ERROR);
+        TLV::TLVType outerType;
+        ASSERT_EQ(reader.EnterContainer(outerType), CHIP_NO_ERROR);
+        ASSERT_EQ(reader.Next(TLV::ContextTag(1)), CHIP_NO_ERROR);
+        EndpointId endpointId;
+        ASSERT_EQ(reader.Get(endpointId), CHIP_NO_ERROR);
+        EXPECT_EQ(endpointId, kEndpoint);
+        ASSERT_EQ(reader.Next(TLV::kTLVType_Structure, TLV::ContextTag(2)), CHIP_NO_ERROR);
+    };
+
+    // A positive Amount must still be encoded as a signed integer.
+    EXPECT_EQ(translator.TranslateAndExecute(
+                  kEndpoint, ParseJson(R"({"Name": "ThermostatSetpointRaiseLower", "Mode": 1, "Amount": 10})"), mRegistry),
+              CHIP_NO_ERROR);
+    EXPECT_EQ(mMockAccessor->mLastAction, "ThermostatSetpointRaiseLower");
+    {
+        TLV::TLVReader reader;
+        readFields(reader);
+        Thermostat::Commands::SetpointRaiseLower::DecodableType command;
+        ASSERT_EQ(command.Decode(reader), CHIP_NO_ERROR);
+        EXPECT_EQ(command.mode, Thermostat::SetpointRaiseLowerModeEnum::kCool);
+        EXPECT_EQ(command.amount, 10);
+    }
+
+    EXPECT_EQ(translator.TranslateAndExecute(
+                  kEndpoint, ParseJson(R"({"Name": "ThermostatAddGroup", "GroupID": 257, "GroupName": "Upstairs"})"), mRegistry),
+              CHIP_NO_ERROR);
+    {
+        TLV::TLVReader reader;
+        readFields(reader);
+        Groups::Commands::AddGroup::DecodableType command;
+        ASSERT_EQ(command.Decode(reader, kUndefinedFabricIndex), CHIP_NO_ERROR);
+        EXPECT_EQ(command.groupID, 257);
+        EXPECT_TRUE(command.groupName.data_equal("Upstairs"_span));
+    }
+
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "ThermostatSetWeeklySchedule",
+        "NumberOfTransitionsForSequence": 1, "DayOfWeekForSequence": 1, "ModeForSequence": 1,
+        "Transitions": [{"TransitionTime": 360, "HeatSetpoint": 2000, "CoolSetpoint": null}]})"),
+                                             mRegistry),
+              CHIP_NO_ERROR);
+    {
+        TLV::TLVReader reader;
+        readFields(reader);
+        Thermostat::Commands::SetWeeklySchedule::DecodableType command;
+        ASSERT_EQ(command.Decode(reader), CHIP_NO_ERROR);
+        auto transitions = command.transitions.begin();
+        ASSERT_TRUE(transitions.Next());
+        const auto & transition = transitions.GetValue();
+        EXPECT_EQ(transition.transitionTime, 360);
+        ASSERT_FALSE(transition.heatSetpoint.IsNull());
+        EXPECT_EQ(transition.heatSetpoint.Value(), 2000);
+        EXPECT_TRUE(transition.coolSetpoint.IsNull());
+        EXPECT_FALSE(transitions.Next());
+        EXPECT_EQ(transitions.GetStatus(), CHIP_NO_ERROR);
+    }
+
+    EXPECT_EQ(translator.TranslateAndExecute(
+                  kEndpoint, ParseJson(R"({"Name": "ThermostatSetActivePresetRequest", "PresetHandle": "0a1B"})"), mRegistry),
+              CHIP_NO_ERROR);
+    {
+        TLV::TLVReader reader;
+        readFields(reader);
+        Thermostat::Commands::SetActivePresetRequest::DecodableType command;
+        ASSERT_EQ(command.Decode(reader), CHIP_NO_ERROR);
+        ASSERT_FALSE(command.presetHandle.IsNull());
+        const uint8_t kExpected[] = { 0x0A, 0x1B };
+        EXPECT_TRUE(command.presetHandle.Value().data_equal(ByteSpan(kExpected)));
+    }
+
+    // Commands without fields still carry an empty tag 2 structure.
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "ThermostatRemoveAllGroups"})"), mRegistry),
+              CHIP_NO_ERROR);
+    {
+        TLV::TLVReader reader;
+        readFields(reader);
+    }
+
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "ThermostatSetpointRaiseLower", "Amount": "ten"})"),
+                                             mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(translator.TranslateAndExecute(
+                  kEndpoint, ParseJson(R"({"Name": "ThermostatSetActivePresetRequest", "PresetHandle": "abc"})"), mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "UnknownAction"})"), mRegistry),
+              CHIP_ERROR_NOT_FOUND);
+}
+
+TEST_F(TestNamedPipeTranslators, DoorLockControllerTranslator)
+{
+    using namespace chip::app::Clusters;
+    static constexpr EndpointId kEndpoint = 3;
+    DoorLockControllerTranslator translator;
+    EXPECT_EQ(translator.GetActionNames().size(), 35U);
+
+    // Positions `reader` on the command fields (tag 2) of the last action, which the bound server decodes.
+    auto readFields = [this](TLV::TLVReader & reader) {
+        reader.Init(mMockAccessor->mLastData.data(), mMockAccessor->mLastData.size());
+        ASSERT_EQ(reader.Next(TLV::kTLVType_Structure, TLV::AnonymousTag()), CHIP_NO_ERROR);
+        TLV::TLVType outerType;
+        ASSERT_EQ(reader.EnterContainer(outerType), CHIP_NO_ERROR);
+        ASSERT_EQ(reader.Next(TLV::ContextTag(1)), CHIP_NO_ERROR);
+        EndpointId endpointId;
+        ASSERT_EQ(reader.Get(endpointId), CHIP_NO_ERROR);
+        EXPECT_EQ(endpointId, kEndpoint);
+        ASSERT_EQ(reader.Next(TLV::kTLVType_Structure, TLV::ContextTag(2)), CHIP_NO_ERROR);
+    };
+
+    EXPECT_EQ(
+        translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "DoorLockUnlockDoor", "PINCode": "31323334"})"), mRegistry),
+        CHIP_NO_ERROR);
+    EXPECT_EQ(mMockAccessor->mLastAction, "DoorLockUnlockDoor");
+    {
+        TLV::TLVReader reader;
+        readFields(reader);
+        DoorLock::Commands::UnlockDoor::DecodableType command;
+        ASSERT_EQ(command.Decode(reader), CHIP_NO_ERROR);
+        ASSERT_TRUE(command.PINCode.HasValue());
+        EXPECT_TRUE(command.PINCode.Value().data_equal(ByteSpan(reinterpret_cast<const uint8_t *>("1234"), 4)));
+    }
+
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "DoorLockSetCredential", "OperationType": 0,
+        "Credential": {"CredentialType": 1, "CredentialIndex": 2}, "CredentialData": "35363738",
+        "UserIndex": null, "UserStatus": null, "UserType": null})"),
+                                             mRegistry),
+              CHIP_NO_ERROR);
+    {
+        TLV::TLVReader reader;
+        readFields(reader);
+        DoorLock::Commands::SetCredential::DecodableType command;
+        ASSERT_EQ(command.Decode(reader), CHIP_NO_ERROR);
+        EXPECT_EQ(command.operationType, DoorLock::DataOperationTypeEnum::kAdd);
+        EXPECT_EQ(command.credential.credentialType, DoorLock::CredentialTypeEnum::kPin);
+        EXPECT_EQ(command.credential.credentialIndex, 2);
+        EXPECT_TRUE(command.credentialData.data_equal(ByteSpan(reinterpret_cast<const uint8_t *>("5678"), 4)));
+        EXPECT_TRUE(command.userIndex.IsNull());
+        EXPECT_TRUE(command.userStatus.IsNull());
+        EXPECT_TRUE(command.userType.IsNull());
+    }
+
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "DoorLockClearCredential", "Credential": null})"),
+                                             mRegistry),
+              CHIP_NO_ERROR);
+    {
+        TLV::TLVReader reader;
+        readFields(reader);
+        DoorLock::Commands::ClearCredential::DecodableType command;
+        ASSERT_EQ(command.Decode(reader), CHIP_NO_ERROR);
+        EXPECT_TRUE(command.credential.IsNull());
+    }
+
+    // Commands without fields still carry an empty tag 2 structure.
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "DoorLockLockDoor"})"), mRegistry), CHIP_NO_ERROR);
+    {
+        TLV::TLVReader reader;
+        readFields(reader);
+        DoorLock::Commands::LockDoor::DecodableType command;
+        ASSERT_EQ(command.Decode(reader), CHIP_NO_ERROR);
+        EXPECT_FALSE(command.PINCode.HasValue());
+    }
+
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "DoorLockLockDoor", "PINCode": "313"})"), mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "DoorLockLockDoor", "PINCode": "zz"})"), mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "DoorLockGetCredentialStatus", "Credential": 1})"),
+                                             mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(
+        translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "DoorLockUnlockDoor", "PinCode": "31323334"})"), mRegistry),
+        CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "DoorLockClearCredential"})"), mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "UnknownAction"})"), mRegistry),
+              CHIP_ERROR_NOT_FOUND);
+}
+
+TEST_F(TestNamedPipeTranslators, PumpControllerTranslator)
+{
+    using namespace chip::app::Clusters;
+    static constexpr EndpointId kEndpoint = 3;
+    PumpControllerTranslator translator;
+    EXPECT_EQ(translator.GetActionNames().size(), 31U);
+
+    // Positions `reader` on the command fields (tag 2) of the last action, which the bound server decodes.
+    auto readFields = [this](TLV::TLVReader & reader) {
+        reader.Init(mMockAccessor->mLastData.data(), mMockAccessor->mLastData.size());
+        ASSERT_EQ(reader.Next(TLV::kTLVType_Structure, TLV::AnonymousTag()), CHIP_NO_ERROR);
+        TLV::TLVType outerType;
+        ASSERT_EQ(reader.EnterContainer(outerType), CHIP_NO_ERROR);
+        ASSERT_EQ(reader.Next(TLV::ContextTag(1)), CHIP_NO_ERROR);
+        EndpointId endpointId;
+        ASSERT_EQ(reader.Get(endpointId), CHIP_NO_ERROR);
+        EXPECT_EQ(endpointId, kEndpoint);
+        ASSERT_EQ(reader.Next(TLV::kTLVType_Structure, TLV::ContextTag(2)), CHIP_NO_ERROR);
+    };
+
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "PumpMoveToLevel", "Level": 128,
+        "TransitionTime": null, "OptionsMask": 1, "OptionsOverride": 0})"),
+                                             mRegistry),
+              CHIP_NO_ERROR);
+    EXPECT_EQ(mMockAccessor->mLastAction, "PumpMoveToLevel");
+    {
+        TLV::TLVReader reader;
+        readFields(reader);
+        LevelControl::Commands::MoveToLevel::DecodableType command;
+        ASSERT_EQ(command.Decode(reader), CHIP_NO_ERROR);
+        EXPECT_EQ(command.level, 128);
+        EXPECT_TRUE(command.transitionTime.IsNull());
+        EXPECT_EQ(command.optionsMask.Raw(), 1);
+        EXPECT_EQ(command.optionsOverride.Raw(), 0);
+    }
+
+    EXPECT_EQ(translator.TranslateAndExecute(
+                  kEndpoint, ParseJson(R"({"Name": "PumpOnWithTimedOff", "OnOffControl": 1, "OnTime": 600, "OffWaitTime": 30})"),
+                  mRegistry),
+              CHIP_NO_ERROR);
+    {
+        TLV::TLVReader reader;
+        readFields(reader);
+        OnOff::Commands::OnWithTimedOff::DecodableType command;
+        ASSERT_EQ(command.Decode(reader), CHIP_NO_ERROR);
+        EXPECT_EQ(command.onOffControl.Raw(), 1);
+        EXPECT_EQ(command.onTime, 600);
+        EXPECT_EQ(command.offWaitTime, 30);
+    }
+
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "PumpAddScene", "GroupID": 257, "SceneID": 1,
+        "TransitionTime": 0, "SceneName": "Night",
+        "ExtensionFieldSetStructs": [{"ClusterID": 6, "AttributeValueList": [{"AttributeID": 0, "ValueUnsigned8": 1}]}]})"),
+                                             mRegistry),
+              CHIP_NO_ERROR);
+    {
+        TLV::TLVReader reader;
+        readFields(reader);
+        ScenesManagement::Commands::AddScene::DecodableType command;
+        ASSERT_EQ(command.Decode(reader, kUndefinedFabricIndex), CHIP_NO_ERROR);
+        EXPECT_EQ(command.groupID, 257);
+        EXPECT_EQ(command.sceneID, 1);
+        EXPECT_EQ(command.transitionTime, 0U);
+        EXPECT_TRUE(command.sceneName.data_equal("Night"_span));
+        auto fieldSets = command.extensionFieldSetStructs.begin();
+        ASSERT_TRUE(fieldSets.Next());
+        EXPECT_EQ(fieldSets.GetValue().clusterID, OnOff::Id);
+        auto pairs = fieldSets.GetValue().attributeValueList.begin();
+        ASSERT_TRUE(pairs.Next());
+        EXPECT_EQ(pairs.GetValue().attributeID, 0U);
+        ASSERT_TRUE(pairs.GetValue().valueUnsigned8.HasValue());
+        EXPECT_EQ(pairs.GetValue().valueUnsigned8.Value(), 1);
+        EXPECT_FALSE(pairs.Next());
+        EXPECT_EQ(pairs.GetStatus(), CHIP_NO_ERROR);
+        EXPECT_FALSE(fieldSets.Next());
+        EXPECT_EQ(fieldSets.GetStatus(), CHIP_NO_ERROR);
+    }
+
+    // Commands without fields still carry an empty tag 2 structure.
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "PumpToggle"})"), mRegistry), CHIP_NO_ERROR);
+    {
+        TLV::TLVReader reader;
+        readFields(reader);
+    }
+
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "PumpMoveToLevel", "Level": "high",
+        "TransitionTime": null, "OptionsMask": 0, "OptionsOverride": 0})"),
+                                             mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "PumpMoveToLevel", "Level": -1,
+        "TransitionTime": null, "OptionsMask": 0, "OptionsOverride": 0})"),
+                                             mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    // Missing mandatory key, misspelled key, and an optional key left out.
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "PumpMoveToLevel", "TransitionTime": null,
+        "OptionsMask": 0, "OptionsOverride": 0})"),
+                                             mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "PumpIdentify", "IdentifyTim": 10})"), mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "PumpRecallScene", "GroupID": 1, "SceneID": 2})"),
+                                             mRegistry),
+              CHIP_NO_ERROR);
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "UnknownAction"})"), mRegistry),
+              CHIP_ERROR_NOT_FOUND);
+}
+
+TEST_F(TestNamedPipeTranslators, ControlBridgeTranslator)
+{
+    using namespace chip::app::Clusters;
+    static constexpr EndpointId kEndpoint = 3;
+    ControlBridgeTranslator translator;
+    EXPECT_EQ(translator.GetActionNames().size(), 50U);
+
+    // Positions `reader` on the command fields (tag 2) of the last action, which the bound server decodes.
+    auto readFields = [this](TLV::TLVReader & reader) {
+        reader.Init(mMockAccessor->mLastData.data(), mMockAccessor->mLastData.size());
+        ASSERT_EQ(reader.Next(TLV::kTLVType_Structure, TLV::AnonymousTag()), CHIP_NO_ERROR);
+        TLV::TLVType outerType;
+        ASSERT_EQ(reader.EnterContainer(outerType), CHIP_NO_ERROR);
+        ASSERT_EQ(reader.Next(TLV::ContextTag(1)), CHIP_NO_ERROR);
+        EndpointId endpointId;
+        ASSERT_EQ(reader.Get(endpointId), CHIP_NO_ERROR);
+        EXPECT_EQ(endpointId, kEndpoint);
+        ASSERT_EQ(reader.Next(TLV::kTLVType_Structure, TLV::ContextTag(2)), CHIP_NO_ERROR);
+    };
+
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "ControlBridgeMoveToHueAndSaturation", "Hue": 120,
+        "Saturation": 254, "TransitionTime": 10, "OptionsMask": 1, "OptionsOverride": 0})"),
+                                             mRegistry),
+              CHIP_NO_ERROR);
+    EXPECT_EQ(mMockAccessor->mLastAction, "ControlBridgeMoveToHueAndSaturation");
+    {
+        TLV::TLVReader reader;
+        readFields(reader);
+        ColorControl::Commands::MoveToHueAndSaturation::DecodableType command;
+        ASSERT_EQ(command.Decode(reader), CHIP_NO_ERROR);
+        EXPECT_EQ(command.hue, 120);
+        EXPECT_EQ(command.saturation, 254);
+        EXPECT_EQ(command.transitionTime, 10);
+        EXPECT_EQ(command.optionsMask.Raw(), 1);
+        EXPECT_EQ(command.optionsOverride.Raw(), 0);
+    }
+
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "ControlBridgeMoveColor", "RateX": -100,
+        "RateY": 50, "OptionsMask": 0, "OptionsOverride": 0})"),
+                                             mRegistry),
+              CHIP_NO_ERROR);
+    {
+        TLV::TLVReader reader;
+        readFields(reader);
+        ColorControl::Commands::MoveColor::DecodableType command;
+        ASSERT_EQ(command.Decode(reader), CHIP_NO_ERROR);
+        EXPECT_EQ(command.rateX, -100);
+        EXPECT_EQ(command.rateY, 50);
+    }
+
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "ControlBridgeAddScene", "GroupID": 257,
+        "SceneID": 1, "TransitionTime": 0, "SceneName": "Evening",
+        "ExtensionFieldSetStructs": [{"ClusterID": 768, "AttributeValueList": [{"AttributeID": 3, "ValueUnsigned16": 24939}]}]})"),
+                                             mRegistry),
+              CHIP_NO_ERROR);
+    {
+        TLV::TLVReader reader;
+        readFields(reader);
+        ScenesManagement::Commands::AddScene::DecodableType command;
+        ASSERT_EQ(command.Decode(reader, kUndefinedFabricIndex), CHIP_NO_ERROR);
+        EXPECT_EQ(command.groupID, 257);
+        EXPECT_TRUE(command.sceneName.data_equal("Evening"_span));
+        auto fieldSets = command.extensionFieldSetStructs.begin();
+        ASSERT_TRUE(fieldSets.Next());
+        EXPECT_EQ(fieldSets.GetValue().clusterID, ColorControl::Id);
+        auto pairs = fieldSets.GetValue().attributeValueList.begin();
+        ASSERT_TRUE(pairs.Next());
+        EXPECT_EQ(pairs.GetValue().attributeID, ColorControl::Attributes::CurrentX::Id);
+        ASSERT_TRUE(pairs.GetValue().valueUnsigned16.HasValue());
+        EXPECT_EQ(pairs.GetValue().valueUnsigned16.Value(), 24939);
+        EXPECT_FALSE(pairs.Next());
+        EXPECT_EQ(pairs.GetStatus(), CHIP_NO_ERROR);
+        EXPECT_FALSE(fieldSets.Next());
+        EXPECT_EQ(fieldSets.GetStatus(), CHIP_NO_ERROR);
+    }
+
+    // Commands without fields still carry an empty tag 2 structure.
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "ControlBridgeToggle"})"), mRegistry), CHIP_NO_ERROR);
+    EXPECT_EQ(mMockAccessor->mLastAction, "ControlBridgeToggle");
+    {
+        TLV::TLVReader reader;
+        readFields(reader);
+    }
+
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "ControlBridgeMoveToHue", "Hue": "red",
+        "Direction": 0, "TransitionTime": 0, "OptionsMask": 0, "OptionsOverride": 0})"),
+                                             mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "ControlBridgeMoveToHue", "Hue": -1,
+        "Direction": 0, "TransitionTime": 0, "OptionsMask": 0, "OptionsOverride": 0})"),
+                                             mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    // Missing mandatory key, misspelled key, and an optional key left out.
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "ControlBridgeMoveToHue", "Direction": 0,
+        "TransitionTime": 0, "OptionsMask": 0, "OptionsOverride": 0})"),
+                                             mRegistry),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(
+        translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "ControlBridgeIdentify", "IdentifyTim": 10})"), mRegistry),
+        CHIP_ERROR_INVALID_ARGUMENT);
+    EXPECT_EQ(translator.TranslateAndExecute(
+                  kEndpoint, ParseJson(R"({"Name": "ControlBridgeRecallScene", "GroupID": 1, "SceneID": 2})"), mRegistry),
+              CHIP_NO_ERROR);
+    EXPECT_EQ(translator.TranslateAndExecute(kEndpoint, ParseJson(R"({"Name": "UnknownAction"})"), mRegistry),
+              CHIP_ERROR_NOT_FOUND);
 }
 
 TEST_F(TestNamedPipeTranslators, Dispatcher_DispatchJson)

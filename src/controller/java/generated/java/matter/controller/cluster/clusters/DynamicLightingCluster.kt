@@ -109,7 +109,7 @@ class DynamicLightingCluster(
 
   suspend fun startEffect(
     effectID: UShort,
-    speed: UShort,
+    speed: UShort?,
     colorMode: UByte?,
     colorPalette: List<DynamicLightingClusterEffectColorStruct>?,
     timedInvokeTimeout: Duration? = null,
@@ -123,7 +123,7 @@ class DynamicLightingCluster(
     tlvWriter.put(ContextSpecificTag(TAG_EFFECT_ID_REQ), effectID)
 
     val TAG_SPEED_REQ: Int = 1
-    tlvWriter.put(ContextSpecificTag(TAG_SPEED_REQ), speed)
+    speed?.let { tlvWriter.put(ContextSpecificTag(TAG_SPEED_REQ), speed) }
 
     val TAG_COLOR_MODE_REQ: Int = 2
     colorMode?.let { tlvWriter.put(ContextSpecificTag(TAG_COLOR_MODE_REQ), colorMode) }

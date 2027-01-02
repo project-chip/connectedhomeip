@@ -1,9 +1,10 @@
 ### Summary
 
 <!--
-    Briefly describe what changed and why. For bug fixes, include the root cause
-    and your chosen solution. Link to relevant documents, test plans, or prior
-    issues.
+    Briefly describe what changed and why (spec/test-plan link, caller need, or
+    failure mode). Avoid file-by-file change lists and "we lacked X so added X"
+    summaries. Use Problem/Solution framing for bug fixes only; describe
+    features and refactors directly.
 
     See [Pull Request Guidelines](https://project-chip.github.io/connectedhomeip-doc/contributing/pull_request_guidelines.html).
 
@@ -16,7 +17,8 @@
     Link to related GitHub issues. Use `Fixes #12345` to auto-close on merge,
     or `#12345` to reference without closing.
 
-    Please replace this HTML comment with the actual related issues.
+    Please replace this HTML comment with the actual related issues, or remove
+    this section if none apply.
 -->
 
 ### Testing

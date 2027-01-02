@@ -23,11 +23,33 @@
 // system dependencies
 #import <XCTest/XCTest.h>
 
+#import "MTRError_Test.h"
 #import "MTRTestKeys.h"
 #import "MTRTestOTAProvider.h"
 #import "MTRTestStorage.h"
 
 static uint16_t kTestVendorId = 0xFFF1u;
+
+static NSData * CSACertificationDeclarationSigningKey001(void)
+{
+    return [[NSData alloc]
+        initWithBase64EncodedString:@"MIICBzCCAa2gAwIBAgIHY3NhY2RrMTAKBggqhkjOPQQDAjBSMQwwCgYDVQQKDANDU0ExLDAqBgNV"
+                                     "BAMMI01hdHRlciBDZXJ0aWZpY2F0aW9uIGFuZCBUZXN0aW5nIENBMRQwEgYKKwYBBAGConwCAQwE"
+                                     "QzVBMDAgFw0yMjEwMDMxOTI4NTVaGA8yMDcyMDkyMDE5Mjg1NVowWDEMMAoGA1UECgwDQ1NBMTIw"
+                                     "MAYDVQQDDClDZXJ0aWZpY2F0aW9uIERlY2xhcmF0aW9uIFNpZ25pbmcgS2V5IDAwMTEUMBIGCisG"
+                                     "AQQBgqJ8AgEMBEM1QTAwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATN7uk+RPi3K+PRqcB+IZaL"
+                                     "mv/ztAPwXhZp17Hlyu5vx3FLQufiNpXpLNdjVHOigK5ojze7lInhFim5uU/3sJkpo2YwZDASBgNV"
+                                     "HRMBAf8ECDAGAQH/AgEAMA4GA1UdDwEB/wQEAwIBhjAdBgNVHQ4EFgQU/jQ/lZlHdjth7kU5ExM4"
+                                     "SU/mfY4wHwYDVR0jBBgwFoAUl+Rp0MUEFMJvxwH3fpR3OQmN9qUwCgYIKoZIzj0EAwIDSAAwRQIg"
+                                     "EDWOcdKsVGtUh3evHbBd1lq4aS7yQtOp6GrOQ3/zXBsCIQDxorh2RXSaI8m2RCcoWaiWa0nLzQep"
+                                     "Nm3C2jrQVJmC2Q=="
+                            options:0];
+}
+
+static NSData * NonCSACertificationDeclarationCertificate(void)
+{
+    return [MTRCertificates createRootCertificate:[[MTRTestKeys alloc] init] issuerID:nil fabricID:nil error:nil];
+}
 
 static void CheckStoredOpcertCats(id<MTRStorage> storage, uint8_t fabricIndex, NSSet<NSNumber *> * cats)
 {
@@ -44,6 +66,26 @@ static void CheckStoredOpcertCats(id<MTRStorage> storage, uint8_t fabricIndex, N
         XCTAssertEqualObjects(storedCATs, cats);
     }
 }
+
+// An operational certificate issuer that is never asked for a certificate.
+@interface MTRControllerTestsCertificateIssuer : NSObject <MTROperationalCertificateIssuer>
+@end
+
+@implementation MTRControllerTestsCertificateIssuer
+- (BOOL)shouldSkipAttestationCertificateValidation
+{
+    return NO;
+}
+
+- (void)issueOperationalCertificateForRequest:(MTROperationalCSRInfo *)csrInfo
+                              attestationInfo:(MTRDeviceAttestationInfo *)attestationInfo
+                                   controller:(MTRDeviceController *)controller
+                                   completion:(void (^)(MTROperationalCertificateChain * _Nullable info,
+                                                  NSError * _Nullable error))completion
+{
+    completion(nil, [NSError errorWithDomain:MTRErrorDomain code:MTRErrorCodeGeneralError userInfo:nil]);
+}
+@end
 
 @interface MTRControllerTests : XCTestCase
 
@@ -701,6 +743,350 @@ static void CheckStoredOpcertCats(id<MTRStorage> storage, uint8_t fabricIndex, N
 
     MTRDeviceController * controller = [factory createControllerOnNewFabric:params error:nil];
     XCTAssertNil(controller);
+
+    [factory stopControllerFactory];
+    XCTAssertFalse([factory isRunning]);
+}
+
+- (void)testControllerStartupSkipsNonCSACertificationDeclarationCertificate
+{
+    __auto_type * factory = [MTRDeviceControllerFactory sharedInstance];
+    XCTAssertNotNil(factory);
+
+    // A certificate that does not chain to the CSA CD root is skipped; startup still succeeds.
+    __auto_type * notCDSigningCert = [MTRCertificates createRootCertificate:[[MTRTestKeys alloc] init] issuerID:nil fabricID:nil error:nil];
+    XCTAssertNotNil(notCDSigningCert);
+
+    __auto_type * storage = [[MTRTestStorage alloc] init];
+    __auto_type * factoryParams = [[MTRDeviceControllerFactoryParams alloc] initWithStorage:storage];
+    factoryParams.certificationDeclarationCertificates = @[ notCDSigningCert ];
+    XCTAssertTrue([factory startControllerFactory:factoryParams error:nil]);
+    XCTAssertTrue([factory isRunning]);
+
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+
+    __auto_type * params = [[MTRDeviceControllerStartupParams alloc] initWithIPK:rootKeys.ipk fabricID:@(1) nocSigner:rootKeys];
+    XCTAssertNotNil(params);
+    params.vendorID = @(kTestVendorId);
+
+    NSError * error;
+    MTRDeviceController * controller = [factory createControllerOnNewFabric:params error:&error];
+    XCTAssertNotNil(controller);
+    XCTAssertNil(error);
+    XCTAssertTrue([controller isRunning]);
+
+    [controller shutdown];
+    XCTAssertFalse([controller isRunning]);
+
+    [factory stopControllerFactory];
+    XCTAssertFalse([factory isRunning]);
+}
+
+- (void)testControllerStartupAcceptsCSACertificationDeclarationCertificate
+{
+    __auto_type * factory = [MTRDeviceControllerFactory sharedInstance];
+    XCTAssertNotNil(factory);
+
+    // CSA "Certification Declaration Signing Key 001", which chains to the CSA CD root.
+    __auto_type * cdSigningCert = [[NSData alloc]
+        initWithBase64EncodedString:@"MIICBzCCAa2gAwIBAgIHY3NhY2RrMTAKBggqhkjOPQQDAjBSMQwwCgYDVQQKDANDU0ExLDAqBgNV"
+                                     "BAMMI01hdHRlciBDZXJ0aWZpY2F0aW9uIGFuZCBUZXN0aW5nIENBMRQwEgYKKwYBBAGConwCAQwE"
+                                     "QzVBMDAgFw0yMjEwMDMxOTI4NTVaGA8yMDcyMDkyMDE5Mjg1NVowWDEMMAoGA1UECgwDQ1NBMTIw"
+                                     "MAYDVQQDDClDZXJ0aWZpY2F0aW9uIERlY2xhcmF0aW9uIFNpZ25pbmcgS2V5IDAwMTEUMBIGCisG"
+                                     "AQQBgqJ8AgEMBEM1QTAwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATN7uk+RPi3K+PRqcB+IZaL"
+                                     "mv/ztAPwXhZp17Hlyu5vx3FLQufiNpXpLNdjVHOigK5ojze7lInhFim5uU/3sJkpo2YwZDASBgNV"
+                                     "HRMBAf8ECDAGAQH/AgEAMA4GA1UdDwEB/wQEAwIBhjAdBgNVHQ4EFgQU/jQ/lZlHdjth7kU5ExM4"
+                                     "SU/mfY4wHwYDVR0jBBgwFoAUl+Rp0MUEFMJvxwH3fpR3OQmN9qUwCgYIKoZIzj0EAwIDSAAwRQIg"
+                                     "EDWOcdKsVGtUh3evHbBd1lq4aS7yQtOp6GrOQ3/zXBsCIQDxorh2RXSaI8m2RCcoWaiWa0nLzQep"
+                                     "Nm3C2jrQVJmC2Q=="
+                            options:0];
+    XCTAssertNotNil(cdSigningCert);
+
+    __auto_type * storage = [[MTRTestStorage alloc] init];
+    __auto_type * factoryParams = [[MTRDeviceControllerFactoryParams alloc] initWithStorage:storage];
+    factoryParams.certificationDeclarationCertificates = @[ cdSigningCert ];
+    XCTAssertTrue([factory startControllerFactory:factoryParams error:nil]);
+    XCTAssertTrue([factory isRunning]);
+
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+
+    __auto_type * params = [[MTRDeviceControllerStartupParams alloc] initWithIPK:rootKeys.ipk fabricID:@(1) nocSigner:rootKeys];
+    XCTAssertNotNil(params);
+    params.vendorID = @(kTestVendorId);
+
+    NSError * error;
+    MTRDeviceController * controller = [factory createControllerOnNewFabric:params error:&error];
+    XCTAssertNotNil(controller);
+    XCTAssertNil(error);
+    XCTAssertTrue([controller isRunning]);
+
+    [controller shutdown];
+    XCTAssertFalse([controller isRunning]);
+
+    [factory stopControllerFactory];
+    XCTAssertFalse([factory isRunning]);
+}
+
+- (void)testNewFabricControllerStartupSkipsNonCSACDCertificateAfterValidCertificate
+{
+    __auto_type * factory = [MTRDeviceControllerFactory sharedInstance];
+    XCTAssertNotNil(factory);
+
+    __auto_type * cdSigningCert = CSACertificationDeclarationSigningKey001();
+    XCTAssertNotNil(cdSigningCert);
+    __auto_type * notCDSigningCert = NonCSACertificationDeclarationCertificate();
+    XCTAssertNotNil(notCDSigningCert);
+
+    __auto_type * storage = [[MTRTestStorage alloc] init];
+    __auto_type * factoryParams = [[MTRDeviceControllerFactoryParams alloc] initWithStorage:storage];
+    factoryParams.certificationDeclarationCertificates = @[ cdSigningCert, notCDSigningCert ];
+    XCTAssertTrue([factory startControllerFactory:factoryParams error:nil]);
+    XCTAssertTrue([factory isRunning]);
+
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+
+    __auto_type * params = [[MTRDeviceControllerStartupParams alloc] initWithIPK:rootKeys.ipk fabricID:@(1) nocSigner:rootKeys];
+    XCTAssertNotNil(params);
+    params.vendorID = @(kTestVendorId);
+
+    NSError * error;
+    MTRDeviceController * controller = [factory createControllerOnNewFabric:params error:&error];
+    XCTAssertNotNil(controller);
+    XCTAssertNil(error);
+    XCTAssertTrue([controller isRunning]);
+
+    [controller shutdown];
+    XCTAssertFalse([controller isRunning]);
+
+    [factory stopControllerFactory];
+    XCTAssertFalse([factory isRunning]);
+}
+
+- (void)testNewFabricControllerStartupAcceptsRepeatedCSACertificate
+{
+    __auto_type * factory = [MTRDeviceControllerFactory sharedInstance];
+    XCTAssertNotNil(factory);
+
+    __auto_type * cdSigningCert = CSACertificationDeclarationSigningKey001();
+    XCTAssertNotNil(cdSigningCert);
+
+    __auto_type * storage = [[MTRTestStorage alloc] init];
+    __auto_type * factoryParams = [[MTRDeviceControllerFactoryParams alloc] initWithStorage:storage];
+    // More copies than the CD trust store's CHIP_CONFIG_NUM_CD_KEY_SLOTS; a compiled-in key takes no slot.
+    factoryParams.certificationDeclarationCertificates = @[ cdSigningCert, cdSigningCert, cdSigningCert, cdSigningCert, cdSigningCert, cdSigningCert ];
+    XCTAssertTrue([factory startControllerFactory:factoryParams error:nil]);
+    XCTAssertTrue([factory isRunning]);
+
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+
+    __auto_type * params = [[MTRDeviceControllerStartupParams alloc] initWithIPK:rootKeys.ipk fabricID:@(1) nocSigner:rootKeys];
+    XCTAssertNotNil(params);
+    params.vendorID = @(kTestVendorId);
+
+    NSError * error;
+    MTRDeviceController * controller = [factory createControllerOnNewFabric:params error:&error];
+    XCTAssertNotNil(controller);
+    XCTAssertNil(error);
+    XCTAssertTrue([controller isRunning]);
+
+    [controller shutdown];
+    XCTAssertFalse([controller isRunning]);
+
+    [factory stopControllerFactory];
+    XCTAssertFalse([factory isRunning]);
+}
+
+- (void)testExistingFabricControllerStartupSkipsFactoryNonCSACDCertificate
+{
+    __auto_type * factory = [MTRDeviceControllerFactory sharedInstance];
+    XCTAssertNotNil(factory);
+
+    __auto_type * storage = [[MTRTestStorage alloc] init];
+    __auto_type * factoryParams = [[MTRDeviceControllerFactoryParams alloc] initWithStorage:storage];
+    XCTAssertTrue([factory startControllerFactory:factoryParams error:nil]);
+    XCTAssertTrue([factory isRunning]);
+
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+
+    __auto_type * params = [[MTRDeviceControllerStartupParams alloc] initWithIPK:rootKeys.ipk fabricID:@(1) nocSigner:rootKeys];
+    XCTAssertNotNil(params);
+    params.vendorID = @(kTestVendorId);
+
+    MTRDeviceController * controller = [factory createControllerOnNewFabric:params error:nil];
+    XCTAssertNotNil(controller);
+    XCTAssertTrue([controller isRunning]);
+
+    [controller shutdown];
+    XCTAssertFalse([controller isRunning]);
+
+    [factory stopControllerFactory];
+    XCTAssertFalse([factory isRunning]);
+
+    __auto_type * notCDSigningCert = NonCSACertificationDeclarationCertificate();
+    XCTAssertNotNil(notCDSigningCert);
+
+    factoryParams = [[MTRDeviceControllerFactoryParams alloc] initWithStorage:storage];
+    factoryParams.certificationDeclarationCertificates = @[ notCDSigningCert ];
+    XCTAssertTrue([factory startControllerFactory:factoryParams error:nil]);
+    XCTAssertTrue([factory isRunning]);
+
+    NSError * error;
+    controller = [factory createControllerOnExistingFabric:params error:&error];
+    XCTAssertNotNil(controller);
+    XCTAssertNil(error);
+    XCTAssertTrue([controller isRunning]);
+
+    [controller shutdown];
+    XCTAssertFalse([controller isRunning]);
+
+    [factory stopControllerFactory];
+    XCTAssertFalse([factory isRunning]);
+}
+
+- (void)testExistingFabricControllerStartupAcceptsRepeatedCSACertificate
+{
+    __auto_type * factory = [MTRDeviceControllerFactory sharedInstance];
+    XCTAssertNotNil(factory);
+
+    __auto_type * storage = [[MTRTestStorage alloc] init];
+    __auto_type * factoryParams = [[MTRDeviceControllerFactoryParams alloc] initWithStorage:storage];
+    XCTAssertTrue([factory startControllerFactory:factoryParams error:nil]);
+    XCTAssertTrue([factory isRunning]);
+
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+
+    __auto_type * params = [[MTRDeviceControllerStartupParams alloc] initWithIPK:rootKeys.ipk fabricID:@(1) nocSigner:rootKeys];
+    XCTAssertNotNil(params);
+    params.vendorID = @(kTestVendorId);
+
+    MTRDeviceController * controller = [factory createControllerOnNewFabric:params error:nil];
+    XCTAssertNotNil(controller);
+    XCTAssertTrue([controller isRunning]);
+
+    [controller shutdown];
+    XCTAssertFalse([controller isRunning]);
+
+    [factory stopControllerFactory];
+    XCTAssertFalse([factory isRunning]);
+
+    __auto_type * cdSigningCert = CSACertificationDeclarationSigningKey001();
+    XCTAssertNotNil(cdSigningCert);
+
+    factoryParams = [[MTRDeviceControllerFactoryParams alloc] initWithStorage:storage];
+    // More copies than the CD trust store's CHIP_CONFIG_NUM_CD_KEY_SLOTS; a compiled-in key takes no slot.
+    factoryParams.certificationDeclarationCertificates = @[ cdSigningCert, cdSigningCert, cdSigningCert, cdSigningCert, cdSigningCert, cdSigningCert ];
+    XCTAssertTrue([factory startControllerFactory:factoryParams error:nil]);
+    XCTAssertTrue([factory isRunning]);
+
+    NSError * error;
+    controller = [factory createControllerOnExistingFabric:params error:&error];
+    XCTAssertNotNil(controller);
+    XCTAssertNil(error);
+    XCTAssertTrue([controller isRunning]);
+
+    [controller shutdown];
+    XCTAssertFalse([controller isRunning]);
+
+    [factory stopControllerFactory];
+    XCTAssertFalse([factory isRunning]);
+}
+
+- (void)testNewFabricControllerStartupAcceptsFiveCDCertificates
+{
+    __auto_type * factory = [MTRDeviceControllerFactory sharedInstance];
+    XCTAssertNotNil(factory);
+
+    __auto_type * cdSigningCert = CSACertificationDeclarationSigningKey001();
+    XCTAssertNotNil(cdSigningCert);
+
+    __auto_type * storage = [[MTRTestStorage alloc] init];
+    __auto_type * factoryParams = [[MTRDeviceControllerFactoryParams alloc] initWithStorage:storage];
+    factoryParams.certificationDeclarationCertificates = @[ cdSigningCert, cdSigningCert, cdSigningCert, cdSigningCert, cdSigningCert ];
+    XCTAssertTrue([factory startControllerFactory:factoryParams error:nil]);
+    XCTAssertTrue([factory isRunning]);
+
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+
+    __auto_type * params = [[MTRDeviceControllerStartupParams alloc] initWithIPK:rootKeys.ipk fabricID:@(1) nocSigner:rootKeys];
+    XCTAssertNotNil(params);
+    params.vendorID = @(kTestVendorId);
+
+    NSError * error;
+    MTRDeviceController * controller = [factory createControllerOnNewFabric:params error:&error];
+    XCTAssertNotNil(controller);
+    XCTAssertNil(error);
+    XCTAssertTrue([controller isRunning]);
+
+    [controller shutdown];
+    XCTAssertFalse([controller isRunning]);
+
+    [factory stopControllerFactory];
+    XCTAssertFalse([factory isRunning]);
+}
+
+- (void)testNewFabricControllerStartupWithCDCertificatesAndInvalidVendorReportsError
+{
+    __auto_type * factory = [MTRDeviceControllerFactory sharedInstance];
+    XCTAssertNotNil(factory);
+
+    __auto_type * cdSigningCert = CSACertificationDeclarationSigningKey001();
+    XCTAssertNotNil(cdSigningCert);
+
+    __auto_type * storage = [[MTRTestStorage alloc] init];
+    __auto_type * factoryParams = [[MTRDeviceControllerFactoryParams alloc] initWithStorage:storage];
+    factoryParams.certificationDeclarationCertificates = @[ cdSigningCert ];
+    XCTAssertTrue([factory startControllerFactory:factoryParams error:nil]);
+    XCTAssertTrue([factory isRunning]);
+
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+
+    __auto_type * params = [[MTRDeviceControllerStartupParams alloc] initWithIPK:rootKeys.ipk fabricID:@(1) nocSigner:rootKeys];
+    XCTAssertNotNil(params);
+    params.vendorID = @(0);
+
+    NSError * error;
+    MTRDeviceController * controller = [factory createControllerOnNewFabric:params error:&error];
+    XCTAssertNil(controller);
+    XCTAssertNotNil(error);
+    XCTAssertEqualObjects(error.domain, MTRErrorDomain);
+    XCTAssertEqual(error.code, MTRErrorCodeInvalidArgument);
+
+    [factory stopControllerFactory];
+    XCTAssertFalse([factory isRunning]);
+}
+
+- (void)testNewFabricControllerStartupWithIssuerWithoutQueueReportsInvalidArgument
+{
+    __auto_type * factory = [MTRDeviceControllerFactory sharedInstance];
+    XCTAssertNotNil(factory);
+
+    __auto_type * storage = [[MTRTestStorage alloc] init];
+    __auto_type * factoryParams = [[MTRDeviceControllerFactoryParams alloc] initWithStorage:storage];
+    XCTAssertTrue([factory startControllerFactory:factoryParams error:nil]);
+    XCTAssertTrue([factory isRunning]);
+
+    __auto_type * rootKeys = [[MTRTestKeys alloc] init];
+    XCTAssertNotNil(rootKeys);
+
+    __auto_type * params = [[MTRDeviceControllerStartupParams alloc] initWithIPK:rootKeys.ipk fabricID:@(1) nocSigner:rootKeys];
+    XCTAssertNotNil(params);
+    params.vendorID = @(kTestVendorId);
+    // An operational certificate issuer without the queue to call it on.
+    params.operationalCertificateIssuer = [[MTRControllerTestsCertificateIssuer alloc] init];
+
+    NSError * error;
+    MTRDeviceController * controller = [factory createControllerOnNewFabric:params error:&error];
+    XCTAssertNil(controller);
+    XCTAssertEqualObjects(error.domain, MTRErrorDomain);
+    XCTAssertEqual(error.code, MTRErrorCodeInvalidArgument);
 
     [factory stopControllerFactory];
     XCTAssertFalse([factory isRunning]);

@@ -62,7 +62,7 @@ public:
 using DecodableType = Type;
 
 } // namespace DimensionStruct
-namespace ContentAppInfo {
+namespace ContentAppInfoStruct {
 enum class Fields : uint8_t
 {
     kContentAppVendorID  = 0,
@@ -86,8 +86,8 @@ public:
 
 using DecodableType = Type;
 
-} // namespace ContentAppInfo
-namespace LaunchUrlInfo {
+} // namespace ContentAppInfoStruct
+namespace LaunchURLInfoStruct {
 enum class Fields : uint8_t
 {
     kUrl             = 0,
@@ -96,7 +96,7 @@ enum class Fields : uint8_t
     kContentHeaders  = 3,
     kOffsetMillisecs = 4,
     kQueueType       = 5,
-    kNextUrl         = 6,
+    kNextURL         = 6,
 };
 
 struct Type
@@ -108,7 +108,7 @@ public:
     Optional<DataModel::Nullable<DataModel::List<const chip::CharSpan>>> contentHeaders;
     Optional<DataModel::Nullable<uint32_t>> offsetMillisecs;
     Optional<DataModel::Nullable<QueueTypeEnum>> queueType;
-    Optional<DataModel::Nullable<chip::CharSpan>> nextUrl;
+    Optional<DataModel::Nullable<chip::CharSpan>> nextURL;
 
     static constexpr bool kIsFabricScoped = false;
 
@@ -124,26 +124,26 @@ public:
     Optional<DataModel::Nullable<DataModel::DecodableList<chip::CharSpan>>> contentHeaders;
     Optional<DataModel::Nullable<uint32_t>> offsetMillisecs;
     Optional<DataModel::Nullable<QueueTypeEnum>> queueType;
-    Optional<DataModel::Nullable<chip::CharSpan>> nextUrl;
+    Optional<DataModel::Nullable<chip::CharSpan>> nextURL;
 
     CHIP_ERROR Decode(TLV::TLVReader & reader);
 
     static constexpr bool kIsFabricScoped = false;
 };
 
-} // namespace LaunchUrlInfo
-namespace ReplicationInfo {
+} // namespace LaunchURLInfoStruct
+namespace ReplicationInfoStruct {
 enum class Fields : uint8_t
 {
-    kLaunchUrlInfo  = 0,
+    kLaunchURLInfo  = 0,
     kContentAppInfo = 1,
 };
 
 struct Type
 {
 public:
-    Optional<DataModel::Nullable<Structs::LaunchUrlInfo::Type>> launchUrlInfo;
-    Optional<DataModel::Nullable<Structs::ContentAppInfo::Type>> contentAppInfo;
+    Optional<DataModel::Nullable<Structs::LaunchURLInfoStruct::Type>> launchURLInfo;
+    Optional<DataModel::Nullable<Structs::ContentAppInfoStruct::Type>> contentAppInfo;
 
     static constexpr bool kIsFabricScoped = false;
 
@@ -153,15 +153,15 @@ public:
 struct DecodableType
 {
 public:
-    Optional<DataModel::Nullable<Structs::LaunchUrlInfo::DecodableType>> launchUrlInfo;
-    Optional<DataModel::Nullable<Structs::ContentAppInfo::DecodableType>> contentAppInfo;
+    Optional<DataModel::Nullable<Structs::LaunchURLInfoStruct::DecodableType>> launchURLInfo;
+    Optional<DataModel::Nullable<Structs::ContentAppInfoStruct::DecodableType>> contentAppInfo;
 
     CHIP_ERROR Decode(TLV::TLVReader & reader);
 
     static constexpr bool kIsFabricScoped = false;
 };
 
-} // namespace ReplicationInfo
+} // namespace ReplicationInfoStruct
 namespace TrackPreferenceStruct {
 enum class Fields : uint8_t
 {

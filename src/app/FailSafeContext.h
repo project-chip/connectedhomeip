@@ -64,6 +64,9 @@ public:
     void RecordSetVidVerificationStatementHasBeenInvoked() { mContextFlags.Set(ContextFlags::kSetVidVerificationStatementInvoked); }
 #if CHIP_DEVICE_CONFIG_ENABLE_JOINT_FABRIC
     void SetAddICACHasBeenInvoked() { mContextFlags.Set(ContextFlags::kAddICACInvoked); }
+    // Re-allow AddICAC under the current fail-safe. Used when a valid ICAC could not be
+    // handed over to the local commissioner, so the initiator can retry the transfer.
+    void ClearAddICACHasBeenInvoked() { mContextFlags.Clear(ContextFlags::kAddICACInvoked); }
 #endif
 
     /**

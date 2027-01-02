@@ -22,8 +22,6 @@
 #include <uriparser/Uri.h>
 
 #include <app-common/zap-generated/cluster-objects.h>
-#include <app/DefaultSafeAttributePersistenceProvider.h>
-#include <app/SafeAttributePersistenceProvider.h>
 #include <app/clusters/push-av-stream-transport-server/PushAVStreamTransportCluster.h>
 #include <app/clusters/push-av-stream-transport-server/PushAVStreamTransportLogic.h>
 #include <app/clusters/push-av-stream-transport-server/push-av-stream-transport-delegate.h>
@@ -138,20 +136,19 @@ public:
 class TestValidateUrl : public ::testing::Test
 {
 public:
-    TestValidateUrl() : mServer{ 1, BitFlags<Feature>(1) }, mClusterTester(mServer) {}
+    TestValidateUrl() : mClusterTester(mServer) {}
 
     void SetUp() override
     {
         CHIP_ERROR err = chip::Platform::MemoryInit();
         assert(err == CHIP_NO_ERROR);
 
-        ASSERT_EQ(mPersistenceProvider.Init(&mClusterTester.GetServerClusterContext().storage), CHIP_NO_ERROR);
-        app::SetSafeAttributePersistenceProvider(&mPersistenceProvider);
+        ASSERT_EQ(mServer.Startup(mClusterTester.GetServerClusterContext()), CHIP_NO_ERROR);
     }
 
     void TearDown() override
     {
-        app::SetSafeAttributePersistenceProvider(nullptr);
+        mServer.Shutdown(ClusterShutdownType::kClusterShutdown);
         chip::Platform::MemoryShutdown();
     }
 
@@ -198,7 +195,6 @@ public:
 
         mServer.GetLogic().SetDelegate(&mockDelegate);
         mServer.GetLogic().SetTLSClientManagementDelegate(&tlsClientManagementDelegate);
-        EXPECT_EQ(mServer.Init(), CHIP_NO_ERROR);
 
         auto result = mServer.GetLogic().HandleAllocatePushTransport(commandHandler, kCommandPath, commandData);
 
@@ -237,9 +233,9 @@ public:
     }
 
 protected:
-    PushAvStreamTransportServer mServer;
+    FabricTable mFabricTable;
+    PushAvStreamTransportServer mServer{ 1, BitFlags<Feature>(1), mFabricTable };
     chip::Testing::ClusterTester mClusterTester;
-    app::DefaultSafeAttributePersistenceProvider mPersistenceProvider;
 };
 
 TEST_F(TestUriExtractionHelpers, ExtractTextRange_ValidRange)

@@ -107,6 +107,12 @@ public:
     WriteRequestMessage::Builder & TimedRequest(const bool aTimedRequest);
 
     /**
+     * Encode SuppressResponse and TimedRequest as described by RequestFlagsOptions.
+     * Setting TimedRequest to true on a group request sets CHIP_ERROR_INVALID_ARGUMENT.
+     */
+    WriteRequestMessage::Builder & RequestFlags(const RequestFlagsOptions & options);
+
+    /**
      *  @brief Initialize a AttributeDataIBs::Builder for writing into the TLV stream
      *
      *  @return A reference to AttributeDataIBs::Builder

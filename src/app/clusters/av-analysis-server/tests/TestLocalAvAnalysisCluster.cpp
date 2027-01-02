@@ -72,14 +72,14 @@ const std::vector<app::Clusters::Descriptor::Structs::SemanticTagStruct::Type> t
 };
 
 // Define the test tracked contexts for the event framework
-const std::vector<app::Clusters::AvAnalysis::Structs::TrackedContext::Type> testTrackedContext = {
+const std::vector<app::Clusters::AvAnalysis::Structs::TrackedContextStruct::Type> testTrackedContext = {
     { .identifiedContextID = 0,
       .identifiedContext   = { .namespaceID = static_cast<uint8_t>(0x49), .tag = static_cast<uint8_t>(0x0B) },
       .startTime           = 0,
       .endTime             = DataModel::NullNullable }
 };
 
-const std::vector<app::Clusters::AvAnalysis::Structs::TrackedContext::Type> testAdditionalTrackedContext = {
+const std::vector<app::Clusters::AvAnalysis::Structs::TrackedContextStruct::Type> testAdditionalTrackedContext = {
     { .identifiedContextID = 1,
       .identifiedContext   = { .namespaceID = static_cast<uint8_t>(0x4B), .tag = static_cast<uint8_t>(0x09) },
       .startTime           = 0,
@@ -862,7 +862,7 @@ TEST_F(TestLocalAvAnalysisCluster, ExecuteEventGenerationSequence)
     ASSERT_EQ(analysisStartEvent->GetEventData(startData), CHIP_NO_ERROR);
     ASSERT_EQ(startData.sessionID, mSessionId);
     // The source fields are REMCONDETECT-only; a local node's events must not carry them
-    ASSERT_FALSE(startData.sourceNodeId.HasValue());
+    ASSERT_FALSE(startData.sourceNodeID.HasValue());
     if (!startData.triggeredZones.IsNull())
     {
         FAIL() << "Expected Zones to be Null";
@@ -889,7 +889,7 @@ TEST_F(TestLocalAvAnalysisCluster, ExecuteEventGenerationSequence)
     Events::PerceivedContext::DecodableType perceivedContextData;
     ASSERT_EQ(perceivedContextEvent->GetEventData(perceivedContextData), CHIP_NO_ERROR);
     ASSERT_EQ(perceivedContextData.sessionID, mSessionId);
-    ASSERT_FALSE(perceivedContextData.sourceNodeId.HasValue());
+    ASSERT_FALSE(perceivedContextData.sourceNodeID.HasValue());
     ASSERT_FALSE(perceivedContextData.sourceStartTimestamp.HasValue());
 
     // Verify that the event contains only a new identified context, and that it has one value.
@@ -909,7 +909,7 @@ TEST_F(TestLocalAvAnalysisCluster, ExecuteEventGenerationSequence)
     // Ensure the identifiedContext matches the test context
     // Verify that the entries in the DecodableList match the entries used in construction of the instance by
     // creating a vector of the values then comparing the two vectors
-    std::vector<Structs::TrackedContext::Type> initialEventContexts;
+    std::vector<Structs::TrackedContextStruct::Type> initialEventContexts;
     auto aInitialContextIterator = perceivedContextData.newIdentifiedContexts.Value().begin();
     while (aInitialContextIterator.Next())
     {
@@ -940,7 +940,7 @@ TEST_F(TestLocalAvAnalysisCluster, ExecuteEventGenerationSequence)
     ASSERT_EQ(secondPerceivedContextEvent->GetEventData(secondPerceivedContextData), CHIP_NO_ERROR);
     ASSERT_EQ(secondPerceivedContextData.sessionID, mSessionId);
     // Without RemoteContextDetection the source fields are absent on every PerceivedContext path
-    ASSERT_FALSE(secondPerceivedContextData.sourceNodeId.HasValue());
+    ASSERT_FALSE(secondPerceivedContextData.sourceNodeID.HasValue());
     ASSERT_FALSE(secondPerceivedContextData.sourceStartTimestamp.HasValue());
 
     // Verify that the event contains a new and current identified context only
@@ -950,14 +950,14 @@ TEST_F(TestLocalAvAnalysisCluster, ExecuteEventGenerationSequence)
 
     // Ensure the new and current identifiedContexts matches the test contexts
     // Create vectors of the values for the new values and the current values then compare
-    std::vector<Structs::TrackedContext::Type> currentEventContexts;
+    std::vector<Structs::TrackedContextStruct::Type> currentEventContexts;
     auto aCurrentContextIterator = secondPerceivedContextData.currentIdentifiedContexts.Value().begin();
     while (aCurrentContextIterator.Next())
     {
         currentEventContexts.push_back(aCurrentContextIterator.GetValue());
     }
 
-    std::vector<Structs::TrackedContext::Type> newEventContexts;
+    std::vector<Structs::TrackedContextStruct::Type> newEventContexts;
     auto aNewContextIterator = secondPerceivedContextData.newIdentifiedContexts.Value().begin();
     while (aNewContextIterator.Next())
     {
@@ -996,7 +996,7 @@ TEST_F(TestLocalAvAnalysisCluster, ExecuteEventGenerationSequence)
     Events::PerceivedContext::DecodableType thirdPerceivedContextData;
     ASSERT_EQ(thirdPerceivedContextEvent->GetEventData(thirdPerceivedContextData), CHIP_NO_ERROR);
     ASSERT_EQ(thirdPerceivedContextData.sessionID, mSessionId);
-    ASSERT_FALSE(thirdPerceivedContextData.sourceNodeId.HasValue());
+    ASSERT_FALSE(thirdPerceivedContextData.sourceNodeID.HasValue());
     ASSERT_FALSE(thirdPerceivedContextData.sourceStartTimestamp.HasValue());
 
     // Verify that the event contains a current and expired identified context only
@@ -1013,7 +1013,7 @@ TEST_F(TestLocalAvAnalysisCluster, ExecuteEventGenerationSequence)
         currentEventContexts.push_back(aCurrentContextIterator.GetValue());
     }
 
-    std::vector<Structs::TrackedContext::Type> expiredEventContexts;
+    std::vector<Structs::TrackedContextStruct::Type> expiredEventContexts;
     auto aExpiredContextIterator = thirdPerceivedContextData.expiredContexts.Value().begin();
     while (aExpiredContextIterator.Next())
     {
@@ -1051,7 +1051,7 @@ TEST_F(TestLocalAvAnalysisCluster, ExecuteEventGenerationSequence)
     Events::AnalysisSessionEnd::DecodableType endSessionData;
     ASSERT_EQ(endSessionEvent->GetEventData(endSessionData), CHIP_NO_ERROR);
     ASSERT_EQ(endSessionData.sessionID, mSessionId);
-    ASSERT_FALSE(endSessionData.sourceNodeId.HasValue());
+    ASSERT_FALSE(endSessionData.sourceNodeID.HasValue());
 
     // 6. Verify that the session is no longer available, a new context should fail with the no longer valid session id
     ASSERT_EQ(

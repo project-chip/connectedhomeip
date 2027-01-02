@@ -43,6 +43,15 @@ TEST(TestScoped, TestScopedVariableChange)
         EXPECT_EQ(x, 15);
     }
     EXPECT_EQ(x, 123);
+
+    {
+        ScopedChange change(x);
+        EXPECT_EQ(x, 123);
+
+        change = 50;
+        EXPECT_EQ(x, 50);
+    }
+    EXPECT_EQ(x, 123);
 }
 
 TEST(TestScoped, TestScopedChangeOnly)
@@ -77,6 +86,15 @@ TEST(TestScoped, TestScopedChangeOnly)
 
     EXPECT_EQ(intValue, 123);
     EXPECT_STREQ(strValue, "abc");
+
+    {
+        ScopedChange change(intValue);
+        EXPECT_EQ(intValue, 123);
+
+        change = 456;
+        EXPECT_EQ(intValue, 456);
+    }
+    EXPECT_EQ(intValue, 123);
 }
 
 } // namespace

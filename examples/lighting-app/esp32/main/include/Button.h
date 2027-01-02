@@ -26,7 +26,7 @@
 
 #define APP_BUTTON_PRESSED 0
 #define APP_BUTTON_RELEASED 1
-#define BUTTON_NUMBER 3
+#define BUTTON_NUMBER 1
 class Button
 {
 public:
@@ -50,3 +50,5 @@ inline gpio_num_t Button::GetGPIONum()
 {
     return mGPIONum;
 }
+
+extern Button gButtons[BUTTON_NUMBER];

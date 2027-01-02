@@ -30,8 +30,9 @@ inline constexpr DataModel::AttributeEntry kMetadataEntry(State::Id, BitFlags<Da
                                                           Access::Privilege::kView, std::nullopt);
 } // namespace State
 namespace Supported {
-inline constexpr DataModel::AttributeEntry kMetadataEntry(Supported::Id, BitFlags<DataModel::AttributeQualityFlags>(),
-                                                          Access::Privilege::kView, std::nullopt);
+inline constexpr DataModel::AttributeEntry
+    kMetadataEntry(Supported::Id, BitFlags<DataModel::AttributeQualityFlags>(DataModel::AttributeQualityFlags::kFixed),
+                   Access::Privilege::kView, std::nullopt);
 } // namespace Supported
 namespace ArcCause {
 inline constexpr DataModel::AttributeEntry kMetadataEntry(ArcCause::Id, BitFlags<DataModel::AttributeQualityFlags>(),
@@ -70,14 +71,7 @@ constexpr std::array<DataModel::AttributeEntry, 3> kMandatoryMetadata = {
 
 } // namespace Attributes
 
-namespace Commands {
-
-namespace ModifyEnabledAlarms {
-inline constexpr DataModel::AcceptedCommandEntry kMetadataEntry(ModifyEnabledAlarms::Id, BitFlags<DataModel::CommandQualityFlags>(),
-                                                                Access::Privilege::kOperate);
-} // namespace ModifyEnabledAlarms
-
-} // namespace Commands
+namespace Commands {} // namespace Commands
 
 namespace Events {
 namespace Notify {

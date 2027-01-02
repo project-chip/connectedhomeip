@@ -36,6 +36,7 @@
 
 #include <platform/Darwin/DiagnosticDataProviderImpl.h>
 #include <platform/Darwin/PlatformMetricKeys.h>
+#include <platform/Darwin/inet/DarwinIPAddressScorer.h>
 #include <platform/PlatformManager.h>
 
 // Include the non-inline definitions for the GenericPlatformManagerImpl<> template,
@@ -82,6 +83,8 @@ namespace DeviceLayer {
         // Call _InitChipStack() on the generic implementation base class
         // to finish the initialization process.
         ReturnErrorOnFailure(Internal::GenericPlatformManagerImpl<PlatformManagerImpl>::_InitChipStack());
+
+        Internal::InstallDarwinIPAddressScorer();
 
 #if !CHIP_DISABLE_PLATFORM_KVS
         // Now set up our device instance info provider.  We couldn't do that

@@ -33,6 +33,7 @@ class MediaPlaybackClusterContentInfoStruct(
   val artist: Optional<String>?,
   val album: Optional<String>?,
   val track: Optional<String>?,
+  val imageURL: Optional<String>,
 ) {
   override fun toString(): String = buildString {
     append("MediaPlaybackClusterContentInfoStruct {\n")
@@ -45,6 +46,7 @@ class MediaPlaybackClusterContentInfoStruct(
     append("\tartist : $artist\n")
     append("\talbum : $album\n")
     append("\ttrack : $track\n")
+    append("\timageURL : $imageURL\n")
     append("}\n")
   }
 
@@ -116,6 +118,10 @@ class MediaPlaybackClusterContentInfoStruct(
       } else {
         putNull(ContextSpecificTag(TAG_TRACK))
       }
+      if (imageURL.isPresent) {
+        val optimageURL = imageURL.get()
+        put(ContextSpecificTag(TAG_IMAGE_URL), optimageURL)
+      }
       endStructure()
     }
   }
@@ -130,6 +136,7 @@ class MediaPlaybackClusterContentInfoStruct(
     private const val TAG_ARTIST = 6
     private const val TAG_ALBUM = 7
     private const val TAG_TRACK = 8
+    private const val TAG_IMAGE_URL = 9
 
     fun fromTlv(tlvTag: Tag, tlvReader: TlvReader): MediaPlaybackClusterContentInfoStruct {
       tlvReader.enterStructure(tlvTag)
@@ -222,6 +229,12 @@ class MediaPlaybackClusterContentInfoStruct(
           tlvReader.getNull(ContextSpecificTag(TAG_TRACK))
           null
         }
+      val imageURL =
+        if (tlvReader.isNextTag(ContextSpecificTag(TAG_IMAGE_URL))) {
+          Optional.of(tlvReader.getString(ContextSpecificTag(TAG_IMAGE_URL)))
+        } else {
+          Optional.empty()
+        }
 
       tlvReader.exitContainer()
 
@@ -235,6 +248,7 @@ class MediaPlaybackClusterContentInfoStruct(
         artist,
         album,
         track,
+        imageURL,
       )
     }
   }

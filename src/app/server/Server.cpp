@@ -379,7 +379,8 @@ CHIP_ERROR Server::Init(const ServerInitParams & initParams)
                     ,
                 // The logic below expects that the IPv4 transport, if enabled, is at
                 // index 1. Keep that logic in sync with this code.
-                UdpListenParameters(DeviceLayer::UDPEndPointManager()).SetAddressType(IPAddressType::kIPv4).SetListenPort(port)
+                Transport::OptionalTransport(
+                    UdpListenParameters(DeviceLayer::UDPEndPointManager()).SetAddressType(IPAddressType::kIPv4).SetListenPort(port))
 #endif
 #if CONFIG_NETWORK_LAYER_BLE
                     ,
@@ -390,7 +391,8 @@ CHIP_ERROR Server::Init(const ServerInitParams & initParams)
                 tcpListenParams
 #if INET_CONFIG_ENABLE_IPV4
                 ,
-                TcpListenParameters(DeviceLayer::TCPEndPointManager()).SetAddressType(IPAddressType::kIPv4).SetListenPort(port)
+                Transport::OptionalTransport(
+                    TcpListenParameters(DeviceLayer::TCPEndPointManager()).SetAddressType(IPAddressType::kIPv4).SetListenPort(port))
 #endif
 #endif
 #if CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
@@ -426,9 +428,9 @@ CHIP_ERROR Server::Init(const ServerInitParams & initParams)
                                ,
                            // The logic below expects that the IPv4 transport, if enabled, is at
                            // index 1. Keep that logic in sync with this code.
-                           UdpListenParameters(DeviceLayer::UDPEndPointManager())
-                               .SetAddressType(IPAddressType::kIPv4)
-                               .SetListenPort(mOperationalServicePort)
+                           Transport::OptionalTransport(UdpListenParameters(DeviceLayer::UDPEndPointManager())
+                                                            .SetAddressType(IPAddressType::kIPv4)
+                                                            .SetListenPort(mOperationalServicePort))
 #endif
 #if CONFIG_NETWORK_LAYER_BLE
                                ,
@@ -439,9 +441,9 @@ CHIP_ERROR Server::Init(const ServerInitParams & initParams)
                            tcpListenParams
 #if INET_CONFIG_ENABLE_IPV4
                            ,
-                           TcpListenParameters(DeviceLayer::TCPEndPointManager())
-                               .SetAddressType(IPAddressType::kIPv4)
-                               .SetListenPort(mOperationalServicePort)
+                           Transport::OptionalTransport(TcpListenParameters(DeviceLayer::TCPEndPointManager())
+                                                            .SetAddressType(IPAddressType::kIPv4)
+                                                            .SetListenPort(mOperationalServicePort))
 #endif
 #endif
 #if CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
@@ -710,15 +712,16 @@ CHIP_ERROR Server::Init(const ServerInitParams & initParams)
         mCdcListenPort, initParams.portRetryCount, "UDC transport",
         [&](uint16_t port) -> CHIP_ERROR {
             // Attempt to initialize UDC transport with the selected port
-            return mUdcTransportMgr->Init(Transport::UdpListenParameters(DeviceLayer::UDPEndPointManager())
-                                                           .SetAddressType(Inet::IPAddressType::kIPv6)
-                                                           .SetListenPort(port)
-                                                           .SetNativeParams(initParams.endpointNativeParams)
+            return mUdcTransportMgr->Init(
+                Transport::UdpListenParameters(DeviceLayer::UDPEndPointManager())
+                    .SetAddressType(Inet::IPAddressType::kIPv6)
+                    .SetListenPort(port)
+                    .SetNativeParams(initParams.endpointNativeParams)
 #if INET_CONFIG_ENABLE_IPV4
-                                              ,
-                                          Transport::UdpListenParameters(DeviceLayer::UDPEndPointManager())
-                                              .SetAddressType(Inet::IPAddressType::kIPv4)
-                                              .SetListenPort(port)
+                    ,
+                Transport::OptionalTransport(Transport::UdpListenParameters(DeviceLayer::UDPEndPointManager())
+                                                 .SetAddressType(Inet::IPAddressType::kIPv4)
+                                                 .SetListenPort(port))
 #endif // INET_CONFIG_ENABLE_IPV4
             );
         },
@@ -732,9 +735,9 @@ CHIP_ERROR Server::Init(const ServerInitParams & initParams)
                                                   .SetNativeParams(initParams.endpointNativeParams)
 #if INET_CONFIG_ENABLE_IPV4
                                                   ,
-                                              Transport::UdpListenParameters(DeviceLayer::UDPEndPointManager())
-                                                  .SetAddressType(Inet::IPAddressType::kIPv4)
-                                                  .SetListenPort(mCdcListenPort)
+                                              Transport::OptionalTransport(Transport::UdpListenParameters(DeviceLayer::UDPEndPointManager())
+                                                                               .SetAddressType(Inet::IPAddressType::kIPv4)
+                                                                               .SetListenPort(mCdcListenPort))
 #endif // INET_CONFIG_ENABLE_IPV4
                  );
 #endif // CHIP_DEVICE_CONFIG_ENABLE_PORT_RETRY

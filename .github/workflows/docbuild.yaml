@@ -13,6 +13,11 @@ on:
     branches:
       - master
 
+# Serialize master pushes so force-pushes to connectedhomeip-doc:gh-pages do not race.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: write
 

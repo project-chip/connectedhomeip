@@ -335,24 +335,7 @@ uint32_t ChannelManager::GetFeatureMap(chip::EndpointId endpoint)
     }
 
     uint32_t featureMap = 0;
-    Attributes::FeatureMap::Get(endpoint, &featureMap);
+    Attributes::FeatureMap::GetDefault(endpoint, featureMap);
     return featureMap;
-}
-
-uint16_t ChannelManager::GetClusterRevision(chip::EndpointId endpoint)
-{
-    if (endpoint >= MATTER_DM_CHANNEL_CLUSTER_SERVER_ENDPOINT_COUNT)
-    {
-        return kClusterRevision;
-    }
-
-    uint16_t clusterRevision = 0;
-    bool success =
-        (Attributes::ClusterRevision::Get(endpoint, &clusterRevision) == chip::Protocols::InteractionModel::Status::Success);
-    if (!success)
-    {
-        ChipLogError(Zcl, "ChannelManager::GetClusterRevision error reading cluster revision");
-    }
-    return clusterRevision;
 }
 #endif // MATTER_DM_PLUGIN_CHANNEL_SERVER

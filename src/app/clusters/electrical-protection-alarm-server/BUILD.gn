@@ -18,6 +18,7 @@ source_set("electrical-protection-alarm-server") {
   sources = [
     "ElectricalProtectionAlarmCluster.cpp",
     "ElectricalProtectionAlarmCluster.h",
+    "ElectricalProtectionAlarmTestEventTriggerHandler.h",
   ]
 
   public_deps = [

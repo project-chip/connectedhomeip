@@ -45,12 +45,6 @@
 #include <app/server/Dnssd.h>
 #include <setup_payload/QRCodeSetupPayloadGenerator.h>
 
-#if CONFIG_HAVE_DISPLAY
-#include "Display.h"
-#include "QRCodeScreen.h"
-#include "ScreenManager.h"
-#endif // CONFIG_HAVE_DISPLAY
-
 #if CONFIG_ENABLE_PW_RPC
 #include "Rpc.h"
 #endif /* CONFIG_ENABLE_PW_RPC */
@@ -126,32 +120,6 @@ void DeviceEventCallback(const ChipDeviceEvent * event, intptr_t arg)
 
 extern const char TAG[] = "chef-app";
 
-#if CONFIG_HAVE_DISPLAY
-void printQRCode()
-{
-    // Create buffer for QR code that can fit max size and null terminator.
-    char qrCodeBuffer[chip::QRCodeBasicSetupPayloadGenerator::kMaxQRCodeBase38RepresentationLength + 1];
-    chip::MutableCharSpan qrCodeText(qrCodeBuffer);
-
-    GetQRCode(qrCodeText, chip::RendezvousInformationFlags(CONFIG_RENDEZVOUS_MODE));
-
-    // Initialize the display device.
-    esp_err_t err = InitDisplay();
-    if (err != ESP_OK)
-    {
-        ChipLogError(Shell, "InitDisplay() failed: %s", esp_err_to_name(err));
-        return;
-    }
-
-    // Initialize the screen manager
-    ScreenManager::Init();
-
-    ESP_LOGI(TAG, "Opening QR code screen");
-    ESP_LOGI(TAG, "QR CODE Text: '%s'", qrCodeText.data());
-    ScreenManager::PushScreen(chip::Platform::New<QRCodeScreen>(qrCodeText.data()));
-}
-#endif // CONFIG_HAVE_DISPLAY
-
 app::Clusters::NetworkCommissioning::Instance
     sWiFiNetworkCommissioningInstance(0 /* Endpoint Id */, &(NetworkCommissioning::ESPWiFiDriver::GetInstance()));
 static chip::DeviceLayer::DeviceInfoProviderImpl gExampleDeviceInfoProvider;
@@ -171,7 +139,7 @@ void InitServer(intptr_t)
     chip::DeviceLayer::SetDeviceInfoProvider(&gExampleDeviceInfoProvider);
     LogErrorOnFailure(chip::Server::GetInstance().Init(initParams));
 
-    sWiFiNetworkCommissioningInstance.Init();
+    LogErrorOnFailure(sWiFiNetworkCommissioningInstance.Init());
     chip::DeviceLayer::ConfigurationMgr().LogDeviceConfig();
 
     if (chip::Server::GetInstance().GetCommissioningWindowManager().OpenBasicCommissioningWindow() != CHIP_NO_ERROR)
@@ -181,7 +149,7 @@ void InitServer(intptr_t)
 
     // Register a function to receive events from the CHIP device layer.  Note that calls to
     // this function will happen on the CHIP event loop thread, not the app_main thread.
-    PlatformMgr().AddEventHandler(DeviceEventCallback, reinterpret_cast<intptr_t>(nullptr));
+    LogErrorOnFailure(PlatformMgr().AddEventHandler(DeviceEventCallback, reinterpret_cast<intptr_t>(nullptr)));
 
     // Application code should always be initialised after the initialisation of
     // server.
@@ -200,8 +168,16 @@ extern "C" void app_main(void)
         return;
     }
 #endif
-    chip::DeviceLayer::PlatformMgr().InitChipStack();
-    chip::DeviceLayer::PlatformMgr().StartEventLoopTask();
+    if (chip::DeviceLayer::PlatformMgr().InitChipStack() != CHIP_NO_ERROR)
+    {
+        ESP_LOGE(TAG, "Failed to initialize the CHIP stack");
+        return;
+    }
+    if (chip::DeviceLayer::PlatformMgr().StartEventLoopTask() != CHIP_NO_ERROR)
+    {
+        ESP_LOGE(TAG, "Failed to start the CHIP event loop task");
+        return;
+    }
 
 #if CONFIG_ENABLE_CHIP_SHELL
     int ret = Engine::Root().Init();
@@ -211,12 +187,8 @@ extern "C" void app_main(void)
     // Network connectivity
     // Note to integration: StartWiFiManagement does not exist on ESP32
 
-    chip::DeviceLayer::PlatformMgr().ScheduleWork(InitServer);
+    LogErrorOnFailure(chip::DeviceLayer::PlatformMgr().ScheduleWork(InitServer));
     PrintOnboardingCodes(chip::RendezvousInformationFlag(chip::RendezvousInformationFlag::kBLE));
-
-#if CONFIG_HAVE_DISPLAY
-    printQRCode();
-#endif // CONFIG_HAVE_DISPLAY
 
 #if CONFIG_ENABLE_PW_RPC
     chip::rpc::Init();

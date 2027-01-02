@@ -18,6 +18,8 @@
 #include <app/clusters/bindings/PendingNotificationMap.h>
 #include <app/clusters/bindings/binding-table.h>
 #include <lib/core/StringBuilderAdapters.h>
+#include <lib/support/CHIPMem.h>
+#include <lib/support/Defer.h>
 #include <lib/support/TestPersistentStorageDelegate.h>
 #include <lib/support/tests/ExtraPwTestMacros.h>
 #include <pw_unit_test/framework.h>
@@ -35,7 +37,10 @@ public:
     {
         static chip::TestPersistentStorageDelegate storage;
         Binding::Table::GetInstance().SetPersistentStorage(&storage);
+        ASSERT_EQ(chip::Platform::MemoryInit(), CHIP_NO_ERROR);
     }
+
+    static void TearDownTestSuite() { chip::Platform::MemoryShutdown(); }
 };
 
 void ClearBindingTable(Binding::Table & table)
@@ -53,6 +58,158 @@ void CreateDefaultFullBindingTable(Binding::Table & table)
     {
         EXPECT_SUCCESS(table.Add(Binding::TableEntry(i / 10, i % 5, 0, 0, std::make_optional<ClusterId>(i))));
     }
+}
+
+TEST_F(TestPendingNotificationMap, ShutdownReleasesSharedContextOnceAndRejectsReentrantAdds)
+{
+    Table table;
+    struct Record
+    {
+        PendingNotificationMap * map = nullptr;
+        int releases                 = 0;
+    } record;
+    PendingNotificationMap map(table);
+    record.map = &map;
+    map.RegisterPendingNotificationContextReleaseHandler([](void * context) {
+        auto & result = *static_cast<Record *>(context);
+        ++result.releases;
+        result.map->Shutdown();
+        Platform::UniquePtr<PendingNotificationContext> next(result.map->NewPendingNotificationContext(context));
+        ASSERT_NE(next, nullptr);
+        EXPECT_EQ(result.map->AddPendingNotification(0, next.get()), CHIP_ERROR_INCORRECT_STATE);
+    });
+    auto * context = map.NewPendingNotificationContext(&record);
+    ASSERT_NE(context, nullptr);
+    ASSERT_SUCCESS(map.AddPendingNotification(0, context));
+    ASSERT_SUCCESS(map.AddPendingNotification(1, context));
+    map.Shutdown();
+    map.Shutdown();
+    EXPECT_EQ(record.releases, 1);
+    EXPECT_EQ(map.begin(), map.end());
+}
+
+TEST_F(TestPendingNotificationMap, BulkRemovalDetachesEntriesBeforeReleaseCallbacks)
+{
+    for (bool byFabric : { false, true })
+    {
+        TestPersistentStorageDelegate storage;
+        Table table;
+        table.SetPersistentStorage(&storage);
+        ASSERT_SUCCESS(table.Add(TableEntry::ForNode(1, 111, 1, 1, 6)));
+        ASSERT_SUCCESS(table.Add(TableEntry::ForNode(1, 111, 1, 2, 6)));
+        ASSERT_SUCCESS(table.Add(TableEntry::ForNode(2, 222, 1, 3, 6)));
+        struct Record
+        {
+            PendingNotificationMap * map = nullptr;
+            int releases                 = 0;
+            static void Released(void * context)
+            {
+                auto & result = *static_cast<Record *>(context);
+                if (++result.releases == 1)
+                {
+                    result.map->RemoveAllEntriesForNode(ScopedNodeId(222, 2));
+                    auto * next = result.map->NewPendingNotificationContext(context);
+                    ASSERT_NE(next, nullptr);
+                    ASSERT_SUCCESS(result.map->AddPendingNotification(0, next));
+                }
+            }
+        } record;
+        PendingNotificationMap map(table);
+        record.map = &map;
+        map.RegisterPendingNotificationContextReleaseHandler(Record::Released);
+        for (uint8_t i = 0; i < 3; ++i)
+        {
+            auto * context = map.NewPendingNotificationContext(&record);
+            ASSERT_NE(context, nullptr);
+            ASSERT_SUCCESS(map.AddPendingNotification(i, context));
+        }
+        if (byFabric)
+        {
+            map.RemoveAllEntriesForFabric(1);
+        }
+        else
+        {
+            map.RemoveAllEntriesForNode(ScopedNodeId(111, 1));
+        }
+        EXPECT_EQ(record.releases, 3);
+        auto it = map.begin();
+        ASSERT_NE(it, map.end());
+        EXPECT_EQ((*it).mBindingEntryId, 0);
+        EXPECT_EQ(++it, map.end());
+        map.Shutdown();
+        EXPECT_EQ(record.releases, 4);
+    }
+}
+
+TEST_F(TestPendingNotificationMap, ReentrantInsertionDuringReplacementRejectsTheOuterContext)
+{
+    Table table;
+    struct Record
+    {
+        PendingNotificationMap * map        = nullptr;
+        PendingNotificationContext * nested = nullptr;
+        int releases                        = 0;
+    } record;
+    PendingNotificationMap map(table);
+    record.map = &map;
+    map.RegisterPendingNotificationContextReleaseHandler([](void * context) {
+        auto & result = *static_cast<Record *>(context);
+        if (++result.releases == 1)
+        {
+            Platform::UniquePtr<PendingNotificationContext> nested(result.map->NewPendingNotificationContext(context));
+            ASSERT_NE(nested, nullptr);
+            ASSERT_SUCCESS(result.map->AddPendingNotification(0, nested.get()));
+            result.nested = nested.release();
+        }
+    });
+    auto * original = map.NewPendingNotificationContext(&record);
+    ASSERT_NE(original, nullptr);
+    ASSERT_SUCCESS(map.AddPendingNotification(0, original));
+    {
+        auto * replacement = map.NewPendingNotificationContext(&record);
+        ASSERT_NE(replacement, nullptr);
+        replacement->IncrementConsumersNumber();
+        auto release = MakeDefer([&] { replacement->DecrementConsumersNumber(); });
+        EXPECT_EQ(map.AddPendingNotification(0, replacement), CHIP_ERROR_INCORRECT_STATE);
+        EXPECT_EQ(replacement->GetConsumersNumber(), 1u);
+        EXPECT_EQ(record.releases, 1);
+        auto it = map.begin();
+        ASSERT_NE(it, map.end());
+        EXPECT_EQ((*it).mBindingEntryId, 0);
+        EXPECT_EQ((*it).mContext, record.nested);
+        EXPECT_EQ(++it, map.end());
+        map.RemoveEntry(0);
+        EXPECT_EQ(map.begin(), map.end());
+        EXPECT_EQ(record.releases, 2);
+        map.Shutdown();
+        EXPECT_EQ(record.releases, 2);
+    }
+    EXPECT_EQ(record.releases, 3);
+}
+
+TEST_F(TestPendingNotificationMap, ReentrantShutdownDuringReplacementRejectsTheNewContext)
+{
+    Table table;
+    struct Record
+    {
+        PendingNotificationMap * map = nullptr;
+        int releases                 = 0;
+    } record;
+    PendingNotificationMap map(table);
+    record.map = &map;
+    map.RegisterPendingNotificationContextReleaseHandler([](void * context) {
+        auto & result = *static_cast<Record *>(context);
+        ++result.releases;
+        result.map->Shutdown();
+    });
+    auto * original = map.NewPendingNotificationContext(&record);
+    ASSERT_NE(original, nullptr);
+    ASSERT_SUCCESS(map.AddPendingNotification(0, original));
+    Platform::UniquePtr<PendingNotificationContext> replacement(map.NewPendingNotificationContext(&record));
+    ASSERT_NE(replacement, nullptr);
+    EXPECT_EQ(map.AddPendingNotification(0, replacement.get()), CHIP_ERROR_INCORRECT_STATE);
+    EXPECT_EQ(record.releases, 1);
+    EXPECT_EQ(map.begin(), map.end());
 }
 
 TEST_F(TestPendingNotificationMap, TestEmptyMap)

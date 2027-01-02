@@ -1928,7 +1928,7 @@ NS_ASSUME_NONNULL_BEGIN
 
         _queueType = nil;
 
-        _nextUrl = nil;
+        _nextURL = nil;
     }
     return self;
 }
@@ -1945,14 +1945,14 @@ NS_ASSUME_NONNULL_BEGIN
     other.contentHeaders = self.contentHeaders;
     other.offsetMillisecs = self.offsetMillisecs;
     other.queueType = self.queueType;
-    other.nextUrl = self.nextUrl;
+    other.nextURL = self.nextURL;
 
     return other;
 }
 
 - (NSString *)description
 {
-    NSString * descriptionString = [NSString stringWithFormat:@"<%@: contentURL:%@; displayString:%@; brandingInformation:%@; playbackPreferences:%@; contentType:%@; contentHeaders:%@; offsetMillisecs:%@; queueType:%@; nextUrl:%@; >", NSStringFromClass([self class]), _contentURL, _displayString, _brandingInformation, _playbackPreferences, _contentType, _contentHeaders, _offsetMillisecs, _queueType, _nextUrl];
+    NSString * descriptionString = [NSString stringWithFormat:@"<%@: contentURL:%@; displayString:%@; brandingInformation:%@; playbackPreferences:%@; contentType:%@; contentHeaders:%@; offsetMillisecs:%@; queueType:%@; nextURL:%@; >", NSStringFromClass([self class]), _contentURL, _displayString, _brandingInformation, _playbackPreferences, _contentType, _contentHeaders, _offsetMillisecs, _queueType, _nextURL];
     return descriptionString;
 }
 
@@ -2210,13 +2210,13 @@ NS_ASSUME_NONNULL_BEGIN
         }
     }
     {
-        if (self.nextUrl != nil) {
-            auto & definedValue_0 = cppStruct.nextUrl.Emplace();
-            if (self.nextUrl == nil) {
+        if (self.nextURL != nil) {
+            auto & definedValue_0 = cppStruct.nextURL.Emplace();
+            if (self.nextURL == nil) {
                 definedValue_0.SetNull();
             } else {
                 auto & nonNullValue_1 = definedValue_0.SetNonNull();
-                nonNullValue_1 = AsCharSpan(self.nextUrl);
+                nonNullValue_1 = AsCharSpan(self.nextURL);
             }
         }
     }
@@ -2371,50 +2371,50 @@ NS_ASSUME_NONNULL_BEGIN
             if (cppDecodableStruct.replicationInfo.Value().IsNull()) {
                 self.replicationInfo = nil;
             } else {
-                self.replicationInfo = [MCContentLauncherClusterReplicationInfo new];
-                if (cppDecodableStruct.replicationInfo.Value().Value().launchUrlInfo.HasValue()) {
-                    if (cppDecodableStruct.replicationInfo.Value().Value().launchUrlInfo.Value().IsNull()) {
-                        self.replicationInfo.launchUrlInfo = nil;
+                self.replicationInfo = [MCContentLauncherClusterReplicationInfoStruct new];
+                if (cppDecodableStruct.replicationInfo.Value().Value().launchURLInfo.HasValue()) {
+                    if (cppDecodableStruct.replicationInfo.Value().Value().launchURLInfo.Value().IsNull()) {
+                        self.replicationInfo.launchURLInfo = nil;
                     } else {
-                        self.replicationInfo.launchUrlInfo = [MCContentLauncherClusterLaunchUrlInfo new];
-                        self.replicationInfo.launchUrlInfo.url = AsString(cppDecodableStruct.replicationInfo.Value().Value().launchUrlInfo.Value().Value().url);
-                        if (self.replicationInfo.launchUrlInfo.url == nil) {
+                        self.replicationInfo.launchURLInfo = [MCContentLauncherClusterLaunchURLInfoStruct new];
+                        self.replicationInfo.launchURLInfo.url = AsString(cppDecodableStruct.replicationInfo.Value().Value().launchURLInfo.Value().Value().url);
+                        if (self.replicationInfo.launchURLInfo.url == nil) {
                             CHIP_ERROR err = CHIP_ERROR_INVALID_ARGUMENT;
                             return err;
                         }
-                        if (cppDecodableStruct.replicationInfo.Value().Value().launchUrlInfo.Value().Value().data.HasValue()) {
-                            if (cppDecodableStruct.replicationInfo.Value().Value().launchUrlInfo.Value().Value().data.Value().IsNull()) {
-                                self.replicationInfo.launchUrlInfo.data = nil;
+                        if (cppDecodableStruct.replicationInfo.Value().Value().launchURLInfo.Value().Value().data.HasValue()) {
+                            if (cppDecodableStruct.replicationInfo.Value().Value().launchURLInfo.Value().Value().data.Value().IsNull()) {
+                                self.replicationInfo.launchURLInfo.data = nil;
                             } else {
-                                self.replicationInfo.launchUrlInfo.data = AsString(cppDecodableStruct.replicationInfo.Value().Value().launchUrlInfo.Value().Value().data.Value().Value());
-                                if (self.replicationInfo.launchUrlInfo.data == nil) {
+                                self.replicationInfo.launchURLInfo.data = AsString(cppDecodableStruct.replicationInfo.Value().Value().launchURLInfo.Value().Value().data.Value().Value());
+                                if (self.replicationInfo.launchURLInfo.data == nil) {
                                     CHIP_ERROR err = CHIP_ERROR_INVALID_ARGUMENT;
                                     return err;
                                 }
                             }
                         } else {
-                            self.replicationInfo.launchUrlInfo.data = nil;
+                            self.replicationInfo.launchURLInfo.data = nil;
                         }
-                        if (cppDecodableStruct.replicationInfo.Value().Value().launchUrlInfo.Value().Value().contentType.HasValue()) {
-                            if (cppDecodableStruct.replicationInfo.Value().Value().launchUrlInfo.Value().Value().contentType.Value().IsNull()) {
-                                self.replicationInfo.launchUrlInfo.contentType = nil;
+                        if (cppDecodableStruct.replicationInfo.Value().Value().launchURLInfo.Value().Value().contentType.HasValue()) {
+                            if (cppDecodableStruct.replicationInfo.Value().Value().launchURLInfo.Value().Value().contentType.Value().IsNull()) {
+                                self.replicationInfo.launchURLInfo.contentType = nil;
                             } else {
-                                self.replicationInfo.launchUrlInfo.contentType = AsString(cppDecodableStruct.replicationInfo.Value().Value().launchUrlInfo.Value().Value().contentType.Value().Value());
-                                if (self.replicationInfo.launchUrlInfo.contentType == nil) {
+                                self.replicationInfo.launchURLInfo.contentType = AsString(cppDecodableStruct.replicationInfo.Value().Value().launchURLInfo.Value().Value().contentType.Value().Value());
+                                if (self.replicationInfo.launchURLInfo.contentType == nil) {
                                     CHIP_ERROR err = CHIP_ERROR_INVALID_ARGUMENT;
                                     return err;
                                 }
                             }
                         } else {
-                            self.replicationInfo.launchUrlInfo.contentType = nil;
+                            self.replicationInfo.launchURLInfo.contentType = nil;
                         }
-                        if (cppDecodableStruct.replicationInfo.Value().Value().launchUrlInfo.Value().Value().contentHeaders.HasValue()) {
-                            if (cppDecodableStruct.replicationInfo.Value().Value().launchUrlInfo.Value().Value().contentHeaders.Value().IsNull()) {
-                                self.replicationInfo.launchUrlInfo.contentHeaders = nil;
+                        if (cppDecodableStruct.replicationInfo.Value().Value().launchURLInfo.Value().Value().contentHeaders.HasValue()) {
+                            if (cppDecodableStruct.replicationInfo.Value().Value().launchURLInfo.Value().Value().contentHeaders.Value().IsNull()) {
+                                self.replicationInfo.launchURLInfo.contentHeaders = nil;
                             } else {
                                 { // Scope for our temporary variables
                                     auto * array_8 = [NSMutableArray new];
-                                    auto iter_8 = cppDecodableStruct.replicationInfo.Value().Value().launchUrlInfo.Value().Value().contentHeaders.Value().Value().begin();
+                                    auto iter_8 = cppDecodableStruct.replicationInfo.Value().Value().launchURLInfo.Value().Value().contentHeaders.Value().Value().begin();
                                     while (iter_8.Next()) {
                                         auto & entry_8 = iter_8.GetValue();
                                         NSString * newElement_8;
@@ -2429,52 +2429,52 @@ NS_ASSUME_NONNULL_BEGIN
                                     if (err != CHIP_NO_ERROR) {
                                         return err;
                                     }
-                                    self.replicationInfo.launchUrlInfo.contentHeaders = array_8;
+                                    self.replicationInfo.launchURLInfo.contentHeaders = array_8;
                                 }
                             }
                         } else {
-                            self.replicationInfo.launchUrlInfo.contentHeaders = nil;
+                            self.replicationInfo.launchURLInfo.contentHeaders = nil;
                         }
-                        if (cppDecodableStruct.replicationInfo.Value().Value().launchUrlInfo.Value().Value().offsetMillisecs.HasValue()) {
-                            if (cppDecodableStruct.replicationInfo.Value().Value().launchUrlInfo.Value().Value().offsetMillisecs.Value().IsNull()) {
-                                self.replicationInfo.launchUrlInfo.offsetMillisecs = nil;
+                        if (cppDecodableStruct.replicationInfo.Value().Value().launchURLInfo.Value().Value().offsetMillisecs.HasValue()) {
+                            if (cppDecodableStruct.replicationInfo.Value().Value().launchURLInfo.Value().Value().offsetMillisecs.Value().IsNull()) {
+                                self.replicationInfo.launchURLInfo.offsetMillisecs = nil;
                             } else {
-                                self.replicationInfo.launchUrlInfo.offsetMillisecs = [NSNumber numberWithUnsignedInt:cppDecodableStruct.replicationInfo.Value().Value().launchUrlInfo.Value().Value().offsetMillisecs.Value().Value()];
+                                self.replicationInfo.launchURLInfo.offsetMillisecs = [NSNumber numberWithUnsignedInt:cppDecodableStruct.replicationInfo.Value().Value().launchURLInfo.Value().Value().offsetMillisecs.Value().Value()];
                             }
                         } else {
-                            self.replicationInfo.launchUrlInfo.offsetMillisecs = nil;
+                            self.replicationInfo.launchURLInfo.offsetMillisecs = nil;
                         }
-                        if (cppDecodableStruct.replicationInfo.Value().Value().launchUrlInfo.Value().Value().queueType.HasValue()) {
-                            if (cppDecodableStruct.replicationInfo.Value().Value().launchUrlInfo.Value().Value().queueType.Value().IsNull()) {
-                                self.replicationInfo.launchUrlInfo.queueType = nil;
+                        if (cppDecodableStruct.replicationInfo.Value().Value().launchURLInfo.Value().Value().queueType.HasValue()) {
+                            if (cppDecodableStruct.replicationInfo.Value().Value().launchURLInfo.Value().Value().queueType.Value().IsNull()) {
+                                self.replicationInfo.launchURLInfo.queueType = nil;
                             } else {
-                                self.replicationInfo.launchUrlInfo.queueType = [NSNumber numberWithUnsignedChar:chip::to_underlying(cppDecodableStruct.replicationInfo.Value().Value().launchUrlInfo.Value().Value().queueType.Value().Value())];
+                                self.replicationInfo.launchURLInfo.queueType = [NSNumber numberWithUnsignedChar:chip::to_underlying(cppDecodableStruct.replicationInfo.Value().Value().launchURLInfo.Value().Value().queueType.Value().Value())];
                             }
                         } else {
-                            self.replicationInfo.launchUrlInfo.queueType = nil;
+                            self.replicationInfo.launchURLInfo.queueType = nil;
                         }
-                        if (cppDecodableStruct.replicationInfo.Value().Value().launchUrlInfo.Value().Value().nextUrl.HasValue()) {
-                            if (cppDecodableStruct.replicationInfo.Value().Value().launchUrlInfo.Value().Value().nextUrl.Value().IsNull()) {
-                                self.replicationInfo.launchUrlInfo.nextUrl = nil;
+                        if (cppDecodableStruct.replicationInfo.Value().Value().launchURLInfo.Value().Value().nextURL.HasValue()) {
+                            if (cppDecodableStruct.replicationInfo.Value().Value().launchURLInfo.Value().Value().nextURL.Value().IsNull()) {
+                                self.replicationInfo.launchURLInfo.nextURL = nil;
                             } else {
-                                self.replicationInfo.launchUrlInfo.nextUrl = AsString(cppDecodableStruct.replicationInfo.Value().Value().launchUrlInfo.Value().Value().nextUrl.Value().Value());
-                                if (self.replicationInfo.launchUrlInfo.nextUrl == nil) {
+                                self.replicationInfo.launchURLInfo.nextURL = AsString(cppDecodableStruct.replicationInfo.Value().Value().launchURLInfo.Value().Value().nextURL.Value().Value());
+                                if (self.replicationInfo.launchURLInfo.nextURL == nil) {
                                     CHIP_ERROR err = CHIP_ERROR_INVALID_ARGUMENT;
                                     return err;
                                 }
                             }
                         } else {
-                            self.replicationInfo.launchUrlInfo.nextUrl = nil;
+                            self.replicationInfo.launchURLInfo.nextURL = nil;
                         }
                     }
                 } else {
-                    self.replicationInfo.launchUrlInfo = nil;
+                    self.replicationInfo.launchURLInfo = nil;
                 }
                 if (cppDecodableStruct.replicationInfo.Value().Value().contentAppInfo.HasValue()) {
                     if (cppDecodableStruct.replicationInfo.Value().Value().contentAppInfo.Value().IsNull()) {
                         self.replicationInfo.contentAppInfo = nil;
                     } else {
-                        self.replicationInfo.contentAppInfo = [MCContentLauncherClusterContentAppInfo new];
+                        self.replicationInfo.contentAppInfo = [MCContentLauncherClusterContentAppInfoStruct new];
                         self.replicationInfo.contentAppInfo.contentAppVendorID = [NSNumber numberWithUnsignedShort:cppDecodableStruct.replicationInfo.Value().Value().contentAppInfo.Value().Value().contentAppVendorID];
                         self.replicationInfo.contentAppInfo.contentAppProductID = [NSNumber numberWithUnsignedShort:cppDecodableStruct.replicationInfo.Value().Value().contentAppInfo.Value().Value().contentAppProductID];
                         self.replicationInfo.contentAppInfo.data = AsString(cppDecodableStruct.replicationInfo.Value().Value().contentAppInfo.Value().Value().data);

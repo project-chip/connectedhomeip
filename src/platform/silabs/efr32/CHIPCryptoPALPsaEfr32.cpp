@@ -559,7 +559,7 @@ exit:
     psa_destroy_key(keyId);
     psa_reset_key_attributes(&attrs);
 
-    return CHIP_NO_ERROR;
+    return error;
 }
 
 CHIP_ERROR HMAC_sha::HMAC_SHA256(const Hmac128KeyHandle & key, const uint8_t * message, size_t message_length, uint8_t * out_buffer,
@@ -739,7 +739,7 @@ CHIP_ERROR P256Keypair::ECDH_derive_secret(const P256PublicKey & remote_public_k
     CHIP_ERROR error                      = CHIP_NO_ERROR;
     psa_status_t status                   = PSA_SUCCESS;
     const PsaP256KeypairContext & context = ToConstPsaContext(mKeypair);
-    const size_t outputSize               = (out_secret.Length() == 0) ? out_secret.Capacity() : out_secret.Length();
+    const size_t outputSize               = out_secret.Capacity();
     size_t outputLength;
 
     status = psa_raw_key_agreement(PSA_ALG_ECDH, context.key_id, remote_public_key.ConstBytes(), remote_public_key.Length(),
@@ -834,7 +834,7 @@ CHIP_ERROR P256Keypair::Serialize(P256SerializedKeypair & output) const
     CHIP_ERROR error                      = CHIP_NO_ERROR;
     psa_status_t status                   = PSA_SUCCESS;
     const PsaP256KeypairContext & context = ToConstPsaContext(mKeypair);
-    const size_t outputSize               = output.Length() == 0 ? output.Capacity() : output.Length();
+    const size_t outputSize               = output.Capacity();
     Encoding::BufferWriter bbuf(output.Bytes(), outputSize);
     uint8_t privateKey[kP256_PrivateKey_Length];
     size_t privateKeyLength = 0;
@@ -2188,10 +2188,8 @@ CHIP_ERROR ExtractSerialNumberFromX509Cert(const ByteSpan & certificate, Mutable
 
     p   = mbed_cert.CHIP_CRYPTO_PAL_PRIVATE_X509(serial).CHIP_CRYPTO_PAL_PRIVATE_X509(p);
     len = mbed_cert.CHIP_CRYPTO_PAL_PRIVATE_X509(serial).CHIP_CRYPTO_PAL_PRIVATE_X509(len);
-    VerifyOrExit(len <= serialNumber.size(), error = CHIP_ERROR_BUFFER_TOO_SMALL);
 
-    memcpy(serialNumber.data(), p, len);
-    serialNumber.reduce_size(len);
+    SuccessOrExit(error = StripDerIntegerSignByte(ByteSpan(p, len), serialNumber));
 
 exit:
     _log_mbedTLS_error(result);

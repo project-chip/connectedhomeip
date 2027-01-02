@@ -17,21 +17,38 @@
 
 #pragma once
 
+#include <clusters/ThreadBorderRouterManagement/AttributeIds.h>
+#include <lib/core/CHIPCallback.h>
 #include <lib/core/CHIPError.h>
 #include <lib/core/DataModelTypes.h>
+#include <lib/support/CodeUtils.h>
 #include <lib/support/Span.h>
 #include <lib/support/ThreadOperationalDataset.h>
+#include <platform/PlatformManager.h>
+#include <platform/ThreadBorderRouterDriver.h>
+
+#include <utility>
 
 namespace chip::app::Clusters {
 
+/**
+ * Legacy interface between the Thread Border Router Management cluster and the Border Router. The cluster
+ * uses it through the adapter returned by AsDriver().
+ *
+ * Deprecated: implement DeviceLayer::ThreadBorderRouterDriver instead.
+ */
 class ThreadBorderRouterManagementDelegate
 {
 public:
-    static constexpr size_t kBorderRouterNameMaxLength = 63;
-    static constexpr size_t kBorderAgentIdLength       = 16;
+    static constexpr size_t kBorderRouterNameMaxLength = DeviceLayer::ThreadBorderRouterDriver::kBorderRouterNameMaxLength;
+    static constexpr size_t kBorderAgentIdLength       = DeviceLayer::ThreadBorderRouterDriver::kBorderAgentIdLength;
 
     ThreadBorderRouterManagementDelegate()          = default;
     virtual ~ThreadBorderRouterManagementDelegate() = default;
+
+    // Each copy gets its own driver adapter, bound to the copy.
+    ThreadBorderRouterManagementDelegate(const ThreadBorderRouterManagementDelegate &) {}
+    ThreadBorderRouterManagementDelegate & operator=(const ThreadBorderRouterManagementDelegate &) { return *this; }
 
     class ActivateDatasetCallback
     {
@@ -54,11 +71,7 @@ public:
         virtual void ReportAttributeChanged(AttributeId attributeId) = 0;
     };
 
-    enum class DatasetType : uint8_t
-    {
-        kActive,
-        kPending,
-    };
+    using DatasetType = DeviceLayer::ThreadBorderRouterDriver::DatasetType;
 
     virtual CHIP_ERROR Init(AttributeChangeCallback * attributeChangeCallback) = 0;
 
@@ -104,6 +117,196 @@ public:
     virtual CHIP_ERROR RevertActiveDataset() = 0;
 
     virtual CHIP_ERROR SetPendingDataset(const Thread::OperationalDataset & pendingDataset) = 0;
+
+    /**
+     * Returns an adapter that makes this delegate usable as a DeviceLayer::ThreadBorderRouterDriver.
+     * The adapter is part of this object and has the same lifetime.
+     *
+     * The first call binds the adapter to the given platform manager, which must be the one the
+     * cluster uses. A later call with a different platform manager dies.
+     */
+    DeviceLayer::ThreadBorderRouterDriver & AsDriver(DeviceLayer::PlatformManager & platformManager = DeviceLayer::PlatformMgr())
+    {
+        VerifyOrDie(mDriverAdapter.mPlatformManager == nullptr || mDriverAdapter.mPlatformManager == &platformManager);
+        mDriverAdapter.mPlatformManager = &platformManager;
+        return mDriverAdapter;
+    }
+
+private:
+    /**
+     * Implements DeviceLayer::ThreadBorderRouterDriver on top of the legacy delegate API.
+     *
+     * Beyond the mapping of each driver method, the adapter keeps two behaviours of the cluster
+     * as it was before the driver API, which legacy delegates rely on:
+     * - It calls the legacy CommitActiveDataset() on every kCommissioningComplete event, whether
+     *   or not the cluster has an uncommitted dataset. (The OpenThread delegate wipes the dataset
+     *   at its next Init() unless a commit marked it as configured.)
+     * - It re-reads all scalar attributes on every legacy ReportAttributeChanged(), whatever the
+     *   attribute ID, and pushes those whose getter succeeds. It does the same, and also reports
+     *   the affected dataset as changed, whenever an operation completes, because legacy
+     *   delegates were not required to report changes the cluster read back afterwards anyway.
+     *
+     * The driver CommitActiveDataset() is the default no-op: the legacy commit runs only from the
+     * adapter's own kCommissioningComplete handler. Only that keeps the order of the adapter's and
+     * the cluster's kCommissioningComplete handlers irrelevant; a real driver commit here would
+     * commit twice, in an unspecified order.
+     *
+     * ClearActiveDataset() maps to the legacy RevertActiveDataset() and returns its error, so it
+     * only clears what the legacy delegate itself considers uncommitted.
+     *
+     * GetDataset() reports an empty dataset as CHIP_ERROR_NOT_FOUND: the legacy API did not require
+     * NOT_FOUND for a missing dataset, and the cluster used to read an empty one as null.
+     *
+     * If the delegate's Init() or the adapter's event handler registration fails, the cluster still
+     * starts, but SetActiveDataset() and SetPendingDataset() fail with CHIP_ERROR_INTERNAL, because
+     * their completions or the commit may never arrive. ClearActiveDataset() still runs, so that an
+     * uncommitted dataset can be reverted.
+     *
+     * Defined inline so that the platform code constructing legacy delegates does not depend on
+     * the cluster library at link time.
+     */
+    class LegacyDelegateDriver final : public DeviceLayer::ThreadBorderRouterDriver,
+                                       private ActivateDatasetCallback,
+                                       private AttributeChangeCallback
+    {
+    public:
+        explicit LegacyDelegateDriver(ThreadBorderRouterManagementDelegate & delegate) : mDelegate(delegate) {}
+
+        LegacyDelegateDriver(const LegacyDelegateDriver &)             = delete;
+        LegacyDelegateDriver & operator=(const LegacyDelegateDriver &) = delete;
+
+        void OnStartup(Listener & listener) override
+        {
+            mListener              = &listener;
+            CHIP_ERROR handlerErr  = mPlatformManager->AddEventHandler(OnPlatformEvent, reinterpret_cast<intptr_t>(this));
+            CHIP_ERROR delegateErr = mDelegate.Init(this);
+            LogErrorOnFailure(handlerErr);
+            LogErrorOnFailure(delegateErr);
+            mStartupFailed = (handlerErr != CHIP_NO_ERROR || delegateErr != CHIP_NO_ERROR);
+            PushScalars();
+        }
+
+        void OnShutdown(Listener & listener) override
+        {
+            mPlatformManager->RemoveEventHandler(OnPlatformEvent, reinterpret_cast<intptr_t>(this));
+            RETURN_SAFELY_IGNORED mDelegate.Init(nullptr);
+            mListener = nullptr;
+        }
+
+        uint16_t GetThreadVersion() override { return mDelegate.GetThreadVersion(); }
+        bool SupportsSetPendingDataset() override { return mDelegate.GetPanChangeSupported(); }
+
+        CHIP_ERROR GetDataset(Thread::OperationalDataset & dataset, DatasetType type) override
+        {
+            dataset.Clear();
+            ReturnErrorOnFailure(mDelegate.GetDataset(dataset, type));
+            VerifyOrReturnError(!dataset.IsEmpty(), CHIP_ERROR_NOT_FOUND);
+            return CHIP_NO_ERROR;
+        }
+
+        CHIP_ERROR SetActiveDataset(Thread::OperationalDatasetView dataset, CompletionCallback::Owned onComplete) override
+        {
+            VerifyOrReturnError(!mStartupFailed, CHIP_ERROR_INTERNAL);
+            VerifyOrReturnError(mActivation == nullptr, CHIP_ERROR_INCORRECT_STATE);
+            Thread::OperationalDataset activeDataset(dataset);
+            mActivation            = onComplete.Take();
+            mActivation->mContextA = this;
+            mActivation->mCancel   = [](Callback::Cancelable * cancelable) {
+                static_cast<LegacyDelegateDriver *>(cancelable->mContextA)->mActivation = nullptr;
+            };
+            mDelegate.SetActiveDataset(activeDataset, ++mSequenceNumber, this);
+            return CHIP_NO_ERROR;
+        }
+
+        CHIP_ERROR ClearActiveDataset(CompletionCallback::Owned onComplete) override
+        {
+            CHIP_ERROR err = mDelegate.RevertActiveDataset();
+            PushStateAfterOperation(DatasetType::kActive);
+            ReturnErrorOnFailure(err);
+            onComplete.Invoke(CHIP_NO_ERROR);
+            return CHIP_NO_ERROR;
+        }
+
+        CHIP_ERROR SetPendingDataset(Thread::OperationalDatasetView dataset, CompletionCallback::Owned onComplete) override
+        {
+            VerifyOrReturnError(!mStartupFailed, CHIP_ERROR_INTERNAL);
+            CHIP_ERROR err = mDelegate.SetPendingDataset(Thread::OperationalDataset(dataset));
+            PushStateAfterOperation(DatasetType::kPending);
+            ReturnErrorOnFailure(err);
+            onComplete.Invoke(CHIP_NO_ERROR);
+            return CHIP_NO_ERROR;
+        }
+
+    private:
+        friend class ThreadBorderRouterManagementDelegate;
+
+        void OnActivateDatasetComplete(uint32_t sequenceNum, CHIP_ERROR error) override
+        {
+            // Completions of earlier or cancelled activations are dropped.
+            VerifyOrReturn(sequenceNum == mSequenceNumber && mActivation != nullptr);
+            Callback::Cancelable * cancelable = std::exchange(mActivation, nullptr);
+            cancelable->mCancel               = nullptr;
+            cancelable->Invalidate();
+            PushStateAfterOperation(DatasetType::kActive);
+            CompletionCallback::FromCancelable(cancelable)->Invoke(error);
+        }
+
+        void ReportAttributeChanged(AttributeId attributeId) override
+        {
+            VerifyOrReturn(mListener != nullptr);
+            PushScalars();
+            if (attributeId == ThreadBorderRouterManagement::Attributes::ActiveDatasetTimestamp::Id)
+            {
+                mListener->OnDatasetChanged(DatasetType::kActive);
+            }
+            else if (attributeId == ThreadBorderRouterManagement::Attributes::PendingDatasetTimestamp::Id)
+            {
+                mListener->OnDatasetChanged(DatasetType::kPending);
+            }
+        }
+
+        void PushStateAfterOperation(DatasetType type)
+        {
+            VerifyOrReturn(mListener != nullptr);
+            PushScalars();
+            mListener->OnDatasetChanged(type);
+        }
+
+        void PushScalars()
+        {
+            char nameBuffer[kBorderRouterNameMaxLength] = {};
+            MutableCharSpan name(nameBuffer);
+            mDelegate.GetBorderRouterName(name);
+            if (!name.empty())
+            {
+                mListener->OnBorderRouterNameChanged(name);
+            }
+
+            uint8_t borderAgentIdBuffer[kBorderAgentIdLength] = {};
+            MutableByteSpan borderAgentId(borderAgentIdBuffer);
+            if (mDelegate.GetBorderAgentId(borderAgentId) == CHIP_NO_ERROR && borderAgentId.size() == kBorderAgentIdLength)
+            {
+                mListener->OnBorderAgentIdChanged(BorderAgentId(borderAgentIdBuffer));
+            }
+
+            mListener->OnInterfaceEnabledChanged(mDelegate.GetInterfaceEnabled());
+        }
+
+        static void OnPlatformEvent(const DeviceLayer::ChipDeviceEvent * event, intptr_t arg)
+        {
+            VerifyOrReturn(event->Type == DeviceLayer::DeviceEventType::kCommissioningComplete);
+            LogErrorOnFailure(reinterpret_cast<LegacyDelegateDriver *>(arg)->mDelegate.CommitActiveDataset());
+        }
+
+        ThreadBorderRouterManagementDelegate & mDelegate;
+        Listener * mListener                            = nullptr;
+        Callback::Cancelable * mActivation              = nullptr;
+        bool mStartupFailed                             = false;
+        DeviceLayer::PlatformManager * mPlatformManager = nullptr; // set by AsDriver()
+        uint32_t mSequenceNumber                        = 0;
+    };
+
+    LegacyDelegateDriver mDriverAdapter{ *this };
 };
 
 } // namespace chip::app::Clusters

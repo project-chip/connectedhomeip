@@ -179,6 +179,7 @@ private:
     void SetBLE(bool ble) { mIsBLE = ble; }
 #if CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
     void SetWiFiPAF(bool paf) { mIsWiFiPAF = paf; }
+    static void OnWiFiPAFPublisherSessionClosed(void * appState, uint32_t publishId);
 #endif
 
     CHIP_ERROR SetTemporaryDiscriminator(uint16_t discriminator);
@@ -277,8 +278,10 @@ private:
     bool mListeningForPASE = false;
     // Boolean that tracks whether we have a live commissioning timeout timer.
     bool mCommissioningTimeoutTimerArmed = false;
-    uint32_t mECMIterations              = 0;
-    uint32_t mECMSaltLength              = 0;
+    // True from receipt of a PBKDFParamRequest until the PASE attempt succeeds, fails or is cancelled.
+    bool mPASEAttemptInProgress = false;
+    uint32_t mECMIterations     = 0;
+    uint32_t mECMSaltLength     = 0;
     uint8_t mECMSalt[Crypto::kSpake2p_Max_PBKDF_Salt_Length];
 
     // For tests only, so that we can test the commissioning window timeout

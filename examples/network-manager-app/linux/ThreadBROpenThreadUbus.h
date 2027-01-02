@@ -45,9 +45,10 @@ public:
     CHIP_ERROR SetPendingDataset(const chip::Thread::OperationalDataset &) override { return CHIP_ERROR_NOT_IMPLEMENTED; }
 
 private:
-    void OnDataReceived(blob_attr * msg, bool notification);
+    void OnDataReceived(blob_attr * msg);
+    void ReportAttributeChanged(AttributeId attributeId);
 
-    AttributeChangeCallback * mAttributeChangeCallback;
+    AttributeChangeCallback * mAttributeChangeCallback = nullptr;
 
     ubus::UbusManager & mUbusManager;
     ubus::UbusWatch mOtbr{ "otbr", this };

@@ -270,6 +270,11 @@ constexpr std::array<MatterCDSigningKey, 6> gCdSigningKeys = { {
     { FixedByteSpan<20>{ gCdSigningKey005Kid }, FixedByteSpan<65>{ gCdSigningKey005PubkeyBytes } },
 } };
 
+bool IsCsaCdRootCert(const ByteSpan & derCertBytes)
+{
+    return derCertBytes.data_equal(ByteSpan(gCdRootCert));
+}
+
 struct TestAttestationTrustStore final : public ArrayAttestationTrustStore
 {
     TestAttestationTrustStore() : ArrayAttestationTrustStore(GetTestPaaRootStore().data(), GetTestPaaRootStore().size()) {}
@@ -617,6 +622,13 @@ void DefaultDACVerifier::VerifyAttestationInformation(const DeviceAttestationVer
             ExitNow();
         }
 
+        if (IsCsaCdRootCert(paaDerBuffer))
+        {
+            attestationError = AttestationVerificationResult::kPaaNotFound;
+            ChipLogError(NotSpecified, "The CSA CD root is not a PAA");
+            ExitNow();
+        }
+
         if (AreVerboseLogsEnabled())
         {
             // PAA details following the DAC/PAI above.
@@ -899,11 +911,25 @@ bool CsaCdKeysTrustStore::IsCdTestKey(const ByteSpan & kid) const
     return kid.data_equal(ByteSpan{ gTestCdPubkeyKid });
 }
 
+CHIP_ERROR CsaCdKeysTrustStore::CheckExistingKey(const ByteSpan & kid, const Crypto::P256PublicKey & pubKey) const
+{
+    P256PublicKey existingKey;
+    ReturnErrorOnFailure(LookupVerifyingKey(kid, existingKey));
+    VerifyOrReturnError(existingKey.Matches(pubKey), CHIP_ERROR_INVALID_ARGUMENT,
+                        ChipLogError(NotSpecified, "A different CD signing key already exists for this key identifier"));
+    return CHIP_NO_ERROR;
+}
+
 CHIP_ERROR CsaCdKeysTrustStore::AddTrustedKey(const ByteSpan & kid, const Crypto::P256PublicKey & pubKey)
 {
     VerifyOrReturnError(kid.size() <= SingleKeyEntry::kMaxKidSize, CHIP_ERROR_INVALID_ARGUMENT);
     VerifyOrReturnError(!kid.empty(), CHIP_ERROR_INVALID_ARGUMENT);
-    VerifyOrReturnError(mNumTrustedKeys != kMaxNumTrustedKeys, CHIP_ERROR_NO_MEMORY);
+
+    CHIP_ERROR err = CheckExistingKey(kid, pubKey);
+    VerifyOrReturnError(err == CHIP_ERROR_KEY_NOT_FOUND, err);
+
+    VerifyOrReturnError(mNumTrustedKeys != kMaxNumTrustedKeys, CHIP_ERROR_NO_MEMORY,
+                        ChipLogError(NotSpecified, "No free slot for another CD signing key"));
 
     auto & entry = mTrustedKeys[mNumTrustedKeys];
 
@@ -924,16 +950,19 @@ CHIP_ERROR CsaCdKeysTrustStore::AddTrustedKey(const ByteSpan & derCertBytes)
     VerifyOrReturnError(CHIP_NO_ERROR == Crypto::ExtractSKIDFromX509Cert(derCertBytes, kidSpan), CHIP_ERROR_INVALID_ARGUMENT);
     VerifyOrReturnError(CHIP_NO_ERROR == Crypto::ExtractPubkeyFromX509Cert(derCertBytes, pubKey), CHIP_ERROR_INVALID_ARGUMENT);
 
-    if (!IsCdTestKey(kidSpan))
-    {
-        // Verify cert against CSA CD root of trust.
-        CertificateChainValidationResult chainValidationResult;
-        VerifyOrReturnError(CHIP_NO_ERROR ==
-                                ValidateCertificateChain(gCdRootCert, sizeof(gCdRootCert), nullptr, 0, derCertBytes.data(),
-                                                         derCertBytes.size(), chainValidationResult),
-                            CHIP_ERROR_INVALID_ARGUMENT);
-        VerifyOrReturnError(chainValidationResult == CertificateChainValidationResult::kSuccess, CHIP_ERROR_INVALID_ARGUMENT);
-    }
+    // A key that is already trusted needs no chain validation; this includes the self-signed test CD signing certificate.
+    CHIP_ERROR err = CheckExistingKey(kidSpan, pubKey);
+    VerifyOrReturnError(err == CHIP_ERROR_KEY_NOT_FOUND, err);
+
+    VerifyOrReturnError(!IsCsaCdRootCert(derCertBytes), CHIP_ERROR_INVALID_ARGUMENT,
+                        ChipLogError(NotSpecified, "The CSA CD root is not a CD signing certificate"));
+
+    CertificateChainValidationResult chainValidationResult;
+    err = ValidateCertificateChain(gCdRootCert, sizeof(gCdRootCert), nullptr, 0, derCertBytes.data(), derCertBytes.size(),
+                                   chainValidationResult);
+    VerifyOrReturnError(err == CHIP_NO_ERROR && chainValidationResult == CertificateChainValidationResult::kSuccess,
+                        CHIP_ERROR_INVALID_ARGUMENT,
+                        ChipLogError(NotSpecified, "A CD signing certificate does not chain to the CSA CD root"));
 
     return AddTrustedKey(kidSpan, pubKey);
 }

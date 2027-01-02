@@ -65,6 +65,7 @@ chip_test_suite("tests") {
     if (chip_enable_read_client) {
       test_sources += [
         "TestCertificateChainRequestTracker.cpp",
+        "TestCommissioningInfoReadFailure.cpp",
         "TestParseOperationalCredentialsInfo.cpp",
       ]
     }

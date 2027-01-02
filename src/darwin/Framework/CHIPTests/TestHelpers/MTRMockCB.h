@@ -28,7 +28,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// Failure to call this method may result in leaks or other issues.
 - (void)stopMocking;
 
-/// Resets `on*` hooks and mocked peripherals but does not stop mocking.
+/// Resets state, `on*` hooks, and mocked peripherals but does not stop mocking.
 - (void)reset;
 
 // Adds a mocked peripheral and causes any mocked `CBCentralManager`

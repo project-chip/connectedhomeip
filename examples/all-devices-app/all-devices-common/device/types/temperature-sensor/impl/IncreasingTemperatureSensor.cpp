@@ -26,24 +26,14 @@ namespace app {
 namespace {
 
 constexpr System::Clock::Seconds16 kIncreaseTemperatureIntervalSec = System::Clock::Seconds16(10);
-constexpr uint16_t kDefaultTemperatureTolerance                    = 50; // Set tolerance to 0.50 °C
-
-const TemperatureMeasurementCluster::StartupConfiguration kDefaultTemperatureConfig = {
-    .minMeasuredValue = DataModel::MakeNullable<int16_t>(-10),
-    .maxMeasuredValue = DataModel::MakeNullable<int16_t>(50),
-    .tolerance        = kDefaultTemperatureTolerance,
-};
+constexpr int16_t kTemperatureStepCentiCelsius                     = 1;
 
 } // namespace
 
-IncreasingTemperatureSensor::IncreasingTemperatureSensor() :
-    TemperatureSensor(mTimerDelegate, kDefaultTemperatureConfig, []() {
-        TemperatureMeasurementCluster::OptionalAttributeSet optionalAttributes;
-        // Enable optional Tolerance attribute to support YAML certification tests
-        // (Test_TC_TMP_2_1.yaml) executed against this simulated device.
-        optionalAttributes.Set<TemperatureMeasurement::Attributes::Tolerance::Id>();
-        return optionalAttributes;
-    }())
+IncreasingTemperatureSensor::IncreasingTemperatureSensor(TimerDelegate & timerDelegate,
+                                                         TemperatureMeasurementCluster::StartupConfiguration tempConfig,
+                                                         TemperatureMeasurementCluster::OptionalAttributeSet optionalAttributes) :
+    TemperatureSensor(timerDelegate, tempConfig, optionalAttributes)
 {}
 
 IncreasingTemperatureSensor::~IncreasingTemperatureSensor()
@@ -86,22 +76,23 @@ void IncreasingTemperatureSensor::UnregisterAdditionalClusters(CodeDrivenDataMod
 
 void IncreasingTemperatureSensor::TimerFired()
 {
-    // Simulate increasing temperature
-    if (mTemperatureMeasuredValue.IsNull())
+    auto & cluster = mTemperatureMeasurementCluster.Cluster();
+
+    const DataModel::Nullable<int16_t> maxTempAttr = cluster.GetMaxMeasuredValue();
+    const int16_t minTemp =
+        cluster.GetMinMeasuredValue().ValueOr(!maxTempAttr.IsNull() && maxTempAttr.Value() < -1000 ? maxTempAttr.Value() : -1000);
+    const int16_t maxTemp = maxTempAttr.ValueOr(INT16_MAX);
+
+    const DataModel::Nullable<int16_t> currentTemp = cluster.GetMeasuredValue();
+    int16_t nextTemp                               = minTemp;
+    if (!currentTemp.IsNull() && currentTemp.Value() >= minTemp &&
+        static_cast<int32_t>(currentTemp.Value()) + kTemperatureStepCentiCelsius <= maxTemp)
     {
-        mTemperatureMeasuredValue.SetNonNull(kDefaultTemperatureConfig.minMeasuredValue.Value());
-    }
-    else if (mTemperatureMeasuredValue.Value() >= kDefaultTemperatureConfig.maxMeasuredValue.Value())
-    {
-        mTemperatureMeasuredValue.SetNonNull(kDefaultTemperatureConfig.minMeasuredValue.Value());
-    }
-    else
-    {
-        mTemperatureMeasuredValue.SetNonNull(static_cast<int16_t>(mTemperatureMeasuredValue.Value() + 1));
+        nextTemp = static_cast<int16_t>(currentTemp.Value() + kTemperatureStepCentiCelsius);
     }
 
-    ChipLogProgress(AppServer, "IncreasingTemperatureValue: Increasing to %d", mTemperatureMeasuredValue.Value());
-    LogErrorOnFailure(mTemperatureMeasurementCluster.Cluster().SetMeasuredValue(mTemperatureMeasuredValue));
+    ChipLogProgress(AppServer, "IncreasingTemperatureValue: Increasing to %d", nextTemp);
+    LogErrorOnFailure(cluster.SetMeasuredValue(DataModel::MakeNullable(nextTemp)));
 
     LogErrorOnFailure(mTimerDelegate.StartTimer(this, kIncreaseTemperatureIntervalSec));
 }

@@ -1,0 +1,78 @@
+# Copyright (c) 2026 Project CHIP Authors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+# http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# chip-cirque-device-base bakes in the pinned ot-br-posix checkout, but its
+# version tag only changes when integrations/docker/ changes. After an
+# ot-br-posix bump, Cirque CI computes a qualified <version>-<cachekey hash>
+# tag for the current pin (see cirque_tests.sh base_image_qualified_tag).
+# Publish that tag here so CI pulls it instead of rebuilding the image in every
+# job.
+
+name: Docker CHIP Cirque Device Base image (ot-br-posix)
+
+on:
+    push:
+        branches:
+            - master
+        paths:
+            - "third_party/ot-br-posix/repo"
+            - ".github/workflows/cirque_device_base_img.yaml"
+    pull_request:
+        paths:
+            - ".github/workflows/cirque_device_base_img.yaml"
+    workflow_dispatch:
+
+concurrency:
+    group: ${{ github.ref }}-${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.number) || (github.event_name == 'workflow_dispatch' && github.run_number) || github.sha }}
+    cancel-in-progress: true
+
+permissions:
+    contents: read
+
+jobs:
+    build_qualified_tag:
+        name: Build Cirque Device Base image for the pinned ot-br-posix
+        runs-on: namespace-profile-4x16
+        if: github.actor != 'restyled-io[bot]'
+        permissions:
+            contents: read
+            packages: write
+        env:
+            # Pull requests only check that the image builds.
+            PUBLISH: ${{ github.event_name != 'pull_request' }}
+        steps:
+            - name: Checkout
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - name: Log in to ghcr.io
+              if: env.PUBLISH == 'true'
+              env:
+                  GHCR_TOKEN: ${{ github.token }}
+              run: echo "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+            - name: Build image using project bash script
+              run: |
+                  set -euo pipefail
+                  tag=$(scripts/tests/cirque_tests.sh base_image_qualified_tag)
+                  echo "Qualified tag: $tag"
+                  push_args=()
+                  if [ "$PUBLISH" = true ]; then
+                      push_args=(--push)
+                  fi
+                  cd integrations/docker/images/stage-2/chip-cirque-device-base
+                  DOCKER_BUILD_VERSION="$tag" ./build.sh "${push_args[@]}" \
+                      --build-arg OT_BR_POSIX_CHECKOUT="$(git rev-parse :third_party/ot-br-posix/repo)"
+            - name: Notify Slack on Failure
+              if: failure()
+              uses: ./.github/actions/notify-slack-failure
+              with:
+                slack-webhook: ${{ secrets.SWTT_SLACK_WEBHOOK }}

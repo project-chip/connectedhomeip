@@ -48,4 +48,13 @@ declare_args() {
   } else {
     chip_system_config_inet = "Sockets"
   }
+
+  # Backend for Inet::LookUpRouteTo: "sockets" asks the host through BSD
+  # sockets; "none" always answers that it can't tell.
+  if ((chip_system_config_use_sockets && current_os != "zephyr") ||
+      chip_system_config_use_network_framework) {
+    chip_inet_route_lookup_backend = "sockets"
+  } else {
+    chip_inet_route_lookup_backend = "none"
+  }
 }

@@ -7808,18 +7808,6 @@ bool emberAfLevelControlClusterMoveToClosestFrequencyCallback(
     chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
     const chip::app::Clusters::LevelControl::Commands::MoveToClosestFrequency::DecodableType & commandData);
 /**
- * @brief Messages Cluster PresentMessagesRequest Command callback (from client)
- */
-bool emberAfMessagesClusterPresentMessagesRequestCallback(
-    chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
-    const chip::app::Clusters::Messages::Commands::PresentMessagesRequest::DecodableType & commandData);
-/**
- * @brief Messages Cluster CancelMessagesRequest Command callback (from client)
- */
-bool emberAfMessagesClusterCancelMessagesRequestCallback(
-    chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
-    const chip::app::Clusters::Messages::Commands::CancelMessagesRequest::DecodableType & commandData);
-/**
  * @brief Door Lock Cluster LockDoor Command callback (from client)
  */
 bool emberAfDoorLockClusterLockDoorCallback(chip::app::CommandHandler * commandObj,
@@ -8060,132 +8048,6 @@ bool emberAfColorControlClusterStepColorTemperatureCallback(
     chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
     const chip::app::Clusters::ColorControl::Commands::StepColorTemperature::DecodableType & commandData);
 /**
- * @brief Channel Cluster ChangeChannel Command callback (from client)
- */
-bool emberAfChannelClusterChangeChannelCallback(
-    chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
-    const chip::app::Clusters::Channel::Commands::ChangeChannel::DecodableType & commandData);
-/**
- * @brief Channel Cluster ChangeChannelByNumber Command callback (from client)
- */
-bool emberAfChannelClusterChangeChannelByNumberCallback(
-    chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
-    const chip::app::Clusters::Channel::Commands::ChangeChannelByNumber::DecodableType & commandData);
-/**
- * @brief Channel Cluster SkipChannel Command callback (from client)
- */
-bool emberAfChannelClusterSkipChannelCallback(
-    chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
-    const chip::app::Clusters::Channel::Commands::SkipChannel::DecodableType & commandData);
-/**
- * @brief Channel Cluster GetProgramGuide Command callback (from client)
- */
-bool emberAfChannelClusterGetProgramGuideCallback(
-    chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
-    const chip::app::Clusters::Channel::Commands::GetProgramGuide::DecodableType & commandData);
-/**
- * @brief Channel Cluster RecordProgram Command callback (from client)
- */
-bool emberAfChannelClusterRecordProgramCallback(
-    chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
-    const chip::app::Clusters::Channel::Commands::RecordProgram::DecodableType & commandData);
-/**
- * @brief Channel Cluster CancelRecordProgram Command callback (from client)
- */
-bool emberAfChannelClusterCancelRecordProgramCallback(
-    chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
-    const chip::app::Clusters::Channel::Commands::CancelRecordProgram::DecodableType & commandData);
-/**
- * @brief Target Navigator Cluster NavigateTarget Command callback (from client)
- */
-bool emberAfTargetNavigatorClusterNavigateTargetCallback(
-    chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
-    const chip::app::Clusters::TargetNavigator::Commands::NavigateTarget::DecodableType & commandData);
-/**
- * @brief Media Playback Cluster Play Command callback (from client)
- */
-bool emberAfMediaPlaybackClusterPlayCallback(chip::app::CommandHandler * commandObj,
-                                             const chip::app::ConcreteCommandPath & commandPath,
-                                             const chip::app::Clusters::MediaPlayback::Commands::Play::DecodableType & commandData);
-/**
- * @brief Media Playback Cluster Pause Command callback (from client)
- */
-bool emberAfMediaPlaybackClusterPauseCallback(
-    chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
-    const chip::app::Clusters::MediaPlayback::Commands::Pause::DecodableType & commandData);
-/**
- * @brief Media Playback Cluster Stop Command callback (from client)
- */
-bool emberAfMediaPlaybackClusterStopCallback(chip::app::CommandHandler * commandObj,
-                                             const chip::app::ConcreteCommandPath & commandPath,
-                                             const chip::app::Clusters::MediaPlayback::Commands::Stop::DecodableType & commandData);
-/**
- * @brief Media Playback Cluster StartOver Command callback (from client)
- */
-bool emberAfMediaPlaybackClusterStartOverCallback(
-    chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
-    const chip::app::Clusters::MediaPlayback::Commands::StartOver::DecodableType & commandData);
-/**
- * @brief Media Playback Cluster Previous Command callback (from client)
- */
-bool emberAfMediaPlaybackClusterPreviousCallback(
-    chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
-    const chip::app::Clusters::MediaPlayback::Commands::Previous::DecodableType & commandData);
-/**
- * @brief Media Playback Cluster Next Command callback (from client)
- */
-bool emberAfMediaPlaybackClusterNextCallback(chip::app::CommandHandler * commandObj,
-                                             const chip::app::ConcreteCommandPath & commandPath,
-                                             const chip::app::Clusters::MediaPlayback::Commands::Next::DecodableType & commandData);
-/**
- * @brief Media Playback Cluster Rewind Command callback (from client)
- */
-bool emberAfMediaPlaybackClusterRewindCallback(
-    chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
-    const chip::app::Clusters::MediaPlayback::Commands::Rewind::DecodableType & commandData);
-/**
- * @brief Media Playback Cluster FastForward Command callback (from client)
- */
-bool emberAfMediaPlaybackClusterFastForwardCallback(
-    chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
-    const chip::app::Clusters::MediaPlayback::Commands::FastForward::DecodableType & commandData);
-/**
- * @brief Media Playback Cluster SkipForward Command callback (from client)
- */
-bool emberAfMediaPlaybackClusterSkipForwardCallback(
-    chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
-    const chip::app::Clusters::MediaPlayback::Commands::SkipForward::DecodableType & commandData);
-/**
- * @brief Media Playback Cluster SkipBackward Command callback (from client)
- */
-bool emberAfMediaPlaybackClusterSkipBackwardCallback(
-    chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
-    const chip::app::Clusters::MediaPlayback::Commands::SkipBackward::DecodableType & commandData);
-/**
- * @brief Media Playback Cluster Seek Command callback (from client)
- */
-bool emberAfMediaPlaybackClusterSeekCallback(chip::app::CommandHandler * commandObj,
-                                             const chip::app::ConcreteCommandPath & commandPath,
-                                             const chip::app::Clusters::MediaPlayback::Commands::Seek::DecodableType & commandData);
-/**
- * @brief Media Playback Cluster ActivateAudioTrack Command callback (from client)
- */
-bool emberAfMediaPlaybackClusterActivateAudioTrackCallback(
-    chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
-    const chip::app::Clusters::MediaPlayback::Commands::ActivateAudioTrack::DecodableType & commandData);
-/**
- * @brief Media Playback Cluster ActivateTextTrack Command callback (from client)
- */
-bool emberAfMediaPlaybackClusterActivateTextTrackCallback(
-    chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
-    const chip::app::Clusters::MediaPlayback::Commands::ActivateTextTrack::DecodableType & commandData);
-/**
- * @brief Media Playback Cluster DeactivateTextTrack Command callback (from client)
- */
-bool emberAfMediaPlaybackClusterDeactivateTextTrackCallback(
-    chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
-    const chip::app::Clusters::MediaPlayback::Commands::DeactivateTextTrack::DecodableType & commandData);
-/**
  * @brief Media Input Cluster SelectInput Command callback (from client)
  */
 bool emberAfMediaInputClusterSelectInputCallback(
@@ -8214,12 +8076,6 @@ bool emberAfMediaInputClusterRenameInputCallback(
  */
 bool emberAfLowPowerClusterSleepCallback(chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
                                          const chip::app::Clusters::LowPower::Commands::Sleep::DecodableType & commandData);
-/**
- * @brief Keypad Input Cluster SendKey Command callback (from client)
- */
-bool emberAfKeypadInputClusterSendKeyCallback(
-    chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
-    const chip::app::Clusters::KeypadInput::Commands::SendKey::DecodableType & commandData);
 /**
  * @brief Content Launcher Cluster LaunchContent Command callback (from client)
  */

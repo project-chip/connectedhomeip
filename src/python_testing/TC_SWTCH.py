@@ -37,6 +37,8 @@
 #       --app-pipe /tmp/switch_2_2_fifo
 #     factory-reset: true
 #     quiet: true
+#     # Takes about 12 seconds.
+#     tags: [slow]
 #   run2:
 #     app: ${ALL_CLUSTERS_APP}
 #     app-args: --discriminator 1234 --KVS kvs1 --trace-to json:${TRACE_APP}.json --app-pipe /tmp/switch_fifo
@@ -55,6 +57,8 @@
 #       --app-pipe /tmp/switch_fifo
 #     factory-reset: true
 #     quiet: true
+#     # Takes about 46 seconds.
+#     tags: [slow]
 #   run3:
 #     app: ${ALL_CLUSTERS_APP}
 #     app-args: --discriminator 1234 --KVS kvs1 --trace-to json:${TRACE_APP}.json --app-pipe /tmp/switch_fifo
@@ -73,6 +77,8 @@
 #       --app-pipe /tmp/switch_fifo
 #     factory-reset: true
 #     quiet: true
+#     # Takes about 35 seconds.
+#     tags: [slow]
 # === END CI TEST ARGUMENTS ===
 #
 # These tests run on every endpoint regardless of whether a switch is present because they are set up to auto-select.
@@ -83,8 +89,8 @@ import queue
 import time
 from datetime import datetime, timedelta
 
-import test_plan_support
 from mobly import asserts
+from support_modules import test_plan_support
 
 import matter.clusters as Clusters
 from matter.clusters import ClusterObjects as ClusterObjects

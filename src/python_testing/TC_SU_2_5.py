@@ -46,6 +46,8 @@
 #     factory-reset: true
 #     app-ready-pattern: Server initialization complete
 #     quiet: true
+#     # Takes about 20 minutes.
+#     tags: [nightly, slow]
 # === END CI TEST ARGUMENTS ===
 
 import asyncio
@@ -53,7 +55,7 @@ import logging
 import time
 
 from mobly import asserts
-from TC_SUTestBase import SoftwareUpdateBaseTest
+from support_modules.su_support import SoftwareUpdateBaseTest
 
 import matter.clusters as Clusters
 from matter import ChipDeviceCtrl

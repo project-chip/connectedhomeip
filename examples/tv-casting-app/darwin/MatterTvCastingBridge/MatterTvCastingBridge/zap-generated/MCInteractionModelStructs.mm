@@ -122,6 +122,7 @@
         _artist = nil;
         _album = nil;
         _track = nil;
+        _imageURL = nil;
     }
     return self;
 }
@@ -138,6 +139,7 @@
     other.artist = self.artist;
     other.album = self.album;
     other.track = self.track;
+    other.imageURL = self.imageURL;
     return other;
 }
 
@@ -570,7 +572,7 @@
 }
 @end
 
-@implementation MCContentLauncherClusterContentAppInfo
+@implementation MCContentLauncherClusterContentAppInfoStruct
 - (instancetype)init
 {
     if (self = [super init]) {
@@ -583,7 +585,7 @@
 
 - (id)copyWithZone:(NSZone * _Nullable)zone
 {
-    auto other = [[MCContentLauncherClusterContentAppInfo alloc] init];
+    auto other = [[MCContentLauncherClusterContentAppInfoStruct alloc] init];
     other.contentAppVendorID = self.contentAppVendorID;
     other.contentAppProductID = self.contentAppProductID;
     other.data = self.data;
@@ -597,7 +599,7 @@
 }
 @end
 
-@implementation MCContentLauncherClusterLaunchUrlInfo
+@implementation MCContentLauncherClusterLaunchURLInfoStruct
 - (instancetype)init
 {
     if (self = [super init]) {
@@ -607,21 +609,21 @@
         _contentHeaders = nil;
         _offsetMillisecs = nil;
         _queueType = nil;
-        _nextUrl = nil;
+        _nextURL = nil;
     }
     return self;
 }
 
 - (id)copyWithZone:(NSZone * _Nullable)zone
 {
-    auto other = [[MCContentLauncherClusterLaunchUrlInfo alloc] init];
+    auto other = [[MCContentLauncherClusterLaunchURLInfoStruct alloc] init];
     other.url = self.url;
     other.data = self.data;
     other.contentType = self.contentType;
     other.contentHeaders = self.contentHeaders;
     other.offsetMillisecs = self.offsetMillisecs;
     other.queueType = self.queueType;
-    other.nextUrl = self.nextUrl;
+    other.nextURL = self.nextURL;
     return other;
 }
 
@@ -632,11 +634,11 @@
 }
 @end
 
-@implementation MCContentLauncherClusterReplicationInfo
+@implementation MCContentLauncherClusterReplicationInfoStruct
 - (instancetype)init
 {
     if (self = [super init]) {
-        _launchUrlInfo = nil;
+        _launchURLInfo = nil;
         _contentAppInfo = nil;
     }
     return self;
@@ -644,15 +646,15 @@
 
 - (id)copyWithZone:(NSZone * _Nullable)zone
 {
-    auto other = [[MCContentLauncherClusterReplicationInfo alloc] init];
-    other.launchUrlInfo = self.launchUrlInfo;
+    auto other = [[MCContentLauncherClusterReplicationInfoStruct alloc] init];
+    other.launchURLInfo = self.launchURLInfo;
     other.contentAppInfo = self.contentAppInfo;
     return other;
 }
 
 - (NSString *)description
 {
-    NSString * descriptionString = [NSString stringWithFormat:@"<%@: launchUrlInfo:%@; contentAppInfo:%@; >", NSStringFromClass([self class]), _launchUrlInfo, _contentAppInfo];
+    NSString * descriptionString = [NSString stringWithFormat:@"<%@: launchURLInfo:%@; contentAppInfo:%@; >", NSStringFromClass([self class]), _launchURLInfo, _contentAppInfo];
     return descriptionString;
 }
 @end

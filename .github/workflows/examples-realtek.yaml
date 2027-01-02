@@ -40,7 +40,7 @@ jobs:
         if: github.actor != 'restyled-io[bot]'
 
         container:
-            image: ghcr.io/project-chip/chip-build:215
+            image: ghcr.io/project-chip/chip-build:224
             volumes:
                 - "/tmp/bloat_reports:/tmp/bloat_reports"
         steps:
@@ -105,7 +105,6 @@ jobs:
                       --target realtek-rtl8777g-all-clusters \
                       --target realtek-rtl8777g-ota-requestor \
                       --target realtek-rtl8777g-thermostat \
-                      --target realtek-rtl8777g-window \
                     build \
                   "
             - name: Notify Slack on Failure

@@ -90,6 +90,8 @@ static_library("Darwin") {
     "dnssd/DnssdImpl.cpp",
     "dnssd/DnssdImpl.h",
     "dnssd/DnssdType.cpp",
+    "inet/DarwinIPAddressScorer.h",
+    "inet/DarwinIPAddressScorer.mm",
     "inet/NetworkMonitor.h",
     "inet/NetworkMonitor.mm",
     "system/SystemLayerImplDispatch.h",
@@ -98,6 +100,10 @@ static_library("Darwin") {
 
   if (chip_system_config_use_sockets) {
     sources += [ "system/SystemLayerImplDispatchSockets.mm" ]
+  }
+
+  if (chip_system_config_use_dispatch) {
+    sources += [ "ScopedSignalHandler.mm" ]
   }
 
   if (chip_enable_wifi) {
@@ -125,6 +131,7 @@ static_library("Darwin") {
     "${chip_root}/src/app:app_config",
     "${chip_root}/src/app/common:ids",
     "${chip_root}/src/app/common:metadata",
+    "${chip_root}/src/lib/dnssd:ip_address_sorter",
     "${chip_root}/src/lib/dnssd:platform_header",
     "${chip_root}/src/platform/logging:headers",
     "${chip_root}/src/setup_payload",

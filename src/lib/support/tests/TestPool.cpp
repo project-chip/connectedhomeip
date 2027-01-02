@@ -299,6 +299,32 @@ void TestForEachActiveObject()
     EXPECT_EQ(count, kSize / 2);
     EXPECT_EQ(objIds.size(), kSize / 2);
 
+    // Verify that const iteration visits all objects and respects Loop::Break.
+    {
+        const auto & constPool = pool;
+        size_t constCount      = 0;
+        size_t constSum        = 0;
+        EXPECT_EQ(constPool.ForEachActiveObject([&](const S * object) -> Loop {
+            EXPECT_NE(object, nullptr);
+            if (object == nullptr)
+            {
+                return Loop::Continue;
+            }
+            ++constCount;
+            constSum += object->mId;
+            return Loop::Continue;
+        }),
+                  Loop::Finish);
+        EXPECT_EQ(constCount, kSize);
+        EXPECT_EQ(constSum, kSize * (kSize - 1) / 2);
+
+        constCount = 0;
+        EXPECT_EQ(constPool.ForEachActiveObject(
+                      [&](const S *) -> Loop { return ++constCount != kSize / 2 ? Loop::Continue : Loop::Break; }),
+                  Loop::Break);
+        EXPECT_EQ(constCount, kSize / 2);
+    }
+
     // Verify that iteration can be nested.
     count = 0;
     pool.ForEachActiveObject([&](S * outer) {

@@ -130,8 +130,22 @@ static_library("inet") {
     "InetInterface.cpp",
     "InetInterface.h",
     "InetLayer.h",
+    "RouteLookup.h",
     "arpa-inet-compatibility.h",
   ]
+
+  if (chip_inet_route_lookup_backend == "sockets") {
+    sources += [
+      "RouteLookupSockets.cpp",
+      "RouteLookupSockets.h",
+    ]
+  } else if (chip_inet_route_lookup_backend == "none") {
+    sources += [ "RouteLookupNone.cpp" ]
+  } else {
+    assert(
+        false,
+        "Unknown chip_inet_route_lookup_backend: ${chip_inet_route_lookup_backend}")
+  }
 
   if (!chip_system_config_use_network_framework) {
     sources += [ "EndPointState${chip_system_config_inet}.h" ]

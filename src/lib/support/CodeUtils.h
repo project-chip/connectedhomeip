@@ -637,6 +637,51 @@ inline void chipDie(void)
 #endif
 
 /**
+ * Compile-time lifetime safety annotations (Clang Lifetime Safety Analysis).
+ * Expand to nothing on compilers that do not support the underlying C++ attribute.
+ *
+ * - CHIP_LIFETIME_BOUND (`[[clang::lifetimebound]]`):
+ *   - On a function or constructor parameter (after the parameter name, or before an
+ *     array-reference declarator such as `CHIP_LIFETIME_BOUND U (&arr)[N]`): the
+ *     return value or constructed object may refer to that argument and must not
+ *     outlive it.
+ *   - On a member function (after the parameter list and qualifiers, e.g.
+ *     `const T & Value() const CHIP_LIFETIME_BOUND`): the return value may refer to
+ *     `*this` and must not outlive it.
+ *
+ * - CHIP_LIFETIME_OWNER (`[[gsl::Owner]]`):
+ *   - Placed on a class or struct declaration between `class`/`struct` and the type
+ *     name (e.g. `class CHIP_LIFETIME_OWNER ScopedMemoryBuffer`): marks a type that
+ *     owns storage whose lifetime ends when the object is destroyed.
+ *
+ * - CHIP_LIFETIME_VIEW (`[[gsl::Pointer]]`):
+ *   - Placed on a class or struct declaration between `class`/`struct` and the type
+ *     name (e.g. `class CHIP_LIFETIME_VIEW Span`): marks a non-owning view or
+ *     pointer-like wrapper that borrows storage owned elsewhere.
+ */
+#if defined(__cplusplus) && defined(__has_cpp_attribute)
+#if __has_cpp_attribute(clang::lifetimebound)
+#define CHIP_LIFETIME_BOUND [[clang::lifetimebound]]
+#endif
+#if __has_cpp_attribute(gsl::Owner)
+#define CHIP_LIFETIME_OWNER [[gsl::Owner]]
+#endif
+#if __has_cpp_attribute(gsl::Pointer)
+#define CHIP_LIFETIME_VIEW [[gsl::Pointer]]
+#endif
+#endif
+
+#ifndef CHIP_LIFETIME_BOUND
+#define CHIP_LIFETIME_BOUND
+#endif
+#ifndef CHIP_LIFETIME_OWNER
+#define CHIP_LIFETIME_OWNER
+#endif
+#ifndef CHIP_LIFETIME_VIEW
+#define CHIP_LIFETIME_VIEW
+#endif
+
+/**
  * @def MATTER_ARRAY_SIZE(aArray)
  *
  * @brief
@@ -666,7 +711,7 @@ inline void chipDie(void)
  * @param default_str_value - replacement value if `str` is nullptr
  * @return `str` if not null, otherwise `default_str_value`
  */
-inline const char * DefaultStringWhenNull(const char * str, const char * default_str_value)
+inline const char * DefaultStringWhenNull(const char * str CHIP_LIFETIME_BOUND, const char * default_str_value CHIP_LIFETIME_BOUND)
 {
     return (str != nullptr) ? str : default_str_value;
 }
@@ -677,7 +722,7 @@ inline const char * DefaultStringWhenNull(const char * str, const char * default
  * @param str - null-terminated string pointer or nullptr
  * @return `str` if not null, otherwise literal "(null)"
  */
-inline const char * StringOrNullMarker(const char * str)
+inline const char * StringOrNullMarker(const char * str CHIP_LIFETIME_BOUND)
 {
     return DefaultStringWhenNull(str, "(null)");
 }

@@ -1,6 +1,5 @@
-/**
- *
- *    Copyright (c) 2021 Project CHIP Authors
+/*
+ *    Copyright (c) 2026 Project CHIP Authors
  *
  *    Licensed under the Apache License, Version 2.0 (the "License");
  *    you may not use this file except in compliance with the License.
@@ -14,26 +13,7 @@
  *    See the License for the specific language governing permissions and
  *    limitations under the License.
  */
-/****************************************************************************
- * @file
- * @brief Routines for the Channel plugin, the
- *server implementation of the Channel cluster.
- *******************************************************************************
- ******************************************************************************/
 
 #pragma once
 
-#include "channel-delegate.h"
-#include <app-common/zap-generated/cluster-objects.h>
-
-namespace chip {
-namespace app {
-namespace Clusters {
-namespace Channel {
-
-void SetDefaultDelegate(EndpointId endpoint, Delegate * delegate);
-
-} // namespace Channel
-} // namespace Clusters
-} // namespace app
-} // namespace chip
+#include <app/clusters/channel-server/CodegenIntegration.h>

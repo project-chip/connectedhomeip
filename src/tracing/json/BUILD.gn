@@ -16,13 +16,17 @@ import("//build_overrides/build.gni")
 import("//build_overrides/chip.gni")
 
 import("${chip_root}/build/chip/buildconfig_header.gni")
+import("${chip_root}/config/recommended.gni")
 
 declare_args() {
   # Include the hex content of the payload in the json output
-  matter_log_json_payload_hex = false
+  matter_log_json_payload_hex = matter_enable_recommended &&
+                                (current_os == "linux" || current_os == "mac")
 
-  # Include the decoded payload in the json outut
-  matter_log_json_payload_decode_full = false
+  # Include the decoded payload in the json output
+  matter_log_json_payload_decode_full =
+      matter_enable_recommended &&
+      (current_os == "linux" || current_os == "mac")
 }
 
 buildconfig_header("log-json-buildconfig") {

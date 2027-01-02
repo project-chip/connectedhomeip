@@ -1152,7 +1152,7 @@ TEST_F(TestPushAVStreamTransportStorage, TestUpdateMotionZonesAndSensitivity)
     DataModel::DecodableList<Structs::TransportZoneOptionsStruct::DecodableType> emptyList;
     EXPECT_EQ(emptyList.Decode(emptyReader), CHIP_NO_ERROR);
 
-    EXPECT_EQ(triggerStorage.UpdateMotionZones(MakeOptional(DataModel::MakeNullable(emptyList))), CHIP_NO_ERROR);
+    EXPECT_EQ(triggerStorage.UpdateMotionZones(DataModel::MakeNullable(emptyList)), CHIP_NO_ERROR);
     EXPECT_TRUE(triggerStorage.motionZones.HasValue());
     EXPECT_FALSE(triggerStorage.motionZones.Value().IsNull());
     EXPECT_EQ(triggerStorage.motionZones.Value().Value().size(), (size_t) 0);
@@ -1177,7 +1177,7 @@ TEST_F(TestPushAVStreamTransportStorage, TestUpdateMotionZonesAndSensitivity)
     DataModel::DecodableList<Structs::TransportZoneOptionsStruct::DecodableType> decodedList;
     EXPECT_EQ(decodedList.Decode(reader), CHIP_NO_ERROR);
 
-    EXPECT_EQ(triggerStorage.UpdateMotionZones(MakeOptional(DataModel::MakeNullable(decodedList))), CHIP_NO_ERROR);
+    EXPECT_EQ(triggerStorage.UpdateMotionZones(DataModel::MakeNullable(decodedList)), CHIP_NO_ERROR);
     EXPECT_TRUE(triggerStorage.motionZones.HasValue());
     EXPECT_FALSE(triggerStorage.motionZones.Value().IsNull());
     EXPECT_EQ(triggerStorage.motionZones.Value().Value().size(), (size_t) 1);
@@ -1186,13 +1186,13 @@ TEST_F(TestPushAVStreamTransportStorage, TestUpdateMotionZonesAndSensitivity)
 
     // Test UpdateMotionZones with null
     DataModel::Nullable<DataModel::DecodableList<Structs::TransportZoneOptionsStruct::DecodableType>> nullZones;
-    EXPECT_EQ(triggerStorage.UpdateMotionZones(MakeOptional(nullZones)), CHIP_NO_ERROR);
+    EXPECT_EQ(triggerStorage.UpdateMotionZones(nullZones), CHIP_NO_ERROR);
     EXPECT_TRUE(triggerStorage.motionZones.HasValue());
     EXPECT_TRUE(triggerStorage.motionZones.Value().IsNull());
 
     // Test TransportOptionsStorage wrapper
     TransportOptionsStorage optionsStorage;
-    EXPECT_EQ(optionsStorage.UpdateMotionZones(MakeOptional(DataModel::MakeNullable(decodedList))), CHIP_NO_ERROR);
+    EXPECT_EQ(optionsStorage.UpdateMotionZones(DataModel::MakeNullable(decodedList)), CHIP_NO_ERROR);
     optionsStorage.UpdateMotionSensitivity(MakeOptional(DataModel::MakeNullable(static_cast<uint8_t>(9))));
 
     EXPECT_TRUE(optionsStorage.triggerOptions.motionZones.HasValue());

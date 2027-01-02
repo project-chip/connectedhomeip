@@ -19,6 +19,7 @@
 #pragma once
 
 #include "push-av-stream-transport-delegate.h"
+#include <app/clusters/push-av-stream-transport-server/PushAVStreamTransportCluster.h>
 #include <app/clusters/tls-certificate-management-server/TLSCertificateManagementCluster.h>
 #include <app/clusters/tls-client-management-server/TLSClientManagementCluster.h>
 
@@ -27,7 +28,25 @@ namespace app {
 namespace Clusters {
 namespace PushAvStreamTransport {
 
-/// Sets the given delegate on an endpoint configured via code-generation
+/**
+ * A PushAvStreamTransportServer that moves data stored by older firmware
+ * into the context attribute storage during Startup().
+ */
+class CodegenPushAvStreamTransportServer : public PushAvStreamTransportServer
+{
+public:
+    using PushAvStreamTransportServer::PushAvStreamTransportServer;
+
+    CHIP_ERROR Startup(ServerClusterContext & context) override;
+};
+
+/// Finds the PushAvStreamTransportServer instance registered on `endpointId`, or nullptr if none exists.
+PushAvStreamTransportServer * FindClusterOnEndpoint(chip::EndpointId endpointId);
+
+/// Sets the given delegate on an endpoint configured via code-generation.
+/// If the cluster has started, it has already loaded the persisted transports and this calls
+/// PersistentAttributesLoadedCallback(). Set the TLS delegates below first if the delegate needs the TLS
+/// certificates of persisted transports there.
 void SetDelegate(chip::EndpointId endpointId, PushAvStreamTransportDelegate * delegate);
 
 /// Sets the given TLS Client Management delegate on an endpoint configured via code-generation

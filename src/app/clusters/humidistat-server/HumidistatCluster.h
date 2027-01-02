@@ -123,6 +123,7 @@ public:
         chip::Percent maxSetpoint                         = 100;
         chip::Percent step                                = 1;
         chip::Percent targetSetpoint                      = 50;
+        // An empty value selects a mist type supported by the feature map.
         chip::BitMask<Humidistat::MistTypeBitmap> mistType{ 0 };
         bool continuous = false;
         bool sleep      = false;

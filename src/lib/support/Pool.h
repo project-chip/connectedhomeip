@@ -107,10 +107,6 @@ protected:
 
     using Lambda = Loop (*)(void * context, void * object);
     Loop ForEachActiveObjectInner(void * context, Lambda lambda);
-    Loop ForEachActiveObjectInner(void * context, Loop lambda(void * context, const void * object)) const
-    {
-        return const_cast<StaticAllocatorBitmap *>(this)->ForEachActiveObjectInner(context, reinterpret_cast<Lambda>(lambda));
-    }
 
 private:
     void * mElements;
@@ -130,10 +126,6 @@ public:
     static Loop Call(void * context, void * target)
     {
         return static_cast<LambdaProxy *>(context)->mFunction(static_cast<T *>(target));
-    }
-    static Loop ConstCall(void * context, const void * target)
-    {
-        return static_cast<LambdaProxy *>(context)->mFunction(static_cast<const T *>(target));
     }
 
 private:
@@ -171,10 +163,6 @@ struct HeapObjectList : HeapObjectListNode
 
     using Lambda = Loop (*)(void *, void *);
     Loop ForEachNode(void * context, Lambda lambda);
-    Loop ForEachNode(void * context, Loop lambda(void * context, const void * object)) const
-    {
-        return const_cast<HeapObjectList *>(this)->ForEachNode(context, reinterpret_cast<Lambda>(lambda));
-    }
 
     /// Cleans up any deferred releases IFF iteration depth is 0
     void CleanupDeferredReleases();
@@ -320,8 +308,9 @@ public:
     {
         static_assert(std::is_same<Loop, decltype(function(std::declval<const T *>()))>::value,
                       "The function must take const T* and return Loop");
-        internal::LambdaProxy<T, Function> proxy(std::forward<Function>(function));
-        return ForEachActiveObjectInner(&proxy, &internal::LambdaProxy<T, Function>::ConstCall);
+        internal::LambdaProxy<const T, Function> proxy(std::forward<Function>(function));
+        return const_cast<BitMapObjectPool *>(this)->ForEachActiveObjectInner(&proxy,
+                                                                              &internal::LambdaProxy<const T, Function>::Call);
     }
 
     void DumpToLog() const
@@ -580,7 +569,8 @@ public:
         static_assert(std::is_same<Loop, decltype(function(std::declval<const T *>()))>::value,
                       "The function must take const T* and return Loop");
         internal::LambdaProxy<const T, Function> proxy(std::forward<Function>(function));
-        return mObjects.ForEachNode(&proxy, &internal::LambdaProxy<const T, Function>::ConstCall);
+        return const_cast<internal::HeapObjectList &>(mObjects).ForEachNode(&proxy,
+                                                                            &internal::LambdaProxy<const T, Function>::Call);
     }
 
     void DumpToLog() const

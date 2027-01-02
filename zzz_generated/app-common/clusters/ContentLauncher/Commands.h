@@ -143,7 +143,7 @@ enum class Fields : uint8_t
     kContentHeaders      = 5,
     kOffsetMillisecs     = 6,
     kQueueType           = 7,
-    kNextUrl             = 8,
+    kNextURL             = 8,
 };
 
 struct Type
@@ -161,7 +161,7 @@ public:
     Optional<DataModel::Nullable<DataModel::List<const chip::CharSpan>>> contentHeaders;
     Optional<DataModel::Nullable<uint32_t>> offsetMillisecs;
     Optional<DataModel::Nullable<QueueTypeEnum>> queueType;
-    Optional<DataModel::Nullable<chip::CharSpan>> nextUrl;
+    Optional<DataModel::Nullable<chip::CharSpan>> nextURL;
 
     CHIP_ERROR Encode(TLV::TLVWriter & aWriter, TLV::Tag aTag) const;
 
@@ -185,7 +185,7 @@ public:
     Optional<DataModel::Nullable<DataModel::DecodableList<chip::CharSpan>>> contentHeaders;
     Optional<DataModel::Nullable<uint32_t>> offsetMillisecs;
     Optional<DataModel::Nullable<QueueTypeEnum>> queueType;
-    Optional<DataModel::Nullable<chip::CharSpan>> nextUrl;
+    Optional<DataModel::Nullable<chip::CharSpan>> nextURL;
 
     CHIP_ERROR Decode(TLV::TLVReader & reader);
 };
@@ -270,7 +270,7 @@ public:
     static constexpr ClusterId GetClusterId() { return Clusters::ContentLauncher::Id; }
 
     StatusEnum status = static_cast<StatusEnum>(0);
-    Optional<DataModel::Nullable<Structs::ReplicationInfo::Type>> replicationInfo;
+    Optional<DataModel::Nullable<Structs::ReplicationInfoStruct::Type>> replicationInfo;
 
     CHIP_ERROR Encode(DataModel::FabricAwareTLVWriter & aWriter, TLV::Tag aTag) const;
 
@@ -286,7 +286,7 @@ public:
     static constexpr ClusterId GetClusterId() { return Clusters::ContentLauncher::Id; }
 
     StatusEnum status = static_cast<StatusEnum>(0);
-    Optional<DataModel::Nullable<Structs::ReplicationInfo::DecodableType>> replicationInfo;
+    Optional<DataModel::Nullable<Structs::ReplicationInfoStruct::DecodableType>> replicationInfo;
 
     CHIP_ERROR Decode(TLV::TLVReader & reader);
 };

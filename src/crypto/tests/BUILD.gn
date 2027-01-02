@@ -92,6 +92,10 @@ if (pw_enable_fuzz_test_targets) {
 
   chip_pw_fuzz_target("fuzz-chip-crypto-pal-pw") {
     test_source = [ "FuzzChipCryptoPalPW.cpp" ]
+
+    # The ML-DSA seeds are larger than libFuzzer's default 4096-byte -max_len:
+    # a single certificate is up to 5.6 kB and a chain of three up to 15 kB.
+    libfuzzer_max_len = 20000
     public_deps = [
       "${chip_root}/src/credentials/tests:cert_test_vectors",
       "${chip_root}/src/crypto",

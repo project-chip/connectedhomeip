@@ -431,7 +431,7 @@ CI:
       # application name MUST be a supported placeholder
       app: all-clusters
     - name: "Some other names"
-      app: rvc
+      app: lock
       # Optional arguments, a list
       args: ["--vendor-name", "Testing"]
     - name: "Test against lit-icd app"
@@ -458,7 +458,6 @@ full list):
 -   `microwave-oven`
 -   `network-manager`
 -   `ota-requestor`
--   `rvc`
 -   `tv`
 
 ### Running in the TH

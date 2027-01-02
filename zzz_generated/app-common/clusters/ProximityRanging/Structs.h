@@ -184,7 +184,7 @@ public:
     chip::BitMask<RangingRoleSupportBitmap> supportedRangingRoles = static_cast<chip::BitMask<RangingRoleSupportBitmap>>(0);
     RDRCapabilityEnum RDRCapability                               = static_cast<RDRCapabilityEnum>(0);
     bool periodicRangingSupport                                   = static_cast<bool>(0);
-    Optional<uint8_t> maxConcurrentSessions;
+    uint8_t maxConcurrentSessions                                 = static_cast<uint8_t>(0);
 
     CHIP_ERROR Decode(TLV::TLVReader & reader);
 
@@ -201,6 +201,7 @@ enum class Fields : uint8_t
 {
     kTechnology          = 0,
     kRole                = 1,
+    kBLTCSMode           = 2,
     kEnabled             = 3,
     kMinRangingInterval  = 4,
     kMaxSessionDuration  = 5,
@@ -212,6 +213,7 @@ struct Type
 public:
     RangingTechEnum technology = static_cast<RangingTechEnum>(0);
     RangingRoleEnum role       = static_cast<RangingRoleEnum>(0);
+    Optional<BLTCSModeEnum> BLTCSMode;
     Optional<bool> enabled;
     Optional<uint32_t> minRangingInterval;
     Optional<uint32_t> maxSessionDuration;

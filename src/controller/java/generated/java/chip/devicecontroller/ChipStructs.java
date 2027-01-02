@@ -14390,7 +14390,7 @@ public static class ProximityRangingClusterRangingCapabilitiesStruct {
   public Integer supportedRangingRoles;
   public Integer RDRCapability;
   public Boolean periodicRangingSupport;
-  public Optional<Integer> maxConcurrentSessions;
+  public Integer maxConcurrentSessions;
   private static final long TECHNOLOGY_ID = 0L;
   private static final long FREQUENCY_BAND_ID = 1L;
   private static final long BANDWIDTH_ID = 2L;
@@ -14406,7 +14406,7 @@ public static class ProximityRangingClusterRangingCapabilitiesStruct {
     Integer supportedRangingRoles,
     Integer RDRCapability,
     Boolean periodicRangingSupport,
-    Optional<Integer> maxConcurrentSessions
+    Integer maxConcurrentSessions
   ) {
     this.technology = technology;
     this.frequencyBand = frequencyBand;
@@ -14425,7 +14425,7 @@ public static class ProximityRangingClusterRangingCapabilitiesStruct {
     values.add(new StructElement(SUPPORTED_RANGING_ROLES_ID, new UIntType(supportedRangingRoles)));
     values.add(new StructElement(RDR_CAPABILITY_ID, new UIntType(RDRCapability)));
     values.add(new StructElement(PERIODIC_RANGING_SUPPORT_ID, new BooleanType(periodicRangingSupport)));
-    values.add(new StructElement(MAX_CONCURRENT_SESSIONS_ID, maxConcurrentSessions.<BaseTLVType>map((nonOptionalmaxConcurrentSessions) -> new UIntType(nonOptionalmaxConcurrentSessions)).orElse(new EmptyType())));
+    values.add(new StructElement(MAX_CONCURRENT_SESSIONS_ID, new UIntType(maxConcurrentSessions)));
 
     return new StructType(values);
   }
@@ -14440,7 +14440,7 @@ public static class ProximityRangingClusterRangingCapabilitiesStruct {
     Integer supportedRangingRoles = null;
     Integer RDRCapability = null;
     Boolean periodicRangingSupport = null;
-    Optional<Integer> maxConcurrentSessions = Optional.empty();
+    Integer maxConcurrentSessions = null;
     for (StructElement element: ((StructType)tlvValue).value()) {
       if (element.contextTagNum() == TECHNOLOGY_ID) {
         if (element.value(BaseTLVType.class).type() == TLVType.UInt) {
@@ -14475,7 +14475,7 @@ public static class ProximityRangingClusterRangingCapabilitiesStruct {
       } else if (element.contextTagNum() == MAX_CONCURRENT_SESSIONS_ID) {
         if (element.value(BaseTLVType.class).type() == TLVType.UInt) {
           UIntType castingValue = element.value(UIntType.class);
-          maxConcurrentSessions = Optional.of(castingValue.value(Integer.class));
+          maxConcurrentSessions = castingValue.value(Integer.class);
         }
       }
     }
@@ -14522,12 +14522,14 @@ public static class ProximityRangingClusterRangingCapabilitiesStruct {
 public static class ProximityRangingClusterRangingConstraintStruct {
   public Integer technology;
   public Integer role;
+  public Optional<Integer> BLTCSMode;
   public Optional<Boolean> enabled;
   public Optional<Long> minRangingInterval;
   public Optional<Long> maxSessionDuration;
   public Optional<Integer> maxRangingInstances;
   private static final long TECHNOLOGY_ID = 0L;
   private static final long ROLE_ID = 1L;
+  private static final long BLTCS_MODE_ID = 2L;
   private static final long ENABLED_ID = 3L;
   private static final long MIN_RANGING_INTERVAL_ID = 4L;
   private static final long MAX_SESSION_DURATION_ID = 5L;
@@ -14536,6 +14538,7 @@ public static class ProximityRangingClusterRangingConstraintStruct {
   public ProximityRangingClusterRangingConstraintStruct(
     Integer technology,
     Integer role,
+    Optional<Integer> BLTCSMode,
     Optional<Boolean> enabled,
     Optional<Long> minRangingInterval,
     Optional<Long> maxSessionDuration,
@@ -14543,6 +14546,7 @@ public static class ProximityRangingClusterRangingConstraintStruct {
   ) {
     this.technology = technology;
     this.role = role;
+    this.BLTCSMode = BLTCSMode;
     this.enabled = enabled;
     this.minRangingInterval = minRangingInterval;
     this.maxSessionDuration = maxSessionDuration;
@@ -14553,6 +14557,7 @@ public static class ProximityRangingClusterRangingConstraintStruct {
     ArrayList<StructElement> values = new ArrayList<>();
     values.add(new StructElement(TECHNOLOGY_ID, new UIntType(technology)));
     values.add(new StructElement(ROLE_ID, new UIntType(role)));
+    values.add(new StructElement(BLTCS_MODE_ID, BLTCSMode.<BaseTLVType>map((nonOptionalBLTCSMode) -> new UIntType(nonOptionalBLTCSMode)).orElse(new EmptyType())));
     values.add(new StructElement(ENABLED_ID, enabled.<BaseTLVType>map((nonOptionalenabled) -> new BooleanType(nonOptionalenabled)).orElse(new EmptyType())));
     values.add(new StructElement(MIN_RANGING_INTERVAL_ID, minRangingInterval.<BaseTLVType>map((nonOptionalminRangingInterval) -> new UIntType(nonOptionalminRangingInterval)).orElse(new EmptyType())));
     values.add(new StructElement(MAX_SESSION_DURATION_ID, maxSessionDuration.<BaseTLVType>map((nonOptionalmaxSessionDuration) -> new UIntType(nonOptionalmaxSessionDuration)).orElse(new EmptyType())));
@@ -14567,6 +14572,7 @@ public static class ProximityRangingClusterRangingConstraintStruct {
     }
     Integer technology = null;
     Integer role = null;
+    Optional<Integer> BLTCSMode = Optional.empty();
     Optional<Boolean> enabled = Optional.empty();
     Optional<Long> minRangingInterval = Optional.empty();
     Optional<Long> maxSessionDuration = Optional.empty();
@@ -14581,6 +14587,11 @@ public static class ProximityRangingClusterRangingConstraintStruct {
         if (element.value(BaseTLVType.class).type() == TLVType.UInt) {
           UIntType castingValue = element.value(UIntType.class);
           role = castingValue.value(Integer.class);
+        }
+      } else if (element.contextTagNum() == BLTCS_MODE_ID) {
+        if (element.value(BaseTLVType.class).type() == TLVType.UInt) {
+          UIntType castingValue = element.value(UIntType.class);
+          BLTCSMode = Optional.of(castingValue.value(Integer.class));
         }
       } else if (element.contextTagNum() == ENABLED_ID) {
         if (element.value(BaseTLVType.class).type() == TLVType.Boolean) {
@@ -14607,6 +14618,7 @@ public static class ProximityRangingClusterRangingConstraintStruct {
     return new ProximityRangingClusterRangingConstraintStruct(
       technology,
       role,
+      BLTCSMode,
       enabled,
       minRangingInterval,
       maxSessionDuration,
@@ -14623,6 +14635,9 @@ public static class ProximityRangingClusterRangingConstraintStruct {
     output.append("\n");
     output.append("\trole: ");
     output.append(role);
+    output.append("\n");
+    output.append("\tBLTCSMode: ");
+    output.append(BLTCSMode);
     output.append("\n");
     output.append("\tenabled: ");
     output.append(enabled);
@@ -16439,6 +16454,7 @@ public static class MediaPlaybackClusterContentInfoStruct {
   public @Nullable Optional<String> artist;
   public @Nullable Optional<String> album;
   public @Nullable Optional<String> track;
+  public Optional<String> imageURL;
   private static final long CONTENT_TYPE_ID = 0L;
   private static final long TITLE_ID = 1L;
   private static final long SHOW_ID = 2L;
@@ -16448,6 +16464,7 @@ public static class MediaPlaybackClusterContentInfoStruct {
   private static final long ARTIST_ID = 6L;
   private static final long ALBUM_ID = 7L;
   private static final long TRACK_ID = 8L;
+  private static final long IMAGE_URL_ID = 9L;
 
   public MediaPlaybackClusterContentInfoStruct(
     Integer contentType,
@@ -16458,7 +16475,8 @@ public static class MediaPlaybackClusterContentInfoStruct {
     @Nullable Optional<String> provider,
     @Nullable Optional<String> artist,
     @Nullable Optional<String> album,
-    @Nullable Optional<String> track
+    @Nullable Optional<String> track,
+    Optional<String> imageURL
   ) {
     this.contentType = contentType;
     this.title = title;
@@ -16469,6 +16487,7 @@ public static class MediaPlaybackClusterContentInfoStruct {
     this.artist = artist;
     this.album = album;
     this.track = track;
+    this.imageURL = imageURL;
   }
 
   public StructType encodeTlv() {
@@ -16482,6 +16501,7 @@ public static class MediaPlaybackClusterContentInfoStruct {
     values.add(new StructElement(ARTIST_ID, artist != null ? artist.<BaseTLVType>map((nonOptionalartist) -> new StringType(nonOptionalartist)).orElse(new EmptyType()) : new NullType()));
     values.add(new StructElement(ALBUM_ID, album != null ? album.<BaseTLVType>map((nonOptionalalbum) -> new StringType(nonOptionalalbum)).orElse(new EmptyType()) : new NullType()));
     values.add(new StructElement(TRACK_ID, track != null ? track.<BaseTLVType>map((nonOptionaltrack) -> new StringType(nonOptionaltrack)).orElse(new EmptyType()) : new NullType()));
+    values.add(new StructElement(IMAGE_URL_ID, imageURL.<BaseTLVType>map((nonOptionalimageURL) -> new StringType(nonOptionalimageURL)).orElse(new EmptyType())));
 
     return new StructType(values);
   }
@@ -16499,6 +16519,7 @@ public static class MediaPlaybackClusterContentInfoStruct {
     @Nullable Optional<String> artist = null;
     @Nullable Optional<String> album = null;
     @Nullable Optional<String> track = null;
+    Optional<String> imageURL = Optional.empty();
     for (StructElement element: ((StructType)tlvValue).value()) {
       if (element.contextTagNum() == CONTENT_TYPE_ID) {
         if (element.value(BaseTLVType.class).type() == TLVType.UInt) {
@@ -16545,6 +16566,11 @@ public static class MediaPlaybackClusterContentInfoStruct {
           StringType castingValue = element.value(StringType.class);
           track = Optional.of(castingValue.value(String.class));
         }
+      } else if (element.contextTagNum() == IMAGE_URL_ID) {
+        if (element.value(BaseTLVType.class).type() == TLVType.String) {
+          StringType castingValue = element.value(StringType.class);
+          imageURL = Optional.of(castingValue.value(String.class));
+        }
       }
     }
     return new MediaPlaybackClusterContentInfoStruct(
@@ -16556,7 +16582,8 @@ public static class MediaPlaybackClusterContentInfoStruct {
       provider,
       artist,
       album,
-      track
+      track,
+      imageURL
     );
   }
 
@@ -16590,6 +16617,9 @@ public static class MediaPlaybackClusterContentInfoStruct {
     output.append("\n");
     output.append("\ttrack: ");
     output.append(track);
+    output.append("\n");
+    output.append("\timageURL: ");
+    output.append(imageURL);
     output.append("\n");
     output.append("}\n");
     return output.toString();
@@ -16823,7 +16853,7 @@ public static class ContentLauncherClusterDimensionStruct {
     return output.toString();
   }
 }
-public static class ContentLauncherClusterContentAppInfo {
+public static class ContentLauncherClusterContentAppInfoStruct {
   public Integer contentAppVendorID;
   public Integer contentAppProductID;
   public String data;
@@ -16831,7 +16861,7 @@ public static class ContentLauncherClusterContentAppInfo {
   private static final long CONTENT_APP_PRODUCT_ID_ID = 1L;
   private static final long DATA_ID = 2L;
 
-  public ContentLauncherClusterContentAppInfo(
+  public ContentLauncherClusterContentAppInfoStruct(
     Integer contentAppVendorID,
     Integer contentAppProductID,
     String data
@@ -16850,7 +16880,7 @@ public static class ContentLauncherClusterContentAppInfo {
     return new StructType(values);
   }
 
-  public static ContentLauncherClusterContentAppInfo decodeTlv(BaseTLVType tlvValue) {
+  public static ContentLauncherClusterContentAppInfoStruct decodeTlv(BaseTLVType tlvValue) {
     if (tlvValue == null || tlvValue.type() != TLVType.Struct) {
       return null;
     }
@@ -16875,7 +16905,7 @@ public static class ContentLauncherClusterContentAppInfo {
         }
       }
     }
-    return new ContentLauncherClusterContentAppInfo(
+    return new ContentLauncherClusterContentAppInfoStruct(
       contentAppVendorID,
       contentAppProductID,
       data
@@ -16885,7 +16915,7 @@ public static class ContentLauncherClusterContentAppInfo {
   @Override
   public String toString() {
     StringBuilder output = new StringBuilder();
-    output.append("ContentLauncherClusterContentAppInfo {\n");
+    output.append("ContentLauncherClusterContentAppInfoStruct {\n");
     output.append("\tcontentAppVendorID: ");
     output.append(contentAppVendorID);
     output.append("\n");
@@ -16899,14 +16929,14 @@ public static class ContentLauncherClusterContentAppInfo {
     return output.toString();
   }
 }
-public static class ContentLauncherClusterLaunchUrlInfo {
+public static class ContentLauncherClusterLaunchURLInfoStruct {
   public String url;
   public @Nullable Optional<String> data;
   public @Nullable Optional<String> contentType;
   public @Nullable Optional<ArrayList<String>> contentHeaders;
   public @Nullable Optional<Long> offsetMillisecs;
   public @Nullable Optional<Integer> queueType;
-  public @Nullable Optional<String> nextUrl;
+  public @Nullable Optional<String> nextURL;
   private static final long URL_ID = 0L;
   private static final long DATA_ID = 1L;
   private static final long CONTENT_TYPE_ID = 2L;
@@ -16915,14 +16945,14 @@ public static class ContentLauncherClusterLaunchUrlInfo {
   private static final long QUEUE_TYPE_ID = 5L;
   private static final long NEXT_URL_ID = 6L;
 
-  public ContentLauncherClusterLaunchUrlInfo(
+  public ContentLauncherClusterLaunchURLInfoStruct(
     String url,
     @Nullable Optional<String> data,
     @Nullable Optional<String> contentType,
     @Nullable Optional<ArrayList<String>> contentHeaders,
     @Nullable Optional<Long> offsetMillisecs,
     @Nullable Optional<Integer> queueType,
-    @Nullable Optional<String> nextUrl
+    @Nullable Optional<String> nextURL
   ) {
     this.url = url;
     this.data = data;
@@ -16930,7 +16960,7 @@ public static class ContentLauncherClusterLaunchUrlInfo {
     this.contentHeaders = contentHeaders;
     this.offsetMillisecs = offsetMillisecs;
     this.queueType = queueType;
-    this.nextUrl = nextUrl;
+    this.nextURL = nextURL;
   }
 
   public StructType encodeTlv() {
@@ -16941,12 +16971,12 @@ public static class ContentLauncherClusterLaunchUrlInfo {
     values.add(new StructElement(CONTENT_HEADERS_ID, contentHeaders != null ? contentHeaders.<BaseTLVType>map((nonOptionalcontentHeaders) -> ArrayType.generateArrayType(nonOptionalcontentHeaders, (elementnonOptionalcontentHeaders) -> new StringType(elementnonOptionalcontentHeaders))).orElse(new EmptyType()) : new NullType()));
     values.add(new StructElement(OFFSET_MILLISECS_ID, offsetMillisecs != null ? offsetMillisecs.<BaseTLVType>map((nonOptionaloffsetMillisecs) -> new UIntType(nonOptionaloffsetMillisecs)).orElse(new EmptyType()) : new NullType()));
     values.add(new StructElement(QUEUE_TYPE_ID, queueType != null ? queueType.<BaseTLVType>map((nonOptionalqueueType) -> new UIntType(nonOptionalqueueType)).orElse(new EmptyType()) : new NullType()));
-    values.add(new StructElement(NEXT_URL_ID, nextUrl != null ? nextUrl.<BaseTLVType>map((nonOptionalnextUrl) -> new StringType(nonOptionalnextUrl)).orElse(new EmptyType()) : new NullType()));
+    values.add(new StructElement(NEXT_URL_ID, nextURL != null ? nextURL.<BaseTLVType>map((nonOptionalnextURL) -> new StringType(nonOptionalnextURL)).orElse(new EmptyType()) : new NullType()));
 
     return new StructType(values);
   }
 
-  public static ContentLauncherClusterLaunchUrlInfo decodeTlv(BaseTLVType tlvValue) {
+  public static ContentLauncherClusterLaunchURLInfoStruct decodeTlv(BaseTLVType tlvValue) {
     if (tlvValue == null || tlvValue.type() != TLVType.Struct) {
       return null;
     }
@@ -16956,7 +16986,7 @@ public static class ContentLauncherClusterLaunchUrlInfo {
     @Nullable Optional<ArrayList<String>> contentHeaders = null;
     @Nullable Optional<Long> offsetMillisecs = null;
     @Nullable Optional<Integer> queueType = null;
-    @Nullable Optional<String> nextUrl = null;
+    @Nullable Optional<String> nextURL = null;
     for (StructElement element: ((StructType)tlvValue).value()) {
       if (element.contextTagNum() == URL_ID) {
         if (element.value(BaseTLVType.class).type() == TLVType.String) {
@@ -16991,25 +17021,25 @@ public static class ContentLauncherClusterLaunchUrlInfo {
       } else if (element.contextTagNum() == NEXT_URL_ID) {
         if (element.value(BaseTLVType.class).type() == TLVType.String) {
           StringType castingValue = element.value(StringType.class);
-          nextUrl = Optional.of(castingValue.value(String.class));
+          nextURL = Optional.of(castingValue.value(String.class));
         }
       }
     }
-    return new ContentLauncherClusterLaunchUrlInfo(
+    return new ContentLauncherClusterLaunchURLInfoStruct(
       url,
       data,
       contentType,
       contentHeaders,
       offsetMillisecs,
       queueType,
-      nextUrl
+      nextURL
     );
   }
 
   @Override
   public String toString() {
     StringBuilder output = new StringBuilder();
-    output.append("ContentLauncherClusterLaunchUrlInfo {\n");
+    output.append("ContentLauncherClusterLaunchURLInfoStruct {\n");
     output.append("\turl: ");
     output.append(url);
     output.append("\n");
@@ -17028,56 +17058,56 @@ public static class ContentLauncherClusterLaunchUrlInfo {
     output.append("\tqueueType: ");
     output.append(queueType);
     output.append("\n");
-    output.append("\tnextUrl: ");
-    output.append(nextUrl);
+    output.append("\tnextURL: ");
+    output.append(nextURL);
     output.append("\n");
     output.append("}\n");
     return output.toString();
   }
 }
-public static class ContentLauncherClusterReplicationInfo {
-  public @Nullable Optional<ChipStructs.ContentLauncherClusterLaunchUrlInfo> launchUrlInfo;
-  public @Nullable Optional<ChipStructs.ContentLauncherClusterContentAppInfo> contentAppInfo;
+public static class ContentLauncherClusterReplicationInfoStruct {
+  public @Nullable Optional<ChipStructs.ContentLauncherClusterLaunchURLInfoStruct> launchURLInfo;
+  public @Nullable Optional<ChipStructs.ContentLauncherClusterContentAppInfoStruct> contentAppInfo;
   private static final long LAUNCH_URL_INFO_ID = 0L;
   private static final long CONTENT_APP_INFO_ID = 1L;
 
-  public ContentLauncherClusterReplicationInfo(
-    @Nullable Optional<ChipStructs.ContentLauncherClusterLaunchUrlInfo> launchUrlInfo,
-    @Nullable Optional<ChipStructs.ContentLauncherClusterContentAppInfo> contentAppInfo
+  public ContentLauncherClusterReplicationInfoStruct(
+    @Nullable Optional<ChipStructs.ContentLauncherClusterLaunchURLInfoStruct> launchURLInfo,
+    @Nullable Optional<ChipStructs.ContentLauncherClusterContentAppInfoStruct> contentAppInfo
   ) {
-    this.launchUrlInfo = launchUrlInfo;
+    this.launchURLInfo = launchURLInfo;
     this.contentAppInfo = contentAppInfo;
   }
 
   public StructType encodeTlv() {
     ArrayList<StructElement> values = new ArrayList<>();
-    values.add(new StructElement(LAUNCH_URL_INFO_ID, launchUrlInfo != null ? launchUrlInfo.<BaseTLVType>map((nonOptionallaunchUrlInfo) -> nonOptionallaunchUrlInfo.encodeTlv()).orElse(new EmptyType()) : new NullType()));
+    values.add(new StructElement(LAUNCH_URL_INFO_ID, launchURLInfo != null ? launchURLInfo.<BaseTLVType>map((nonOptionallaunchURLInfo) -> nonOptionallaunchURLInfo.encodeTlv()).orElse(new EmptyType()) : new NullType()));
     values.add(new StructElement(CONTENT_APP_INFO_ID, contentAppInfo != null ? contentAppInfo.<BaseTLVType>map((nonOptionalcontentAppInfo) -> nonOptionalcontentAppInfo.encodeTlv()).orElse(new EmptyType()) : new NullType()));
 
     return new StructType(values);
   }
 
-  public static ContentLauncherClusterReplicationInfo decodeTlv(BaseTLVType tlvValue) {
+  public static ContentLauncherClusterReplicationInfoStruct decodeTlv(BaseTLVType tlvValue) {
     if (tlvValue == null || tlvValue.type() != TLVType.Struct) {
       return null;
     }
-    @Nullable Optional<ChipStructs.ContentLauncherClusterLaunchUrlInfo> launchUrlInfo = null;
-    @Nullable Optional<ChipStructs.ContentLauncherClusterContentAppInfo> contentAppInfo = null;
+    @Nullable Optional<ChipStructs.ContentLauncherClusterLaunchURLInfoStruct> launchURLInfo = null;
+    @Nullable Optional<ChipStructs.ContentLauncherClusterContentAppInfoStruct> contentAppInfo = null;
     for (StructElement element: ((StructType)tlvValue).value()) {
       if (element.contextTagNum() == LAUNCH_URL_INFO_ID) {
         if (element.value(BaseTLVType.class).type() == TLVType.Struct) {
           StructType castingValue = element.value(StructType.class);
-          launchUrlInfo = Optional.of(ChipStructs.ContentLauncherClusterLaunchUrlInfo.decodeTlv(castingValue));
+          launchURLInfo = Optional.of(ChipStructs.ContentLauncherClusterLaunchURLInfoStruct.decodeTlv(castingValue));
         }
       } else if (element.contextTagNum() == CONTENT_APP_INFO_ID) {
         if (element.value(BaseTLVType.class).type() == TLVType.Struct) {
           StructType castingValue = element.value(StructType.class);
-          contentAppInfo = Optional.of(ChipStructs.ContentLauncherClusterContentAppInfo.decodeTlv(castingValue));
+          contentAppInfo = Optional.of(ChipStructs.ContentLauncherClusterContentAppInfoStruct.decodeTlv(castingValue));
         }
       }
     }
-    return new ContentLauncherClusterReplicationInfo(
-      launchUrlInfo,
+    return new ContentLauncherClusterReplicationInfoStruct(
+      launchURLInfo,
       contentAppInfo
     );
   }
@@ -17085,9 +17115,9 @@ public static class ContentLauncherClusterReplicationInfo {
   @Override
   public String toString() {
     StringBuilder output = new StringBuilder();
-    output.append("ContentLauncherClusterReplicationInfo {\n");
-    output.append("\tlaunchUrlInfo: ");
-    output.append(launchUrlInfo);
+    output.append("ContentLauncherClusterReplicationInfoStruct {\n");
+    output.append("\tlaunchURLInfo: ");
+    output.append(launchURLInfo);
     output.append("\n");
     output.append("\tcontentAppInfo: ");
     output.append(contentAppInfo);
@@ -22207,7 +22237,7 @@ public static class AvAnalysisClusterContextTriggerStruct {
     return output.toString();
   }
 }
-public static class AvAnalysisClusterTrackedContext {
+public static class AvAnalysisClusterTrackedContextStruct {
   public Integer identifiedContextID;
   public ChipStructs.AvAnalysisClusterSemanticTagStruct identifiedContext;
   public @Nullable Optional<Integer> previousZone;
@@ -22221,7 +22251,7 @@ public static class AvAnalysisClusterTrackedContext {
   private static final long START_TIME_ID = 4L;
   private static final long END_TIME_ID = 5L;
 
-  public AvAnalysisClusterTrackedContext(
+  public AvAnalysisClusterTrackedContextStruct(
     Integer identifiedContextID,
     ChipStructs.AvAnalysisClusterSemanticTagStruct identifiedContext,
     @Nullable Optional<Integer> previousZone,
@@ -22249,7 +22279,7 @@ public static class AvAnalysisClusterTrackedContext {
     return new StructType(values);
   }
 
-  public static AvAnalysisClusterTrackedContext decodeTlv(BaseTLVType tlvValue) {
+  public static AvAnalysisClusterTrackedContextStruct decodeTlv(BaseTLVType tlvValue) {
     if (tlvValue == null || tlvValue.type() != TLVType.Struct) {
       return null;
     }
@@ -22292,7 +22322,7 @@ public static class AvAnalysisClusterTrackedContext {
         }
       }
     }
-    return new AvAnalysisClusterTrackedContext(
+    return new AvAnalysisClusterTrackedContextStruct(
       identifiedContextID,
       identifiedContext,
       previousZone,
@@ -22305,7 +22335,7 @@ public static class AvAnalysisClusterTrackedContext {
   @Override
   public String toString() {
     StringBuilder output = new StringBuilder();
-    output.append("AvAnalysisClusterTrackedContext {\n");
+    output.append("AvAnalysisClusterTrackedContextStruct {\n");
     output.append("\tidentifiedContextID: ");
     output.append(identifiedContextID);
     output.append("\n");

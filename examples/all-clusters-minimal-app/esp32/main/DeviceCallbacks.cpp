@@ -26,7 +26,6 @@
 
 #include "Globals.h"
 #include "LEDWidget.h"
-#include "WiFiWidget.h"
 #include <app-common/zap-generated/attributes/Accessors.h>
 #include <app-common/zap-generated/ids/Attributes.h>
 #include <app/CommandHandler.h>
@@ -35,6 +34,7 @@
 #include <app/util/util.h>
 #include <common/CHIPDeviceManager.h>
 #include <lib/dnssd/Advertiser.h>
+#include <lib/support/logging/CHIPLogging.h>
 
 #if CONFIG_LED_TYPE_RMT
 #include <app-common/zap-generated/ids/Clusters.h>
@@ -203,9 +203,10 @@ void AppDeviceCallbacks::OnIdentifyPostAttributeChangeCallback(EndpointId endpoi
 
 void AppDeviceCallbacksDelegate::OnIPv4ConnectivityEstablished()
 {
-    wifiLED.Set(true);
+    ChipLogProgress(DeviceLayer, "IPv4 Connectivity Established");
 }
+
 void AppDeviceCallbacksDelegate::OnIPv4ConnectivityLost()
 {
-    wifiLED.Set(false);
+    ChipLogProgress(DeviceLayer, "IPv4 Connectivity Lost");
 }

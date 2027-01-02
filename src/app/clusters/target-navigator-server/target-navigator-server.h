@@ -14,26 +14,7 @@
  *    See the License for the specific language governing permissions and
  *    limitations under the License.
  */
-/****************************************************************************
- * @file
- * @brief Routines for the Target Navigator plugin, the
- *server implementation of the Target Navigator cluster.
- *******************************************************************************
- ******************************************************************************/
 
 #pragma once
 
-#include "target-navigator-delegate.h"
-#include <app-common/zap-generated/cluster-objects.h>
-
-namespace chip {
-namespace app {
-namespace Clusters {
-namespace TargetNavigator {
-
-void SetDefaultDelegate(EndpointId endpoint, Delegate * delegate);
-
-} // namespace TargetNavigator
-} // namespace Clusters
-} // namespace app
-} // namespace chip
+#include <app/clusters/target-navigator-server/CodegenIntegration.h>
