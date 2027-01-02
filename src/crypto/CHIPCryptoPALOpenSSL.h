@@ -104,6 +104,7 @@ using ScopedEcKey      = ScopedOpenSSLObject<EC_KEY, EC_KEY_free>;
 using ScopedEcPoint    = ScopedOpenSSLObject<EC_POINT, EC_POINT_free>;
 using ScopedEvpPkey    = ScopedOpenSSLObject<EVP_PKEY, EVP_PKEY_free>;
 using ScopedEvpPkeyCtx = ScopedOpenSSLObject<EVP_PKEY_CTX, EVP_PKEY_CTX_free>;
+using ScopedEvpMdCtx   = ScopedOpenSSLObject<EVP_MD_CTX, EVP_MD_CTX_free>;
 
 // A handle must stay pointer-sized: the empty deleter is expected to be folded away, and nothing may
 // add state to the handle itself.
@@ -112,6 +113,7 @@ static_assert(sizeof(ScopedEcKey) == sizeof(EC_KEY *), "ScopedEcKey must be poin
 static_assert(sizeof(ScopedEcPoint) == sizeof(EC_POINT *), "ScopedEcPoint must be pointer-sized");
 static_assert(sizeof(ScopedEvpPkey) == sizeof(EVP_PKEY *), "ScopedEvpPkey must be pointer-sized");
 static_assert(sizeof(ScopedEvpPkeyCtx) == sizeof(EVP_PKEY_CTX *), "ScopedEvpPkeyCtx must be pointer-sized");
+static_assert(sizeof(ScopedEvpMdCtx) == sizeof(EVP_MD_CTX *), "ScopedEvpMdCtx must be pointer-sized");
 
 enum class ECName
 {
