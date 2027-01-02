@@ -18,27 +18,16 @@
 #pragma once
 
 #include <device/api/Interface.h>
-#include <device/types/device-energy-management/EnergyManagement.h>
-#include <device/types/electrical-sensor/ElectricalSensor.h>
-#include <device/types/power-source/BatteryPowerSource.h>
-#include <device/types/power-source/WiredPowerSource.h>
-#include <lib/support/TimerDelegate.h>
 
 namespace chip::app {
 
-/// Battery Storage device type (0x0018) rev 2 parent with mandatory composed endpoints.
+/// Battery Storage device type (0x0018) rev 2 parent endpoint.
+///
+/// The composed endpoints (Device Energy Management, Electrical Sensor and Power Source pairs)
+/// are registered by the implementation through RegisterParts().
 class BatteryStorage : public DeviceInterface
 {
 public:
-    /// Sensor delegates and configuration spans must remain valid for the device lifetime.
-    struct Context
-    {
-        TimerDelegate & timerDelegate;
-        TestEventTriggerDelegate & testEventTriggerDelegate;
-        ElectricalSensor::Config gridElectricalSensor;
-        ElectricalSensor::Config batteryElectricalSensor;
-    };
-
     ~BatteryStorage() override = default;
 
     CHIP_ERROR Register(EndpointIdAllocator & allocator, CodeDrivenDataModelProvider & provider,
@@ -47,14 +36,14 @@ public:
 
     EndpointId GetEndpointId() const { return mEndpointId; }
 
-    EnergyManagement & GetEnergyManagement() { return mEnergyManagement; }
-    ElectricalSensor & GetGridElectricalSensor() { return mGridElectricalSensor; }
-    ElectricalSensor & GetBatteryElectricalSensor() { return mBatteryElectricalSensor; }
-    WiredPowerSource & GetGridPowerSource() { return mGridPowerSource; }
-    BatteryPowerSource & GetBatteryPowerSource() { return mBatteryPowerSource; }
-
 protected:
-    explicit BatteryStorage(const Context & context);
+    BatteryStorage();
+
+    // The composed child endpoints live in the implementation. UnregisterParts runs before the
+    // parent endpoint's descriptor is removed; overrides must skip parts whose registration was
+    // rolled back, checking GetEndpointId() against kInvalidEndpointId.
+    virtual CHIP_ERROR RegisterParts(EndpointIdAllocator & allocator, CodeDrivenDataModelProvider & provider) = 0;
+    virtual void UnregisterParts(CodeDrivenDataModelProvider & provider)                                      = 0;
 
     virtual CHIP_ERROR RegisterOptionalClusters(EndpointId endpoint, CodeDrivenDataModelProvider & provider)
     {
@@ -63,16 +52,7 @@ protected:
 
     virtual void UnregisterOptionalClusters(CodeDrivenDataModelProvider & provider) {}
 
-private:
-    void UnregisterComposedEndpoints(CodeDrivenDataModelProvider & provider);
-
     EndpointId mEndpointId = kInvalidEndpointId;
-
-    EnergyManagement mEnergyManagement;
-    ElectricalSensor mGridElectricalSensor;
-    ElectricalSensor mBatteryElectricalSensor;
-    WiredPowerSource mGridPowerSource;
-    BatteryPowerSource mBatteryPowerSource;
 };
 
 } // namespace chip::app

@@ -21,50 +21,7 @@
 
 namespace chip::app {
 
-namespace {
-
-using DemFeature = Clusters::DeviceEnergyManagement::Feature;
-using EsaType    = Clusters::DeviceEnergyManagement::ESATypeEnum;
-
-// Battery Storage rev 2 component tags use the Power Source namespace (Grid / Battery).
-const EndpointComposition::SemanticTag kGridComponentTag[] = {
-    { .mfgCode     = DataModel::NullNullable,
-      .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPowerSource),
-      .tag         = 0x01 },
-};
-const EndpointComposition::SemanticTag kBatteryComponentTag[] = {
-    { .mfgCode     = DataModel::NullNullable,
-      .namespaceID = to_underlying(Clusters::Globals::SemanticTagNamespaceID::kPowerSource),
-      .tag         = 0x03 },
-};
-
-EndpointComposition ChildComposition(EndpointId parent, Span<const EndpointComposition::SemanticTag> tags)
-{
-    EndpointComposition composition = EndpointComposition::WithParent(parent);
-    composition.tagList             = tags;
-    return composition;
-}
-
-EnergyManagement::Config BatteryStorageEnergyManagementConfig()
-{
-    return EnergyManagement::Config{
-        .featureFlags   = BitMask<DemFeature>(DemFeature::kPowerAdjustment),
-        .esaType        = EsaType::kBatteryStorage,
-        .esaCanGenerate = true,
-    };
-}
-
-} // namespace
-
-BatteryStorage::BatteryStorage(const Context & context) :
-    DeviceInterface(Span<const DataModel::DeviceTypeEntry>(&Device::Type::kBatteryStorage, 1)),
-    mEnergyManagement({ .timerDelegate = context.timerDelegate, .testEventTriggerDelegate = context.testEventTriggerDelegate },
-                      BatteryStorageEnergyManagementConfig()),
-    mGridElectricalSensor(context.gridElectricalSensor), mBatteryElectricalSensor(context.batteryElectricalSensor),
-    mGridPowerSource("Battery storage grid connection"_span, Clusters::PowerSource::WiredCurrentTypeEnum::kAc, 0),
-    mBatteryPowerSource("Battery storage pack"_span, Clusters::PowerSource::BatReplaceabilityEnum::kNotReplaceable,
-                        context.timerDelegate, 1, BatteryPowerSource::ChargingCapability::kRechargeable)
-{}
+BatteryStorage::BatteryStorage() : DeviceInterface(Span<const DataModel::DeviceTypeEntry>(&Device::Type::kBatteryStorage, 1)) {}
 
 CHIP_ERROR BatteryStorage::Register(EndpointIdAllocator & allocator, CodeDrivenDataModelProvider & provider,
                                     EndpointComposition composition)
@@ -84,47 +41,15 @@ CHIP_ERROR BatteryStorage::Register(EndpointIdAllocator & allocator, CodeDrivenD
 
     ReturnErrorOnFailure(provider.AddEndpoint(mEndpointRegistration));
 
-    ReturnErrorOnFailure(mEnergyManagement.Register(allocator.Allocate(), provider, EndpointComposition::WithParent(mEndpointId)));
-    ReturnErrorOnFailure(
-        mGridElectricalSensor.Register(allocator.Allocate(), provider, ChildComposition(mEndpointId, Span(kGridComponentTag))));
-    ReturnErrorOnFailure(mBatteryElectricalSensor.Register(allocator.Allocate(), provider,
-                                                           ChildComposition(mEndpointId, Span(kBatteryComponentTag))));
-    ReturnErrorOnFailure(
-        mGridPowerSource.Register(allocator.Allocate(), provider, ChildComposition(mEndpointId, Span(kGridComponentTag))));
-    ReturnErrorOnFailure(
-        mBatteryPowerSource.Register(allocator.Allocate(), provider, ChildComposition(mEndpointId, Span(kBatteryComponentTag))));
+    ReturnErrorOnFailure(RegisterParts(allocator, provider));
 
     transaction.Commit();
     return CHIP_NO_ERROR;
 }
 
-void BatteryStorage::UnregisterComposedEndpoints(CodeDrivenDataModelProvider & provider)
-{
-    if (mBatteryPowerSource.GetEndpointId() != kInvalidEndpointId)
-    {
-        mBatteryPowerSource.Unregister(provider);
-    }
-    if (mGridPowerSource.GetEndpointId() != kInvalidEndpointId)
-    {
-        mGridPowerSource.Unregister(provider);
-    }
-    if (mBatteryElectricalSensor.GetEndpointId() != kInvalidEndpointId)
-    {
-        mBatteryElectricalSensor.Unregister(provider);
-    }
-    if (mGridElectricalSensor.GetEndpointId() != kInvalidEndpointId)
-    {
-        mGridElectricalSensor.Unregister(provider);
-    }
-    if (mEnergyManagement.GetEndpointId() != kInvalidEndpointId)
-    {
-        mEnergyManagement.Unregister(provider);
-    }
-}
-
 void BatteryStorage::Unregister(CodeDrivenDataModelProvider & provider)
 {
-    UnregisterComposedEndpoints(provider);
+    UnregisterParts(provider);
     if (mEndpointId != kInvalidEndpointId)
     {
         UnregisterDescriptor(mEndpointId, provider);
