@@ -103,6 +103,19 @@ WebRTCClient::~WebRTCClient()
 {
     if (mPeerConnection == nullptr)
         return;
+
+    // libdatachannel keeps delivering track and peer connection callbacks, which all capture `this`, from its own threads
+    // after close(). Unregistering a callback waits for a call in progress to return.
+    if (mVideoTrack)
+    {
+        mVideoTrack->onFrame(nullptr);
+    }
+    if (mAudioTrack)
+    {
+        mAudioTrack->resetCallbacks();
+    }
+    mPeerConnection->resetCallbacks();
+
     Disconnect();
     delete mPeerConnection;
 }
