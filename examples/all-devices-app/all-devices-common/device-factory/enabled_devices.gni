@@ -107,6 +107,10 @@ _available_devices = [
     "CONTACT_SENSOR",
   ],
   [
+    "control-bridge",
+    "CONTROL_BRIDGE",
+  ],
+  [
     "cooktop",
     "COOKTOP",
   ],

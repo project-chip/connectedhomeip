@@ -104,6 +104,7 @@ using ScopedEcKey      = ScopedOpenSSLObject<EC_KEY, EC_KEY_free>;
 using ScopedEcPoint    = ScopedOpenSSLObject<EC_POINT, EC_POINT_free>;
 using ScopedEvpPkey    = ScopedOpenSSLObject<EVP_PKEY, EVP_PKEY_free>;
 using ScopedEvpPkeyCtx = ScopedOpenSSLObject<EVP_PKEY_CTX, EVP_PKEY_CTX_free>;
+using ScopedEvpMdCtx   = ScopedOpenSSLObject<EVP_MD_CTX, EVP_MD_CTX_free>;
 
 // A handle must stay pointer-sized: the empty deleter is expected to be folded away, and nothing may
 // add state to the handle itself.
@@ -112,6 +113,7 @@ static_assert(sizeof(ScopedEcKey) == sizeof(EC_KEY *), "ScopedEcKey must be poin
 static_assert(sizeof(ScopedEcPoint) == sizeof(EC_POINT *), "ScopedEcPoint must be pointer-sized");
 static_assert(sizeof(ScopedEvpPkey) == sizeof(EVP_PKEY *), "ScopedEvpPkey must be pointer-sized");
 static_assert(sizeof(ScopedEvpPkeyCtx) == sizeof(EVP_PKEY_CTX *), "ScopedEvpPkeyCtx must be pointer-sized");
+static_assert(sizeof(ScopedEvpMdCtx) == sizeof(EVP_MD_CTX *), "ScopedEvpMdCtx must be pointer-sized");
 
 enum class ECName
 {
@@ -140,13 +142,17 @@ ECName MapECName(SupportedECPKeyTypes keyType);
 CHIP_ERROR P256PublicKeyFromECKey(EC_KEY * ec_key, P256PublicKey & pubkey);
 
 /**
- * @brief Import a P256 public key into an EVP_PKEY
+ * @brief Create an EVP_PKEY from a P256 public key and an optional private key
  *
- * Anything out_evp_pkey already held is released; on failure it is left empty. A key that is not a
+ * Pass nullptr for private_key to create a public-only EVP_PKEY. Callers requiring a key pair must check
+ * that private_key is non-null before calling. private_key is copied; the caller still owns it. Callers must
+ * not rely on this function to reject a private key that is out of range or does not match the public key.
+ *
+ * Anything out_evp_pkey already held is released; on failure it is left empty. A public key that is not a
  * point on the P-256 curve is rejected. The library's separate public key validation routine is not
  * run; a caller that wants it runs it on the result.
  **/
-CHIP_ERROR CreateEvpPkeyFromP256PublicKey(const P256PublicKey & key, ScopedEvpPkey & out_evp_pkey);
+CHIP_ERROR CreateEvpPkeyFromP256Key(const P256PublicKey & public_key, const BIGNUM * private_key, ScopedEvpPkey & out_evp_pkey);
 
 } // namespace Crypto
 } // namespace chip

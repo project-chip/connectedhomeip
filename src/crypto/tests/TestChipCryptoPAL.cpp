@@ -1759,6 +1759,12 @@ TEST_F(TestChipCryptoPAL, TestECDH_SampleInputVectors)
         ASSERT_SUCCESS(keypair.ECDH_derive_secret(remote_public_key, secret));
         ASSERT_EQ(secret.Length(), vector.shared_secret_length);
         EXPECT_EQ(memcmp(secret.ConstBytes(), vector.shared_secret, vector.shared_secret_length), 0);
+
+        // A length left over from earlier use of the buffer must not limit the output.
+        ASSERT_SUCCESS(secret.SetLength(secret.Capacity() - 1));
+        ASSERT_SUCCESS(keypair.ECDH_derive_secret(remote_public_key, secret));
+        ASSERT_EQ(secret.Length(), vector.shared_secret_length);
+        EXPECT_EQ(memcmp(secret.ConstBytes(), vector.shared_secret, vector.shared_secret_length), 0);
     }
 }
 #endif // !CHIP_CRYPTO_PSA
@@ -1949,6 +1955,72 @@ TEST_F(TestChipCryptoPAL, TestP256_InitializeFromBitsOrReject)
     keypair.Clear();
     EXPECT_EQ(keypair.InitializeFromBitsOrReject(FixedSpan(bits)), CHIP_ERROR_INVALID_ARGUMENT);
 }
+
+TEST_F(TestChipCryptoPAL, TestP256_SerializePrivateKeyWithLeadingZeros)
+{
+    HeapChecker heapChecker;
+
+    // Private key 1, so the public key is the P-256 base point.
+    static constexpr uint8_t kSerialized[kP256_PublicKey_Length + kP256_PrivateKey_Length] = {
+        0x04,                                                                                           //
+        0x6b, 0x17, 0xd1, 0xf2, 0xe1, 0x2c, 0x42, 0x47, 0xf8, 0xbc, 0xe6, 0xe5, 0x63, 0xa4, 0x40, 0xf2, //
+        0x77, 0x03, 0x7d, 0x81, 0x2d, 0xeb, 0x33, 0xa0, 0xf4, 0xa1, 0x39, 0x45, 0xd8, 0x98, 0xc2, 0x96, //
+        0x4f, 0xe3, 0x42, 0xe2, 0xfe, 0x1a, 0x7f, 0x9b, 0x8e, 0xe7, 0xeb, 0x4a, 0x7c, 0x0f, 0x9e, 0x16, //
+        0x2b, 0xce, 0x33, 0x57, 0x6b, 0x31, 0x5e, 0xce, 0xcb, 0xb6, 0x40, 0x68, 0x37, 0xbf, 0x51, 0xf5, //
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, //
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, //
+    };
+
+    P256SerializedKeypair input;
+    ASSERT_EQ(input.Capacity(), sizeof(kSerialized));
+    memcpy(input.Bytes(), kSerialized, sizeof(kSerialized));
+    ASSERT_SUCCESS(input.SetLength(sizeof(kSerialized)));
+
+    P256Keypair keypair;
+    ASSERT_SUCCESS(keypair.Deserialize(input));
+
+    P256SerializedKeypair output;
+    ASSERT_SUCCESS(keypair.Serialize(output));
+    EXPECT_TRUE(output.Span().data_equal(input.Span()));
+
+    ExpectSignAndVerify(keypair, keypair);
+}
+
+// The other backends do not check the public key when loading a keypair.
+#if CHIP_CRYPTO_OPENSSL || CHIP_CRYPTO_BORINGSSL
+TEST_F(TestChipCryptoPAL, TestP256_DeserializeRejectsPublicKeyNotOnCurve)
+{
+    HeapChecker heapChecker;
+    P256Keypair keypair;
+    ASSERT_SUCCESS(keypair.Initialize(ECPKeyTarget::ECDSA));
+
+    P256SerializedKeypair serialized;
+    ASSERT_SUCCESS(keypair.Serialize(serialized));
+    serialized.Bytes()[kP256_PublicKey_Length - 1] ^= 0x01;
+
+    P256Keypair loaded;
+    EXPECT_EQ(loaded.Deserialize(serialized), CHIP_ERROR_INTERNAL);
+}
+
+// Deserialize accepts a mismatched pair, so the check before creating a CSR has to reject it.
+TEST_F(TestChipCryptoPAL, TestCSR_RejectsMismatchedKeypair)
+{
+    HeapChecker heapChecker;
+    P256Keypair keypair;
+    ASSERT_SUCCESS(keypair.Initialize(ECPKeyTarget::ECDSA));
+
+    P256SerializedKeypair serialized;
+    ASSERT_SUCCESS(keypair.Serialize(serialized));
+    serialized.Bytes()[serialized.Length() - 1] ^= 0x01;
+
+    P256Keypair mismatched;
+    ASSERT_SUCCESS(mismatched.Deserialize(serialized));
+
+    uint8_t csr[kMIN_CSR_Buffer_Size];
+    size_t csr_length = sizeof(csr);
+    EXPECT_EQ(mismatched.NewCertificateSigningRequest(csr, csr_length), CHIP_ERROR_INTERNAL);
+}
+#endif // CHIP_CRYPTO_OPENSSL || CHIP_CRYPTO_BORINGSSL
 
 TEST_F(TestChipCryptoPAL, TestCSR_Verify)
 {
@@ -2200,6 +2272,12 @@ TEST_F(TestChipCryptoPAL, TestKeypair_Serialize)
 
     P256SerializedKeypair serialized;
     EXPECT_EQ(keypair.Serialize(serialized), CHIP_NO_ERROR);
+
+    // A length left over from earlier use of the buffer must not limit the output.
+    P256SerializedKeypair reused;
+    ASSERT_SUCCESS(reused.SetLength(reused.Capacity() - 1));
+    ASSERT_SUCCESS(keypair.Serialize(reused));
+    EXPECT_TRUE(reused.Span().data_equal(serialized.Span()));
 
     Test_P256Keypair keypair_dup;
     EXPECT_EQ(keypair_dup.Deserialize(serialized), CHIP_NO_ERROR);

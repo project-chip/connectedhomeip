@@ -58,6 +58,7 @@ set(ALL_DEVICES_DEVICE_SOURCES
     "${ALL_DEVICES_COMMON_DIR}/device/types/color-dimmer-switch/ColorDimmerSwitch.cpp"
     "${ALL_DEVICES_COMMON_DIR}/device/types/color-temperature-light/ColorTemperatureLight.cpp"
     "${ALL_DEVICES_COMMON_DIR}/device/types/color-temperature-light/impl/LoggingColorTemperatureLight.cpp"
+    "${ALL_DEVICES_COMMON_DIR}/device/types/control-bridge/ControlBridge.cpp"
     "${ALL_DEVICES_COMMON_DIR}/device/types/cooktop/Cooktop.cpp"
     "${ALL_DEVICES_COMMON_DIR}/device/types/cooktop/impl/LoggingCooktop.cpp"
     "${ALL_DEVICES_COMMON_DIR}/device/types/device-energy-management/EnergyManagement.cpp"
@@ -231,6 +232,7 @@ foreach(_key
         color-temperature-light
         commissioning-proxy
         contact-sensor
+        control-bridge
         cooktop
         device-energy-management
         dimmable-light

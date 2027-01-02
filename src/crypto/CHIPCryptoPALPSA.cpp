@@ -769,7 +769,7 @@ CHIP_ERROR P256Keypair::ECDH_derive_secret(const P256PublicKey & remote_public_k
     CHIP_ERROR error                      = CHIP_NO_ERROR;
     psa_status_t status                   = PSA_SUCCESS;
     const PsaP256KeypairContext & context = ToConstPsaContext(mKeypair);
-    const size_t outputSize               = (out_secret.Length() == 0) ? out_secret.Capacity() : out_secret.Length();
+    const size_t outputSize               = out_secret.Capacity();
     size_t outputLength;
 
     status = psa_raw_key_agreement(PSA_ALG_ECDH, context.key_id, remote_public_key.ConstBytes(), remote_public_key.Length(),
@@ -866,7 +866,7 @@ CHIP_ERROR P256Keypair::Serialize(P256SerializedKeypair & output) const
     CHIP_ERROR error                      = CHIP_NO_ERROR;
     psa_status_t status                   = PSA_SUCCESS;
     const PsaP256KeypairContext & context = ToConstPsaContext(mKeypair);
-    const size_t outputSize               = output.Length() == 0 ? output.Capacity() : output.Length();
+    const size_t outputSize               = output.Capacity();
     Encoding::BufferWriter bbuf(output.Bytes(), outputSize);
     uint8_t privateKey[kP256_PrivateKey_Length];
     size_t privateKeyLength = 0;
