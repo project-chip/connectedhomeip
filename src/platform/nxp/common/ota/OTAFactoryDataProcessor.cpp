@@ -26,7 +26,7 @@ CHIP_ERROR OTAFactoryDataProcessor::Init()
 {
     mAccumulator.Init(mLength);
     mFactoryDataDriver = &chip::DeviceLayer::FactoryDataDrv();
-
+    mOwnsBackup        = false;
     return CHIP_NO_ERROR;
 }
 
@@ -35,7 +35,11 @@ CHIP_ERROR OTAFactoryDataProcessor::Clear()
     OTATlvProcessor::ClearInternal();
     mAccumulator.Clear();
     mPayload.Clear();
-    mFactoryDataDriver->ClearRamBackup();
+    mOwnsBackup = false;
+    if (mFactoryDataDriver != nullptr)
+    {
+        mFactoryDataDriver->ClearRamBackup();
+    }
 
     return CHIP_NO_ERROR;
 }
@@ -74,7 +78,7 @@ CHIP_ERROR OTAFactoryDataProcessor::ApplyAction()
 
     ReturnErrorOnFailure(mFactoryDataDriver->InitRamBackup());
     ReturnErrorOnFailure(mFactoryDataDriver->BackupFactoryData());
-
+    mOwnsBackup = true;
     SuccessOrExit(error = Update((uint8_t) Tags::kDacPrivateKeyId, mPayload.mCertDacKey));
     SuccessOrExit(error = Update((uint8_t) Tags::kDacCertificateId, mPayload.mCertDac));
     SuccessOrExit(error = Update((uint8_t) Tags::kPaiCertificateId, mPayload.mCertPai));
@@ -103,6 +107,7 @@ exit:
 CHIP_ERROR OTAFactoryDataProcessor::AbortAction()
 {
     CHIP_ERROR error = CHIP_NO_ERROR;
+    VerifyOrReturnError(mOwnsBackup, CHIP_NO_ERROR);
     ReturnErrorOnFailure(mFactoryDataDriver->ReadBackupInRam());
     ReturnErrorOnFailure(mFactoryDataDriver->UpdateFactoryData());
 

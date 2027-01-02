@@ -52,6 +52,7 @@ static_assert(CHIP_CONFIG_SHA256_CONTEXT_SIZE == sizeof(psa_hash_operation_t),
 
 #if CHIP_DEVICE_CONFIG_ENABLE_OTA_REQUESTOR
 #include "OtaSupport.h"
+#include <platform/nxp/common/ota/OtaTransactionGuard.h>
 #endif
 
 #if CHIP_DEVICE_CONFIG_ENABLE_THREAD
@@ -182,6 +183,14 @@ CHIP_ERROR PlatformManagerImpl::_InitChipStack(void)
     /* Mask of combined controllers to initialize */
     uint8_t controllerMask = 0U;
 
+#if CHIP_DEVICE_CONFIG_ENABLE_OTA_REQUESTOR
+    /* Create the guard before any IdleHook/OTA teardown can use it. */
+    if (!OtaTransactionGuardInit())
+    {
+        return CHIP_ERROR_INTERNAL;
+    }
+#endif
+
     // Initialize the configuration system.
     err = Internal::NXPConfig::Init();
     SuccessOrExit(err);
@@ -307,8 +316,13 @@ void PlatformManagerImpl::IdleHook(void)
 #endif
 
 #if CHIP_DEVICE_CONFIG_ENABLE_OTA_REQUESTOR
-    /* Resume OTA Transactions in Idle task */
-    OTA_TransactionResume();
+    /* Do not run OTA_TransactionResume() while Abort is tearing down the SDK
+     * transaction queue/mutex. The Idle hook must not block. */
+    if (OtaTransactionGuardTryLock())
+    {
+        OTA_TransactionResume();
+        OtaTransactionGuardUnlock();
+    }
 #endif
 
     /*

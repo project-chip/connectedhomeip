@@ -42,6 +42,7 @@
 #if CHIP_DEVICE_CONFIG_ENABLE_OTA_REQUESTOR
 #include "OTAFuseVerifier.h"
 #include "OtaSupport.h"
+#include <platform/nxp/common/ota/OtaTransactionGuard.h>
 #endif
 
 #if CHIP_DEVICE_CONFIG_ENABLE_THREAD
@@ -157,6 +158,14 @@ CHIP_ERROR PlatformManagerImpl::_InitChipStack(void)
 {
     CHIP_ERROR err = CHIP_ERROR_INTERNAL;
 
+#if CHIP_DEVICE_CONFIG_ENABLE_OTA_REQUESTOR
+    /* Create the guard before any IdleHook/OTA teardown can use it. */
+    if (!OtaTransactionGuardInit())
+    {
+        return CHIP_ERROR_INTERNAL;
+    }
+#endif
+
     // Initialize the configuration system.
     err = Internal::NXPConfig::Init();
     SuccessOrExit(err);
@@ -201,8 +210,13 @@ void PlatformManagerImpl::IdleHook(void)
     chip::DeviceLayer::Internal::NXPConfig::RunSystemIdleTask();
 
 #if CHIP_DEVICE_CONFIG_ENABLE_OTA_REQUESTOR
-    /* Resume OTA Transactions in Idle task */
-    OTA_TransactionResume();
+    /* Do not run OTA_TransactionResume() while Abort is tearing down the SDK
+     * transaction queue/mutex. The Idle hook must not block. */
+    if (OtaTransactionGuardTryLock())
+    {
+        OTA_TransactionResume();
+        OtaTransactionGuardUnlock();
+    }
 #endif
 
     /*

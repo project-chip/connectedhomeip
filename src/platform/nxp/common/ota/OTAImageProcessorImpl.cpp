@@ -110,6 +110,11 @@ void OTAImageProcessorImpl::HandlePrepareDownload(intptr_t context)
 
     VerifyOrReturn(imageProcessor->mDownloader != nullptr, ChipLogError(SoftwareUpdate, "mDownloader is null"));
 
+    if (OTA_GetImgState() == OtaImgState_Acquiring)
+    {
+        imageProcessor->AbortAllProcessors();
+        imageProcessor->Clear();
+    }
     GetRequestorInstance()->GetProviderLocation(imageProcessor->mBackupProviderLocation);
 
     imageProcessor->mHeaderParser.Init();
