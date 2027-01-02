@@ -90,6 +90,7 @@ The application supports the following device types (specified via the
 -   `color-dimmer-switch`
 -   `commissioning-proxy`
 -   `contact-sensor`
+-   `control-bridge`
 -   `cooktop`
 -   `device-energy-management`
 -   `dimmable-light`

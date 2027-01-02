@@ -1759,6 +1759,12 @@ TEST_F(TestChipCryptoPAL, TestECDH_SampleInputVectors)
         ASSERT_SUCCESS(keypair.ECDH_derive_secret(remote_public_key, secret));
         ASSERT_EQ(secret.Length(), vector.shared_secret_length);
         EXPECT_EQ(memcmp(secret.ConstBytes(), vector.shared_secret, vector.shared_secret_length), 0);
+
+        // A length left over from earlier use of the buffer must not limit the output.
+        ASSERT_SUCCESS(secret.SetLength(secret.Capacity() - 1));
+        ASSERT_SUCCESS(keypair.ECDH_derive_secret(remote_public_key, secret));
+        ASSERT_EQ(secret.Length(), vector.shared_secret_length);
+        EXPECT_EQ(memcmp(secret.ConstBytes(), vector.shared_secret, vector.shared_secret_length), 0);
     }
 }
 #endif // !CHIP_CRYPTO_PSA
@@ -2266,6 +2272,12 @@ TEST_F(TestChipCryptoPAL, TestKeypair_Serialize)
 
     P256SerializedKeypair serialized;
     EXPECT_EQ(keypair.Serialize(serialized), CHIP_NO_ERROR);
+
+    // A length left over from earlier use of the buffer must not limit the output.
+    P256SerializedKeypair reused;
+    ASSERT_SUCCESS(reused.SetLength(reused.Capacity() - 1));
+    ASSERT_SUCCESS(keypair.Serialize(reused));
+    EXPECT_TRUE(reused.Span().data_equal(serialized.Span()));
 
     Test_P256Keypair keypair_dup;
     EXPECT_EQ(keypair_dup.Deserialize(serialized), CHIP_NO_ERROR);

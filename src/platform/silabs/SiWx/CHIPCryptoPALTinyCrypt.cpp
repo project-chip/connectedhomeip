@@ -558,7 +558,7 @@ CHIP_ERROR P256Keypair::ECDH_derive_secret(const P256PublicKey & remote_public_k
 #if defined(MBEDTLS_ECDH_C)
     CHIP_ERROR error     = CHIP_NO_ERROR;
     int result           = 0;
-    size_t secret_length = (out_secret.Length() == 0) ? out_secret.Capacity() : out_secret.Length();
+    size_t secret_length = out_secret.Capacity();
 
     const mbedtls_uecc_keypair * keypair = to_const_keypair(&mKeypair);
 
@@ -637,7 +637,7 @@ exit:
 CHIP_ERROR P256Keypair::Serialize(P256SerializedKeypair & output) const
 {
     const mbedtls_uecc_keypair * keypair = to_const_keypair(&mKeypair);
-    size_t len                           = output.Length() == 0 ? output.Capacity() : output.Length();
+    size_t len                           = output.Capacity();
     Encoding::BufferWriter bbuf(output.Bytes(), len);
     uint8_t privkey[kP256_PrivateKey_Length];
     CHIP_ERROR error = CHIP_NO_ERROR;

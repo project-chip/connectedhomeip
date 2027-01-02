@@ -57,6 +57,7 @@ _ALL_DEVICES_APP_DEVICES = [
     'color-dimmer-switch',
     'color-temperature-light',
     'contact-sensor',
+    'control-bridge',
     'cooktop',
     'device-energy-management',
     'dimmable-light',

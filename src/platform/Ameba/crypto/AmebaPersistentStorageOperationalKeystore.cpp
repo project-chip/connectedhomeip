@@ -131,7 +131,7 @@ CHIP_ERROR StoreOperationalKey(FabricIndex fabricIndex, PersistentStorageDelegat
     {
         // P256SerializedKeypair has RAII secret clearing
         Crypto::P256SerializedKeypair serializedOpKey;
-        size_t len = serializedOpKey.Length() == 0 ? serializedOpKey.Capacity() : serializedOpKey.Length();
+        size_t len = serializedOpKey.Capacity();
 
         int result = matter_serialize(serializedOpKey.Bytes(), len);
         if (result != 0)
