@@ -386,6 +386,15 @@
 // -------------------- WiFi Station Configuration --------------------
 
 /**
+ * CHIP_DEVICE_CONFIG_ENABLE_WIFI
+ *
+ * Enable support for WiFi in the chip Device Layer.
+ */
+#ifndef CHIP_DEVICE_CONFIG_ENABLE_WIFI
+#define CHIP_DEVICE_CONFIG_ENABLE_WIFI 0
+#endif
+
+/**
  * CHIP_DEVICE_CONFIG_ENABLE_WIFI_STATION
  *
  * Enable support for a WiFi station interface.
@@ -1762,3 +1771,36 @@ static_assert(CHIP_DEVICE_CONFIG_BLE_EXT_ADVERTISING_INTERVAL_MIN <= CHIP_DEVICE
 #ifndef CHIP_CONFIG_ADDRESS_RESOLVE_FALLBACK_TIMEOUT_SECONDS
 #define CHIP_CONFIG_ADDRESS_RESOLVE_FALLBACK_TIMEOUT_SECONDS 5
 #endif // CHIP_CONFIG_ADDRESS_RESOLVE_FALLBACK_TIMEOUT_SECONDS
+
+/**
+ * CHIP_CONFIG_GROUPCAST_REPORT_DELAY_MIN_MS
+ *
+ * @brief The minimum delay, in milliseconds, before the next report on subscriptions involving the endpoints targeted by a
+ * groupcast Invoke Request that gives no minimum delay. The specification leaves this to the manufacturer, and recommends 0
+ * for a groupcast received over Thread by a Node that implements a lighting, smart plug/outlet or other actuator device type.
+ */
+#ifndef CHIP_CONFIG_GROUPCAST_REPORT_DELAY_MIN_MS
+#define CHIP_CONFIG_GROUPCAST_REPORT_DELAY_MIN_MS 0
+#endif // CHIP_CONFIG_GROUPCAST_REPORT_DELAY_MIN_MS
+
+/**
+ * CHIP_CONFIG_GROUPCAST_REPORT_DELAY_JITTER_WINDOW_MS
+ *
+ * @brief The window, in milliseconds, of random jitter added to the report delay for a groupcast Invoke Request that gives no
+ * jitter window. The specification leaves this to the manufacturer, and recommends 1000 for a groupcast received over Thread
+ * by a Node that implements a lighting, smart plug/outlet or other actuator device type. The default is 1000 for a build with
+ * Thread and without Wi-Fi, and 0 otherwise.
+ */
+#ifndef CHIP_CONFIG_GROUPCAST_REPORT_DELAY_JITTER_WINDOW_MS
+// TODO(#76192): Decide per groupcast, from the interface it arrived on, rather than from what the build supports.
+#if CHIP_DEVICE_CONFIG_ENABLE_THREAD && !CHIP_DEVICE_CONFIG_ENABLE_WIFI
+#define CHIP_CONFIG_GROUPCAST_REPORT_DELAY_JITTER_WINDOW_MS 1000
+#else
+#define CHIP_CONFIG_GROUPCAST_REPORT_DELAY_JITTER_WINDOW_MS 0
+#endif
+#endif // CHIP_CONFIG_GROUPCAST_REPORT_DELAY_JITTER_WINDOW_MS
+
+#if CHIP_CONFIG_GROUPCAST_REPORT_DELAY_MIN_MS < 0 || CHIP_CONFIG_GROUPCAST_REPORT_DELAY_MIN_MS > 65535 ||                          \
+    CHIP_CONFIG_GROUPCAST_REPORT_DELAY_JITTER_WINDOW_MS < 0 || CHIP_CONFIG_GROUPCAST_REPORT_DELAY_JITTER_WINDOW_MS > 65535
+#error "CHIP_CONFIG_GROUPCAST_REPORT_DELAY_MIN_MS and CHIP_CONFIG_GROUPCAST_REPORT_DELAY_JITTER_WINDOW_MS must fit in a uint16_t"
+#endif

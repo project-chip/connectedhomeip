@@ -38,12 +38,14 @@ PyChipError pychip_CommandSender_SendCommand(void * appContext, DeviceProxy * de
                                              chip::EndpointId endpointId, chip::ClusterId clusterId, chip::CommandId commandId,
                                              const uint8_t * payload, size_t length, uint32_t interactionTimeoutMs,
                                              uint16_t busyWaitMs, bool suppressResponse, bool allowLargePayload,
-                                             uint16_t delayMinMs, uint16_t delayJitterWindowMs);
+                                             const uint16_t * reportDelayMin, const uint16_t * reportDelayJitterWindow,
+                                             const uint16_t * delayReportData);
 
 PyChipError pychip_CommandSender_SendBatchCommands(void * appContext, DeviceProxy * device, uint16_t timedRequestTimeoutMs,
                                                    uint32_t interactionTimeoutMs, uint16_t busyWaitMs, bool suppressResponse,
                                                    chip::python::PyInvokeRequestData * batchCommandData, size_t length,
-                                                   uint16_t delayMinMs, uint16_t delayJitterWindowMs);
+                                                   const uint16_t * reportDelayMin, const uint16_t * reportDelayJitterWindow,
+                                                   const uint16_t * delayReportData);
 
 PyChipError pychip_CommandSender_TestOnlySendCommandTimedRequestNoTimedInvoke(
     void * appContext, DeviceProxy * device, chip::EndpointId endpointId, chip::ClusterId clusterId, chip::CommandId commandId,
@@ -195,11 +197,38 @@ private:
     bool mCallTestOnlyOnDone;
 };
 
+// Python passes each ReportDelay field as a pointer to its value, or null if the field is not to be sent.
+InvokeRequestMessage::ReportDelay MakeReportDelay(const uint16_t * reportDelayMin, const uint16_t * reportDelayJitterWindow)
+{
+    InvokeRequestMessage::ReportDelay reportDelay;
+    if (reportDelayMin != nullptr)
+    {
+        reportDelay.reportDelayMin.emplace(*reportDelayMin);
+    }
+    if (reportDelayJitterWindow != nullptr)
+    {
+        reportDelay.reportDelayJitterWindow.emplace(*reportDelayJitterWindow);
+    }
+    return reportDelay;
+}
+
+// Python passes the deprecated DelayReportData as a pointer to its delayMinMs and delayJitterWindowMs, or null if it is not
+// to be sent.
+std::optional<InvokeRequestMessage::DelayReportData> MakeDelayReportData(const uint16_t * delayReportData)
+{
+    if (delayReportData == nullptr)
+    {
+        return std::nullopt;
+    }
+    return InvokeRequestMessage::DelayReportData{ delayReportData[0], delayReportData[1] };
+}
+
 PyChipError SendBatchCommandsInternal(void * appContext, DeviceProxy * device, uint16_t timedRequestTimeoutMs,
                                       uint32_t interactionTimeoutMs, uint16_t busyWaitMs, bool suppressResponse,
                                       python::TestOnlyPyBatchCommandsOverrides * testOnlyOverrides,
-                                      python::PyInvokeRequestData * batchCommandData, size_t length, uint16_t delayMinMs,
-                                      uint16_t delayJitterWindowMs)
+                                      python::PyInvokeRequestData * batchCommandData, size_t length,
+                                      const uint16_t * reportDelayMin, const uint16_t * reportDelayJitterWindow,
+                                      const uint16_t * delayReportData)
 {
     CommandSender::ConfigParameters config;
     CHIP_ERROR err = CHIP_NO_ERROR;
@@ -248,13 +277,8 @@ PyChipError SendBatchCommandsInternal(void * appContext, DeviceProxy * device, u
     std::unique_ptr<CommandSender> sender = std::make_unique<CommandSender>(
         callback.get(), device->GetExchangeManager(), device->GetSecureSession().Value(), isTimedRequest, suppressResponse);
 
-    if (delayMinMs > 0 || delayJitterWindowMs > 0)
-    {
-        InvokeRequestMessage::DelayReportData delayReportData;
-        delayReportData.delayMinMs          = delayMinMs;
-        delayReportData.delayJitterWindowMs = delayJitterWindowMs;
-        sender->SetDelayReportData(delayReportData);
-    }
+    sender->SetReportDelay(MakeReportDelay(reportDelayMin, reportDelayJitterWindow));
+    sender->SetDelayReportData(MakeDelayReportData(delayReportData));
 
     SuccessOrExit(err = sender->SetCommandSenderConfig(config));
 
@@ -364,7 +388,8 @@ PyChipError pychip_CommandSender_SendCommand(void * appContext, DeviceProxy * de
                                              chip::EndpointId endpointId, chip::ClusterId clusterId, chip::CommandId commandId,
                                              const uint8_t * payload, size_t length, uint32_t interactionTimeoutMs,
                                              uint16_t busyWaitMs, bool suppressResponse, bool allowLargePayload,
-                                             uint16_t delayMinMs, uint16_t delayJitterWindowMs)
+                                             const uint16_t * reportDelayMin, const uint16_t * reportDelayJitterWindow,
+                                             const uint16_t * delayReportData)
 {
     CHIP_ERROR err = CHIP_NO_ERROR;
 
@@ -378,13 +403,8 @@ PyChipError pychip_CommandSender_SendCommand(void * appContext, DeviceProxy * de
         std::make_unique<CommandSender>(callback.get(), device->GetExchangeManager(), device->GetSecureSession().Value(),
                                         /* is timed request */ timedRequestTimeoutMs != 0, suppressResponse, allowLargePayload);
 
-    if (delayMinMs > 0 || delayJitterWindowMs > 0)
-    {
-        InvokeRequestMessage::DelayReportData delayReportData;
-        delayReportData.delayMinMs          = delayMinMs;
-        delayReportData.delayJitterWindowMs = delayJitterWindowMs;
-        sender->SetDelayReportData(delayReportData);
-    }
+    sender->SetReportDelay(MakeReportDelay(reportDelayMin, reportDelayJitterWindow));
+    sender->SetDelayReportData(MakeDelayReportData(delayReportData));
 
     app::CommandPathParams cmdParams = { endpointId, /* group id */ 0, clusterId, commandId,
                                          (app::CommandPathFlags::kEndpointIdValid) };
@@ -425,23 +445,25 @@ exit:
 PyChipError pychip_CommandSender_SendBatchCommands(void * appContext, DeviceProxy * device, uint16_t timedRequestTimeoutMs,
                                                    uint32_t interactionTimeoutMs, uint16_t busyWaitMs, bool suppressResponse,
                                                    python::PyInvokeRequestData * batchCommandData, size_t length,
-                                                   uint16_t delayMinMs, uint16_t delayJitterWindowMs)
+                                                   const uint16_t * reportDelayMin, const uint16_t * reportDelayJitterWindow,
+                                                   const uint16_t * delayReportData)
 {
     python::TestOnlyPyBatchCommandsOverrides * testOnlyOverrides = nullptr;
     return SendBatchCommandsInternal(appContext, device, timedRequestTimeoutMs, interactionTimeoutMs, busyWaitMs, suppressResponse,
-                                     testOnlyOverrides, batchCommandData, length, delayMinMs, delayJitterWindowMs);
+                                     testOnlyOverrides, batchCommandData, length, reportDelayMin, reportDelayJitterWindow,
+                                     delayReportData);
 }
 
-PyChipError pychip_CommandSender_TestOnlySendBatchCommands(void * appContext, DeviceProxy * device, uint16_t timedRequestTimeoutMs,
-                                                           uint32_t interactionTimeoutMs, uint16_t busyWaitMs,
-                                                           bool suppressResponse,
-                                                           python::TestOnlyPyBatchCommandsOverrides testOnlyOverrides,
-                                                           python::PyInvokeRequestData * batchCommandData, size_t length,
-                                                           uint16_t delayMinMs, uint16_t delayJitterWindowMs)
+PyChipError pychip_CommandSender_TestOnlySendBatchCommands(
+    void * appContext, DeviceProxy * device, uint16_t timedRequestTimeoutMs, uint32_t interactionTimeoutMs, uint16_t busyWaitMs,
+    bool suppressResponse, python::TestOnlyPyBatchCommandsOverrides testOnlyOverrides,
+    python::PyInvokeRequestData * batchCommandData, size_t length, const uint16_t * reportDelayMin,
+    const uint16_t * reportDelayJitterWindow, const uint16_t * delayReportData)
 {
 #if CONFIG_BUILD_FOR_HOST_UNIT_TEST
     return SendBatchCommandsInternal(appContext, device, timedRequestTimeoutMs, interactionTimeoutMs, busyWaitMs, suppressResponse,
-                                     &testOnlyOverrides, batchCommandData, length, delayMinMs, delayJitterWindowMs);
+                                     &testOnlyOverrides, batchCommandData, length, reportDelayMin, reportDelayJitterWindow,
+                                     delayReportData);
 #else
     return ToPyChipError(CHIP_ERROR_NOT_IMPLEMENTED);
 #endif

@@ -2033,6 +2033,140 @@ TEST_F(TestMessageDef, TestInvokeInvokeRequestMessage)
     ParseInvokeRequestMessage(reader);
 }
 
+namespace {
+
+// Builds an InvokeRequestMessage whose only fields are the ones aEncodeFields writes.
+template <typename EncodeFields>
+chip::System::PacketBufferHandle BuildInvokeRequestMessageWith(EncodeFields && aEncodeFields)
+{
+    chip::System::PacketBufferTLVWriter writer;
+    writer.Init(chip::System::PacketBufferHandle::New(chip::System::PacketBuffer::kMaxSize));
+    InvokeRequestMessage::Builder invokeRequestMessageBuilder;
+    EXPECT_SUCCESS(invokeRequestMessageBuilder.Init(&writer));
+    aEncodeFields(invokeRequestMessageBuilder);
+    EXPECT_SUCCESS(invokeRequestMessageBuilder.EndOfInvokeRequestMessage());
+    chip::System::PacketBufferHandle buf;
+    EXPECT_SUCCESS(writer.Finalize(&buf));
+    return buf;
+}
+
+// Parses both the ReportDelay fields and the deprecated DelayReportData out of aBuf.
+CHIP_ERROR ParseReportDelays(chip::System::PacketBufferHandle && aBuf, InvokeRequestMessage::ReportDelay & aReportDelay,
+                             std::optional<InvokeRequestMessage::DelayReportData> & aDelayReportData)
+{
+    chip::System::PacketBufferTLVReader reader;
+    reader.Init(std::move(aBuf));
+    InvokeRequestMessage::Parser invokeRequestMessageParser;
+    ReturnErrorOnFailure(invokeRequestMessageParser.Init(reader));
+    ReturnErrorOnFailure(invokeRequestMessageParser.GetReportDelay(aReportDelay));
+    return invokeRequestMessageParser.GetDelayReportData(aDelayReportData);
+}
+
+} // namespace
+
+TEST_F(TestMessageDef, TestInvokeRequestMessageReportDelay)
+{
+    // The ReportDelay fields and the deprecated DelayReportData together. Only CommandSender keeps a client from sending both.
+    {
+        chip::System::PacketBufferHandle buf = BuildInvokeRequestMessageWith([](InvokeRequestMessage::Builder & aBuilder) {
+            aBuilder.DelayReport({ 200, 500 }).ReportDelayMin(5).ReportDelayJitterWindow(12);
+        });
+
+        chip::System::PacketBufferTLVReader reader;
+        reader.Init(buf.Retain());
+        EXPECT_SUCCESS(reader.Next());
+        chip::TLV::TLVType containerType;
+        EXPECT_SUCCESS(reader.EnterContainer(containerType));
+        uint16_t value = 0;
+        EXPECT_SUCCESS(reader.Next());
+        // The specification puts the deprecated DelayReportData at context tag 3 of InvokeRequestMessage, as a structure...
+        EXPECT_EQ(reader.GetTag(), chip::TLV::ContextTag(3));
+        ASSERT_EQ(reader.GetType(), chip::TLV::kTLVType_Structure);
+        chip::TLV::TLVType structType;
+        EXPECT_SUCCESS(reader.EnterContainer(structType));
+        EXPECT_SUCCESS(reader.Next());
+        // ...with DelayMinMs at its context tag 0...
+        EXPECT_EQ(reader.GetTag(), chip::TLV::ContextTag(0));
+        EXPECT_SUCCESS(reader.Get(value));
+        EXPECT_EQ(value, 200u);
+        EXPECT_SUCCESS(reader.Next());
+        // ...and DelayJitterWindowMs at its context tag 1...
+        EXPECT_EQ(reader.GetTag(), chip::TLV::ContextTag(1));
+        EXPECT_SUCCESS(reader.Get(value));
+        EXPECT_EQ(value, 500u);
+        EXPECT_SUCCESS(reader.ExitContainer(structType));
+        EXPECT_SUCCESS(reader.Next());
+        // ...ReportDelayMin at context tag 4...
+        EXPECT_EQ(reader.GetTag(), chip::TLV::ContextTag(4));
+        EXPECT_SUCCESS(reader.Get(value));
+        EXPECT_EQ(value, 5u);
+        EXPECT_SUCCESS(reader.Next());
+        // ...and ReportDelayJitterWindow at context tag 5.
+        EXPECT_EQ(reader.GetTag(), chip::TLV::ContextTag(5));
+        EXPECT_SUCCESS(reader.Get(value));
+        EXPECT_EQ(value, 12u);
+
+        InvokeRequestMessage::ReportDelay reportDelay;
+        std::optional<InvokeRequestMessage::DelayReportData> delayReportData;
+        EXPECT_SUCCESS(ParseReportDelays(std::move(buf), reportDelay, delayReportData));
+        ASSERT_TRUE(reportDelay.reportDelayMin.has_value());
+        EXPECT_EQ(*reportDelay.reportDelayMin, 5u);
+        ASSERT_TRUE(reportDelay.reportDelayJitterWindow.has_value());
+        EXPECT_EQ(*reportDelay.reportDelayJitterWindow, 12u);
+        ASSERT_TRUE(delayReportData.has_value());
+        EXPECT_EQ(delayReportData->delayMinMs, 200u);
+        EXPECT_EQ(delayReportData->delayJitterWindowMs, 500u);
+    }
+
+    // Only ReportDelayJitterWindow present.
+    {
+        InvokeRequestMessage::ReportDelay reportDelay;
+        std::optional<InvokeRequestMessage::DelayReportData> delayReportData;
+        EXPECT_SUCCESS(ParseReportDelays(
+            BuildInvokeRequestMessageWith([](InvokeRequestMessage::Builder & aBuilder) { aBuilder.ReportDelayJitterWindow(0); }),
+            reportDelay, delayReportData));
+        EXPECT_FALSE(reportDelay.reportDelayMin.has_value());
+        ASSERT_TRUE(reportDelay.reportDelayJitterWindow.has_value());
+        EXPECT_EQ(*reportDelay.reportDelayJitterWindow, 0u);
+        EXPECT_FALSE(delayReportData.has_value());
+    }
+
+    // None of them present.
+    {
+        InvokeRequestMessage::ReportDelay reportDelay;
+        reportDelay.reportDelayMin                                           = 1;
+        std::optional<InvokeRequestMessage::DelayReportData> delayReportData = InvokeRequestMessage::DelayReportData{ 1, 1 };
+        EXPECT_SUCCESS(ParseReportDelays(BuildInvokeRequestMessageWith([](InvokeRequestMessage::Builder & aBuilder) {}),
+                                         reportDelay, delayReportData));
+        EXPECT_FALSE(reportDelay.reportDelayMin.has_value());
+        EXPECT_FALSE(reportDelay.reportDelayJitterWindow.has_value());
+        EXPECT_FALSE(delayReportData.has_value());
+    }
+
+    // A ReportDelay field that is not an unsigned integer cannot be parsed.
+    {
+        InvokeRequestMessage::ReportDelay reportDelay;
+        std::optional<InvokeRequestMessage::DelayReportData> delayReportData;
+        EXPECT_NE(ParseReportDelays(BuildInvokeRequestMessageWith([](InvokeRequestMessage::Builder & aBuilder) {
+                                        EXPECT_SUCCESS(aBuilder.GetWriter()->PutBoolean(chip::TLV::ContextTag(4), true));
+                                    }),
+                                    reportDelay, delayReportData),
+                  CHIP_NO_ERROR);
+    }
+
+    // A DelayReportData that is not a structure cannot be parsed.
+    {
+        InvokeRequestMessage::ReportDelay reportDelay;
+        std::optional<InvokeRequestMessage::DelayReportData> delayReportData;
+        EXPECT_NE(ParseReportDelays(BuildInvokeRequestMessageWith([](InvokeRequestMessage::Builder & aBuilder) {
+                                        EXPECT_SUCCESS(
+                                            aBuilder.GetWriter()->Put(chip::TLV::ContextTag(3), static_cast<uint16_t>(200)));
+                                    }),
+                                    reportDelay, delayReportData),
+                  CHIP_NO_ERROR);
+    }
+}
+
 TEST_F(TestMessageDef, TestInvokeRequestMessageEndOfMessageReservation)
 {
     CHIP_ERROR err = CHIP_NO_ERROR;

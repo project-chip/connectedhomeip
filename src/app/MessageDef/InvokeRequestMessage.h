@@ -35,10 +35,12 @@ namespace app {
 namespace InvokeRequestMessage {
 enum class Tag : uint8_t
 {
-    kSuppressResponse = 0,
-    kTimedRequest     = 1,
-    kInvokeRequests   = 2,
-    kDelayReportData  = 3,
+    kSuppressResponse        = 0,
+    kTimedRequest            = 1,
+    kInvokeRequests          = 2,
+    kDelayReportData         = 3, // Deprecated; see DelayReportData.
+    kReportDelayMin          = 4,
+    kReportDelayJitterWindow = 5,
 };
 
 enum class DelayReportDataTag : uint8_t
@@ -47,10 +49,27 @@ enum class DelayReportDataTag : uint8_t
     kDelayJitterWindowMs = 1,
 };
 
+/**
+ * The deprecated DelayReportData field of an Invoke Request, with both values in milliseconds. ReportDelay replaces it;
+ * receivers still honor it when neither ReportDelay field is present.
+ */
 struct DelayReportData
 {
     uint16_t delayMinMs          = 0;
     uint16_t delayJitterWindowMs = 0;
+};
+
+/**
+ * The ReportDelayMin and ReportDelayJitterWindow fields of an Invoke Request, each in units of kUnitMs milliseconds. A
+ * field that is not present takes the receiver's default for it, which depends on whether the request is unicast or
+ * groupcast.
+ */
+struct ReportDelay
+{
+    static constexpr uint32_t kUnitMs = 40;
+
+    std::optional<uint16_t> reportDelayMin;
+    std::optional<uint16_t> reportDelayJitterWindow;
 };
 
 class Parser : public MessageParser
@@ -82,7 +101,12 @@ public:
     CHIP_ERROR GetInvokeRequests(InvokeRequests::Parser * const apInvokeRequests) const;
 
     /**
-     * @brief Gets the DelayReportData from the TLV structure if present.
+     * @brief Gets ReportDelayMin and ReportDelayJitterWindow, each of which is left empty if it is not present.
+     */
+    CHIP_ERROR GetReportDelay(ReportDelay & aReportDelay) const;
+
+    /**
+     * @brief Gets the deprecated DelayReportData, which is left empty if it is not present.
      */
     CHIP_ERROR GetDelayReportData(std::optional<DelayReportData> & aDelayReportData) const;
 };
@@ -113,7 +137,18 @@ public:
     InvokeRequestMessage::Builder & RequestFlags(const RequestFlagsOptions & options);
 
     /**
-     *  @brief Encode DelayReportData structure.
+     *  @brief Encode ReportDelayMin, in units of ReportDelay::kUnitMs milliseconds.
+     */
+    InvokeRequestMessage::Builder & ReportDelayMin(const uint16_t aReportDelayMin);
+
+    /**
+     *  @brief Encode ReportDelayJitterWindow, in units of ReportDelay::kUnitMs milliseconds.
+     */
+    InvokeRequestMessage::Builder & ReportDelayJitterWindow(const uint16_t aReportDelayJitterWindow);
+
+    /**
+     *  @brief Encode the deprecated DelayReportData structure. Combining it with ReportDelayMin or ReportDelayJitterWindow
+     *  is discouraged, since it makes the message larger.
      */
     InvokeRequestMessage::Builder & DelayReport(const DelayReportData & aDelayReportData);
 

@@ -33,6 +33,7 @@
 #include <lib/support/IntrusiveList.h>
 #include <lib/support/TypeTraits.h>
 #include <messaging/ExchangeContext.h>
+#include <platform/CHIPDeviceConfig.h>
 #include <platform/LockTracker.h>
 #include <protocols/interaction_model/StatusCode.h>
 #include <protocols/secure_channel/Constants.h>
@@ -334,6 +335,8 @@ Status CommandHandlerImpl::ProcessInvokeRequest(System::PacketBufferHandle && pa
     fieldErr      = invokeRequestMessage.GetTimedRequest(&mTimedRequest).NoErrorIf(CHIP_END_OF_TLV);
     VerifyOrReturnError(fieldErr == CHIP_NO_ERROR, Status::InvalidAction);
     VerifyOrReturnError(invokeRequestMessage.GetInvokeRequests(&invokeRequests) == CHIP_NO_ERROR, Status::InvalidAction);
+    InvokeRequestMessage::ReportDelay reportDelay;
+    VerifyOrReturnError(invokeRequestMessage.GetReportDelay(reportDelay) == CHIP_NO_ERROR, Status::InvalidAction);
     std::optional<InvokeRequestMessage::DelayReportData> delayReportData;
     VerifyOrReturnError(invokeRequestMessage.GetDelayReportData(delayReportData) == CHIP_NO_ERROR, Status::InvalidAction);
     VerifyOrReturnError(mTimedRequest == isTimedInvoke, Status::TimedRequestMismatch);
@@ -355,33 +358,10 @@ Status CommandHandlerImpl::ProcessInvokeRequest(System::PacketBufferHandle && pa
         mReserveSpaceForMoreChunkMessages = true;
     }
 
-    if (delayReportData.has_value())
+    // Apply the report delay before dispatching any commands, so that it is in effect before they change any attributes.
     {
-        EndpointId targetedEndpoints[kMaxTargetedEndpoints];
-        Span<EndpointId> endpointsSpan(targetedEndpoints);
-
-        // Trigger report deferral BEFORE dispatching any commands.
-        // When command handlers execute, they may synchronously modify attributes, calling SetDirty()
-        // and notifying the ReportScheduler via OnBecameReportable(). If report deferral is not applied
-        // beforehand, the scheduler evaluates next timeout as 0 ms, synchronously transitions the node
-        // to TimerFired(), and marks EngineRunScheduled = true. Once EngineRunScheduled is set,
-        // subsequent deferral calls cannot prevent the reporting engine from immediately sending the report
-        // on the next event loop iteration. Triggering report deferral here ensures the deferral window is
-        // active before any attribute mutations occur.
-        if (IsGroupRequest())
-        {
-            VerifyOrReturnError(PopulateGroupTargetedEndpoints(invokeRequests, endpointsSpan) == CHIP_NO_ERROR,
-                                Status::InvalidAction);
-        }
-        else
-        {
-            VerifyOrReturnError(PopulateTargetedEndpoints(invokeRequests, endpointsSpan) == CHIP_NO_ERROR, Status::InvalidAction);
-        }
-
-        if (!endpointsSpan.empty())
-        {
-            TriggerDelayReport(delayReportData.value(), endpointsSpan);
-        }
+        Status reportDelayStatus = ApplyReportDelay(reportDelay, delayReportData, invokeRequests);
+        VerifyOrReturnError(reportDelayStatus == Status::Success, reportDelayStatus);
     }
 
     invokeRequests.GetReader(&invokeRequestsReader);
@@ -1169,6 +1149,9 @@ void CommandHandlerImpl::TestOnlyInvokeCommandRequestWithFaultsInjected(CommandH
     VerifyOrDieWithMsg(fieldErr == CHIP_NO_ERROR, DataManagement, "DUT Failure: Invalid TimedRequest field");
     VerifyOrDieWithMsg(invokeRequestMessage.GetInvokeRequests(&invokeRequests) == CHIP_NO_ERROR, DataManagement,
                        "DUT Failure: Mandatory InvokeRequests field missing");
+    InvokeRequestMessage::ReportDelay reportDelay;
+    VerifyOrDieWithMsg(invokeRequestMessage.GetReportDelay(reportDelay) == CHIP_NO_ERROR, DataManagement,
+                       "DUT Failure: Failed to read ReportDelayMin or ReportDelayJitterWindow");
     std::optional<InvokeRequestMessage::DelayReportData> delayReportData;
     VerifyOrDieWithMsg(invokeRequestMessage.GetDelayReportData(delayReportData) == CHIP_NO_ERROR, DataManagement,
                        "DUT Failure: Failed to read DelayReportData");
@@ -1234,17 +1217,61 @@ void CommandHandlerImpl::TestOnlyInvokeCommandRequestWithFaultsInjected(CommandH
 }
 #endif // CHIP_WITH_NLFAULTINJECTION
 
-void CommandHandlerImpl::TriggerDelayReport(const InvokeRequestMessage::DelayReportData & aDelayReportData,
-                                            Span<const EndpointId> aTargetedEndpoints)
+Status CommandHandlerImpl::ApplyReportDelay(const InvokeRequestMessage::ReportDelay & aReportDelay,
+                                            const std::optional<InvokeRequestMessage::DelayReportData> & aDelayReportData,
+                                            const InvokeRequests::Parser & aInvokeRequests)
 {
-    VerifyOrReturn(mpCallback != nullptr);
+    VerifyOrReturnValue(mpCallback != nullptr, Status::Success);
 
-    uint32_t delayMs = aDelayReportData.delayMinMs;
-    if (aDelayReportData.delayJitterWindowMs > 0)
+    // Each value comes from its ReportDelay field if present, else from the deprecated DelayReportData if neither ReportDelay
+    // field is present, else from the default for how the request arrived. So a request without any of them still gets a
+    // delay: zero for unicast, which ends any active deferral, and the configured defaults for groupcast.
+    const bool isGroupRequest     = IsGroupRequest();
+    const bool useDelayReportData = aDelayReportData.has_value() && !aReportDelay.reportDelayMin.has_value() &&
+        !aReportDelay.reportDelayJitterWindow.has_value();
+    const InvokeRequestMessage::DelayReportData delayReportData =
+        aDelayReportData.value_or(InvokeRequestMessage::DelayReportData());
+    auto delayMsFor = [&](const std::optional<uint16_t> & aField, uint16_t aDelayReportDataMs, uint32_t aGroupcastDefaultMs) {
+        if (aField.has_value())
+        {
+            return InvokeRequestMessage::ReportDelay::kUnitMs * aField.value();
+        }
+        if (useDelayReportData)
+        {
+            return static_cast<uint32_t>(aDelayReportDataMs);
+        }
+        return isGroupRequest ? aGroupcastDefaultMs : 0;
+    };
+    const uint32_t delayMinMs =
+        delayMsFor(aReportDelay.reportDelayMin, delayReportData.delayMinMs, CHIP_CONFIG_GROUPCAST_REPORT_DELAY_MIN_MS);
+    const uint32_t delayJitterWindowMs = delayMsFor(aReportDelay.reportDelayJitterWindow, delayReportData.delayJitterWindowMs,
+                                                    CHIP_CONFIG_GROUPCAST_REPORT_DELAY_JITTER_WINDOW_MS);
+
+    uint32_t delayMs = delayMinMs;
+    if (delayJitterWindowMs > 0)
     {
-        delayMs += (chip::Crypto::GetRandU32() % aDelayReportData.delayJitterWindowMs);
+        delayMs += (chip::Crypto::GetRandU32() % delayJitterWindowMs);
     }
-    mpCallback->OnDelayReport(System::Clock::Milliseconds32(delayMs), aTargetedEndpoints);
+
+    // A zero delay only matters if it cuts short a deferral, so skip finding the targeted endpoints when there is none.
+    VerifyOrReturnValue(delayMs > 0 || mpCallback->IsReportDeferralActive(), Status::Success);
+
+    EndpointId targetedEndpoints[kMaxTargetedEndpoints];
+    Span<EndpointId> endpointsSpan(targetedEndpoints);
+    if (isGroupRequest)
+    {
+        VerifyOrReturnError(PopulateGroupTargetedEndpoints(aInvokeRequests, endpointsSpan) == CHIP_NO_ERROR, Status::InvalidAction);
+    }
+    else
+    {
+        VerifyOrReturnError(PopulateTargetedEndpoints(aInvokeRequests, endpointsSpan) == CHIP_NO_ERROR, Status::InvalidAction);
+    }
+
+    if (!endpointsSpan.empty())
+    {
+        mpCallback->OnDelayReport(System::Clock::Milliseconds32(delayMs), endpointsSpan);
+    }
+    return Status::Success;
 }
 
 } // namespace app

@@ -263,12 +263,8 @@ protected:
             chip::app::CommandSender::AddRequestDataParameters addRequestDataParams(mTimedInteractionTimeoutMs);
             // Using TestOnly AddRequestData to allow for an intentionally malformed request for server validation testing.
             ReturnErrorOnFailure(commandSender->TestOnlyAddRequestDataNoTimedCheck(commandPath, value, addRequestDataParams));
-            if (mDelayReportMinMs.HasValue() || mDelayReportJitterWindowMs.HasValue())
-            {
-                chip::app::InvokeRequestMessage::DelayReportData delayReportData = { mDelayReportMinMs.ValueOr(0),
-                                                                                     mDelayReportJitterWindowMs.ValueOr(0) };
-                commandSender->SetDelayReportData(delayReportData);
-            }
+            commandSender->SetReportDelay(GetReportDelay());
+            commandSender->SetDelayReportData(GetDelayReportData());
             ReturnErrorOnFailure(commandSender->SendCommandRequest(session));
             mCommandSender.push_back(std::move(commandSender));
 
@@ -300,12 +296,8 @@ protected:
         chip::app::CommandSender::AddRequestDataParameters addRequestDataParams;
         // Using TestOnly AddRequestData to allow for an intentionally malformed request for server validation testing.
         ReturnErrorOnFailure(commandSender.TestOnlyAddRequestDataNoTimedCheck(commandPath, value, addRequestDataParams));
-        if (mDelayReportMinMs.HasValue() || mDelayReportJitterWindowMs.HasValue())
-        {
-            chip::app::InvokeRequestMessage::DelayReportData delayReportData = { mDelayReportMinMs.ValueOr(0),
-                                                                                 mDelayReportJitterWindowMs.ValueOr(0) };
-            commandSender.SetDelayReportData(delayReportData);
-        }
+        commandSender.SetReportDelay(GetReportDelay());
+        commandSender.SetDelayReportData(GetDelayReportData());
 
         return commandSender.SendGroupCommandRequest(sessionHandle);
     }
@@ -389,8 +381,26 @@ protected:
         mRepeatCount               = chip::NullOptional;
         mRepeatDelayInMs           = chip::NullOptional;
         mBusyWaitForMs             = chip::NullOptional;
+        mReportDelayMin            = chip::NullOptional;
+        mReportDelayJitterWindow   = chip::NullOptional;
         mDelayReportMinMs          = chip::NullOptional;
         mDelayReportJitterWindowMs = chip::NullOptional;
+    }
+
+    chip::app::InvokeRequestMessage::ReportDelay GetReportDelay() const
+    {
+        return { mReportDelayMin.std_optional(), mReportDelayJitterWindow.std_optional() };
+    }
+
+    // The deprecated DelayReportData, sent when either of its options is given; an option that isn't given is sent as 0.
+    std::optional<chip::app::InvokeRequestMessage::DelayReportData> GetDelayReportData() const
+    {
+        if (!mDelayReportMinMs.HasValue() && !mDelayReportJitterWindowMs.HasValue())
+        {
+            return std::nullopt;
+        }
+        return chip::app::InvokeRequestMessage::DelayReportData{ mDelayReportMinMs.ValueOr(0),
+                                                                 mDelayReportJitterWindowMs.ValueOr(0) };
     }
 
     chip::Optional<uint16_t> mTimedInteractionTimeoutMs;
@@ -398,6 +408,8 @@ protected:
     chip::Optional<uint16_t> mRepeatCount;
     chip::Optional<uint16_t> mRepeatDelayInMs;
     chip::Optional<uint16_t> mBusyWaitForMs;
+    chip::Optional<uint16_t> mReportDelayMin;
+    chip::Optional<uint16_t> mReportDelayJitterWindow;
     chip::Optional<uint16_t> mDelayReportMinMs;
     chip::Optional<uint16_t> mDelayReportJitterWindowMs;
 };
