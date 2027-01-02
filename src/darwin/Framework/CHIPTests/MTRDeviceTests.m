@@ -8773,6 +8773,119 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     XCTAssertGreaterThan(values.count, 100);
 }
 
+- (void)test051_InvokesCompleteWithCancelledWhenDeviceIsRemoved
+{
+    dispatch_queue_t queue = dispatch_get_main_queue();
+
+    // No node with this ID is on the fabric, so an invoke to it waits for a session that never comes.
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(kDeviceId1 + 0x100) controller:sController];
+    MTRAttributePath * onOffPath = [MTRAttributePath attributePathWithEndpointID:@(1)
+                                                                       clusterID:@(MTRClusterIDTypeOnOffID)
+                                                                     attributeID:@(MTRAttributeIDTypeClusterOnOffAttributeOnOffID)];
+
+    // Completions record their error and the test checks it after waiting: a completion that comes after the test ends
+    // must not call XCTAssert.
+    __block NSError * pendingInvokeError;
+    __block NSError * laterInvokeError;
+    XCTestExpectation * pendingInvokeCompleted = [self expectationWithDescription:@"Invoke pending at removal completed"];
+    [device invokeCommandWithEndpointID:@(1)
+                              clusterID:@(MTRClusterIDTypeOnOffID)
+                              commandID:@(MTRCommandIDTypeClusterOnOffCommandOnID)
+                          commandFields:@{ MTRTypeKey : MTRStructureValueType, MTRValueKey : @[] }
+                         expectedValues:@[ @{
+                             MTRAttributePathKey : onOffPath,
+                             MTRDataKey : @ { MTRTypeKey : MTRBooleanValueType, MTRValueKey : @(YES) },
+                         } ]
+                  expectedValueInterval:@(60000)
+                     timedInvokeTimeout:nil
+                                  queue:queue
+                             completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+                                 pendingInvokeError = error;
+                                 [pendingInvokeCompleted fulfill];
+                             }];
+    XCTAssertNotNil([device readAttributeWithEndpointID:onOffPath.endpoint
+                                              clusterID:onOffPath.cluster
+                                            attributeID:onOffPath.attribute
+                                                 params:nil]);
+
+    [sController removeDevice:device];
+
+    XCTestExpectation * laterInvokeCompleted = [self expectationWithDescription:@"Invoke issued after removal completed"];
+    [device invokeCommandWithEndpointID:@(1)
+                              clusterID:@(MTRClusterIDTypeOnOffID)
+                              commandID:@(MTRCommandIDTypeClusterOnOffCommandOffID)
+                          commandFields:@{ MTRTypeKey : MTRStructureValueType, MTRValueKey : @[] }
+                         expectedValues:nil
+                  expectedValueInterval:nil
+                     timedInvokeTimeout:nil
+                                  queue:queue
+                             completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+                                 laterInvokeError = error;
+                                 [laterInvokeCompleted fulfill];
+                             }];
+
+    [self waitForExpectations:@[ pendingInvokeCompleted, laterInvokeCompleted ] timeout:kTimeoutInSeconds];
+    XCTAssertEqualObjects(pendingInvokeError.domain, MTRErrorDomain);
+    XCTAssertEqual(pendingInvokeError.code, MTRErrorCodeCancelled);
+    XCTAssertEqualObjects(laterInvokeError.domain, MTRErrorDomain);
+    XCTAssertEqual(laterInvokeError.code, MTRErrorCodeCancelled);
+
+    // The cancelled invoke's expected value is gone.
+    XCTAssertNil([device readAttributeWithEndpointID:onOffPath.endpoint
+                                           clusterID:onOffPath.cluster
+                                         attributeID:onOffPath.attribute
+                                              params:nil]);
+}
+
+- (void)test052_CancelledInvokeCompletesOnceWhenItsResponseArrivesLater
+{
+    dispatch_queue_t queue = dispatch_get_main_queue();
+
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(kDeviceId1) controller:sController];
+
+    // Hold the device queue so the invoke's ready handler and then its cancel handler run there in that order: the
+    // invoke is sent, the cancel completes it, and the device's response arrives after the cancel.
+    dispatch_semaphore_t holdDeviceQueue = dispatch_semaphore_create(0);
+    dispatch_async(device.queue, ^{
+        dispatch_semaphore_wait(holdDeviceQueue, DISPATCH_TIME_FOREVER);
+    });
+
+    // The completion records what it got and the test checks it after waiting, so a second completion after the test
+    // ends is counted rather than calling XCTAssert.
+    XCTestExpectation * invokeCompleted = [self expectationWithDescription:@"Invoke completed"];
+    __block NSUInteger completionCount = 0;
+    __block NSError * firstError;
+    [device invokeCommandWithEndpointID:@(1)
+                              clusterID:@(MTRClusterIDTypeOnOffID)
+                              commandID:@(MTRCommandIDTypeClusterOnOffCommandToggleID)
+                          commandFields:@{ MTRTypeKey : MTRStructureValueType, MTRValueKey : @[] }
+                         expectedValues:nil
+                  expectedValueInterval:nil
+                     timedInvokeTimeout:nil
+                                  queue:queue
+                             completion:^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+                                 if (completionCount++ == 0) {
+                                     firstError = error;
+                                     [invokeCompleted fulfill];
+                                 }
+                             }];
+
+    [sController removeDevice:device];
+    dispatch_semaphore_signal(holdDeviceQueue);
+
+    [self waitForExpectations:@[ invokeCompleted ] timeout:kTimeoutInSeconds];
+    XCTAssertEqualObjects(firstError.domain, MTRErrorDomain);
+    XCTAssertEqual(firstError.code, MTRErrorCodeCancelled);
+
+    // Give the device's response time to arrive; it must not complete the invoke a second time.
+    XCTestExpectation * responseWindow = [self expectationWithDescription:@"Response window"];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t) (2 * NSEC_PER_SEC)), queue, ^{
+        [responseWindow fulfill];
+    });
+    [self waitForExpectations:@[ responseWindow ] timeout:kTimeoutInSeconds];
+    XCTAssertEqual(completionCount, 1);
+}
+
 @end
 
 @interface MTRDeviceResubscriptionTimerTests : MTRTestCase
