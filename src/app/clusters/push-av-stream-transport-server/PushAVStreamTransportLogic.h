@@ -93,11 +93,14 @@ public:
     {
         PushAvStreamTransportServerLogic * instance;
         uint16_t connectionID;
+        /// When the ExpiryTime elapses.
+        System::Clock::Timestamp expiry = System::Clock::kZero;
     };
 
     /**
      * Timer callback that deallocates the transport in the PushAVStreamTransportDeallocateCallbackContext when its
-     * ExpiryTime elapses. Public so tests can run it without waiting for the timer.
+     * ExpiryTime elapses. Starts the timer again if the ExpiryTime has not elapsed yet, or if the delegate could not
+     * deallocate the transport. Public so tests can run it without waiting for the timer.
      */
     static void PushAVStreamTransportDeallocateCallback(chip::System::Layer *, void * callbackContext);
 
@@ -274,14 +277,18 @@ private:
 
     Protocols::InteractionModel::Status CheckPrivacyModes(Globals::StreamUsageEnum streamUsage);
 
+    /// Stores that the delegate has set the transport inactive, and reports the change of CurrentConnections.
+    void StoreInactiveTransportStatus(uint16_t connectionID);
+
     /**
-     * @brief Schedule deallocate with a given timeout
+     * @brief Applies the ExpiryTime of a connection. Counts from this call, and replaces an earlier ExpiryTime.
      *
-     * @param connectionID    ID of the connection to deallocate
-     * @param timeoutSec      timeout in seconds
-     * @return               CHIP_ERROR code indicating the result of the operation
+     * @param connectionID    ID of the connection to deallocate once the ExpiryTime elapses
+     * @param expiryTime      ExpiryTime in seconds. Without a value the connection does not expire.
      */
-    CHIP_ERROR ScheduleTransportDeallocate(uint16_t connectionID, uint32_t timeoutSec);
+    void UpdateExpiryTimer(uint16_t connectionID, const Optional<uint32_t> & expiryTime);
+
+    void StartExpiryTimer(PushAVStreamTransportDeallocateCallbackContext & context, System::Clock::Timestamp delay);
 
     /**
      * @brief Validates the provided URL.

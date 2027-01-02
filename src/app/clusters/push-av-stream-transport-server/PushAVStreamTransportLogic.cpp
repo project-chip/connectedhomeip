@@ -40,6 +40,11 @@
 static constexpr uint16_t kMaxConnectionId = 65535; // This is also invalid connectionID
 static constexpr uint16_t kMaxEndpointId   = 65534;
 
+// Longest time for which the expiry timer is started at once.
+static constexpr chip::System::Clock::Seconds32 kMaxExpiryTimerDelay{ 24 * 60 * 60 };
+// Time until the next attempt to deallocate an expired transport, if the delegate could not deallocate it.
+static constexpr chip::System::Clock::Seconds32 kExpiryRetryDelay{ 10 };
+
 using namespace chip;
 using namespace chip::app;
 using namespace chip::app::Clusters;
@@ -101,6 +106,16 @@ CHIP_ERROR PushAvStreamTransportServerLogic::Init(AttributePersistenceProvider &
     LogErrorOnFailure(LoadCurrentConnections());
     RemoveConnectionsForMissingFabrics(fabricTable);
     RaiseTLSEndpointReferenceCounts();
+
+    // The time of the allocation is not stored, so the ExpiryTime of a restored connection starts again.
+    for (const TransportConfigurationStorage & connection : mCurrentConnections)
+    {
+        auto options = connection.GetTransportOptionsPtr();
+        if (options != nullptr)
+        {
+            UpdateExpiryTimer(connection.connectionID, options->expiryTime);
+        }
+    }
 
     if (mDelegate != nullptr)
     {
@@ -447,31 +462,65 @@ uint16_t PushAvStreamTransportServerLogic::GenerateConnectionID()
 
 void PushAvStreamTransportServerLogic::PushAVStreamTransportDeallocateCallback(System::Layer *, void * callbackContext)
 {
-    PushAVStreamTransportDeallocateCallbackContext * transportDeallocateContext =
-        static_cast<PushAVStreamTransportDeallocateCallbackContext *>((callbackContext));
+    auto & context        = *static_cast<PushAVStreamTransportDeallocateCallbackContext *>(callbackContext);
+    auto & logic          = *context.instance;
+    uint16_t connectionID = context.connectionID;
 
-    uint16_t connectionID = transportDeallocateContext->connectionID;
+    System::Clock::Timestamp now = System::SystemClock().GetMonotonicTimestamp();
+    if (now < context.expiry)
+    {
+        logic.StartExpiryTimer(context, context.expiry - now);
+        return;
+    }
 
     // Call the delegate
-    auto delegateStatus = Protocols::InteractionModel::ClusterStatusCode(
-        transportDeallocateContext->instance->mDelegate->DeallocatePushTransport(connectionID));
-
-    if (delegateStatus.IsSuccess())
+    Status status = Status::Failure;
+    if (logic.mDelegate != nullptr)
     {
-        ChipLogProgress(Zcl, "Push AV Stream Transport Deallocate timer expired. %s", "Deallocating");
-
-        // Remove connection from CurrentConnections
-        CHIP_ERROR err = transportDeallocateContext->instance->RemoveStreamTransportConnection(connectionID);
-        if (err != CHIP_NO_ERROR)
+        status = logic.mDelegate->DeallocatePushTransport(connectionID);
+        if (status == Status::Busy)
         {
-            ChipLogError(Zcl, "Failed to remove transport connection: %" CHIP_ERROR_FORMAT, err.Format());
+            // The transport is uploading. Setting it inactive stops the upload, so that deallocation is not refused.
+            if (logic.mDelegate->SetTransportStatus({ connectionID }, TransportStatusEnum::kInactive) == Status::Success)
+            {
+                logic.StoreInactiveTransportStatus(connectionID);
+            }
+            else
+            {
+                ChipLogError(Zcl, "Push AV Stream Transport[ep=%d]: Failed to set expired connection %u inactive",
+                             logic.mEndpointId, connectionID);
+            }
+            status = logic.mDelegate->DeallocatePushTransport(connectionID);
         }
-        transportDeallocateContext->instance->RemoveTimerAppState(connectionID);
     }
-    else
+
+    if (status != Status::Success)
     {
-        ChipLogError(Zcl, "Push AV Stream Transport Deallocate timer expired. %s", "Deallocation Failed");
+        ChipLogError(Zcl, "Push AV Stream Transport[ep=%d]: Failed to deallocate expired connection %u: %u, trying again later",
+                     logic.mEndpointId, connectionID, to_underlying(status));
+        logic.StartExpiryTimer(context, kExpiryRetryDelay);
+        return;
     }
+
+    ChipLogProgress(Zcl, "Push AV Stream Transport Deallocate timer expired. %s", "Deallocating");
+
+    // Remove connection from CurrentConnections
+    CHIP_ERROR err = logic.RemoveStreamTransportConnection(connectionID);
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(Zcl, "Failed to remove transport connection: %" CHIP_ERROR_FORMAT, err.Format());
+    }
+    logic.RemoveTimerAppState(connectionID); // Deletes the context
+}
+
+void PushAvStreamTransportServerLogic::StoreInactiveTransportStatus(uint16_t connectionID)
+{
+    TransportConfigurationStorage * connection = FindStreamTransportConnection(connectionID);
+    VerifyOrReturn(connection != nullptr && connection->transportStatus != TransportStatusEnum::kInactive);
+
+    connection->transportStatus = TransportStatusEnum::kInactive;
+    LogErrorOnFailure(StoreCurrentConnections());
+    mCluster->ReportAttributeChange(PushAvStreamTransport::Attributes::CurrentConnections::Id);
 }
 
 bool PushAvStreamTransportServerLogic::ValidateUrl(const std::string & url)
@@ -538,34 +587,44 @@ bool PushAvStreamTransportServerLogic::ValidateUrl(const std::string & url)
     return true;
 }
 
-CHIP_ERROR PushAvStreamTransportServerLogic::ScheduleTransportDeallocate(uint16_t connectionID, uint32_t timeoutSec)
+void PushAvStreamTransportServerLogic::UpdateExpiryTimer(uint16_t connectionID, const Optional<uint32_t> & expiryTime)
 {
-    uint32_t timeoutMs = timeoutSec * MILLISECOND_TICKS_PER_SECOND;
-
-    std::shared_ptr<PushAVStreamTransportDeallocateCallbackContext> transportDeallocateContext{ new (
-        std::nothrow) PushAVStreamTransportDeallocateCallbackContext{ this, connectionID } };
-
-    if (transportDeallocateContext == nullptr)
+    if (!expiryTime.HasValue())
     {
-        ChipLogError(Zcl, "Failed to allocate memory for deallocate context");
-        return CHIP_ERROR_NO_MEMORY;
+        RemoveTimerAppState(connectionID);
+        return;
     }
 
-    CHIP_ERROR err = DeviceLayer::SystemLayer().StartTimer(chip::System::Clock::Milliseconds32(timeoutMs),
-                                                           PushAVStreamTransportDeallocateCallback,
-                                                           static_cast<void *>(transportDeallocateContext.get()));
-
-    if (err != CHIP_NO_ERROR)
+    auto it = std::find_if(mTimerContexts.begin(), mTimerContexts.end(),
+                           [connectionID](const auto & context) { return context->connectionID == connectionID; });
+    std::shared_ptr<PushAVStreamTransportDeallocateCallbackContext> context;
+    if (it != mTimerContexts.end())
     {
-        ChipLogError(Zcl, "Failed to schedule deallocate: timeout=%" PRIu32 ", status=%" CHIP_ERROR_FORMAT, timeoutSec,
-                     err.Format());
+        context = *it;
     }
     else
     {
-        mTimerContexts.push_back(transportDeallocateContext);
+        context.reset(new (std::nothrow) PushAVStreamTransportDeallocateCallbackContext{ this, connectionID });
+        VerifyOrReturn(context != nullptr, ChipLogError(Zcl, "Failed to allocate memory for deallocate context"));
+        mTimerContexts.push_back(context);
     }
 
-    return err;
+    System::Clock::Timestamp delay = System::Clock::Seconds32(expiryTime.Value());
+    context->expiry                = System::SystemClock().GetMonotonicTimestamp() + delay;
+    StartExpiryTimer(*context, delay);
+}
+
+void PushAvStreamTransportServerLogic::StartExpiryTimer(PushAVStreamTransportDeallocateCallbackContext & context,
+                                                        System::Clock::Timestamp delay)
+{
+    // A longer ExpiryTime does not fit into a timer, so the callback starts the timer again until it elapses.
+    auto timeout =
+        std::chrono::duration_cast<System::Clock::Timeout>(std::min<System::Clock::Timestamp>(delay, kMaxExpiryTimerDelay));
+    CHIP_ERROR err = DeviceLayer::SystemLayer().StartTimer(timeout, PushAVStreamTransportDeallocateCallback, &context);
+    if (err != CHIP_NO_ERROR)
+    {
+        ChipLogError(Zcl, "Failed to start expiry timer of connection %u: %" CHIP_ERROR_FORMAT, context.connectionID, err.Format());
+    }
 }
 
 Status PushAvStreamTransportServerLogic::ValidateIncomingTransportOptions(
@@ -1364,10 +1423,7 @@ PushAvStreamTransportServerLogic::HandleAllocatePushTransport(CommandHandler & h
         response.transportConfiguration = outTransportConfiguration;
 
         // ExpiryTime Handling
-        if (transportOptions.expiryTime.HasValue())
-        {
-            TEMPORARY_RETURN_IGNORED ScheduleTransportDeallocate(connectionID, transportOptions.expiryTime.Value());
-        }
+        UpdateExpiryTimer(connectionID, transportOptions.expiryTime);
 
         handler.AddResponse(commandPath, response);
     }
@@ -1547,6 +1603,7 @@ PushAvStreamTransportServerLogic::HandleModifyPushTransport(CommandHandler & han
         }
         else
         {
+            UpdateExpiryTimer(connectionID, transportOptions.expiryTime);
             mCluster->ReportAttributeChange(PushAvStreamTransport::Attributes::CurrentConnections::Id);
         }
     }
