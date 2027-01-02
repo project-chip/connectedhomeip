@@ -25,6 +25,8 @@
 #include <app/clusters/content-control-server/content-control-server.h>
 
 #include <app-common/zap-generated/cluster-objects.h>
+#include <app/AttributeAccessInterface.h>
+#include <app/AttributeAccessInterfaceRegistry.h>
 #include <app/CommandHandler.h>
 #include <app/ConcreteCommandPath.h>
 #include <app/EventLogging.h>
@@ -86,6 +88,34 @@ bool isDelegateNull(Delegate * delegate, EndpointId endpoint)
     }
     return false;
 }
+
+class ContentControlAttrAccess : public app::AttributeAccessInterface
+{
+public:
+    ContentControlAttrAccess() : app::AttributeAccessInterface(Optional<EndpointId>::Missing(), ContentControl::Id) {}
+
+    CHIP_ERROR Read(const app::ConcreteReadAttributePath & aPath, app::AttributeValueEncoder & aEncoder) override
+    {
+        switch (aPath.mAttributeId)
+        {
+        case Attributes::OnDemandRatings::Id: {
+            Delegate * delegate = GetDelegate(aPath.mEndpointId);
+            return delegate == nullptr ? aEncoder.EncodeEmptyList() : delegate->HandleGetOnDemandRatings(aEncoder);
+        }
+        case Attributes::ScheduledContentRatings::Id: {
+            Delegate * delegate = GetDelegate(aPath.mEndpointId);
+            return delegate == nullptr ? aEncoder.EncodeEmptyList() : delegate->HandleGetScheduledContentRatings(aEncoder);
+        }
+        default:
+            break;
+        }
+
+        return CHIP_NO_ERROR;
+    }
+};
+
+ContentControlAttrAccess gContentControlAttrAccess;
+
 } // namespace
 
 namespace chip {
@@ -415,5 +445,12 @@ exit:
 // -----------------------------------------------------------------------------
 // Plugin initialization
 
-void MatterContentControlPluginServerInitCallback() {}
-void MatterContentControlPluginServerShutdownCallback() {}
+void MatterContentControlPluginServerInitCallback()
+{
+    chip::app::AttributeAccessInterfaceRegistry::Instance().Register(&gContentControlAttrAccess);
+}
+
+void MatterContentControlPluginServerShutdownCallback()
+{
+    chip::app::AttributeAccessInterfaceRegistry::Instance().Unregister(&gContentControlAttrAccess);
+}

@@ -37,9 +37,16 @@ public:
     bool HandleRenameInput(const uint8_t index, const chip::CharSpan & name) override;
     char * Data(uint8_t index) { return mCharDataBuffer[index]; }
 
+    void SetEndpointId(chip::EndpointId endpoint) { mEndpointId = endpoint; }
+
 protected:
     uint8_t mCurrentInput;
     std::vector<chip::app::Clusters::MediaInput::Structs::InputInfoStruct::Type> mInputs;
     // Magic numbers are here on purpose, please allocate memory
     char mCharDataBuffer[10][32];
+
+private:
+    void SetCurrentInput(uint8_t currentInput);
+
+    chip::EndpointId mEndpointId = chip::kInvalidEndpointId;
 };

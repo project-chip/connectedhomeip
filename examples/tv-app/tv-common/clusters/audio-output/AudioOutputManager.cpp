@@ -18,6 +18,7 @@
 
 #include "AudioOutputManager.h"
 
+#include <app/reporting/reporting.h>
 #include <lib/support/Span.h>
 
 using namespace chip::app;
@@ -88,9 +89,17 @@ bool AudioOutputManager::HandleSelectOutput(const uint8_t & index)
         if (output.index == index)
         {
             audioOutputSelected = true;
-            mCurrentOutput      = index;
+            SetCurrentOutput(index);
         }
     }
 
     return audioOutputSelected;
+}
+
+void AudioOutputManager::SetCurrentOutput(uint8_t currentOutput)
+{
+    VerifyOrReturn(mCurrentOutput != currentOutput);
+
+    mCurrentOutput = currentOutput;
+    MatterReportingAttributeChangeCallback(mEndpointId, Id, Attributes::CurrentOutput::Id);
 }
