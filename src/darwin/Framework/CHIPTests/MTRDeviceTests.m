@@ -8748,6 +8748,296 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     XCTAssertEqual(linesMatching(defaultLines, reportLineWithDescription).count, 0);
 }
 
+- (NSArray<NSDictionary<NSString *, id> *> *)_attributeErrorReportForPath:(MTRAttributePath *)path code:(NSInteger)code
+{
+    return @[ @{
+        MTRAttributePathKey : path,
+        MTRErrorKey : [NSError errorWithDomain:MTRInteractionErrorDomain code:code userInfo:nil],
+    } ];
+}
+
+- (NSArray<NSDictionary<NSString *, id> *> *)_attributeValueReportForPath:(MTRAttributePath *)path value:(NSUInteger)value
+{
+    return @[ @{
+        MTRAttributePathKey : path,
+        MTRDataKey : @ { MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : @(value) },
+    } ];
+}
+
+// The first error for a path logs at error level. Further errors for the path log at detail level and are counted in
+// the report summary until a data value for the path, or an error that purges a cached or expected value.
+- (void)test049g_RepeatedAttributeErrorLogsAtErrorLevelOnceUntilAValue
+{
+    dispatch_queue_t queue = dispatch_get_main_queue();
+
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(kDeviceId1) controller:sController];
+    __auto_type * delegate = [[MTRDeviceTestDelegateWithSubscriptionSetupOverride alloc] init];
+    delegate.skipSetupSubscription = YES;
+    [device setDelegate:delegate queue:queue];
+
+    __auto_type * path = [MTRAttributePath attributePathWithEndpointID:@(1) clusterID:@(MTRClusterIDTypeUnitTestingID) attributeID:@(0x4001)];
+    __auto_type * otherPath = [MTRAttributePath attributePathWithEndpointID:@(1) clusterID:@(MTRClusterIDTypeUnitTestingID) attributeID:@(0x4002)];
+    NSString * deviceTag = [NSString stringWithFormat:@"%p", device];
+    // The report summary line names the device by node ID rather than by its description.
+    NSString * nodeTag = [NSString stringWithFormat:@"node 0x%016llX", device.nodeID.unsignedLongLongValue];
+    NSString * errorLineTag = [NSString stringWithFormat:@"report %@ error", path];
+    NSString * otherErrorLineTag = [NSString stringWithFormat:@"report %@ error", otherPath];
+
+    __block os_unfair_lock linesLock = OS_UNFAIR_LOCK_INIT;
+    NSMutableArray<NSString *> * errorLines = [NSMutableArray array];
+    NSMutableArray<NSString *> * otherLines = [NSMutableArray array];
+    NSMutableArray<NSString *> * detailLines = [NSMutableArray array];
+    MTRSetLogCallback(MTRLogTypeDetail, ^(MTRLogType type, NSString * moduleName, NSString * message) {
+        if (![message containsString:deviceTag] && ![message containsString:nodeTag]) {
+            return;
+        }
+        os_unfair_lock_lock(&linesLock);
+        [(type == MTRLogTypeError ? errorLines : otherLines) addObject:message];
+        if (type == MTRLogTypeDetail) {
+            [detailLines addObject:message];
+        }
+        os_unfair_lock_unlock(&linesLock);
+    });
+    [self addTeardownBlock:^{
+        MTRSetLogCallback(MTRLogTypeError, nil);
+    }];
+
+    __block NSUInteger deliveredErrors = 0;
+    delegate.onAttributeDataReceived = ^(NSArray<NSDictionary<NSString *, id> *> * data) {
+        for (NSDictionary<NSString *, id> * item in data) {
+            if (item[MTRErrorKey] != nil) {
+                deliveredErrors++;
+            }
+        }
+    };
+
+    NSUInteger (^count)(NSArray<NSString *> *, NSString *) = ^(NSArray<NSString *> * lines, NSString * text) {
+        os_unfair_lock_lock(&linesLock);
+        NSUInteger matching = [lines filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF CONTAINS %@", text]].count;
+        os_unfair_lock_unlock(&linesLock);
+        return matching;
+    };
+    void (^clearLines)(void) = ^{
+        os_unfair_lock_lock(&linesLock);
+        [errorLines removeAllObjects];
+        [otherLines removeAllObjects];
+        [detailLines removeAllObjects];
+        os_unfair_lock_unlock(&linesLock);
+        deliveredErrors = 0;
+    };
+    void (^inject)(NSArray<NSDictionary<NSString *, id> *> *, BOOL) = ^(NSArray<NSDictionary<NSString *, id> *> * report, BOOL fromSubscription) {
+        XCTestExpectation * reportEnd = [self expectationWithDescription:@"report end"];
+        delegate.onReportEnd = ^{
+            [reportEnd fulfill];
+        };
+        [device unitTestInjectAttributeReport:report fromSubscription:fromSubscription];
+        [self waitForExpectations:@[ reportEnd ] timeout:kTimeoutInSeconds];
+        delegate.onReportEnd = ^{
+        };
+    };
+    void (^expectLevel)(NSString *, NSUInteger, NSUInteger) = ^(NSString * step, NSUInteger errorLevel, NSUInteger detailLevel) {
+        XCTAssertEqual(count(errorLines, errorLineTag), errorLevel, @"%@: error-level lines", step);
+        XCTAssertEqual(count(detailLines, errorLineTag), detailLevel, @"%@: detail-level lines", step);
+        // An unchanged repeat is neither logged at error level nor delivered.
+        XCTAssertEqual(deliveredErrors, errorLevel, @"%@: errors delivered to the delegate", step);
+    };
+
+    clearLines();
+    inject([self _attributeErrorReportForPath:path code:MTRInteractionErrorCodeUnsupportedAttribute], YES);
+    expectLevel(@"first error", 1, 0);
+
+    clearLines();
+    inject([self _attributeErrorReportForPath:path code:MTRInteractionErrorCodeUnsupportedAttribute], YES);
+    expectLevel(@"identical repeat", 0, 1);
+    XCTAssertEqual(count(otherLines, @"0 values, 1 errors, 0 same as read cache, 0 expected value still present, 0 no data, 1 repeated errors"), 1);
+
+    // A read shares the error state with the subscription.
+    clearLines();
+    inject([self _attributeErrorReportForPath:path code:MTRInteractionErrorCodeUnsupportedAttribute], NO);
+    expectLevel(@"identical repeat from a read", 0, 1);
+
+    clearLines();
+    inject([self _attributeErrorReportForPath:otherPath code:MTRInteractionErrorCodeUnsupportedAttribute], YES);
+    XCTAssertEqual(count(errorLines, otherErrorLineTag), 1, @"another path has its own error state");
+    XCTAssertEqual(count(errorLines, errorLineTag), 0);
+
+    // A different error while the path is in the error state is still a repeat.
+    clearLines();
+    inject([self _attributeErrorReportForPath:path code:MTRInteractionErrorCodeFailure], YES);
+    expectLevel(@"changed error code", 0, 1);
+
+    clearLines();
+    inject(@[ @{
+        MTRAttributePathKey : path,
+        MTRErrorKey : [NSError errorWithDomain:MTRErrorDomain code:MTRInteractionErrorCodeFailure userInfo:nil],
+    } ],
+        YES);
+    expectLevel(@"changed error domain", 0, 1);
+    XCTAssertTrue([device unitTestIsAttributePathInErrorState:path], @"the path is in the error state before the data value");
+
+    // Check the error state directly, since the value the data report caches makes the next error purge something and
+    // log at error level either way.
+    inject([self _attributeValueReportForPath:path value:5], YES);
+    XCTAssertFalse([device unitTestIsAttributePathInErrorState:path], @"a data value takes the path out of the error state");
+
+    // A data value changes only its own path's error state.
+    clearLines();
+    inject([self _attributeErrorReportForPath:otherPath code:MTRInteractionErrorCodeUnsupportedAttribute], YES);
+    XCTAssertEqual(count(errorLines, otherErrorLineTag), 0, @"another path's repeat after a data value: error-level lines");
+    XCTAssertEqual(count(detailLines, otherErrorLineTag), 1, @"another path's repeat after a data value: detail-level lines");
+
+    clearLines();
+    inject([self _attributeErrorReportForPath:path code:MTRInteractionErrorCodeFailure], YES);
+    expectLevel(@"after a data value", 1, 0);
+
+    // Repeat once more, then make the next repeat purge an expected value.
+    inject([self _attributeErrorReportForPath:path code:MTRInteractionErrorCodeFailure], YES);
+    uint64_t expectedValueID = 0;
+    [device setExpectedValues:@[ @{
+        MTRAttributePathKey : path,
+        MTRDataKey : @ { MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : @(7) },
+    } ]
+        expectedValueInterval:@(60000)
+              expectedValueID:&expectedValueID];
+    [device unitTestSyncRunOnDeviceQueue:^ {}];
+    clearLines();
+    inject([self _attributeErrorReportForPath:path code:MTRInteractionErrorCodeFailure], YES);
+    XCTAssertEqual(count(errorLines, errorLineTag), 1, @"repeat that purges an expected value");
+    XCTAssertEqual(count(otherLines, errorLineTag), 0, @"repeat that purges an expected value");
+}
+
+// After an attribute error is delivered for a path, further errors for it are not delivered until a data value for the
+// path is.
+- (void)test049i_RepeatedAttributeErrorIsDeliveredOnceUntilAValue
+{
+    dispatch_queue_t queue = dispatch_get_main_queue();
+
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(kDeviceId1) controller:sController];
+    __auto_type * delegate = [[MTRDeviceTestDelegateWithSubscriptionSetupOverride alloc] init];
+    delegate.skipSetupSubscription = YES;
+    [device setDelegate:delegate queue:queue];
+
+    __auto_type * path = [MTRAttributePath attributePathWithEndpointID:@(1) clusterID:@(MTRClusterIDTypeUnitTestingID) attributeID:@(0x4004)];
+
+    __block NSUInteger deliveredErrors = 0;
+    __block NSUInteger deliveredValues = 0;
+    delegate.onAttributeDataReceived = ^(NSArray<NSDictionary<NSString *, id> *> * data) {
+        for (NSDictionary<NSString *, id> * item in data) {
+            if (![item[MTRAttributePathKey] isEqual:path]) {
+                continue;
+            }
+            if (item[MTRErrorKey] != nil) {
+                deliveredErrors++;
+            } else {
+                deliveredValues++;
+            }
+        }
+    };
+    void (^inject)(NSArray<NSDictionary<NSString *, id> *> *) = ^(NSArray<NSDictionary<NSString *, id> *> * report) {
+        XCTestExpectation * reportEnd = [self expectationWithDescription:@"report end"];
+        delegate.onReportEnd = ^{
+            [reportEnd fulfill];
+        };
+        [device unitTestInjectAttributeReport:report fromSubscription:YES];
+        [self waitForExpectations:@[ reportEnd ] timeout:kTimeoutInSeconds];
+        delegate.onReportEnd = ^{
+        };
+    };
+    void (^expectDelivered)(NSString *, NSArray<NSDictionary<NSString *, id> *> *, NSUInteger) = ^(NSString * step, NSArray<NSDictionary<NSString *, id> *> * report, NSUInteger expected) {
+        deliveredErrors = 0;
+        inject(report);
+        XCTAssertEqual(deliveredErrors, expected, @"%@: errors delivered to the delegate", step);
+    };
+
+    NSArray * unsupported = [self _attributeErrorReportForPath:path code:MTRInteractionErrorCodeUnsupportedAttribute];
+    NSArray * failure = [self _attributeErrorReportForPath:path code:MTRInteractionErrorCodeFailure];
+
+    expectDelivered(@"first error", unsupported, 1);
+    expectDelivered(@"same error again", unsupported, 0);
+    expectDelivered(@"changed error", failure, 0);
+    expectDelivered(@"changed error again", failure, 0);
+
+    deliveredValues = 0;
+    inject([self _attributeValueReportForPath:path value:5]);
+    XCTAssertEqual(deliveredValues, 1, @"a data value is delivered");
+    expectDelivered(@"same error after a data value", failure, 1);
+}
+
+// A delivered expected value takes the path out of the error state, so after it expires with nothing in the read cache,
+// the error it replaced is delivered again.
+- (void)test049j_AttributeErrorIsDeliveredAgainAfterAnExpectedValueExpires
+{
+    dispatch_queue_t queue = dispatch_get_main_queue();
+
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(kDeviceId1) controller:sController];
+    __auto_type * delegate = [[MTRDeviceTestDelegateWithSubscriptionSetupOverride alloc] init];
+    delegate.skipSetupSubscription = YES;
+    [device setDelegate:delegate queue:queue];
+
+    __auto_type * path = [MTRAttributePath attributePathWithEndpointID:@(1) clusterID:@(MTRClusterIDTypeUnitTestingID) attributeID:@(0x4005)];
+
+    __block NSUInteger deliveredErrors = 0;
+    __block NSUInteger deliveredValues = 0;
+    delegate.onAttributeDataReceived = ^(NSArray<NSDictionary<NSString *, id> *> * data) {
+        for (NSDictionary<NSString *, id> * item in data) {
+            if (![item[MTRAttributePathKey] isEqual:path]) {
+                continue;
+            }
+            if (item[MTRErrorKey] != nil) {
+                deliveredErrors++;
+            } else {
+                deliveredValues++;
+            }
+        }
+    };
+    void (^inject)(NSArray<NSDictionary<NSString *, id> *> *) = ^(NSArray<NSDictionary<NSString *, id> *> * report) {
+        XCTestExpectation * reportEnd = [self expectationWithDescription:@"report end"];
+        delegate.onReportEnd = ^{
+            [reportEnd fulfill];
+        };
+        [device unitTestInjectAttributeReport:report fromSubscription:YES];
+        [self waitForExpectations:@[ reportEnd ] timeout:kTimeoutInSeconds];
+        delegate.onReportEnd = ^{
+        };
+    };
+    void (^flushDelegateQueue)(void) = ^{
+        XCTestExpectation * flushed = [self expectationWithDescription:@"delegate queue flushed"];
+        dispatch_async(queue, ^{
+            [flushed fulfill];
+        });
+        [self waitForExpectations:@[ flushed ] timeout:kTimeoutInSeconds];
+    };
+
+    NSArray * failure = [self _attributeErrorReportForPath:path code:MTRInteractionErrorCodeFailure];
+
+    inject(failure);
+    XCTAssertEqual(deliveredErrors, 1, @"first error");
+
+    // The expected value is delivered and expires with nothing in the read cache, so no value replaces it.
+    uint64_t expectedValueID = 0;
+    [device setExpectedValues:@[ @{
+        MTRAttributePathKey : path,
+        MTRDataKey : @ { MTRTypeKey : MTRUnsignedIntegerValueType, MTRValueKey : @(7) },
+    } ]
+        expectedValueInterval:@(100)
+              expectedValueID:&expectedValueID];
+    flushDelegateQueue();
+    XCTAssertEqual(deliveredValues, 1, @"the expected value is delivered");
+
+    XCTestExpectation * expired = [self expectationWithDescription:@"expected value expired"];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t) (1 * NSEC_PER_SEC)), queue, ^{
+        [expired fulfill];
+    });
+    [self waitForExpectations:@[ expired ] timeout:kTimeoutInSeconds];
+    [device unitTestSyncRunOnDeviceQueue:^ {}];
+    flushDelegateQueue();
+    XCTAssertEqual(deliveredValues, 1, @"expiry with an empty read cache delivers no value");
+
+    deliveredErrors = 0;
+    inject(failure);
+    XCTAssertEqual(deliveredErrors, 1, @"the error after the expected value is delivered");
+}
+
 - (void)test050_readAttributePaths_withWildCardPath
 {
     __auto_type * device = [MTRDevice deviceWithNodeID:kDeviceId1 deviceController:sController];
