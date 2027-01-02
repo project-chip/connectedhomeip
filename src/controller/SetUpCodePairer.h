@@ -101,6 +101,21 @@ public:
     {
         return RendezvousParameters::operator==(other) && mLongDiscriminator == other.mLongDiscriminator;
     }
+
+    // Whether this newly discovered candidate would repeat `attempt`, a candidate a PASE attempt has
+    // already used.  Before the attempt, ConnectToDiscoveredDevice gave it the setup passcode and
+    // discriminator of the payload that matches mLongDiscriminator; a newly discovered candidate
+    // has neither yet, so it takes the attempt's before the CanCoalesceWith comparison.
+    bool RepeatsAttempt(const SetUpCodePairerParameters & attempt) const
+    {
+        SetUpCodePairerParameters candidate(*this);
+        candidate.SetSetupPINCode(attempt.GetSetupPINCode());
+        if (attempt.HasDiscriminator())
+        {
+            candidate.SetSetupDiscriminator(*attempt.GetSetupDiscriminator());
+        }
+        return candidate.CanCoalesceWith(attempt);
+    }
 };
 
 enum class SetupCodePairerBehaviour : uint8_t
@@ -249,8 +264,8 @@ private:
                                               std::optional<uint16_t> matchedLongDiscriminator);
 
     // Append newly discovered parameters to mDiscoveredParameters, unless they would drive the same
-    // PASE attempt as something already queued (see SetUpCodePairerParameters::CanCoalesceWith), in
-    // which case they are dropped.
+    // PASE attempt as something already queued or the attempt in progress (see
+    // SetUpCodePairerParameters::CanCoalesceWith and RepeatsAttempt), in which case they are dropped.
     void EnqueueDiscoveredParametersIfNotDuplicate(SetUpCodePairerParameters && params);
 
     static void OnDeviceDiscoveredTimeoutCallback(System::Layer * layer, void * context);
@@ -314,6 +329,14 @@ private:
     // EstablishPASEConnection or PairDevice on mCommissioner and are now just
     // waiting to see whether that works.
     bool mWaitingForPASE = false;
+
+    // True when the discovery window ended while a PASE attempt was in progress, so DNS-SD is still
+    // running past its window until that attempt fails or succeeds.
+    bool mDiscoveryWindowEndedDuringPASE = false;
+
+    // True when OnStatusUpdate held back SecurePairingFailed for the current PASE attempt because
+    // discovery was still running, so OnPairingComplete can deliver it if nothing is left to try.
+    bool mSecurePairingFailedHeldBack = false;
 
     // mLastPASEError is the error from the last OnPairingComplete call we got.
     CHIP_ERROR mLastPASEError = CHIP_NO_ERROR;
