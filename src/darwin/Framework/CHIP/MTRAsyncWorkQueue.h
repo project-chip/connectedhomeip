@@ -231,6 +231,17 @@ MTR_TESTABLE
 // Returns current count of queued items.
 - (NSUInteger)itemCount;
 
+/// How long a running work item may go without calling its completion before
+/// the queue logs it as stalled, at most once per attempt. Zero, the default,
+/// turns the report off. The report only logs: the item keeps its place and the
+/// queue does not start the next item.
+@property (atomic, assign) NSTimeInterval stallReportInterval;
+
+#ifdef DEBUG
+/// Called after each stall report with the stalled item's unique ID and retry count.
+@property (atomic, copy, nullable) void (^unitTestStallHandler)(uint64_t uniqueID, NSInteger retryCount);
+#endif
+
 /// Cancels and removes all work items.
 - (void)invalidate;
 @end

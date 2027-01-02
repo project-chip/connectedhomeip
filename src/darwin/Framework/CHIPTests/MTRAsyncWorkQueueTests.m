@@ -688,4 +688,70 @@
     XCTAssertEqual([workQueue itemCount], 0, @"Queue should be empty after all items complete");
 }
 
+#ifdef DEBUG
+- (void)testStalledItemIsReportedOnceAndKeepsItsPlace
+{
+    MTRAsyncWorkQueue * workQueue = [[MTRAsyncWorkQueue alloc] initWithContext:NSNull.null];
+    workQueue.stallReportInterval = 0.2;
+
+    __block NSUInteger reportCount = 0;
+    __block uint64_t reportedID = 0;
+    XCTestExpectation * stallReported = [self expectationWithDescription:@"stalled item reported"];
+    workQueue.unitTestStallHandler = ^(uint64_t uniqueID, NSInteger retryCount) {
+        reportCount++;
+        reportedID = uniqueID;
+        XCTAssertEqual(retryCount, 0);
+        [stallReported fulfill];
+    };
+
+    // The head item never calls its completion.
+    MTRAsyncWorkItem * stuckItem = [[MTRAsyncWorkItem alloc] initWithQueue:self.backgroundQueue];
+    stuckItem.readyHandler = ^(id context, NSInteger retryCount, MTRAsyncWorkCompletionBlock completion) {
+    };
+    [workQueue enqueueWorkItem:stuckItem description:@"stuck item"];
+
+    // The report only logs, so the queue keeps its one-at-a-time order and the next item never starts.
+    XCTestExpectation * nextItemRan = [self expectationWithDescription:@"next item ran"];
+    nextItemRan.inverted = YES;
+    MTRAsyncWorkItem * nextItem = [[MTRAsyncWorkItem alloc] initWithQueue:self.backgroundQueue];
+    nextItem.readyHandler = ^(id context, NSInteger retryCount, MTRAsyncWorkCompletionBlock completion) {
+        [nextItemRan fulfill];
+        completion(MTRAsyncWorkComplete);
+    };
+    [workQueue enqueueWorkItem:nextItem description:@"next item"];
+
+    [self waitForExpectations:@[ stallReported ] timeout:2];
+    [self waitForExpectations:@[ nextItemRan ] timeout:1];
+
+    XCTAssertEqual(reportedID, stuckItem.uniqueID);
+    XCTAssertEqual(reportCount, 1);
+    XCTAssertEqual(workQueue.itemCount, 2);
+
+    [workQueue invalidate];
+}
+
+- (void)testItemThatCompletesInTimeIsNotReported
+{
+    MTRAsyncWorkQueue * workQueue = [[MTRAsyncWorkQueue alloc] initWithContext:NSNull.null];
+    workQueue.stallReportInterval = 0.2;
+
+    XCTestExpectation * stallReported = [self expectationWithDescription:@"stall reported"];
+    stallReported.inverted = YES;
+    workQueue.unitTestStallHandler = ^(uint64_t uniqueID, NSInteger retryCount) {
+        [stallReported fulfill];
+    };
+
+    XCTestExpectation * itemRan = [self expectationWithDescription:@"item ran"];
+    MTRAsyncWorkItem * item = [[MTRAsyncWorkItem alloc] initWithQueue:self.backgroundQueue];
+    item.readyHandler = ^(id context, NSInteger retryCount, MTRAsyncWorkCompletionBlock completion) {
+        completion(MTRAsyncWorkComplete);
+        [itemRan fulfill];
+    };
+    [workQueue enqueueWorkItem:item description:@"quick item"];
+
+    [self waitForExpectations:@[ itemRan ] timeout:1];
+    [self waitForExpectations:@[ stallReported ] timeout:1];
+}
+#endif
+
 @end

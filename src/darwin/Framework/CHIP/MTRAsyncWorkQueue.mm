@@ -33,6 +33,11 @@ typedef NS_ENUM(NSInteger, MTRAsyncWorkItemState) {
     MTRAsyncWorkItemRetryCountBase = MTRAsyncWorkItemRunning, // values >= MTRAsyncWorkItemRunning encode retryCount
 };
 
+@interface MTRAsyncWorkItem ()
+// The description the item was enqueued with, kept for the stall report.
+@property (nonatomic, copy, nullable) NSString * enqueueDescription;
+@end
+
 MTR_DIRECT_MEMBERS
 @implementation MTRAsyncWorkItem {
     dispatch_queue_t _queue;
@@ -262,6 +267,7 @@ struct ContextSnapshot {
 
     std::lock_guard lock(_lock);
     [item markEnqueued];
+    item.enqueueDescription = description;
     [_items addObject:item];
 
     if (description) {
@@ -346,6 +352,44 @@ struct ContextSnapshot {
         }
         return handled;
     }];
+
+    NSTimeInterval stallReportInterval = self.stallReportInterval;
+    if (stallReportInterval > 0) {
+        [self _scheduleStallReportForWorkItem:workItem retryCount:workItem.retryCount after:stallReportInterval];
+    }
+}
+
+- (void)_scheduleStallReportForWorkItem:(MTRAsyncWorkItem *)workItem retryCount:(NSInteger)retryCount after:(NSTimeInterval)interval
+{
+    os_unfair_lock_assert_owner(&_lock);
+
+    mtr_weakify(self);
+    MTRAsyncWorkItem * __weak weakWorkItem = workItem;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(interval * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        mtr_strongify(self);
+        MTRAsyncWorkItem * item = weakWorkItem;
+        if (!self || !item) {
+            return;
+        }
+
+        ContextSnapshot context(self); // outside of lock
+        {
+            std::lock_guard lock(self->_lock);
+            // Only the attempt this report was scheduled for: a completed item, or one already retried, is not stalled.
+            if (item.isComplete || item.retryCount != retryCount || ![self->_items containsObject:item]) {
+                return;
+            }
+        }
+
+        MTR_LOG_ERROR("MTRAsyncWorkQueue<%@> work item [%llu] has run for %.0f s without completing (retry %ld): %@",
+            context.description, item.uniqueID, interval, static_cast<long>(retryCount), item.enqueueDescription ?: @"(no description)");
+#ifdef DEBUG
+        auto stallHandler = self.unitTestStallHandler;
+        if (stallHandler) {
+            stallHandler(item.uniqueID, retryCount);
+        }
+#endif
+    });
 }
 
 - (void)_callNextReadyWorkItemWithContext:(ContextSnapshot const &)context
