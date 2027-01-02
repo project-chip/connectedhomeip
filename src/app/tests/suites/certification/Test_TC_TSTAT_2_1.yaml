@@ -287,7 +287,18 @@ tests:
               maxValue: OccupiedCoolingSetpointValue - MinSetpointDeadBandValue
 
     - label: "Step 11b: TH reads attribute OccupiedHeatingSetpoint from the DUT"
-      PICS: TSTAT.S.F00 && !TSTAT.S.F05
+      PICS: TSTAT.S.F00 && !TSTAT.S.F05 && TSTAT.S.A0003 && TSTAT.S.A0004
+      command: "readAttribute"
+      attribute: "OccupiedHeatingSetpoint"
+      response:
+          constraints:
+              type: int16s
+              minValue: AbsMinHeatValue
+              maxValue: AbsMaxHeatValue
+
+    #Using hard coded values when the Abs limits are not available
+    - label: "Step 11c: TH reads attribute OccupiedHeatingSetpoint from the DUT"
+      PICS: TSTAT.S.F00 && !TSTAT.S.F05 && (!TSTAT.S.A0003 || !TSTAT.S.A0004)
       command: "readAttribute"
       attribute: "OccupiedHeatingSetpoint"
       response:
@@ -332,7 +343,19 @@ tests:
 
     - label:
           "Step 13b: TH reads UnoccupiedHeatingSetpoint attribute from the DUT"
-      PICS: TSTAT.S.F00 && TSTAT.S.F02 && !TSTAT.S.F05
+      PICS: TSTAT.S.F00 && TSTAT.S.F02 && !TSTAT.S.F05 && TSTAT.S.A0003 && TSTAT.S.A0004
+      command: "readAttribute"
+      attribute: "UnoccupiedHeatingSetpoint"
+      response:
+          constraints:
+              type: int16s
+              minValue: AbsMinHeatValue
+              maxValue: AbsMaxHeatValue
+
+    #Using hard coded values when the Abs limits are not available
+    - label:
+          "Step 13c: TH reads UnoccupiedHeatingSetpoint attribute from the DUT"
+      PICS: TSTAT.S.F00 && TSTAT.S.F02 && !TSTAT.S.F05 && (!TSTAT.S.A0003 || !TSTAT.S.A0004)
       command: "readAttribute"
       attribute: "UnoccupiedHeatingSetpoint"
       response:
@@ -377,7 +400,18 @@ tests:
               maxValue: 3000
 
     - label: "Step 15a: TH reads attribute MaxHeatSetpointLimit from the DUT"
-      PICS: TSTAT.S.A0016 && !TSTAT.S.F05
+      PICS: TSTAT.S.A0016 && !TSTAT.S.F05 && TSTAT.S.A0003 && TSTAT.S.A0004
+      command: "readAttribute"
+      attribute: "MaxHeatSetpointLimit"
+      response:
+          constraints:
+              type: int16s
+              minValue: AbsMinHeatValue
+              maxValue: AbsMaxHeatValue
+
+    #Using hard coded values when the Abs limits are not available
+    - label: "Step 15c: TH reads attribute MaxHeatSetpointLimit from the DUT"
+      PICS: TSTAT.S.A0016 && !TSTAT.S.F05 && (!TSTAT.S.A0003 || !TSTAT.S.A0004)
       command: "readAttribute"
       attribute: "MaxHeatSetpointLimit"
       response:
