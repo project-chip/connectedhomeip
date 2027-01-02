@@ -28,6 +28,7 @@
 #include <lib/support/CHIPMemString.h>
 #include <lib/support/Defer.h>
 #include <lib/support/ParseDecimal.h>
+#include <lib/support/TimeUtils.h>
 #include <lib/support/logging/CHIPLogging.h>
 #include <platform/DiagnosticDataProvider.h>
 #include <platform/Linux/ConnectivityUtils.h>
@@ -554,7 +555,8 @@ CHIP_ERROR DiagnosticDataProviderImpl::GetEthTimeSinceReset(uint64_t & timeSince
     ReturnErrorOnFailure(GetDiagnosticDataProvider().GetUpTime(currentUptime));
     VerifyOrReturnError(currentUptime >= mEthTimeSinceResetBaseline, CHIP_ERROR_INVALID_INTEGER_VALUE);
 
-    timeSinceReset = currentUptime - mEthTimeSinceResetBaseline;
+    // GetUpTime counts seconds, TimeSinceReset counts minutes (core specification 11.16.6.9).
+    timeSinceReset = (currentUptime - mEthTimeSinceResetBaseline) / kSecondsPerMinute;
 
     return CHIP_NO_ERROR;
 }

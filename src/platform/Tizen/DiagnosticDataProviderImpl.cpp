@@ -24,6 +24,7 @@
 #include <platform/internal/CHIPDeviceLayerInternal.h>
 
 #include <lib/support/CHIPMemString.h>
+#include <lib/support/TimeUtils.h>
 #include <platform/DiagnosticDataProvider.h>
 #include <platform/Tizen/ConnectivityUtils.h>
 #include <platform/Tizen/DiagnosticDataProviderImpl.h>
@@ -385,7 +386,11 @@ CHIP_ERROR DiagnosticDataProviderImpl::GetEthFullDuplex(bool & fullDuplex)
 
 CHIP_ERROR DiagnosticDataProviderImpl::GetEthTimeSinceReset(uint64_t & timeSinceReset)
 {
-    return GetDiagnosticDataProvider().GetUpTime(timeSinceReset);
+    uint64_t upTime = 0;
+    ReturnErrorOnFailure(GetDiagnosticDataProvider().GetUpTime(upTime));
+    // GetUpTime counts seconds, TimeSinceReset counts minutes (core specification 11.16.6.9).
+    timeSinceReset = upTime / kSecondsPerMinute;
+    return CHIP_NO_ERROR;
 }
 
 CHIP_ERROR DiagnosticDataProviderImpl::GetEthPacketRxCount(uint64_t & packetRxCount)
