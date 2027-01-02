@@ -167,6 +167,7 @@ typedef void (^AttestationHandler)(dispatch_block_t);
 
 @property (nonatomic, readwrite) BOOL expectFailure;
 @property (nonatomic, readwrite) AttestationHandler attestationHandler;
+@property (nonatomic, readonly, nullable) NSError * failureError;
 @end
 
 @implementation MTRPairingTestsCommissioningDelegate {
@@ -206,6 +207,7 @@ typedef void (^AttestationHandler)(dispatch_block_t);
       failedWithError:(NSError *)error
               metrics:(MTRMetrics *)metrics
 {
+    _failureError = error;
     if (self.expectFailure) {
         [_expectation fulfill];
     } else {
@@ -224,6 +226,13 @@ typedef void (^AttestationHandler)(dispatch_block_t);
     }
 }
 
+@end
+
+// The controller delegate callback MTRCommissioningOperation gets when PASE establishment ends.
+@protocol MTRPairingTestsSessionEstablishmentCallback
+- (void)controller:(MTRDeviceController *)controller
+    commissioningSessionEstablishmentDone:(NSError * _Nullable)error
+                               forPayload:(MTRSetupPayload * _Nullable)payload;
 @end
 
 typedef void (^PASEEstablishedHandler)(MTRCommissioningOperation * commissioning, NSError * _Nullable error);
@@ -1261,6 +1270,36 @@ typedef BOOL (^CommissioningSessionHandler)(NSError * _Nullable error);
                               attestationError:^{
                                   return attestationDelegate.attestationError;
                               }];
+}
+
+- (void)test023_CommissioningOperationReportsPASEFailure
+{
+    // No server app answers this payload, so PASE only completes through the callback below.
+    dispatch_queue_t callbackQueue = dispatch_queue_create("com.chip.pairing", DISPATCH_QUEUE_SERIAL_WITH_AUTORELEASE_POOL);
+
+    XCTestExpectation * expectation = [self expectationWithDescription:@"Commissioning failed"];
+    // This delegate does not implement commissioning:paseSessionEstablishmentComplete:, so the
+    // operation goes on to commissioning by itself once PASE completes.
+    __auto_type * commissioningDelegate = [[MTRPairingTestsCommissioningDelegate alloc] initWithExpectation:expectation];
+    commissioningDelegate.expectFailure = YES;
+
+    __auto_type * commissioning = [[MTRCommissioningOperation alloc] initWithParameters:[[MTRCommissioningParameters alloc] init]
+                                                                           setupPayload:kOnboardingPayload
+                                                                               delegate:commissioningDelegate
+                                                                                  queue:callbackQueue];
+    [commissioning startWithController:sController];
+
+    // PASE establishment ends with an error, as it does when the last discovered commissionee fails PASE.
+    NSError * paseError = [NSError errorWithDomain:MTRErrorDomain code:MTRErrorCodeTimeout userInfo:nil];
+    [(id<MTRPairingTestsSessionEstablishmentCallback>) commissioning controller:sController
+                                          commissioningSessionEstablishmentDone:paseError
+                                                                     forPayload:nil];
+
+    [self waitForExpectations:@[ expectation ] timeout:kPairingTimeoutInSeconds];
+
+    NSError * failure = commissioningDelegate.failureError;
+    XCTAssertEqualObjects(failure.domain, MTRErrorDomain);
+    XCTAssertEqual(failure.code, MTRErrorCodeTimeout, @"PASE failure reported as %@", failure);
 }
 
 @end
