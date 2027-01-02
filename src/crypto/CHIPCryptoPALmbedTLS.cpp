@@ -868,10 +868,17 @@ CHIP_ERROR P256Keypair::Deserialize(P256SerializedKeypair & input)
 
         result = mbedtls_mpi_read_binary(&keypair->CHIP_CRYPTO_PAL_PRIVATE(d), privkey, kP256_PrivateKey_Length);
         VerifyOrExit(result == 0, error = CHIP_ERROR_INVALID_ARGUMENT);
+
+        result = mbedtls_ecp_check_privkey(&keypair->CHIP_CRYPTO_PAL_PRIVATE(grp), &keypair->CHIP_CRYPTO_PAL_PRIVATE(d));
+        VerifyOrExit(result == 0, error = CHIP_ERROR_INVALID_ARGUMENT);
     }
     mInitialized = true;
 
 exit:
+    if (error != CHIP_NO_ERROR)
+    {
+        mbedtls_ecp_keypair_free(keypair);
+    }
     _log_mbedTLS_error(result);
     return error;
 }
