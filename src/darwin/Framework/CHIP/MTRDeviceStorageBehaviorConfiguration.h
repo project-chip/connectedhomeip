@@ -21,7 +21,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 /**
  * Class that configures how MTRDevice objects persist their attributes to storage, so as to not
- * overwhelm the underlying storage system.
+ * overwhelm the underlying storage system. It also determines when MTRDevice limits how often a
+ * device that reports excessively may send reports; see below.
  */
 MTR_AVAILABLE(ios(17.6), macos(14.6), watchos(10.6), tvos(17.6))
 @interface MTRDeviceStorageBehaviorConfiguration : NSObject <NSCopying>
@@ -66,11 +67,19 @@ MTR_AVAILABLE(ios(17.6), macos(14.6), watchos(10.6), tvos(17.6))
  * for the first time, the time will be noted. If the device remains in this state for longer than
  * deviceReportingExcessivelyIntervalThreshold, persistence will stop until the average time between
  * reports go back above timeBetweenReportsTooShortMinThreshold.
+ *
+ * When that happens while a subscription to the device is established, MTRDevice also resubscribes
+ * once with timeBetweenReportsTooShortMinThreshold, rounded up to whole seconds, as the minimum
+ * interval floor, so the device cannot report more often than that. The floor then applies to every
+ * subscription for the life of the MTRDevice object. This only happens when the controller has
+ * storage for cluster data and storage behavior optimization is enabled, since it relies on the
+ * report tracking described above.
  */
 
 /**
  * If disableStorageBehaviorOptimization is set to YES, then all the waiting mechanism as described above
- * is disabled.
+ * is disabled, and the minimum interval floor for devices that report excessively is not raised. A floor
+ * that is already raised stays in place.
  */
 @property (nonatomic, assign) BOOL disableStorageBehaviorOptimization;
 
