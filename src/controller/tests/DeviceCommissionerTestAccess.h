@@ -95,6 +95,51 @@ public:
 
     void FailPASE(CHIP_ERROR error) { mCommissioner->OnSessionEstablishmentError(error); }
 
+#if CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
+    // Delivers the notification OperationalSessionSetup sends before each automatic CASE retry.
+    void NotifyCASERetry(const ScopedNodeId & peerId, CHIP_ERROR error, System::Clock::Seconds16 retryTimeout)
+    {
+        Controller::DeviceCommissioner::OnDeviceConnectionRetryFn(mCommissioner, peerId, error, retryTimeout);
+    }
+
+    // The callbacks the kFindOperational* stages hand to FindOrEstablishSession.
+    Callback::Callback<OnDeviceConnected> & CASEConnectedCallback() { return mCommissioner->mOnDeviceConnectedCallback; }
+    Callback::Callback<OnDeviceConnectionFailure> & CASEFailureCallback()
+    {
+        return mCommissioner->mOnDeviceConnectionFailureCallback;
+    }
+    Callback::Callback<OnDeviceConnectionRetry> & CASERetryCallback() { return mCommissioner->mOnDeviceConnectionRetryCallback; }
+#endif // CHIP_DEVICE_CONFIG_ENABLE_AUTOMATIC_CASE_RETRIES
+
+    void SetSystemState(Controller::DeviceControllerSystemState * systemState) { mCommissioner->mSystemState = systemState; }
+
+    // Adds a commissionee to the pool, as PASE establishment starts out, with no secure session.
+    CommissioneeDeviceProxy * AddCommissionee(NodeId deviceId, SessionManager * sessionManager,
+                                              Messaging::ExchangeManager * exchangeMgr)
+    {
+        auto * device = mCommissioner->mCommissioneeDevicePool.CreateObject();
+        VerifyOrReturnValue(device != nullptr, nullptr);
+        device->Init(ControllerDeviceInitParams{ sessionManager, exchangeMgr }, deviceId,
+                     Transport::PeerAddress::UDP(Inet::IPAddress::Any));
+        return device;
+    }
+
+    // Adds a commissionee to the pool, as PASE establishment does, holding the given PASE session.
+    CommissioneeDeviceProxy * AddCommissionee(NodeId deviceId, SessionManager * sessionManager,
+                                              Messaging::ExchangeManager * exchangeMgr, const SessionHandle & paseSession)
+    {
+        auto * device = AddCommissionee(deviceId, sessionManager, exchangeMgr);
+        VerifyOrReturnValue(device != nullptr, nullptr);
+        if (device->SetConnected(paseSession) != CHIP_NO_ERROR)
+        {
+            mCommissioner->mCommissioneeDevicePool.ReleaseObject(device);
+            return nullptr;
+        }
+        return device;
+    }
+
+    void ReleaseCommissionee(CommissioneeDeviceProxy * device) { mCommissioner->mCommissioneeDevicePool.ReleaseObject(device); }
+
 #if CONFIG_NETWORK_LAYER_BLE
     BLE_CONNECTION_OBJECT GetPASEConnectionObject() const
     {
