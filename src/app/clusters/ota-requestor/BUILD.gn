@@ -38,6 +38,7 @@ source_set("ota-requestor") {
 
 source_set("bdx-downloader") {
   sources = [
+    "BDXDownloadTimeout.h",
     "BDXDownloader.cpp",
     "BDXDownloader.h",
   ]

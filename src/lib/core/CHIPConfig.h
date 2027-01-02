@@ -1972,6 +1972,20 @@ extern const char CHIP_NON_PRODUCTION_MARKER[];
 #endif // CHIP_CONFIG_BDX_LOG_TRANSFER_MAX_BLOCK_SIZE
 
 /**
+ *  @def CHIP_CONFIG_OTA_REQUESTOR_BDX_PROVIDER_PROCESSING_TIME_MS
+ *
+ *  @brief
+ *    Maximum time, in milliseconds, that the OTA Requestor expects the OTA Provider to need to
+ *    produce a BDX block. It is added to the session round trip when computing the time without
+ *    BDX progress after which a download is treated as stalled. Increase it for providers that
+ *    fetch the image from a slow source, such as a remote server.
+ *
+ */
+#ifndef CHIP_CONFIG_OTA_REQUESTOR_BDX_PROVIDER_PROCESSING_TIME_MS
+#define CHIP_CONFIG_OTA_REQUESTOR_BDX_PROVIDER_PROCESSING_TIME_MS 2000
+#endif // CHIP_CONFIG_OTA_REQUESTOR_BDX_PROVIDER_PROCESSING_TIME_MS
+
+/**
  *  @def CHIP_CONFIG_TEST_GOOGLETEST
  *
  *  @brief
