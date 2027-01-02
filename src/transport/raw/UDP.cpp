@@ -55,6 +55,9 @@ CHIP_ERROR UDP::Init(UdpListenParameters & params)
 
     err = mUDPEndPoint->Listen(OnUdpReceive, OnUdpError, this);
     SuccessOrExit(err);
+#if INET_CONFIG_ENABLE_UDP_PORT_UNREACHABLE
+    mUDPEndPoint->SetPortUnreachableHandler(OnUdpPortUnreachable);
+#endif // INET_CONFIG_ENABLE_UDP_PORT_UNREACHABLE
 
     mUDPEndpointType = params.GetAddressType();
 
@@ -81,8 +84,22 @@ uint16_t UDP::GetBoundPort()
     return mUDPEndPoint->GetBoundPort();
 }
 
+UDP::~UDP()
+{
+    // A queued port-unreachable report can keep the endpoint alive past this object, so close it as Close() does.
+    Close();
+}
+
 void UDP::Close()
 {
+    if (mUDPEndPoint)
+    {
+        // Another reference can keep the endpoint alive past Release(), so stop it calling back into this object first.
+#if INET_CONFIG_ENABLE_UDP_PORT_UNREACHABLE
+        mUDPEndPoint->SetPortUnreachableHandler(nullptr);
+#endif // INET_CONFIG_ENABLE_UDP_PORT_UNREACHABLE
+        mUDPEndPoint->Close();
+    }
     mUDPEndPoint.Release();
     mUDPEndpointType = Inet::IPAddressType::kUnknown;
     mState           = State::kNotReady;
@@ -135,6 +152,22 @@ void UDP::OnUdpError(Inet::UDPEndPoint * endPoint, CHIP_ERROR err, const Inet::I
 {
     ChipLogError(Inet, "Failed to receive UDP message: %" CHIP_ERROR_FORMAT, err.Format());
 }
+
+#if INET_CONFIG_ENABLE_UDP_PORT_UNREACHABLE
+void UDP::OnUdpPortUnreachable(Inet::UDPEndPoint * endPoint, const Inet::IPPacketInfo & pktInfo, ByteSpan quotedPayload)
+{
+    UDP * udp                   = reinterpret_cast<UDP *>(endPoint->mAppState);
+    Transport::PeerAddress peer = Transport::PeerAddress::UDP(pktInfo.DestAddress, pktInfo.DestPort);
+
+#if CHIP_DETAIL_LOGGING
+    char peerStr[Transport::PeerAddress::kMaxToStringSize];
+    peer.ToString(peerStr);
+    ChipLogDetail(Inet, "Port unreachable at %s", peerStr);
+#endif // CHIP_DETAIL_LOGGING
+
+    udp->HandlePortUnreachable(peer, quotedPayload);
+}
+#endif // INET_CONFIG_ENABLE_UDP_PORT_UNREACHABLE
 
 CHIP_ERROR UDP::MulticastGroupJoinLeave(const Transport::PeerAddress & address, bool join)
 {

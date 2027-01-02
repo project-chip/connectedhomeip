@@ -23,6 +23,7 @@
 
 #include "NetworkTestHelpers.h"
 
+#include <algorithm>
 #include <errno.h>
 
 #include <pw_unit_test/framework.h>
@@ -141,6 +142,29 @@ CHIP_ERROR ConfigurableBindUDPEndPoint::BindImpl(IPAddressType addressType, cons
     return CHIP_NO_ERROR;
 }
 #endif // INET_CONFIG_ENABLE_IPV4
+
+#if INET_CONFIG_ENABLE_UDP_PORT_UNREACHABLE
+class PortUnreachableDelegate : public TransportMgrDelegate
+{
+public:
+    void OnMessageReceived(const Transport::PeerAddress & source, System::PacketBufferHandle && msgBuf,
+                           Transport::MessageTransportContext * transCtxt = nullptr) override
+    {}
+
+    void OnPortUnreachable(const Transport::PeerAddress & peer, ByteSpan quotedPayload) override
+    {
+        mCount++;
+        mPeer      = peer;
+        mQuotedLen = std::min(quotedPayload.size(), sizeof(mQuoted));
+        memcpy(mQuoted, quotedPayload.data(), mQuotedLen);
+    }
+
+    int mCount = 0;
+    Transport::PeerAddress mPeer;
+    uint8_t mQuoted[sizeof(PAYLOAD)];
+    size_t mQuotedLen = 0;
+};
+#endif // INET_CONFIG_ENABLE_UDP_PORT_UNREACHABLE
 
 } // namespace
 
@@ -430,3 +454,77 @@ TEST_F(TestUDP, TupleContinuesAfterMidTupleOptionalFailure)
     EXPECT_EQ(manager.ActiveEndPointCount(), 0u);
 }
 #endif // INET_CONFIG_ENABLE_IPV4
+
+#if INET_CONFIG_ENABLE_UDP_PORT_UNREACHABLE
+TEST_F(TestUDP, PortUnreachableReachesTransportMgrDelegate)
+{
+    IPAddress addr;
+    ASSERT_TRUE(IPAddress::FromString("::1", addr));
+    auto params = Transport::UdpListenParameters(mIOContext->GetUDPEndPointManager()).SetAddressType(addr.Type()).SetListenPort(0);
+
+    Transport::UDP closed;
+    ASSERT_EQ(closed.Init(params), CHIP_NO_ERROR);
+    const uint16_t closedPort = closed.GetBoundPort();
+
+    // Close the destination only once the sender is bound, so the sender cannot be given the same ephemeral port.
+    Transport::UDP udp;
+    ASSERT_EQ(udp.Init(params), CHIP_NO_ERROR);
+    closed.Close();
+    PortUnreachableDelegate delegate;
+    TransportMgrBase transportMgr;
+    transportMgr.SetSessionManager(&delegate);
+    ASSERT_SUCCESS(transportMgr.Init(&udp));
+
+    const auto peer = Transport::PeerAddress::UDP(addr, closedPort);
+    EXPECT_EQ(udp.SendMessage(peer, System::PacketBufferHandle::NewWithData(PAYLOAD, sizeof(PAYLOAD))), CHIP_NO_ERROR);
+    mIOContext->DriveIOUntil(chip::System::Clock::Seconds16(1), [&]() { return delegate.mCount != 0; });
+
+    EXPECT_EQ(delegate.mCount, 1);
+    EXPECT_TRUE(delegate.mPeer == peer);
+    ASSERT_EQ(delegate.mQuotedLen, sizeof(PAYLOAD));
+    EXPECT_EQ(memcmp(delegate.mQuoted, PAYLOAD, sizeof(PAYLOAD)), 0);
+}
+
+TEST_F(TestUDP, PortUnreachableAfterCloseIsNotDelivered)
+{
+    IPAddress addr;
+    ASSERT_TRUE(IPAddress::FromString("::1", addr));
+    auto params = Transport::UdpListenParameters(mIOContext->GetUDPEndPointManager()).SetAddressType(addr.Type()).SetListenPort(0);
+
+    Transport::UDP closed;
+    ASSERT_EQ(closed.Init(params), CHIP_NO_ERROR);
+    const uint16_t closedPort = closed.GetBoundPort();
+
+    Transport::UDP udp;
+    ASSERT_EQ(udp.Init(params), CHIP_NO_ERROR);
+    closed.Close();
+    PortUnreachableDelegate delegate;
+    TransportMgrBase transportMgr;
+    transportMgr.SetSessionManager(&delegate);
+    ASSERT_SUCCESS(transportMgr.Init(&udp));
+
+    // Hold a second reference to the sender's endpoint, as a report already queued for it would, so that closing the
+    // transport does not free the endpoint.
+    // ForEachEndPoint takes a function pointer, so the visitor reaches the sender's port and the handle through statics.
+    static uint16_t sSenderPort;
+    static Inet::UDPEndPointHandle sHeld;
+    sSenderPort = udp.GetBoundPort();
+    mIOContext->GetUDPEndPointManager()->ForEachEndPoint([](const Inet::UDPEndPointHandle & endPoint) -> Loop {
+        if (endPoint->GetBoundPort() == sSenderPort)
+        {
+            sHeld = endPoint;
+            return Loop::Break;
+        }
+        return Loop::Continue;
+    });
+    ASSERT_FALSE(sHeld.IsNull());
+
+    const auto peer = Transport::PeerAddress::UDP(addr, closedPort);
+    EXPECT_EQ(udp.SendMessage(peer, System::PacketBufferHandle::NewWithData(PAYLOAD, sizeof(PAYLOAD))), CHIP_NO_ERROR);
+    udp.Close();
+    mIOContext->DriveIOUntil(chip::System::Clock::Seconds16(1), [&]() { return delegate.mCount != 0; });
+
+    EXPECT_EQ(delegate.mCount, 0);
+    sHeld.Release();
+}
+#endif // INET_CONFIG_ENABLE_UDP_PORT_UNREACHABLE
