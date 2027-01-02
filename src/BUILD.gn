@@ -246,6 +246,7 @@ if (chip_build_tests) {
       tests += [
         "${chip_root}/src/controller/python/matter/bdx/tests",
         "${chip_root}/src/controller/python/matter/case_capture/tests",
+        "${chip_root}/src/controller/python/matter/crypto/tests",
       ]
     }
 
