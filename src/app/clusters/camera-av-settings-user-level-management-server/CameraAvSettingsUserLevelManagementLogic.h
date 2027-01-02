@@ -194,7 +194,7 @@ public:
      * Allows for a delegate or application to update the viewport of an already allocated video stream.
      * This should be invoked whenever a viewport is updated by DPTZSetVewport or DPTZRelativeMove
      */
-    void UpdateMoveCapableVideoStream(uint16_t aVideoStreamID, Globals::Structs::ViewportStruct::Type aViewport);
+    CHIP_ERROR UpdateMoveCapableVideoStream(uint16_t aVideoStreamID, Globals::Structs::ViewportStruct::Type aViewport);
 
     /**
      * Allows for a delegate or application to update all of the viewports for all of the allocated video streams.

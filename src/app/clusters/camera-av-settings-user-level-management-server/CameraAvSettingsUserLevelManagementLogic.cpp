@@ -494,8 +494,8 @@ void CameraAvSettingsUserLevelMgmtServerLogic::AddMoveCapableVideoStream(uint16_
     MarkDirty(Attributes::DPTZStreams::Id);
 }
 
-void CameraAvSettingsUserLevelMgmtServerLogic::UpdateMoveCapableVideoStream(uint16_t aVideoStreamID,
-                                                                            Globals::Structs::ViewportStruct::Type aViewport)
+CHIP_ERROR CameraAvSettingsUserLevelMgmtServerLogic::UpdateMoveCapableVideoStream(uint16_t aVideoStreamID,
+                                                                                  Globals::Structs::ViewportStruct::Type aViewport)
 {
     auto it = std::find_if(mDptzStreams.begin(), mDptzStreams.end(),
                            [aVideoStreamID](const CameraAvSettingsUserLevelManagement::Structs::DPTZStruct::Type & dptzs) {
@@ -506,7 +506,7 @@ void CameraAvSettingsUserLevelMgmtServerLogic::UpdateMoveCapableVideoStream(uint
     {
         ChipLogError(Zcl, "CameraAVSettingsUserLevelMgmt[ep=%d]. No matching video stream ID, update not possible. ID=%d.",
                      mEndpointId, aVideoStreamID);
-        return;
+        return CHIP_ERROR_NOT_FOUND;
     }
 
     // Temporarily store the current value incase of persistence failure
@@ -522,10 +522,11 @@ void CameraAvSettingsUserLevelMgmtServerLogic::UpdateMoveCapableVideoStream(uint
             "CameraAVSettingsUserLevelMgmt[wp=%d]: Failed to persist updated DPTZStream entry on viewport update, rolling back.",
             mEndpointId);
         it->viewport = currentViewport;
-        return;
+        return err;
     }
 
     MarkDirty(Attributes::DPTZStreams::Id);
+    return CHIP_NO_ERROR;
 }
 
 void CameraAvSettingsUserLevelMgmtServerLogic::UpdateMoveCapableVideoStreams(Globals::Structs::ViewportStruct::Type aViewport)
@@ -1225,7 +1226,7 @@ std::optional<DataModel::ActionReturnStatus> CameraAvSettingsUserLevelMgmtServer
     {
         // Update the viewport of our stream in DPTZStreams
         //
-        UpdateMoveCapableVideoStream(videoStreamID, viewport);
+        VerifyOrReturnError(UpdateMoveCapableVideoStream(videoStreamID, viewport) == CHIP_NO_ERROR, Status::Failure);
     }
 
     return status;
@@ -1264,7 +1265,7 @@ std::optional<DataModel::ActionReturnStatus> CameraAvSettingsUserLevelMgmtServer
 
     if (status == Status::Success)
     {
-        UpdateMoveCapableVideoStream(videoStreamID, viewport);
+        VerifyOrReturnError(UpdateMoveCapableVideoStream(videoStreamID, viewport) == CHIP_NO_ERROR, Status::Failure);
     }
 
     return status;
