@@ -102,6 +102,12 @@ private fun getOtaCommands(
 }
 
 fun main(args: Array<String>) {
+  // Creates its own controllers, so it must run before the shared one exists.
+  if (args.firstOrNull() == "restart-test") {
+    runRestartTest()
+    return
+  }
+
   val controller =
     ChipDeviceController(
       ControllerParams.newBuilder()

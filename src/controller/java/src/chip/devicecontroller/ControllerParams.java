@@ -24,6 +24,7 @@ public final class ControllerParams {
   @Nullable private final byte[] ipk;
   private final long adminSubject;
   private final boolean enableServerInteractions;
+  private final boolean deleteFabricOnShutdown;
 
   /** @param udpListenPort the UDP listening port, or 0 to pick any available port. */
   private ControllerParams(Builder builder) {
@@ -45,6 +46,7 @@ public final class ControllerParams {
     this.ipk = builder.ipk;
     this.adminSubject = builder.adminSubject;
     this.enableServerInteractions = builder.enableServerInteractions;
+    this.deleteFabricOnShutdown = builder.deleteFabricOnShutdown;
   }
 
   public long getFabricId() {
@@ -120,6 +122,10 @@ public final class ControllerParams {
     return enableServerInteractions;
   }
 
+  public boolean getDeleteFabricOnShutdown() {
+    return deleteFabricOnShutdown;
+  }
+
   /** Returns parameters with ephemerally generated operational credentials */
   public static Builder newBuilder() {
     return new Builder();
@@ -159,6 +165,7 @@ public final class ControllerParams {
     @Nullable private byte[] ipk = null;
     private long adminSubject = 0;
     private boolean enableServerInteractions = false;
+    private boolean deleteFabricOnShutdown = false;
 
     private Builder() {}
 
@@ -372,6 +379,19 @@ public final class ControllerParams {
      */
     public Builder setEnableServerInteractions(boolean enableServerInteractions) {
       this.enableServerInteractions = enableServerInteractions;
+      return this;
+    }
+
+    /**
+     * Controls whether shutting down the controller permanently deletes its fabric, including the
+     * fabric's group data and ICD client entries. Use this to free the fabric table slot when the
+     * fabric is no longer needed. Do not use it if a controller will be started on the same fabric
+     * again.
+     *
+     * @param deleteFabricOnShutdown whether to delete the fabric on shutdown. Defaults to false.
+     */
+    public Builder setDeleteFabricOnShutdown(boolean deleteFabricOnShutdown) {
+      this.deleteFabricOnShutdown = deleteFabricOnShutdown;
       return this;
     }
 
