@@ -71,9 +71,7 @@ public:
             return CHIP_ERROR_INVALID_ARGUMENT;
         }
 
-        mSyncState                               = Synced{};
-        std::get<Synced>(mSyncState).mMaxCounter = counter;
-        std::get<Synced>(mSyncState).mWindow.reset();
+        SetCounter(counter);
         return CHIP_NO_ERROR;
     }
 
@@ -148,6 +146,9 @@ public:
         if (std::holds_alternative<NotSynced>(mSyncState))
         {
             SetCounter(counter);
+            // The counter of an unencrypted message does not protect against replay, so keep accepting a message that
+            // was sent before this one and arrives after it.
+            std::get<Synced>(mSyncState).mWindow.reset();
             return CHIP_NO_ERROR;
         }
         if (std::holds_alternative<Synced>(mSyncState))
@@ -168,11 +169,17 @@ public:
      */
     void CommitUnencrypted(uint32_t counter) { CommitWithRollover(counter); }
 
+    /**
+     * @brief Implementation of spec 4.6.5.4, Message Reception State Initialization
+     *
+     * All bits of the window are set, so that only messages with a counter greater than value are accepted. It is not
+     * known which of the earlier messages have been received, and accepting them would allow a replay.
+     */
     void SetCounter(uint32_t value)
     {
         mSyncState                               = Synced{};
         std::get<Synced>(mSyncState).mMaxCounter = value;
-        std::get<Synced>(mSyncState).mWindow.reset();
+        std::get<Synced>(mSyncState).mWindow.set();
     }
 
     uint32_t GetCounter() const { return std::get<Synced>(mSyncState).mMaxCounter; }
