@@ -27,11 +27,12 @@ namespace app {
 ColorLight::Delegates LoggingLightDriver::GetDelegates()
 {
     return ColorLight::Delegates{
-        .onOff        = *this,
-        .levelControl = *this,
-        .effect       = *this,
-        .color        = *this,
-        .identify     = *this,
+        .onOff           = *this,
+        .levelControl    = *this,
+        .effect          = *this,
+        .color           = *this,
+        .identify        = *this,
+        .dynamicLighting = this,
     };
 }
 
@@ -124,6 +125,49 @@ void LoggingLightDriver::OnTriggerEffect(Clusters::IdentifyCluster & cluster)
 bool LoggingLightDriver::IsTriggerEffectEnabled() const
 {
     return true;
+}
+
+// DynamicLightingDelegate
+
+namespace {
+
+constexpr Clusters::DynamicLighting::Structs::EffectStruct::Type kLoggingEffects[] = {
+    { .effectID             = 1,
+      .source               = Clusters::DynamicLighting::EffectSourceEnum::kInternal,
+      .label                = "Fireplace"_span,
+      .maxSpeed             = 10,
+      .defaultSpeed         = 5,
+      .supportsColorPalette = false },
+    { .effectID             = 2,
+      .source               = Clusters::DynamicLighting::EffectSourceEnum::kInternal,
+      .label                = "Color Cycle"_span,
+      .maxSpeed             = 100,
+      .defaultSpeed         = 50,
+      .supportsColorPalette = false },
+};
+
+} // namespace
+
+Span<const Clusters::DynamicLighting::Structs::EffectStruct::Type> LoggingLightDriver::GetAvailableEffects()
+{
+    return Span<const Clusters::DynamicLighting::Structs::EffectStruct::Type>(kLoggingEffects);
+}
+
+CHIP_ERROR LoggingLightDriver::StartEffect(const Clusters::DynamicLighting::Structs::EffectStruct::Type & effect, uint16_t speed)
+{
+    ChipLogProgress(DeviceLayer, "LoggingLightDriver::StartEffect() -> effectID=%u speed=%u", effect.effectID, speed);
+    return CHIP_NO_ERROR;
+}
+
+void LoggingLightDriver::StopEffect()
+{
+    ChipLogProgress(DeviceLayer, "LoggingLightDriver::StopEffect()");
+}
+
+CHIP_ERROR LoggingLightDriver::SetEffectSpeed(uint16_t speed)
+{
+    ChipLogProgress(DeviceLayer, "LoggingLightDriver::SetEffectSpeed() -> speed=%u", speed);
+    return CHIP_NO_ERROR;
 }
 
 } // namespace app
