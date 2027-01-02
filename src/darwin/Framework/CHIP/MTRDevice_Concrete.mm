@@ -272,8 +272,36 @@ NSString * InternalDeviceStateString(MTRInternalDeviceState state)
 typedef NS_ENUM(NSUInteger, MTRDeviceExpectedValueFieldIndex) {
     MTRDeviceExpectedValueFieldExpirationTimeIndex = 0,
     MTRDeviceExpectedValueFieldValueIndex = 1,
-    MTRDeviceExpectedValueFieldIDIndex = 2
+    MTRDeviceExpectedValueFieldIDIndex = 2,
+    // Optional; an NSNumber holding MTRDeviceExpectedValueFlags. Absent means no flags are set.
+    MTRDeviceExpectedValueFieldFlagsIndex = 3
 };
+
+typedef NS_OPTIONS(uint64_t, MTRDeviceExpectedValueFlags) {
+    // The write or invoke that set the expected value has succeeded.
+    MTRDeviceExpectedValueFlagRequestSucceeded = 1 << 0,
+};
+
+static MTRDeviceExpectedValueFlags MTRExpectedValueFlags(NSArray * expectedValue)
+{
+    if (expectedValue.count <= MTRDeviceExpectedValueFieldFlagsIndex) {
+        return 0;
+    }
+    NSNumber * flags = expectedValue[MTRDeviceExpectedValueFieldFlagsIndex];
+    return flags.unsignedLongLongValue;
+}
+
+static NSArray * MTRExpectedValueAddingFlags(NSArray * expectedValue, MTRDeviceExpectedValueFlags flags)
+{
+    NSMutableArray * updated = [expectedValue mutableCopy];
+    NSNumber * combinedFlags = @(MTRExpectedValueFlags(expectedValue) | flags);
+    if (updated.count > MTRDeviceExpectedValueFieldFlagsIndex) {
+        updated[MTRDeviceExpectedValueFieldFlagsIndex] = combinedFlags;
+    } else {
+        [updated addObject:combinedFlags];
+    }
+    return [updated copy];
+}
 
 typedef NS_ENUM(NSUInteger, MTRDeviceWriteRequestFieldIndex) {
     MTRDeviceWriteRequestFieldPathIndex = 0,
@@ -393,7 +421,8 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
  */
 @property (nonatomic) BOOL reattemptingSubscription;
 
-// Expected value cache is attributePath => NSArray of [NSDate of expiration time, NSDictionary of value, expected value ID]
+// Expected value cache is attributePath => NSArray of [NSDate of expiration time, NSDictionary of value, expected value ID,
+// optional flags]
 //   - See MTRDeviceExpectedValueFieldIndex for the definitions of indices into this array.
 // See MTRDeviceResponseHandler definition for value dictionary details.
 @property (nonatomic) NSMutableDictionary<MTRAttributePath *, NSArray *> * expectedValueCache;
@@ -3919,6 +3948,9 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
                                            NSNumber * expectedValueID = request[MTRDeviceWriteRequestFieldExpectedValueIDIndex];
                                            [self removeExpectedValueForAttributePath:attributePath expectedValueID:expectedValueID.unsignedLongLongValue];
                                        }
+                                   } else if (useValueAsExpectedValue) {
+                                       NSNumber * expectedValueID = request[MTRDeviceWriteRequestFieldExpectedValueIDIndex];
+                                       [self noteRequestSucceededForExpectedValuesAtAttributePaths:@[ attributePath ] expectedValueID:expectedValueID.unsignedLongLongValue];
                                    }
                                    completion(MTRAsyncWorkComplete);
                                }];
@@ -4069,6 +4101,8 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
             // Remove a failed invoke's expected values first, so its completion sees the cached value.
             if (error && expectedValues) {
                 [self removeExpectedValuesForAttributePaths:attributePaths expectedValueID:expectedValueID];
+            } else if (expectedValues) {
+                [self noteRequestSucceededForExpectedValuesAtAttributePaths:attributePaths expectedValueID:expectedValueID];
             }
             dispatch_async(queue, ^{
                 completion(values, error);
@@ -4913,6 +4947,16 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
 
             NSArray * expectedValue = _expectedValueCache[attributePath];
 
+            // Once the write or invoke that set the expected value has succeeded, a report that matches it clears it: delegates
+            // already saw this value, and a later report that differs is the device's own change. A matching report that
+            // arrives before the request succeeds can predate the request, so it clears nothing.
+            BOOL clearedExpectedValue = NO;
+            if (expectedValue && (MTRExpectedValueFlags(expectedValue) & MTRDeviceExpectedValueFlagRequestSucceeded)
+                && [self _attributeDataValue:attributeDataValue isEqualToDataValue:expectedValue[MTRDeviceExpectedValueFieldValueIndex]]) {
+                _expectedValueCache[attributePath] = nil;
+                clearedExpectedValue = YES;
+            }
+
             // Report the attribute if a read would get a changed value.  This happens
             // when our cached value changes and no expected value exists.
             if (readCacheValueChanged && !expectedValue) {
@@ -4926,7 +4970,10 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
                 // If an expected value exists, the attribute will not be reported at this time.
                 // When the expected value interval expires, the correct value will be reported,
                 // if needed.
-                if (expectedValue) {
+                if (clearedExpectedValue) {
+                    ++expectedValuePresentCount;
+                    MTR_LOG_DEBUG("%@ report %@ value %@ filtered - matches expected value, which has now been cleared", self, attributePath, attributeDataValue);
+                } else if (expectedValue) {
                     ++expectedValuePresentCount;
                     MTR_LOG_DEBUG("%@ report %@ value %@ filtered - expected value still present", self, attributePath, attributeDataValue);
                 } else {
@@ -5292,6 +5339,22 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
 
     for (MTRAttributePath * attributePath in attributePaths) {
         [self _removeExpectedValueForAttributePath:attributePath expectedValueID:expectedValueID];
+    }
+}
+
+- (void)noteRequestSucceededForExpectedValuesAtAttributePaths:(NSArray<MTRAttributePath *> *)attributePaths
+                                              expectedValueID:(uint64_t)expectedValueID
+{
+    std::lock_guard lock(_lock);
+
+    for (MTRAttributePath * attributePath in attributePaths) {
+        NSArray * expectedValue = _expectedValueCache[attributePath];
+        NSNumber * currentExpectedValueID = expectedValue[MTRDeviceExpectedValueFieldIDIndex];
+        if (!expectedValue || currentExpectedValueID.unsignedLongLongValue != expectedValueID) {
+            // A later write or invoke set a newer expected value, which waits for its own request.
+            continue;
+        }
+        _expectedValueCache[attributePath] = MTRExpectedValueAddingFlags(expectedValue, MTRDeviceExpectedValueFlagRequestSucceeded);
     }
 }
 
