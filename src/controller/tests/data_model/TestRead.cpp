@@ -41,6 +41,10 @@
 #include <system/SystemClock.h>
 #include <transport/SecureSession.h>
 
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
 #include <vector>
 
 using namespace chip;
@@ -5209,6 +5213,93 @@ TEST_F(TestRead, TestUnsolicitedReportDeletesPendingResubscribeClient)
     EXPECT_EQ(activeCallback.mNumAttributeResponse, 1);
     EXPECT_EQ(engine->GetNumActiveReadClients(), 1u);
 }
+
+// Tokenized logging passes encoded messages, not text, to the redirect callback.
+#if CHIP_ERROR_LOGGING && !CHIP_PW_TOKENIZER_LOGGING
+namespace {
+
+std::vector<std::string> gLivenessTimeoutLogLines;
+
+ENFORCE_FORMAT(3, 0) void CaptureLivenessTimeoutLogLine(const char * module, uint8_t category, const char * msg, va_list args)
+{
+    (void) module;
+    (void) category;
+    char line[256];
+    vsnprintf(line, sizeof(line), msg, args);
+    gLivenessTimeoutLogLines.emplace_back(line);
+}
+
+class LivenessTimeoutCallback final : public ReadClient::Callback
+{
+public:
+    void OnSubscriptionEstablished(SubscriptionId) override { mEstablished = true; }
+    void OnError(CHIP_ERROR) override { mErrored = true; }
+    void OnDone(ReadClient *) override { mDone = true; }
+
+    bool mEstablished = false;
+    bool mErrored     = false;
+    bool mDone        = false;
+};
+
+} // namespace
+
+TEST_F(TestRead, TestSubscriptionLivenessTimeoutLogsMaxIntervalAndTimeSinceLivenessTimerStart)
+{
+    auto * engine = InteractionModelEngine::GetInstance();
+    LivenessTimeoutCallback callback;
+
+    AttributePathParams attributePath(kTestEndpointId, Clusters::UnitTesting::Id, Clusters::UnitTesting::Attributes::Boolean::Id);
+    ReadPrepareParams params(GetSessionBobToAlice());
+    params.mpAttributePathParamsList    = &attributePath;
+    params.mAttributePathParamsListSize = 1;
+    params.mMinIntervalFloorSeconds     = 0;
+    params.mMaxIntervalCeilingSeconds   = 7;
+
+    ReadClient client(engine, &GetExchangeManager(), callback, ReadClient::InteractionType::Subscribe);
+    auto cleanup = MakeDefer([&] {
+        chip::Logging::SetLogRedirectCallback(nullptr);
+        engine->ShutdownActiveReads();
+        DrainAndServiceIO();
+    });
+    ASSERT_SUCCESS(client.SendRequest(params));
+    GetIOContext().DriveIOUntil(System::Clock::Milliseconds32(2000), [&]() { return callback.mEstablished; });
+    ASSERT_TRUE(callback.mEstablished);
+
+    uint16_t minInterval = 0;
+    uint16_t maxInterval = 0;
+    ASSERT_SUCCESS(client.GetReportingIntervals(minInterval, maxInterval));
+
+    gLivenessTimeoutLogLines.clear();
+    chip::Logging::SetLogRedirectCallback(&CaptureLivenessTimeoutLogLine);
+    constexpr System::Clock::Milliseconds32 kLivenessTimeout(50);
+    const System::Clock::Timestamp overrideStart = System::SystemClock().GetMonotonicTimestamp();
+    client.OverrideLivenessTimeout(kLivenessTimeout);
+    GetIOContext().DriveIOUntil(System::Clock::Milliseconds32(2000), [&]() { return callback.mDone; });
+    const System::Clock::Milliseconds64 elapsedSinceOverride = System::SystemClock().GetMonotonicTimestamp() - overrideStart;
+    chip::Logging::SetLogRedirectCallback(nullptr);
+    ASSERT_TRUE(callback.mDone);
+
+    std::string livenessLine;
+    for (const auto & line : gLivenessTimeoutLogLines)
+    {
+        if (line.find("Subscription Liveness timeout") != std::string::npos)
+        {
+            livenessLine = line;
+        }
+    }
+    ASSERT_FALSE(livenessLine.empty());
+    EXPECT_NE(livenessLine.find("MaxInterval = " + std::to_string(maxInterval) + " s"), std::string::npos) << livenessLine;
+
+    const std::string suffix = " ms since the liveness timer started";
+    const size_t suffixPos   = livenessLine.find(suffix);
+    ASSERT_NE(suffixPos, std::string::npos) << livenessLine;
+    const size_t valuePos = livenessLine.rfind(' ', suffixPos - 1);
+    ASSERT_NE(valuePos, std::string::npos) << livenessLine;
+    const uint64_t loggedMs = std::strtoull(livenessLine.c_str() + valuePos + 1, nullptr, 10);
+    EXPECT_GE(loggedMs, static_cast<uint64_t>(kLivenessTimeout.count())) << livenessLine;
+    EXPECT_LE(loggedMs, static_cast<uint64_t>(elapsedSinceOverride.count())) << livenessLine;
+}
+#endif // CHIP_ERROR_LOGGING && !CHIP_PW_TOKENIZER_LOGGING
 
 System::Clock::Timeout TestRead::ComputeSubscriptionTimeout(System::Clock::Seconds16 aMaxInterval)
 {

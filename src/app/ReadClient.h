@@ -697,6 +697,8 @@ private:
     DataVersion mPendingDataVersion                = 0;
 
     System::Clock::Timeout mLivenessTimeoutOverride = System::Clock::kZero;
+    // When the liveness timer was last started: at subscription establishment, after each report, or on a timeout override.
+    System::Clock::Timestamp mLivenessTimerStartedAt = System::Clock::kZero;
 
     bool mIsPeerLIT = false;
 
