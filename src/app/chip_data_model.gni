@@ -192,6 +192,7 @@ template("chip_data_model") {
 
     sources += [
       "${_app_root}/clusters/color-control-server/color-control-server.h",
+      "${_app_root}/clusters/door-lock-server/ExpiringUserTracker.h",
       "${_app_root}/clusters/door-lock-server/door-lock-server.h",
       "${_app_root}/clusters/level-control/level-control.h",
       "${_app_root}/clusters/on-off-server/on-off-server.h",

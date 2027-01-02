@@ -24,6 +24,7 @@
 
 #pragma once
 
+#include "ExpiringUserTracker.h"
 #include "door-lock-delegate.h"
 #include <app-common/zap-generated/cluster-objects.h>
 #include <app/AttributeAccessInterface.h>
@@ -99,6 +100,7 @@ struct EmberAfDoorLockEndpointContext
     chip::System::Clock::Timestamp lockoutEndTimestamp;
     int wrongCodeEntryAttempts;
     chip::app::Clusters::DoorLock::Delegate * delegate = nullptr;
+    chip::app::Clusters::DoorLock::ExpiringUserTracker expiringUsers;
 };
 
 /**
@@ -515,6 +517,33 @@ private:
 
     bool engageLockout(chip::EndpointId endpointId);
 
+    /**
+     * Checks whether a user of type ExpiringUser may operate the lock (spec 5.2.6.18.8).
+     *
+     * Starts the user's timeout if they are not tracked yet. The caller must stop tracking the user if that first
+     * operation is then rejected. If the timeout has elapsed, sets the user to OccupiedDisabled.
+     *
+     * If the maximum number of users is already tracked, disables a tracked user whose timeout has elapsed to make room.
+     * Denies access if there is none.
+     *
+     * Always returns true if the endpoint does not have the optional ExpiringUserTimeout attribute.
+     *
+     * @param accessingFabricIndex fabric of the command that triggered this check, recorded as the modifier of the user
+     * @param sourceNodeId         node of the command that triggered this check, reported in the LockUserChange event
+     */
+    bool checkExpiringUserAccess(chip::EndpointId endpointId, EmberAfDoorLockEndpointContext * endpointContext, uint16_t userIndex,
+                                 chip::FabricIndex accessingFabricIndex, chip::NodeId sourceNodeId,
+                                 chip::System::Clock::Timestamp currentTime);
+
+    /**
+     * Sets a user whose ExpiringUserTimeout has elapsed to OccupiedDisabled and stops tracking them.
+     *
+     * @return false if the application failed to store the new status. The user is then still tracked, so that their next
+     *         attempt is denied.
+     */
+    bool disableExpiredUser(chip::EndpointId endpointId, EmberAfDoorLockEndpointContext * endpointContext, uint16_t userIndex,
+                            chip::FabricIndex accessingFabricIndex, chip::NodeId sourceNodeId);
+
     static void sendClusterResponse(chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
                                     chip::Protocols::InteractionModel::ClusterStatusCode status);
 
@@ -535,6 +564,10 @@ private:
      * @param pinCode       pin code passed by client
      * @return true         if locking/unlocking was successful
      * @return false        if error happened during lock/unlock
+     *
+     * Known limitation: the first-use time of an ExpiringUser is only kept in RAM. If the device reboots before an
+     * access attempt made after ExpiringUserTimeout disables the user, the next access counts as a new first use and
+     * starts a new timeout.
      */
     bool HandleRemoteLockOperation(chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
                                    LockOperationTypeEnum opType, RemoteLockOpHandler opHandler,
