@@ -22,6 +22,7 @@
 #include <app/server-cluster/AttributeListBuilder.h>
 #include <clusters/Thermostat/Metadata.h>
 #include <optional>
+#include <system/SystemClock.h>
 
 using namespace chip;
 using namespace chip::app;
@@ -90,6 +91,7 @@ std::optional<DataModel::ActionReturnStatus> ThermostatHold::WriteAttribute(cons
         {
             mCluster.NotifyAttributeChanged(TemperatureSetpointHold::Id);
         }
+        UpdateSetpointHoldExpiryTimestamp();
         return Status::Success;
     }
     case TemperatureSetpointHoldDuration::Id: {
@@ -110,6 +112,7 @@ std::optional<DataModel::ActionReturnStatus> ThermostatHold::WriteAttribute(cons
         {
             mCluster.NotifyAttributeChanged(TemperatureSetpointHoldDuration::Id);
         }
+        UpdateSetpointHoldExpiryTimestamp();
         return Status::Success;
     }
     case SetpointHoldExpiryTimestamp::Id: {
@@ -128,6 +131,31 @@ std::optional<DataModel::ActionReturnStatus> ThermostatHold::WriteAttribute(cons
     }
     default:
         return std::nullopt;
+    }
+}
+
+void ThermostatHold::UpdateSetpointHoldExpiryTimestamp()
+{
+    VerifyOrReturn(mCluster.GetOptionalAttributes().SetpointHoldExpiryTimestamp);
+
+    DataModel::Nullable<uint32_t> expiryTimestamp;
+    const DataModel::Nullable<uint16_t> durationMinutes = mDelegate.GetTemperatureSetpointHoldDuration();
+    uint32_t now                                        = 0;
+    if (mDelegate.GetTemperatureSetpointHold() == TemperatureSetpointHoldEnum::kSetpointHoldOn && !durationMinutes.IsNull() &&
+        System::Clock::GetClock_MatterEpochS(now) == CHIP_NO_ERROR)
+    {
+        expiryTimestamp.SetNonNull(now + durationMinutes.Value() * 60u);
+    }
+
+    bool changed = false;
+    if (auto status = mDelegate.SetSetpointHoldExpiryTimestamp(expiryTimestamp, changed); status != Status::Success)
+    {
+        ChipLogError(Zcl, "Failed to update SetpointHoldExpiryTimestamp: 0x%02x", to_underlying(status));
+        return;
+    }
+    if (changed)
+    {
+        mCluster.NotifyAttributeChanged(SetpointHoldExpiryTimestamp::Id);
     }
 }
 
