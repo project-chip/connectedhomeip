@@ -582,6 +582,22 @@ void WiFiPAFLayer::CloseEndPoint(WiFiPAFSession & SessionInfo)
     }
 }
 
+void WiFiPAFLayer::ClosePublisherEndPoints(uint32_t publishId)
+{
+    for (uint8_t i = 0; i < WIFIPAF_LAYER_NUM_PAF_ENDPOINTS; i++)
+    {
+        WiFiPAFEndPoint * endPoint = sWiFiPAFEndPointPool.Get(i);
+        if ((endPoint->mWiFiPafLayer != this) || (endPoint->mSessionInfo.role != kWiFiPafRole_Publisher) ||
+            (endPoint->mSessionInfo.id != publishId))
+        {
+            continue;
+        }
+
+        ChipLogProgress(WiFiPAF, "Closing PAFTP endpoint of publish id=%u", publishId);
+        endPoint->DoClose(kWiFiPAFCloseFlag_AbortTransmission, WIFIPAF_ERROR_APP_CLOSED_CONNECTION);
+    }
+}
+
 WiFiPAFSession * WiFiPAFLayer::GetPAFInfo(PafInfoAccess accType, WiFiPAFSession & SessionInfo)
 {
     uint8_t i;

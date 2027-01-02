@@ -709,6 +709,73 @@ TEST_F(TestCommissioningWindowManager, ClosedWiFiPAFSessionReplacesThePublishOnl
 
     ResetDirtyFlags();
 }
+
+// A window keeps no publish id after cancelling that publish: opening a window cancels a publish
+// still running from before, also when the new window does not publish (DNS-SD only), and closing a
+// window clears the id of the publish it cancels, also when a DNS-SD-only window fails to open.
+TEST_F(TestCommissioningWindowManager, CancelledWiFiPAFPublishLeavesNoPublishId)
+{
+    CommissioningWindowManager & commissionMgr = Server::GetInstance().GetCommissioningWindowManager();
+    chip::Testing::CommissioningWindowManagerTestAccess access(&commissionMgr);
+    constexpr uint32_t kOldPublishId = 5;
+
+    ASSERT_SUCCESS(commissionMgr.OpenBasicCommissioningWindow());
+    ASSERT_TRUE(access.IsWiFiPAF());
+    access.SetPublishId(kOldPublishId);
+    ASSERT_SUCCESS(commissionMgr.OpenBasicCommissioningWindow(commissionMgr.MaxCommissioningTimeout(),
+                                                              CommissioningWindowAdvertisement::kDnssdOnly));
+    ASSERT_FALSE(access.IsWiFiPAF());
+    EXPECT_EQ(access.GetPublishId(), WiFiPAF::kUndefinedWiFiPafSessionId);
+    commissionMgr.CloseCommissioningWindow();
+
+    ASSERT_SUCCESS(commissionMgr.OpenBasicCommissioningWindow());
+    ASSERT_TRUE(access.IsWiFiPAF());
+    access.SetPublishId(kOldPublishId);
+    commissionMgr.CloseCommissioningWindow();
+    EXPECT_EQ(access.GetPublishId(), WiFiPAF::kUndefinedWiFiPafSessionId);
+
+    ASSERT_SUCCESS(commissionMgr.OpenBasicCommissioningWindow());
+    ASSERT_TRUE(access.IsWiFiPAF());
+    access.SetPublishId(kOldPublishId);
+    EXPECT_EQ(commissionMgr.OpenBasicCommissioningWindow(System::Clock::Seconds32(0), CommissioningWindowAdvertisement::kDnssdOnly),
+              CHIP_ERROR_INVALID_ARGUMENT);
+    ASSERT_FALSE(access.IsWiFiPAF());
+    EXPECT_EQ(access.GetPublishId(), WiFiPAF::kUndefinedWiFiPafSessionId);
+
+    ResetDirtyFlags();
+}
+
+// Cancelling the previous publish also closes the PAFTP endpoints of that publish, so they do not hold
+// endpoint pool entries until their timers expire.
+TEST_F(TestCommissioningWindowManager, CancelledWiFiPAFPublishClosesItsEndPoints)
+{
+    CommissioningWindowManager & commissionMgr = Server::GetInstance().GetCommissioningWindowManager();
+    chip::Testing::CommissioningWindowManagerTestAccess access(&commissionMgr);
+    WiFiPAF::WiFiPAFLayer & pafLayer    = WiFiPAF::WiFiPAFLayer::GetWiFiPAFLayer();
+    constexpr uint32_t kOldPublishId    = 5;
+    constexpr uint32_t kOtherPublishId  = 6;
+    WiFiPAF::WiFiPAFSession oldSession  = { .role = WiFiPAF::kWiFiPafRole_Publisher, .id = kOldPublishId, .peer_id = 1 };
+    WiFiPAF::WiFiPAFEndPoint * endPoint = nullptr;
+
+    ASSERT_SUCCESS(commissionMgr.OpenBasicCommissioningWindow());
+    ASSERT_SUCCESS(pafLayer.NewEndPoint(&endPoint, oldSession, oldSession.role));
+    access.SetPublishId(kOldPublishId);
+    ASSERT_SUCCESS(commissionMgr.OpenBasicCommissioningWindow());
+
+    // Every pool entry can be taken again: the old publish's endpoint was closed.
+    for (uint32_t peerId = 1; peerId <= WIFIPAF_LAYER_NUM_PAF_ENDPOINTS; peerId++)
+    {
+        WiFiPAF::WiFiPAFSession otherSession = { .role    = WiFiPAF::kWiFiPafRole_Publisher,
+                                                 .id      = kOtherPublishId,
+                                                 .peer_id = peerId };
+        EXPECT_SUCCESS(pafLayer.NewEndPoint(&endPoint, otherSession, otherSession.role));
+    }
+
+    pafLayer.ClosePublisherEndPoints(kOldPublishId);
+    pafLayer.ClosePublisherEndPoints(kOtherPublishId);
+    commissionMgr.CloseCommissioningWindow();
+    ResetDirtyFlags();
+}
 #endif // CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
 
 TEST_F(TestCommissioningWindowManager, RevokeCommissioningClearsPASESession)

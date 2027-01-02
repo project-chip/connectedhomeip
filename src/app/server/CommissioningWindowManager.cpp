@@ -564,6 +564,18 @@ CHIP_ERROR CommissioningWindowManager::StartAdvertisement()
     }
 #endif // CONFIG_NETWORK_LAYER_BLE
 #if CHIP_DEVICE_CONFIG_ENABLE_WIFIPAF
+    // A window keeps at most one publish instance. Nothing else cancels the previous one: after a
+    // failed PASE over IP or BLE that publish has no PAFTP session whose close would cancel it.
+    if ((mPublishId != 0) && (mPublishId != WiFiPAF::kUndefinedWiFiPafSessionId))
+    {
+        const uint32_t previousPublishId = mPublishId;
+        ChipLogProgress(WiFiPAF, "Canceling the previous Wi-Fi PAF publish");
+        LogErrorOnFailure(DeviceLayer::ConnectivityMgr().SetWiFiPAFAdvertisingEnabled(false, mPublishId));
+        mPublishId = WiFiPAF::kUndefinedWiFiPafSessionId;
+        // mPublishId is cleared first: a close reports previousPublishId to OnWiFiPAFPublisherSessionClosed,
+        // which publishes again when that id is still mPublishId.
+        WiFiPAF::WiFiPAFLayer::GetWiFiPAFLayer().ClosePublisherEndPoints(previousPublishId);
+    }
     if (mIsWiFiPAF)
     {
         ChipLogProgress(WiFiPAF, "Starting Wi-Fi PAF publish");
@@ -639,10 +651,11 @@ CHIP_ERROR CommissioningWindowManager::StopAdvertisement(bool aShuttingDown, boo
     //
     // Skipped when aKeepPAFPublish is set (OnSessionEstablished), where the PAFTP session
     // is still carrying the remainder of commissioning.
-    if (!aKeepPAFPublish && (mIsWiFiPAF) && (mPublishId != 0) && (mPublishId != WiFiPAF::kUndefinedWiFiPafSessionId))
+    if (!aKeepPAFPublish && (mPublishId != 0) && (mPublishId != WiFiPAF::kUndefinedWiFiPafSessionId))
     {
         ChipLogProgress(WiFiPAF, "Canceling Wi-Fi PAF publish");
         TEMPORARY_RETURN_IGNORED DeviceLayer::ConnectivityMgr().SetWiFiPAFAdvertisingEnabled(false, mPublishId);
+        mPublishId = WiFiPAF::kUndefinedWiFiPafSessionId;
     }
 #endif
 

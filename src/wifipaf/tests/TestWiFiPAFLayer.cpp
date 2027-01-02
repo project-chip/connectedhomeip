@@ -96,6 +96,7 @@ public:
         return mEndPoint->mTimerStateFlags.Has(WiFiPAFEndPoint::TimerStateFlag::kReceiveConnectionTimerRunning);
     }
     WiFiPAFLayer * EpGetWiFiPafLayer() { return mEndPoint->mWiFiPafLayer; }
+    static WiFiPAFLayer * EndPointLayer(const WiFiPAFEndPoint * ep) { return ep->mWiFiPafLayer; }
     void EpParkAckToSend(System::PacketBufferHandle && b) { mEndPoint->mAckToSend = std::move(b); }
     void EpClearAll() { mEndPoint->ClearAll(); }
     bool EpHasSendAckTimer() { return mEndPoint->mTimerStateFlags.Has(WiFiPAFEndPoint::TimerStateFlag::kSendAckTimerRunning); }
@@ -700,6 +701,45 @@ TEST_F(TestWiFiPAFLayer, ShutdownClosesStalledEndpoints)
     EXPECT_EQ(closedReports, 0);
 
     SetPublisherSessionClosedHandler(nullptr, nullptr);
+}
+
+// A cancelled publish can have endpoints for more than one peer; each of them is closed, and endpoints
+// of other publishes and subscriber endpoints are left open.
+TEST_F(TestWiFiPAFLayer, ClosePublisherEndPointsClosesEveryPeerOfThatPublish)
+{
+    int closedReports = 0;
+    SetPublisherSessionClosedHandler([](void * appState, uint32_t) { (*static_cast<int *>(appState))++; }, &closedReports);
+
+    auto newEndPoint = [this](WiFiPafRole role, uint32_t id, uint32_t peerId) {
+        WiFiPAFSession sessionInfo = {
+            .role      = role,
+            .id        = id,
+            .peer_id   = peerId,
+            .peer_addr = { 0xd0, 0x17, 0x69, 0xee, 0x7f, static_cast<uint8_t>(peerId) },
+        };
+        WiFiPAFEndPoint * ep = nullptr;
+        EXPECT_EQ(NewEndPoint(&ep, sessionInfo, role), CHIP_NO_ERROR);
+        return ep;
+    };
+
+    WiFiPAFEndPoint * firstPeer  = newEndPoint(kWiFiPafRole_Publisher, 5, 1);
+    WiFiPAFEndPoint * secondPeer = newEndPoint(kWiFiPafRole_Publisher, 5, 2);
+    ASSERT_NE(firstPeer, nullptr);
+    ASSERT_NE(secondPeer, nullptr);
+
+    ClosePublisherEndPoints(6);
+    EXPECT_EQ(EndPointLayer(firstPeer), this);
+    EXPECT_EQ(EndPointLayer(secondPeer), this);
+
+    ClosePublisherEndPoints(5);
+    EXPECT_EQ(EndPointLayer(firstPeer), nullptr);
+    EXPECT_EQ(EndPointLayer(secondPeer), nullptr);
+    EXPECT_EQ(closedReports, 2);
+
+    WiFiPAFEndPoint * subscriber = newEndPoint(kWiFiPafRole_Subscriber, 5, 3);
+    ASSERT_NE(subscriber, nullptr);
+    ClosePublisherEndPoints(5);
+    EXPECT_EQ(EndPointLayer(subscriber), this);
 }
 
 // kSystemLayer_NumPacketBufs counts every PacketBuffer only for the CHIP heap and pool backends.

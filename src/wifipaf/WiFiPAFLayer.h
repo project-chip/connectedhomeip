@@ -221,6 +221,11 @@ public:
      *  mPafInfoVect. */
     void CloseEndPoint(WiFiPAFSession & SessionInfo);
 
+    /** Close every publisher PAFTP endpoint of publish publishId, whatever its peer, dropping any
+     *  pending transmission. A close can report publishId to the handler set with
+     *  SetPublisherSessionClosedHandler() before this returns. */
+    void ClosePublisherEndPoints(uint32_t publishId);
+
 private:
     void InitialPafInfo();
     void CleanPafInfo(WiFiPAFSession & SessionInfo);
