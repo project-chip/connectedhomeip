@@ -1744,6 +1744,9 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
         [self _changeInternalState:MTRInternalDeviceStateResubscribing];
     }
 
+    // The ReadClient will resubscribe on its own, so a report it was in the middle of never ends.
+    [self _clearTimeSynchronizationLossAfterQueuedDeviceWork];
+
     uint64_t readClientGeneration = _readClientGeneration;
 
     mtr_weakify(self);
@@ -1858,11 +1861,30 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     [self _notifyDelegateOfPrivateInternalPropertiesChanges];
 }
 
+// A report that was in progress when the subscription went away will never get its
+// report end, so drop any time synchronization loss it detected. Otherwise the next
+// report end would act on it; the new subscription's reports detect a loss again if
+// there still is one. Clear it on self.queue, behind any attribute report or report
+// end the old subscription already queued there: a report end on its way still acts
+// on its loss, and a stale attribute report cannot set the loss again afterwards.
+- (void)_clearTimeSynchronizationLossAfterQueuedDeviceWork
+{
+    mtr_weakify(self);
+    dispatch_async(self.queue, ^{
+        mtr_strongify(self);
+        VerifyOrReturn(self, MTR_LOG_DEBUG("_clearTimeSynchronizationLossAfterQueuedDeviceWork called back with nil MTRDevice"));
+        std::lock_guard lock(self->_lock);
+        self->_timeSynchronizationLossDetected = NO;
+    });
+}
+
 - (void)_doHandleSubscriptionReset:(NSNumber * _Nullable)retryDelay
 {
     assertChipStackLockedByCurrentThread();
 
     os_unfair_lock_assert_owner(&_lock);
+
+    [self _clearTimeSynchronizationLossAfterQueuedDeviceWork];
 
     if (self.suspended) {
         MTR_LOG("%@ ignoring expected subscription reset on controller suspend", self);
@@ -2712,6 +2734,18 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     std::lock_guard lock(_lock);
     return [self shouldDetectTimeSynchronizationLoss];
 }
+
+- (BOOL)unitTestTimeSynchronizationLossDetected
+{
+    std::lock_guard lock(_lock);
+    return _timeSynchronizationLossDetected;
+}
+
+- (NSUInteger)unitTestTimeSynchronizationRepairCount
+{
+    std::lock_guard lock(_lock);
+    return _timeSynchronizationRepairTimes.count;
+}
 #endif
 
 - (BOOL)_interestedPaths:(NSArray * _Nullable)interestedPaths includesEventPath:(MTREventPath *)eventPath
@@ -3197,6 +3231,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 
     [self.matterCPPObjectsHolder clearReadClientAndDeleteSubscriptionCallback];
     _readClientGeneration++;
+    [self _clearTimeSynchronizationLossAfterQueuedDeviceWork];
 
     [self _doHandleSubscriptionError:nil];
 
