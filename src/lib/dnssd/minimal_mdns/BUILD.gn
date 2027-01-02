@@ -162,6 +162,13 @@ static_library("minimal_mdns") {
     sources += [ "Logging.cpp" ]
   }
 
+  if (current_os == "zephyr") {
+    sources += [
+      "PacketSourceFilterZephyr.cpp",
+      "PacketSourceFilterZephyr.h",
+    ]
+  }
+
   if (chip_minmdns_interface_monitor) {
     sources += [
       "NetlinkInterfaceMonitor.cpp",

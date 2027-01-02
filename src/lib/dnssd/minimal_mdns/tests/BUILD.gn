@@ -48,6 +48,10 @@ chip_test_suite("tests") {
     test_sources += [ "TestPacketSourceFilter.cpp" ]
   }
 
+  if (current_os == "zephyr") {
+    test_sources += [ "TestPacketSourceFilterZephyr.cpp" ]
+  }
+
   cflags = [ "-Wconversion" ]
 
   public_deps = [
