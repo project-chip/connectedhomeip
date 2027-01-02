@@ -8608,6 +8608,92 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     XCTAssertFalse([summaryLine containsString:attributePathObjectMarker], @"%@", summaryLine);
 }
 
+- (void)test049h_UnsolicitedMessageChangesReachabilityOnlyFromAnotherState
+{
+    dispatch_queue_t queue = dispatch_queue_create("unsolicited-message-reachability", DISPATCH_QUEUE_SERIAL);
+    MTRDeviceController * controller = [self createControllerOnTestFabric];
+    XCTAssertNotNil(controller);
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(kDeviceId2) controller:controller];
+    __auto_type * delegate = [[MTRDeviceTestDelegateWithSubscriptionSetupOverride alloc] init];
+    delegate.skipSetupSubscription = YES;
+
+    __block os_unfair_lock countsLock = OS_UNFAIR_LOCK_INIT;
+    __block NSUInteger reachableCallbacks = 0;
+    __block NSUInteger notReachableCallbacks = 0;
+    NSMutableArray<NSString *> * stateLines = [NSMutableArray array];
+    delegate.onReachable = ^{
+        os_unfair_lock_lock(&countsLock);
+        ++reachableCallbacks;
+        os_unfair_lock_unlock(&countsLock);
+    };
+    delegate.onNotReachable = ^{
+        os_unfair_lock_lock(&countsLock);
+        ++notReachableCallbacks;
+        os_unfair_lock_unlock(&countsLock);
+    };
+    NSString * deviceTag = [NSString stringWithFormat:@"%p", device];
+    MTRSetLogCallback(MTRLogTypeDetail, ^(MTRLogType type, NSString * moduleName, NSString * message) {
+        if (![message containsString:deviceTag] || ![message containsString:@"reachability state change"]) {
+            return;
+        }
+        os_unfair_lock_lock(&countsLock);
+        [stateLines addObject:message];
+        os_unfair_lock_unlock(&countsLock);
+    });
+    [self addTeardownBlock:^{
+        MTRSetLogCallback(MTRLogTypeError, nil);
+    }];
+    [device setDelegate:delegate queue:queue];
+    XCTAssertEqual(device.state, MTRDeviceStateUnknown);
+
+    // Runs block on the Matter queue, then lets the delegate callbacks it queued run.
+    void (^onMatterQueue)(dispatch_block_t) = ^(dispatch_block_t block) {
+        XCTestExpectation * ran = [self expectationWithDescription:@"ran on the Matter queue"];
+        [controller asyncDispatchToMatterQueue:^{
+            block();
+            [ran fulfill];
+        } errorHandler:nil];
+        [self waitForExpectations:@[ ran ] timeout:kTimeoutInSeconds];
+        dispatch_sync(queue, ^{
+            ;
+        });
+    };
+    void (^expectCounts)(NSUInteger, NSUInteger, NSUInteger) = ^(NSUInteger reachable, NSUInteger notReachable, NSUInteger lines) {
+        os_unfair_lock_lock(&countsLock);
+        XCTAssertEqual(reachableCallbacks, reachable);
+        XCTAssertEqual(notReachableCallbacks, notReachable);
+        XCTAssertEqual(stateLines.count, lines, @"%@", stateLines);
+        os_unfair_lock_unlock(&countsLock);
+    };
+
+    // Unknown => Reachable: one callback and one log line.
+    onMatterQueue(^{
+        [device _handleUnsolicitedMessageFromPublisher];
+    });
+    XCTAssertEqual(device.state, MTRDeviceStateReachable);
+    expectCounts(1, 0, 1);
+
+    // Reachable => Reachable, as for every report on a live subscription: no callback and no log line.
+    onMatterQueue(^{
+        [device _handleUnsolicitedMessageFromPublisher];
+    });
+    XCTAssertEqual(device.state, MTRDeviceStateReachable);
+    expectCounts(1, 0, 1);
+
+    onMatterQueue(^{
+        [device _handleSubscriptionError:[NSError errorWithDomain:MTRErrorDomain code:MTRErrorCodeTimeout userInfo:nil]];
+    });
+    XCTAssertEqual(device.state, MTRDeviceStateUnreachable);
+    expectCounts(1, 1, 2);
+
+    // Unreachable => Reachable: one callback and one log line.
+    onMatterQueue(^{
+        [device _handleUnsolicitedMessageFromPublisher];
+    });
+    XCTAssertEqual(device.state, MTRDeviceStateReachable);
+    expectCounts(2, 1, 3);
+}
+
 - (void)test049f_SubscriptionAndReadReportsLogCountsNotValuesAtDefault
 {
     dispatch_queue_t queue = dispatch_get_main_queue();
@@ -8738,6 +8824,10 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     XCTAssertEqual(eventCountLines.count, eventLines.count);
     XCTAssertEqual(linesMatching(defaultLines, containing(@"eventNumber = ")).count, 0);
     XCTAssertGreaterThan(linesMatching(detailLines, containing(@"eventNumber = ")).count, 0);
+    // Report begin and end come with every report, so they are logged at the detail level only.
+    NSPredicate * reportBoundaryLine = [NSPredicate predicateWithFormat:@"SELF CONTAINS %@ AND (SELF ENDSWITH %@ OR SELF ENDSWITH %@)", deviceTag, @" got report begin", @" got report end"];
+    XCTAssertEqual(linesMatching(defaultLines, reportBoundaryLine).count, 0);
+    XCTAssertGreaterThan(linesMatching(detailLines, reportBoundaryLine).count, 0);
 
     NSString * nodeTag = [NSString stringWithFormat:@"node 0x%016llX", (unsigned long long) kDeviceId1];
     NSArray<NSString *> * nodeAttributeLines = linesMatching(defaultLines, [NSPredicate predicateWithFormat:@"SELF CONTAINS %@ AND SELF CONTAINS %@", nodeTag, @"got attribute report ("]);
