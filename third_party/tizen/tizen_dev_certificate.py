@@ -17,9 +17,11 @@
 import argparse
 import logging
 import os
+import secrets
 import shlex
 import subprocess
 import sys
+import tempfile
 
 # Absolute path to Tizen Studio CLI tool.
 tizen_sdk_root = os.environ["TIZEN_SDK_ROOT"]
@@ -40,23 +42,76 @@ def run(cmd):
     return proc
 
 
+def read_tizen_sdk_data_dir():
+    with open(os.path.join(tizen_sdk_root, "sdk.info")) as f:
+        for line in f.readlines():
+            if line.startswith("TIZEN_SDK_DATA_PATH"):
+                return line.split("=")[1].strip()
+    return None
+
+
+def escape_subject_value(value: str) -> str:
+    """Escape a value for `openssl req -subj`, which splits on "/" and "+"."""
+    return value.replace("\\", "\\\\").replace("/", "\\/").replace("+", "\\+")
+
+
 def create_author_certificate(alias: str, password: str,
                               name: str = "", email: str = ""):
-    cmd = [tizen_cli, "certificate", "--alias", alias, "--password", password]
-    if name:
-        cmd.extend(["--name", name])
-    if email:
-        cmd.extend(["--email", email])
-    wd = None
-    with run(cmd) as proc:
-        for line in proc.stdout.readlines():
-            line = line.rstrip()
-            if line.startswith("Working path:"):
-                wd = line[len("Working path:"):].strip()
-            print(line)
-    if not wd:
+    # Not `tizen certificate`: the SDK certificate generator gives every author
+    # certificate a fixed expiry of 2027-01-01 and fails after that date.
+    # Sign the certificate with the SDK developer CA instead.
+    ca_dir = os.path.join(tizen_sdk_root, "tools", "certificate-generator",
+                          "certificates", "developer")
+    ca_cert = os.path.join(ca_dir, "tizen-developer-ca.cer")
+    ca_password = None
+    with open(os.path.join(ca_dir, "conf.ini")) as f:
+        for line in f.readlines():
+            if line.startswith("PASSWD_OF_ISSUER_FOR_DEV="):
+                ca_password = line.split("=", 1)[1].strip()
+    tizen_sdk_data_dir = read_tizen_sdk_data_dir()
+    if not ca_password or not tizen_sdk_data_dir:
         return None
-    return os.path.join(wd, "author.p12")
+
+    keystore_dir = os.path.join(tizen_sdk_data_dir, "keystore", "author")
+    os.makedirs(keystore_dir, exist_ok=True)
+    # Not author.p12, which is the Tizen Studio default and may hold a
+    # developer's own author certificate.
+    p12 = os.path.join(keystore_dir, alias + ".p12")
+    subject = "/CN=" + escape_subject_value(name or alias)
+    if email:
+        subject += "/emailAddress=" + escape_subject_value(email)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        ca_key = os.path.join(tmp, "ca.key")
+        key = os.path.join(tmp, "author.key")
+        csr = os.path.join(tmp, "author.csr")
+        crt = os.path.join(tmp, "author.crt")
+        ext = os.path.join(tmp, "author.ext")
+        with open(ext, "w") as f:
+            f.write("basicConstraints=CA:FALSE\n"
+                    "keyUsage=digitalSignature\n"
+                    "extendedKeyUsage=codeSigning\n")
+        cmds = [
+            ["openssl", "pkey", "-in",
+             os.path.join(ca_dir, "tizen-developer-ca-privatekey.pem"),
+             "-passin", "pass:" + ca_password, "-out", ca_key],
+            ["openssl", "req", "-new", "-newkey", "rsa:2048", "-nodes",
+             "-keyout", key, "-subj", subject, "-out", csr],
+            ["openssl", "x509", "-req", "-in", csr, "-CA", ca_cert,
+             "-CAkey", ca_key, "-set_serial", str(secrets.randbits(63)),
+             "-days", "3650", "-sha256", "-extfile", ext, "-out", crt],
+            ["openssl", "pkcs12", "-export", "-inkey", key, "-in", crt,
+             "-certfile", ca_cert, "-name", alias,
+             "-passout", "pass:" + password, "-out", p12],
+        ]
+        for cmd in cmds:
+            logging.debug("Run: %s", shlex.join(
+                "pass:***" if arg.startswith("pass:") else arg for arg in cmd))
+            proc = subprocess.run(cmd, capture_output=True, errors='replace')
+            if proc.returncode != 0:
+                logging.error("%s", proc.stderr.rstrip())
+                return None
+    return p12
 
 
 def check_security_profile(profile):
@@ -66,12 +121,7 @@ def check_security_profile(profile):
     #      is a workaround to create a dummy XML profiles file so later Tizen
     #      will regenerate it with the correct content.
 
-    tizen_sdk_data_dir = None
-    with open(os.environ["TIZEN_SDK_ROOT"] + "/sdk.info") as f:
-        for line in f.readlines():
-            if line.startswith("TIZEN_SDK_DATA_PATH"):
-                tizen_sdk_data_dir = line.split("=")[1].strip()
-                break
+    tizen_sdk_data_dir = read_tizen_sdk_data_dir()
     if not tizen_sdk_data_dir:
         logging.error("Cannot find Tizen SDK data directory")
         return False
@@ -132,9 +182,6 @@ if rv:
     logging.info("Security profile already exists")
     sys.exit()
 
-# Create author certificate if it does not exist. If the certificate already
-# exists, it will be used. However, if the password is different, it will not
-# be possible to use the certificate when updating the security profile.
 cert = create_author_certificate("CHIP",
                                  args.author_certificate_password,
                                  args.author_certificate_name,

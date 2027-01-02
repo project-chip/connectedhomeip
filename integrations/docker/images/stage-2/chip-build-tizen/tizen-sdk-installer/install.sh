@@ -459,7 +459,7 @@ done
 
 TIZEN_STUDIO_COMMON_ZIPS=(
     'certificate-encryptor_1.0.10_ubuntu-64.zip'
-    'certificate-generator_0.1.4_ubuntu-64.zip'
+    'certificate-generator_0.1.6_ubuntu-64.zip'
     'new-common-cli_2.5.93_ubuntu-64.zip'
     'new-native-cli_2.5.93_ubuntu-64.zip'
     'sdb_4.2.36_ubuntu-64.zip'
