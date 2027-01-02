@@ -455,30 +455,26 @@ void ConnectivityManagerImplWiFiPAF::OnNanReplied(const wifi_nan_replied_event *
             return;
         }
 
-        // Double-check on CHIP thread to avoid race conditions
+        // Double-check on CHIP thread to avoid race conditions. A session holds a peer once its endpoint exists, also
+        // when the peer's handshake request created it before any reply.
         {
             NanMutexLock lock(mNanMutex);
-            if (mPeerRegistered)
+            if (mPeerRegistered || (pPafInfo->peer_id != WiFiPAF::kUndefinedWiFiPafSessionId))
             {
-                ChipLogProgress(DeviceLayer, "WiFi-PAF: Race condition detected, peer already registered");
+                ChipLogProgress(DeviceLayer, "WiFi-PAF: peer already registered for publish %u", sess->id);
+                mPeerRegistered = true;
                 Platform::Delete(sess);
                 return;
             }
-
-            // Update PAF layer session
-            pPafInfo->peer_id = sess->peer_id;
-            memcpy(pPafInfo->peer_addr, sess->peer_addr, sizeof(sess->peer_addr));
 
             // Mark as peer registered
             mPeerRegistered = true;
         }
 
-        ChipLogProgress(DeviceLayer, "WiFi-PAF: Updated PAF layer session with peer info");
-
-        CHIP_ERROR initErr = pafLayer.HandleTransportConnectionInitiated(*sess);
+        CHIP_ERROR initErr = pafLayer.OnPublisherReplied(*sess);
         if (initErr != CHIP_NO_ERROR)
         {
-            ChipLogError(DeviceLayer, "WiFi-PAF: HandleTransportConnectionInitiated failed: %" CHIP_ERROR_FORMAT, initErr.Format());
+            ChipLogError(DeviceLayer, "WiFi-PAF: OnPublisherReplied failed: %" CHIP_ERROR_FORMAT, initErr.Format());
             // Rollback on failure
             {
                 NanMutexLock lock(mNanMutex);

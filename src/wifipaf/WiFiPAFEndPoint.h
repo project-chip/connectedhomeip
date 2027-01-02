@@ -50,6 +50,7 @@ enum
 // Forward declarations
 class WiFiPAFLayer;
 class WiFiPAFEndPointPool;
+class PAFTransportCapabilitiesRequestMessage;
 
 class DLL_EXPORT WiFiPAFEndPoint
 {
@@ -212,6 +213,12 @@ private:
     CHIP_ERROR HandleSendConfirmationReceived(bool result);
     CHIP_ERROR HandleHandshakeConfirmationReceived();
     CHIP_ERROR HandleFragmentConfirmationReceived(bool result);
+    /**
+     * Checks the MTU and window size of a PAFTP handshake request.
+     *
+     * @return WIFIPAF_ERROR_INVALID_FRAGMENT_SIZE or CHIP_ERROR_INVALID_ARGUMENT if the endpoint cannot use them.
+     */
+    static CHIP_ERROR CheckCapabilitiesRequest(const PAFTransportCapabilitiesRequestMessage & req);
     CHIP_ERROR HandleCapabilitiesRequestReceived(PacketBufferHandle && data);
     CHIP_ERROR HandleCapabilitiesResponseReceived(PacketBufferHandle && data);
     SequenceNumber_t AdjustRemoteReceiveWindow(SequenceNumber_t lastReceivedAck, SequenceNumber_t maxRemoteWindowSize,

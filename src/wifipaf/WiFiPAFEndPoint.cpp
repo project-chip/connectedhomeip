@@ -696,11 +696,36 @@ CHIP_ERROR WiFiPAFEndPoint::DriveSending()
     return CHIP_NO_ERROR;
 }
 
+namespace {
+// The MTU the Commissioner reported in its handshake request, or the default if it reported none.
+uint16_t RequestMtu(const PAFTransportCapabilitiesRequestMessage & req)
+{
+    return (req.mMtu > 0) ? req.mMtu : static_cast<uint16_t>(CHIP_PAF_DEFAULT_MTU);
+}
+
+uint8_t RequestWindowSize(const PAFTransportCapabilitiesRequestMessage & req)
+{
+    return std::min(req.mWindowSize, static_cast<uint8_t>(PAF_MAX_RECEIVE_WINDOW_SIZE));
+}
+} // namespace
+
+CHIP_ERROR WiFiPAFEndPoint::CheckCapabilitiesRequest(const PAFTransportCapabilitiesRequestMessage & req)
+{
+    VerifyOrReturnError(RequestMtu(req) >= WiFiPAFTP::sMinFragmentSize, WIFIPAF_ERROR_INVALID_FRAGMENT_SIZE,
+                        ChipLogError(WiFiPAF, "MTU %u is below the minimum fragment size", RequestMtu(req)));
+    if (RequestWindowSize(req) < PAF_MIN_RECEIVE_WINDOW_SIZE)
+    {
+        // The Window size should be at least PAF_MIN_RECEIVE_WINDOW_SIZE to ensure PAF stability and avoid underflow problems.
+        ChipLogError(WiFiPAF, "Small window size: %u, reject due to stability requirement", RequestWindowSize(req));
+        return CHIP_ERROR_INVALID_ARGUMENT;
+    }
+    return CHIP_NO_ERROR;
+}
+
 CHIP_ERROR WiFiPAFEndPoint::HandleCapabilitiesRequestReceived(PacketBufferHandle && data)
 {
     PAFTransportCapabilitiesRequestMessage req;
     PAFTransportCapabilitiesResponseMessage resp;
-    uint16_t mtu;
 
     VerifyOrReturnError(!data.IsNull(), CHIP_ERROR_INVALID_ARGUMENT);
 
@@ -712,28 +737,13 @@ CHIP_ERROR WiFiPAFEndPoint::HandleCapabilitiesRequestReceived(PacketBufferHandle
     PacketBufferHandle responseBuf = System::PacketBufferHandle::New(kCapabilitiesResponseLength);
     VerifyOrReturnError(!responseBuf.IsNull(), CHIP_ERROR_NO_MEMORY);
 
-    if (req.mMtu > 0) // If MTU was observed and provided by central...
-    {
-        mtu = req.mMtu; // Accept central's observation of the MTU.
-    }
-    else
-    {
-        mtu = CHIP_PAF_DEFAULT_MTU;
-    }
+    ReturnErrorOnFailure(CheckCapabilitiesRequest(req));
 
     // Select fragment size for connection based on MTU.
-    VerifyOrReturnError(mtu >= WiFiPAFTP::sMinFragmentSize, WIFIPAF_ERROR_INVALID_FRAGMENT_SIZE);
-    resp.mFragmentSize = std::min(static_cast<uint16_t>(mtu), WiFiPAFTP::sMaxFragmentSize);
+    resp.mFragmentSize = std::min(RequestMtu(req), WiFiPAFTP::sMaxFragmentSize);
 
     // Select local and remote max receive window size based on local resources available for both incoming writes
-    auto windowSize = std::min(req.mWindowSize, static_cast<uint8_t>(PAF_MAX_RECEIVE_WINDOW_SIZE));
-    if (windowSize < PAF_MIN_RECEIVE_WINDOW_SIZE)
-    {
-        // The Window size should be at least PAF_MIN_RECEIVE_WINDOW_SIZE to ensure PAF stability and avoid underflow problems.
-        ChipLogError(WiFiPAF, "Small window size: %u, reject due to stability requirement", windowSize);
-        mState = kState_Aborting;
-        return CHIP_ERROR_INVALID_ARGUMENT;
-    }
+    const uint8_t windowSize = RequestWindowSize(req);
     mRemoteReceiveWindowSize = mLocalReceiveWindowSize = mReceiveWindowMaxSize = windowSize;
     resp.mWindowSize                                                           = mReceiveWindowMaxSize;
     ChipLogProgress(WiFiPAF, "local and remote recv window sizes = %u", resp.mWindowSize);

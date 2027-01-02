@@ -180,9 +180,24 @@ public:
     CHIP_ERROR NewEndPoint(WiFiPAFEndPoint ** retEndPoint, WiFiPAFSession & SessionInfo, WiFiPafRole role);
     typedef void (*OnSubscribeCompleteFunct)(void * appState);
     typedef void (*OnSubscribeErrorFunct)(void * appState, CHIP_ERROR err);
+    /**
+     * Creates the PAFTP endpoint for a session. For a publisher session that already has an endpoint for the
+     * same peer, returns CHIP_NO_ERROR and creates nothing: the platform can report the Subscribe reply after
+     * the peer's handshake request has already created the endpoint.
+     */
     CHIP_ERROR HandleTransportConnectionInitiated(WiFiPAF::WiFiPAFSession & SessionInfo,
                                                   OnSubscribeCompleteFunct OnSubscribeDoneFunc = nullptr, void * appState = nullptr,
                                                   OnSubscribeErrorFunct OnSubscribeErrFunc = nullptr);
+    /**
+     * Starts the session of the publish instance Reply.id with the peer whose Subscribe the platform answered (a
+     * Replied event): creates the endpoint for Reply's peer, then records that peer in the publisher session.
+     * Call on the CHIP thread. A platform that receives the event on another thread passes the publish id, peer
+     * id and peer address by value, because the session can be removed or reused before the call runs.
+     *
+     * @return CHIP_ERROR_NOT_FOUND if there is no publisher session with Reply.id, or the error creating the
+     *         endpoint. CHIP_NO_ERROR, creating nothing, if that peer already has an endpoint.
+     */
+    CHIP_ERROR OnPublisherReplied(const WiFiPAFSession & Reply);
     void OnEndPointConnectComplete(WiFiPAFEndPoint * endPoint, CHIP_ERROR err);
 
     /**
@@ -222,6 +237,18 @@ public:
     void CloseEndPoint(WiFiPAFSession & SessionInfo);
 
 private:
+    /**
+     * Creates the publisher endpoint for a PAFTP handshake request from a peer that has no endpoint. A
+     * Commissioner can send its handshake request before the device has answered any of its Subscribe messages
+     * (a passive subscriber sends none), so no Replied event created the endpoint. Called on the CHIP thread.
+     *
+     * @return the new endpoint, or nullptr if msg is not a handshake request the endpoint would accept, there is
+     *         no publisher session with RxInfo's publish id, or that publish instance already has an endpoint.
+     */
+    WiFiPAFEndPoint * NewPublisherEndPointForHandshake(const WiFiPAFSession & RxInfo, const System::PacketBufferHandle & msg);
+    WiFiPAFSession * FindPublisherSession(uint32_t publishId);
+    /** Creates the endpoint for Slot's publish instance and Peer's peer, then records the peer in Slot. */
+    CHIP_ERROR StartPublisherSession(WiFiPAFSession & Slot, const WiFiPAFSession & Peer);
     void InitialPafInfo();
     void CleanPafInfo(WiFiPAFSession & SessionInfo);
     void OnPublisherSessionClosed(uint32_t publishId);
