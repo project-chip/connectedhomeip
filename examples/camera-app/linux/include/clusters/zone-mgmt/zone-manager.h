@@ -109,7 +109,12 @@ private:
     CameraDeviceInterface * mCameraDevice = nullptr;
     // Activity zones;
     std::vector<TwoDCartZone> mTwoDCartZones;
+    std::vector<ZoneTriggerControlStruct> mTriggers;
     std::vector<ZoneTriggerContext> mTriggerContexts;
+
+    EndpointId GetEndpointId() const;
+    CHIP_ERROR SaveZones() const;
+    CHIP_ERROR SaveTriggers() const;
 
     static void OnZoneTriggerTimeout(chip::System::Layer * systemLayer, void * appState);
 
