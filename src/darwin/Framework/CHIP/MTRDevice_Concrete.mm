@@ -478,6 +478,10 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
     // don't have persistence enabled, this is our only data store.  Nil if we
     // currently have nothing that could need persisting.
     NSMutableDictionary<MTRClusterPath *, MTRDeviceClusterData *> * _Nullable _clusterDataToPersist;
+    // The cluster the current subscription report is delivering attributes for, and the data
+    // version its first attribute carried. Nil outside a report.
+    MTRClusterPath * _Nullable _clusterPathInCurrentReport;
+    NSNumber * _Nullable _firstDataVersionInCurrentReport;
     // _persistedClusters stores the set of "valid" keys into _persistedClusterData.
     // These are keys that could have values in _persistedClusterData even if they don't
     // right now (because they have been evicted).
@@ -2078,6 +2082,18 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
         std::lock_guard lock(_lock);
 
         _receivingReport = YES;
+
+        // Attribute data reaches the device queue after report begin, so stop tracking the previous
+        // report's cluster there, behind any of that report's data still queued.
+        mtr_weakify(self);
+        dispatch_async(self.queue, ^{
+            mtr_strongify(self);
+            VerifyOrReturn(self, MTR_LOG_DEBUG("_handleReportBegin async to device queue called back with nil MTRDevice"));
+
+            std::lock_guard lock(self->_lock);
+            self->_clusterPathInCurrentReport = nil;
+        });
+
         if (_state != MTRDeviceStateReachable) {
             [self _changeState:MTRDeviceStateReachable];
         }
@@ -2445,6 +2461,7 @@ const FormerlyChangesOmittedAttribute * FindFormerlyChangesOmittedAttribute(Clus
 
         _receivingReport = NO;
         _receivingPrimingReport = NO;
+        _clusterPathInCurrentReport = nil;
         _estimatedStartTimeFromGeneralDiagnosticsUpTime = nil;
 
         [self _commitPendingDataVersions];
@@ -4585,6 +4602,30 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
     }
 }
 
+// A subscription report delivers each cluster's attributes in one run, so once it moves on to
+// another cluster the previous one is complete. Committing that cluster's data version then lets
+// the next subscription skip it if this report is cut off before report end, as ClusterStateCache
+// does for the ReadClient's own resubscriptions.
+- (void)_noteDataVersionInSubscriptionReport:(NSNumber *)dataVersion forClusterPath:(MTRClusterPath *)clusterPath
+{
+    os_unfair_lock_assert_owner(&self->_lock);
+
+    if (_clusterPathInCurrentReport != nil && ![clusterPath isEqual:_clusterPathInCurrentReport]) {
+        // A pending version other than the one the cluster's first attribute carried means the
+        // cluster changed during the report, so its earlier attributes may be older than that version.
+        MTRDeviceClusterData * clusterData = _clusterDataToPersist[_clusterPathInCurrentReport];
+        if ([clusterData.pendingDataVersion isEqualToNumber:_firstDataVersionInCurrentReport]) {
+            [self _commitPendingDataVersionsForClusterPath:_clusterPathInCurrentReport];
+        }
+    }
+    if (![clusterPath isEqual:_clusterPathInCurrentReport]) {
+        _clusterPathInCurrentReport = clusterPath;
+        _firstDataVersionInCurrentReport = dataVersion;
+    }
+
+    [self _noteDataVersion:dataVersion forClusterPath:clusterPath];
+}
+
 // Update cluster data version and also note the change, so at onReportEnd it can be persisted
 - (void)_noteDataVersion:(NSNumber *)dataVersion forClusterPath:(MTRClusterPath *)clusterPath
 {
@@ -4840,7 +4881,11 @@ static BOOL MTRInvokeCommandCanEncode(MTRCommandWithRequiredResponse * command)
             NSNumber * dataVersion = attributeDataValue[MTRDataVersionKey];
             MTRClusterPath * clusterPath = [MTRClusterPath clusterPathWithEndpointID:attributePath.endpoint clusterID:attributePath.cluster];
             if (dataVersion) {
-                [self _noteDataVersion:dataVersion forClusterPath:clusterPath];
+                if (isFromSubscription) {
+                    [self _noteDataVersionInSubscriptionReport:dataVersion forClusterPath:clusterPath];
+                } else {
+                    [self _noteDataVersion:dataVersion forClusterPath:clusterPath];
+                }
 
                 // Remove data version from what we cache in memory
                 attributeDataValue = [self _dataValueWithoutDataVersion:attributeDataValue];

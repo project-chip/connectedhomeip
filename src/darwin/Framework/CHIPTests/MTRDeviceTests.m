@@ -8748,6 +8748,77 @@ static NSArray<MTRCommandPath *> * MTRTestCommandPaths(NSArray<MTRCommandWithReq
     XCTAssertEqual(linesMatching(defaultLines, reportLineWithDescription).count, 0);
 }
 
+- (NSDictionary<NSString *, id> *)_unitTestingAttributeReportForEndpoint:(unsigned int)endpoint attribute:(unsigned int)attribute dataVersion:(unsigned int)dataVersion
+{
+    return @{
+        MTRAttributePathKey : [MTRAttributePath attributePathWithEndpointID:@(endpoint) clusterID:@(MTRClusterIDTypeUnitTestingID) attributeID:@(attribute)],
+        MTRDataKey : @ {
+            MTRDataVersionKey : @(dataVersion),
+            MTRTypeKey : MTRUnsignedIntegerValueType,
+            MTRValueKey : @(attribute),
+        }
+    };
+}
+
+- (void)test049q_InterruptedReportKeepsDataVersionsOfClustersItFinished
+{
+    dispatch_queue_t queue = dispatch_get_main_queue();
+
+    __auto_type * device = [MTRDevice deviceWithNodeID:@(kDeviceId1) controller:sController];
+    __auto_type * delegate = [[MTRDeviceTestDelegateWithSubscriptionSetupOverride alloc] init];
+    delegate.skipSetupSubscription = YES;
+    [device setDelegate:delegate queue:queue];
+    [device unitTestClearClusterData];
+    [self addTeardownBlock:^{
+        [device unitTestSyncRunOnDeviceQueue:^{
+            [device _handleReportEnd];
+        }];
+        [device unitTestClearClusterData];
+        [device removeDelegate:delegate];
+    }];
+
+    __auto_type * finishedClusterPath = [MTRClusterPath clusterPathWithEndpointID:@(1) clusterID:@(MTRClusterIDTypeUnitTestingID)];
+    __auto_type * mixedVersionClusterPath = [MTRClusterPath clusterPathWithEndpointID:@(2) clusterID:@(MTRClusterIDTypeUnitTestingID)];
+    __auto_type * cutOffClusterPath = [MTRClusterPath clusterPathWithEndpointID:@(3) clusterID:@(MTRClusterIDTypeUnitTestingID)];
+
+    // The report stops partway through endpoint 3, the way a priming report does when the
+    // subscription fails before report end: no _handleReportEnd follows.
+    NSArray<NSDictionary<NSString *, id> *> * report = @[
+        [self _unitTestingAttributeReportForEndpoint:1 attribute:0 dataVersion:7],
+        [self _unitTestingAttributeReportForEndpoint:1 attribute:1 dataVersion:7],
+        [self _unitTestingAttributeReportForEndpoint:2 attribute:0 dataVersion:4],
+        [self _unitTestingAttributeReportForEndpoint:2 attribute:1 dataVersion:5],
+        [self _unitTestingAttributeReportForEndpoint:3 attribute:0 dataVersion:9],
+    ];
+    [sController syncRunOnWorkQueue:^{
+        [device _handleReportBegin];
+        [device unitTestSyncRunOnDeviceQueue:^{
+            [device _handleAttributeReport:report fromSubscription:YES];
+        }];
+    } error:nil];
+
+    // The next subscription filters on these versions, so a finished cluster keeps its version and
+    // the server can skip it; a cluster whose version changed during the report, or that the report
+    // did not finish, has none and is read again in full.
+    XCTAssertEqualObjects([device unitTestGetClusterDataForPath:finishedClusterPath].dataVersion, @(7));
+    XCTAssertNil([device unitTestGetClusterDataForPath:mixedVersionClusterPath].dataVersion);
+    XCTAssertNil([device unitTestGetClusterDataForPath:cutOffClusterPath].dataVersion);
+
+    // The next priming report starts over at another cluster; that does not finish the cluster the
+    // earlier report was cut off in.
+    NSArray<NSDictionary<NSString *, id> *> * nextReport = @[
+        [self _unitTestingAttributeReportForEndpoint:1 attribute:0 dataVersion:7],
+    ];
+    [sController syncRunOnWorkQueue:^{
+        [device _handleReportBegin];
+        [device unitTestSyncRunOnDeviceQueue:^{
+            [device _handleAttributeReport:nextReport fromSubscription:YES];
+        }];
+    } error:nil];
+
+    XCTAssertNil([device unitTestGetClusterDataForPath:cutOffClusterPath].dataVersion);
+}
+
 - (void)test050_readAttributePaths_withWildCardPath
 {
     __auto_type * device = [MTRDevice deviceWithNodeID:kDeviceId1 deviceController:sController];
