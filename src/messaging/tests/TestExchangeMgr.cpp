@@ -23,6 +23,8 @@
 #include <errno.h>
 #include <utility>
 
+#include <ble/Ble.h>
+
 #include <pw_unit_test/framework.h>
 
 #include <lib/core/CHIPCore.h>
@@ -210,6 +212,65 @@ TEST_F(TestExchangeMgr, CheckSessionExpirationDuringTimeout)
     // recreate closed session.
     EXPECT_EQ(CreateSessionAliceToBob(), CHIP_NO_ERROR);
 }
+
+#if CONFIG_NETWORK_LAYER_BLE
+// When the BLE connection closes under a secure session carried over it, such as a commissioner's PASE
+// session, an exchange waiting for a response on that session ends at once instead of waiting out its
+// response timeout. Sessions on other transports keep working.
+TEST_F(TestExchangeMgr, CheckBleConnectionClosedEndsExchangesOnBleSessions)
+{
+    constexpr uint16_t kBleLocalSessionId = 50;
+    constexpr uint16_t kBlePeerSessionId  = 51;
+
+    SessionHolder bleSession;
+    ASSERT_EQ(GetSecureSessionManager().InjectPaseSessionWithTestKey(bleSession, kBleLocalSessionId, 0xdeadbeef, kBlePeerSessionId,
+                                                                     kUndefinedFabricIndex, Transport::PeerAddress::BLE(),
+                                                                     CryptoContext::SessionRole::kInitiator),
+              CHIP_NO_ERROR);
+    ASSERT_TRUE(bleSession);
+
+    // Long response timeouts, like a commissioning step's, so neither can fire during the test.
+    const auto kResponseTimeout = System::Clock::Seconds16(40);
+
+    WaitForTimeoutDelegate bleDelegate;
+    ExchangeContext * bleExchange = GetExchangeManager().NewContext(bleSession.Get().Value(), &bleDelegate);
+    ASSERT_NE(bleExchange, nullptr);
+    bleExchange->SetResponseTimeout(kResponseTimeout);
+    EXPECT_SUCCESS(bleExchange->SendMessage(
+        Protocols::BDX::Id, kMsgType_TEST1, System::PacketBufferHandle::New(System::PacketBuffer::kMaxSize),
+        SendFlags(Messaging::SendMessageFlags::kExpectResponse).Set(Messaging::SendMessageFlags::kNoAutoRequestAck)));
+
+    WaitForTimeoutDelegate udpDelegate;
+    ExchangeContext * udpExchange = NewExchangeToBob(&udpDelegate);
+    ASSERT_NE(udpExchange, nullptr);
+    udpExchange->SetResponseTimeout(kResponseTimeout);
+    EXPECT_SUCCESS(udpExchange->SendMessage(
+        Protocols::BDX::Id, kMsgType_TEST1, System::PacketBufferHandle::New(System::PacketBuffer::kMaxSize),
+        SendFlags(Messaging::SendMessageFlags::kExpectResponse).Set(Messaging::SendMessageFlags::kNoAutoRequestAck)));
+
+    DrainAndServiceIO();
+    EXPECT_FALSE(bleDelegate.IsOnResponseTimeoutCalled);
+    EXPECT_FALSE(udpDelegate.IsOnResponseTimeoutCalled);
+
+    GetSecureSessionManager().HandleBleConnectionClosed(BLE_ERROR_REMOTE_DEVICE_DISCONNECTED);
+
+    EXPECT_TRUE(bleDelegate.IsOnResponseTimeoutCalled);
+    EXPECT_FALSE(bleSession);
+    EXPECT_FALSE(udpDelegate.IsOnResponseTimeoutCalled);
+    EXPECT_TRUE(GetSessionAliceToBob()->AsSecureSession()->IsActiveSession());
+
+    if (!bleDelegate.IsOnResponseTimeoutCalled)
+    {
+        // Without the release, the exchange and session are still open; clean them up for the next test.
+        bleExchange->Close();
+    }
+    if (bleSession)
+    {
+        bleSession->AsSecureSession()->MarkForEviction();
+    }
+    udpExchange->Close();
+}
+#endif // CONFIG_NETWORK_LAYER_BLE
 
 TEST_F(TestExchangeMgr, CheckUmhRegistrationTest)
 {

@@ -21,6 +21,7 @@
 
 #import <Matter/Matter.h>
 #import <XCTest/XCTest.h>
+#import <os/lock.h>
 #import <stdatomic.h>
 
 NS_ASSUME_NONNULL_BEGIN
@@ -224,6 +225,72 @@ NS_ASSUME_NONNULL_BEGIN
 
     // Now trigger a CBCentralManager state update, attempting to provoke a UAF.
     self.class.mockCoreBluetooth.state = CBManagerStatePoweredOff;
+}
+
+- (void)testBleLinkLossAfterSuccessfulConnectClosesConnection
+{
+    // Watch for the BLE transport giving up on the CHIPoBLE connection attempt.
+    os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
+    os_unfair_lock_t lockPtr = &lock;
+    __block NSDate * connectionClosedTime;
+    __block NSString * connectionClosedMessage;
+    XCTestExpectation * connectionClosed = [self expectationWithDescription:@"BLE connection closed"];
+    connectionClosed.assertForOverFulfill = NO;
+    MTRSetLogCallback(MTRLogTypeError, ^(MTRLogType type, NSString * moduleName, NSString * message) {
+        if ([message containsString:@"Failed to establish BLE connection"]) {
+            os_unfair_lock_lock(lockPtr);
+            if (!connectionClosedTime) {
+                connectionClosedTime = [NSDate date];
+                connectionClosedMessage = message;
+            }
+            os_unfair_lock_unlock(lockPtr);
+            [connectionClosed fulfill];
+        }
+    });
+
+    // Attempt a PASE connection over BLE, this will call BleConnectionDelegateImpl::NewConnection()
+    MTRSetupPayload * payload = [[MTRSetupPayload alloc] initWithSetupPasscode:@54321 discriminator:@0xb1e];
+    payload.discoveryCapabilities = MTRDiscoveryCapabilitiesBLE;
+    NSError * error;
+    XCTAssertTrue([_controller setupCommissioningSessionWithPayload:payload newNodeID:@999 error:&error],
+        "setupCommissioningSessionWithPayload failed: %@", error);
+
+    // Now make a matching device appear. The commissioner will connect over BLE
+    // and attempt to establish a PASE connection by doing a BLE write.
+    XCTestExpectation * didConnect = [self expectationWithDescription:@"did connect to peripheral"];
+    self.class.mockCoreBluetooth.onConnectPeripheralWithOptions = ^BOOL(CBPeripheral * peripheral, NSDictionary<NSString *, id> * _Nullable options) {
+        [didConnect fulfill];
+        return YES; // let connection establishment succeed
+    };
+
+    XCTestExpectation * didWrite = [self expectationWithDescription:@"did perform write"];
+    self.class.mockCoreBluetooth.onWriteValueForCharacteristic = ^(CBPeripheral * peripheral, NSData * value, CBMutableCharacteristic * characteristic, CBCharacteristicWriteType type) {
+        [didWrite fulfill];
+    };
+
+    NSUUID * peripheralID = [NSUUID UUID];
+    [self.class.mockCoreBluetooth addMockCommissionableMatterDeviceWithIdentifier:peripheralID vendorID:@0xfff1 productID:@0x1234 discriminator:@0xb1e];
+
+    [self waitForExpectations:@[ didConnect, didWrite ] timeout:5];
+
+    // The BLE connection in the Matter stack is now in an established state, waiting for
+    // the commissionee to respond to the BLE write. Drop the link from the peripheral side,
+    // as when the device loses power or goes out of range.
+    NSDate * disconnectTime = [NSDate date];
+    [self.class.mockCoreBluetooth disconnectMockPeripheralWithIdentifier:peripheralID
+                                                                   error:[NSError errorWithDomain:CBErrorDomain code:CBErrorConnectionTimeout userInfo:nil]];
+
+    // The connection should be torn down as soon as CoreBluetooth reports the disconnect,
+    // not when the BTP handshake times out (BTP_CONN_RSP_TIMEOUT_MS, 15 seconds). Wait past
+    // that timeout so a late teardown is reported by the assertion below rather than here.
+    [self waitForExpectations:@[ connectionClosed ] timeout:20];
+    MTRSetLogCallback(MTRLogTypeError, nil);
+
+    os_unfair_lock_lock(lockPtr);
+    NSTimeInterval elapsed = [connectionClosedTime timeIntervalSinceDate:disconnectTime];
+    NSString * message = connectionClosedMessage;
+    os_unfair_lock_unlock(lockPtr);
+    XCTAssertLessThan(elapsed, 5, @"BLE connection was closed %.1f seconds after the peripheral disconnected: %@", elapsed, message);
 }
 
 @end

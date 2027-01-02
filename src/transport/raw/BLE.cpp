@@ -196,9 +196,28 @@ void BLEBase::OnEndPointConnectComplete(BLEEndPoint * endPoint, CHIP_ERROR err)
 
 void BLEBase::OnEndPointConnectionClosed(BLEEndPoint * endPoint, CHIP_ERROR err)
 {
+    // Only the end point this transport sends on carries its sessions. Another end point closing
+    // must not reset the transport or end the sessions on this one.
+    if (endPoint != mBleEndPoint)
+    {
+        ChipLogDetail(Inet, "BLE EndPoint %p closed; transport is on %p", endPoint, mBleEndPoint);
+        return;
+    }
+
+    const bool wasCentral = endPoint->IsCentral();
+
     mState       = State::kInitialized;
     mBleEndPoint = nullptr;
     ClearPendingPackets();
+
+    // A central's connection closing with an error, such as the link dropping, ends the sessions
+    // carried over it. A deliberate close reports CHIP_NO_ERROR and needs nothing. On the peripheral
+    // (commissionee) side the PASE session holds the fail-safe, and a non-concurrent commissionee drops
+    // BLE on purpose after answering ConnectNetwork, so its sessions are left alone.
+    if (wasCentral && err != CHIP_NO_ERROR)
+    {
+        HandleBleConnectionClosed(err);
+    }
 }
 
 void BLEBase::ClearPendingPackets()

@@ -88,8 +88,9 @@ namespace DeviceLayer {
             if (manager != nil)
                 [manager cancelPeripheralConnection:peripheral];
 
-            // TODO: This does not cause our BleConnectionDelegateImpl to let go of the CBPeripheral
-            // since MTRBleConnection does not implement centralManager:didDisconnectPeripheral:error:
+            // TODO: This does not cause our BleConnectionDelegateImpl to let go of the CBPeripheral.
+            // Its centralManager:didDisconnectPeripheral:error: only reports the disconnect to the BLE
+            // layer; the CBPeripheral is released when the connection delegate stops.
 
             return CHIP_NO_ERROR;
         }

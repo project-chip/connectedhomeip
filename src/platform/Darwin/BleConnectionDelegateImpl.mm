@@ -531,6 +531,25 @@ namespace DeviceLayer {
     [self stopScanning];
 }
 
+- (void)centralManager:(CBCentralManager *)central didDisconnectPeripheral:(CBPeripheral *)peripheral error:(NSError *)error
+{
+    assertChipStackLockedByCurrentThread();
+
+    // Only the peripheral this connection uses carries the CHIPoBLE link; a disconnect of any other
+    // peripheral must not touch it.
+    if (peripheral != _peripheral) {
+        return;
+    }
+
+    ChipLogProgress(Ble, "BLE peripheral disconnected: %@", error);
+
+    // Let the BLE layer close the end point on this connection, if it still has one, so the sessions
+    // carried over it end now. After a local close the end point is already gone and this does nothing.
+    if (_bleLayer != nullptr) {
+        _bleLayer->HandleConnectionError(BleConnObjectFromCBPeripheral(peripheral), BLE_ERROR_REMOTE_DEVICE_DISCONNECTED);
+    }
+}
+
 // End CBCentralManagerDelegate
 
 // Start CBPeripheralDelegate

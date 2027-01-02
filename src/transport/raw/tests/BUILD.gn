@@ -55,7 +55,10 @@ chip_test_suite("tests") {
   }
 
   if (chip_config_network_layer_ble) {
-    test_sources += [ "TestBLEReinitialization.cpp" ]
+    test_sources += [
+      "TestBLEConnectionClosed.cpp",
+      "TestBLEReinitialization.cpp",
+    ]
   }
 
   public_deps = [
