@@ -44,9 +44,7 @@ ThermostatClusterBase::ThermostatClusterBase(EndpointId endpointId, const BitFla
                                              const Config & config, Thermostat::Delegate & delegate) :
     DefaultServerCluster({ endpointId, Thermostat::Id }),
     mFeatures(features), mConfig(config), mDelegate(delegate)
-{
-    ChipLogProgress(Zcl, "Starting up thermostat server cluster on endpoint %d", mPath.mEndpointId);
-}
+{}
 
 CHIP_ERROR ThermostatClusterBase::Startup(ServerClusterContext & context)
 {
