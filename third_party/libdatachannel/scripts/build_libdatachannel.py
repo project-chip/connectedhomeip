@@ -3,6 +3,7 @@
 import os
 import shlex
 import subprocess
+import sys
 from pathlib import Path
 
 import click
@@ -40,6 +41,8 @@ def main(clang: bool, tsan: bool, build_dir: str, cross_compile_cpu_type: str | 
         str(build_dir),
         "-DUSE_GNUTLS=0",
         "-DUSE_NICE=0",
+        "-DNO_EXAMPLES=ON",
+        "-DNO_TESTS=ON",
         "-DCMAKE_BUILD_TYPE=Release",
         # Always set both so a reconfigure does not keep flags cached by a
         # previous configuration of the same build dir.
@@ -53,6 +56,18 @@ def main(clang: bool, tsan: bool, build_dir: str, cross_compile_cpu_type: str | 
     if clang:
         c_compiler = 'clang'
         cxx_compiler = 'clang++'
+
+    if sys.platform == "darwin" and not cross_compile_cpu_type:
+        # Match GN's mac_deployment_target (build/config/mac/mac_sdk.gni)
+        cmake_cmd.append("-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0")
+        # Use Apple Xcode/CLT clang on Darwin rather than Pigweed's CIPD clang/lld
+        if clang:
+            c_compiler = "/usr/bin/clang"
+            cxx_compiler = "/usr/bin/clang++"
+        # Help CMake's FindOpenSSL locate keg-only Homebrew OpenSSL on macOS
+        openssl_root = _find_darwin_openssl_root()
+        if openssl_root:
+            cmake_cmd.append(f"-DOPENSSL_ROOT_DIR={openssl_root}")
 
     # Handle cross compilation
     if cross_compile_cpu_type:
@@ -70,10 +85,6 @@ def main(clang: bool, tsan: bool, build_dir: str, cross_compile_cpu_type: str | 
                 "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
                 "-DCMAKE_SYSTEM_NAME=Linux",
                 f"-DCMAKE_SYSTEM_PROCESSOR={processor}",
-                # Disable examples/tests during cross-compilation to avoid
-                # linking issues with host system libraries (e.g., OpenSSL)
-                "-DNO_EXAMPLES=ON",
-                "-DNO_TESTS=ON",
             ]
         )
 
@@ -128,6 +139,24 @@ def main(clang: bool, tsan: bool, build_dir: str, cross_compile_cpu_type: str | 
 
     print("libdatachannel build complete.")
     print(f"Artifacts are located in: {build_dir}")
+
+
+def _find_darwin_openssl_root() -> str | None:
+    try:
+        prefix = subprocess.check_output(
+            ["pkg-config", "--variable=prefix", "openssl"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ).strip()
+        if prefix and Path(prefix).is_dir():
+            return prefix
+    except (FileNotFoundError, subprocess.CalledProcessError):
+        pass
+
+    for candidate in ("/opt/homebrew/opt/openssl@3", "/usr/local/opt/openssl@3"):
+        if Path(candidate).is_dir():
+            return candidate
+    return None
 
 
 def SysRootPath(name):

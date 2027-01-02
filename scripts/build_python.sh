@@ -54,6 +54,7 @@ declare chip_build_controller_dynamic_server=true
 declare enable_pw_rpc=false
 declare enable_ccache=no
 declare enable_webrtc=true
+declare enable_webrtc_explicit=false
 
 help() {
 
@@ -147,6 +148,7 @@ while (($#)); do
             ;;
         --enable_webrtc | -w)
             enable_webrtc=$2
+            enable_webrtc_explicit=true
             if [[ "$enable_webrtc" != "true" && "$enable_webrtc" != "false" ]]; then
                 echo "Error: --enable_webrtc/-w should have a true/false value, not '$enable_webrtc'" >&2
                 exit 1
@@ -276,10 +278,24 @@ export SYSTEM_VERSION_COMPAT=0
 # Set default crypto to BoringSSL
 chip_crypto="boringssl"
 
-# Disable WebRTC by default only on Darwin due to libdatachannel limitations
-if [[ "$(uname)" == "Darwin" ]]; then
-    echo "Warning: WebRTC is not supported on Darwin. Disabling WebRTC to avoid build errors."
-    enable_webrtc="false"
+# On Darwin, WebRTC requires CMake and OpenSSL discoverable via pkg-config to build libdatachannel.
+if [[ "$(uname)" == "Darwin" && "$enable_webrtc" == "true" ]]; then
+    if ! pkg-config --exists openssl 2>/dev/null; then
+        for _openssl_pc in /opt/homebrew/opt/openssl@3/lib/pkgconfig /usr/local/opt/openssl@3/lib/pkgconfig; do
+            if [[ -d "$_openssl_pc" ]]; then
+                export PKG_CONFIG_PATH="${PKG_CONFIG_PATH:+$PKG_CONFIG_PATH:}$_openssl_pc"
+                break
+            fi
+        done
+    fi
+    if ! command -v cmake >/dev/null 2>&1 || ! pkg-config --exists openssl 2>/dev/null; then
+        if [[ "$enable_webrtc_explicit" == "true" ]]; then
+            echo "Error: WebRTC on Darwin requires cmake and OpenSSL discoverable via pkg-config (e.g. brew install cmake pkg-config openssl@3)." >&2
+            exit 1
+        fi
+        echo "Warning: cmake or OpenSSL (pkg-config openssl) not found on Darwin. Disabling WebRTC."
+        enable_webrtc="false"
+    fi
 fi
 
 # If WebRTC is enabled, switch chip_crypto to OpenSSL,
