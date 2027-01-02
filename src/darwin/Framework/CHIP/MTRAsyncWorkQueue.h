@@ -233,6 +233,16 @@ MTR_TESTABLE
 
 /// Cancels and removes all work items.
 - (void)invalidate;
+
+/// Cancels a work item that has not started.
+///
+/// An item that is enqueued but not yet running is removed from the queue: its readyHandler never runs, and its
+/// cancelHandler, if any, is called as -invalidate calls it. An item that has not been enqueued yet is cancelled
+/// when it is enqueued instead of being queued.
+///
+/// Returns YES the first time it cancels an item, and NO for an item that is running or retrying, has completed,
+/// or is no longer in this queue.
+- (BOOL)cancelWorkItemIfUnsent:(MTRAsyncWorkItem<ContextType> *)workItem;
 @end
 
 NS_ASSUME_NONNULL_END

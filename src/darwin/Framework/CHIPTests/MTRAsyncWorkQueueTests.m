@@ -17,6 +17,7 @@
 #import <Matter/Matter.h>
 #import <XCTest/XCTest.h>
 #import <os/lock.h>
+#import <stdatomic.h>
 
 #import "MTRAsyncWorkQueue.h"
 
@@ -686,6 +687,179 @@
 
     // Verify queue is properly drained
     XCTAssertEqual([workQueue itemCount], 0, @"Queue should be empty after all items complete");
+}
+
+// Enqueues an item that keeps the queue's only slot until `release` is signalled, and waits for it to start.
+- (void)enqueueBlockerOnQueue:(MTRAsyncWorkQueue *)queue release:(dispatch_semaphore_t)release
+{
+    XCTestExpectation * started = [self expectationWithDescription:@"blocker started"];
+    MTRAsyncWorkItem * blocker = [[MTRAsyncWorkItem alloc] initWithQueue:self.backgroundQueue];
+    blocker.readyHandler = ^(id context, NSInteger retryCount, MTRAsyncWorkCompletionBlock completion) {
+        [started fulfill];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+            dispatch_semaphore_wait(release, DISPATCH_TIME_FOREVER);
+            completion(MTRAsyncWorkComplete);
+        });
+    };
+    [queue enqueueWorkItem:blocker];
+    [self waitForExpectations:@[ started ] timeout:5];
+}
+
+- (void)testCancelWorkItemIfUnsent_queuedItem
+{
+    MTRAsyncWorkQueue * queue = [[MTRAsyncWorkQueue alloc] initWithContext:NSNull.null];
+    dispatch_semaphore_t release = dispatch_semaphore_create(0);
+    [self enqueueBlockerOnQueue:queue release:release];
+
+    XCTestExpectation * cancelledRan = [self expectationWithDescription:@"cancelled item ran"];
+    cancelledRan.inverted = YES;
+    XCTestExpectation * cancelHandlerCalled = [self expectationWithDescription:@"cancel handler called"];
+    MTRAsyncWorkItem * cancelled = [[MTRAsyncWorkItem alloc] initWithQueue:self.backgroundQueue];
+    cancelled.readyHandler = ^(id context, NSInteger retryCount, MTRAsyncWorkCompletionBlock completion) {
+        [cancelledRan fulfill];
+        completion(MTRAsyncWorkComplete);
+    };
+    cancelled.cancelHandler = ^{
+        [cancelHandlerCalled fulfill];
+    };
+    [queue enqueueWorkItem:cancelled];
+
+    XCTestExpectation * nextRan = [self expectationWithDescription:@"next item ran"];
+    MTRAsyncWorkItem * next = [[MTRAsyncWorkItem alloc] initWithQueue:self.backgroundQueue];
+    next.readyHandler = ^(id context, NSInteger retryCount, MTRAsyncWorkCompletionBlock completion) {
+        [nextRan fulfill];
+        completion(MTRAsyncWorkComplete);
+    };
+    [queue enqueueWorkItem:next];
+
+    XCTAssertTrue([queue cancelWorkItemIfUnsent:cancelled]);
+    XCTAssertEqual(queue.itemCount, 2U);
+    dispatch_semaphore_signal(release);
+    [self waitForExpectations:@[ cancelHandlerCalled, nextRan, cancelledRan ] timeout:2];
+}
+
+- (void)testCancelWorkItemIfUnsent_queuedItemBehindRunningItems
+{
+    MTRAsyncWorkQueue * queue = [[MTRAsyncWorkQueue alloc] initWithContext:NSNull.null width:2];
+    dispatch_semaphore_t release = dispatch_semaphore_create(0);
+    [self enqueueBlockerOnQueue:queue release:release];
+    [self enqueueBlockerOnQueue:queue release:release];
+
+    XCTestExpectation * cancelledRan = [self expectationWithDescription:@"cancelled item ran"];
+    cancelledRan.inverted = YES;
+    MTRAsyncWorkItem * cancelled = [[MTRAsyncWorkItem alloc] initWithQueue:self.backgroundQueue];
+    cancelled.readyHandler = ^(id context, NSInteger retryCount, MTRAsyncWorkCompletionBlock completion) {
+        [cancelledRan fulfill];
+        completion(MTRAsyncWorkComplete);
+    };
+    [queue enqueueWorkItem:cancelled];
+
+    XCTAssertTrue([queue cancelWorkItemIfUnsent:cancelled]);
+    XCTAssertEqual(queue.itemCount, 2U);
+    dispatch_semaphore_signal(release);
+    dispatch_semaphore_signal(release);
+    [self waitForExpectations:@[ cancelledRan ] timeout:1];
+}
+
+- (void)testCancelWorkItemIfUnsent_itemNotYetEnqueued
+{
+    MTRAsyncWorkQueue * queue = [[MTRAsyncWorkQueue alloc] initWithContext:NSNull.null];
+    XCTestExpectation * itemRan = [self expectationWithDescription:@"item ran"];
+    itemRan.inverted = YES;
+    XCTestExpectation * cancelHandlerCalled = [self expectationWithDescription:@"cancel handler called"];
+    MTRAsyncWorkItem * item = [[MTRAsyncWorkItem alloc] initWithQueue:self.backgroundQueue];
+    item.readyHandler = ^(id context, NSInteger retryCount, MTRAsyncWorkCompletionBlock completion) {
+        [itemRan fulfill];
+        completion(MTRAsyncWorkComplete);
+    };
+    item.cancelHandler = ^{
+        [cancelHandlerCalled fulfill];
+    };
+
+    XCTAssertTrue([queue cancelWorkItemIfUnsent:item]);
+    XCTAssertFalse([queue cancelWorkItemIfUnsent:item]);
+    [queue enqueueWorkItem:item];
+    XCTAssertEqual(queue.itemCount, 0U);
+    [self waitForExpectations:@[ cancelHandlerCalled, itemRan ] timeout:1];
+}
+
+- (void)testCancelWorkItemIfUnsent_onlyOneConcurrentCancelSucceeds
+{
+    MTRAsyncWorkQueue * queue = [[MTRAsyncWorkQueue alloc] initWithContext:NSNull.null];
+    dispatch_semaphore_t release = dispatch_semaphore_create(0);
+    [self enqueueBlockerOnQueue:queue release:release];
+    MTRAsyncWorkItem * item = [[MTRAsyncWorkItem alloc] initWithQueue:self.backgroundQueue];
+    [queue enqueueWorkItem:item];
+
+    // dispatch_async with a group, not dispatch_apply: under ThreadSanitizer, dispatch_apply copies the block after
+    // it publishes the iterations, which TSan reports as a race on the block's captures. The group wait keeps the
+    // local atomic alive for every cancel.
+    atomic_uint successes = 0;
+    atomic_uint * successesPointer = &successes;
+    dispatch_group_t cancels = dispatch_group_create();
+    for (int i = 0; i < 8; i++) {
+        dispatch_group_async(cancels, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+            if ([queue cancelWorkItemIfUnsent:item]) {
+                atomic_fetch_add(successesPointer, 1);
+            }
+        });
+    }
+    XCTAssertEqual(dispatch_group_wait(cancels, dispatch_time(DISPATCH_TIME_NOW, (int64_t) (10 * NSEC_PER_SEC))), 0);
+    dispatch_semaphore_signal(release);
+    XCTAssertEqual(atomic_load(&successes), 1U);
+}
+
+// Regression guards: these hold before and after the method has a body.
+
+- (void)testCancelWorkItemIfUnsent_runningItem
+{
+    MTRAsyncWorkQueue * queue = [[MTRAsyncWorkQueue alloc] initWithContext:NSNull.null];
+    dispatch_semaphore_t release = dispatch_semaphore_create(0);
+    XCTestExpectation * started = [self expectationWithDescription:@"item started"];
+    XCTestExpectation * completed = [self expectationWithDescription:@"item completed"];
+    MTRAsyncWorkItem * item = [[MTRAsyncWorkItem alloc] initWithQueue:self.backgroundQueue];
+    item.readyHandler = ^(id context, NSInteger retryCount, MTRAsyncWorkCompletionBlock completion) {
+        [started fulfill];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+            dispatch_semaphore_wait(release, DISPATCH_TIME_FOREVER);
+            XCTAssertTrue(completion(MTRAsyncWorkComplete));
+            [completed fulfill];
+        });
+    };
+    [queue enqueueWorkItem:item];
+    [self waitForExpectations:@[ started ] timeout:5];
+
+    XCTAssertFalse([queue cancelWorkItemIfUnsent:item]);
+    dispatch_semaphore_signal(release);
+    [self waitForExpectations:@[ completed ] timeout:5];
+}
+
+- (void)testCancelWorkItemIfUnsent_completedItem
+{
+    MTRAsyncWorkQueue * queue = [[MTRAsyncWorkQueue alloc] initWithContext:NSNull.null];
+    XCTestExpectation * completed = [self expectationWithDescription:@"item completed"];
+    MTRAsyncWorkItem * item = [[MTRAsyncWorkItem alloc] initWithQueue:self.backgroundQueue];
+    item.readyHandler = ^(id context, NSInteger retryCount, MTRAsyncWorkCompletionBlock completion) {
+        completion(MTRAsyncWorkComplete);
+        [completed fulfill];
+    };
+    [queue enqueueWorkItem:item];
+    [self waitForExpectations:@[ completed ] timeout:5];
+
+    XCTAssertFalse([queue cancelWorkItemIfUnsent:item]);
+}
+
+- (void)testCancelWorkItemIfUnsent_invalidatedItem
+{
+    MTRAsyncWorkQueue * queue = [[MTRAsyncWorkQueue alloc] initWithContext:NSNull.null];
+    dispatch_semaphore_t release = dispatch_semaphore_create(0);
+    [self enqueueBlockerOnQueue:queue release:release];
+    MTRAsyncWorkItem * item = [[MTRAsyncWorkItem alloc] initWithQueue:self.backgroundQueue];
+    [queue enqueueWorkItem:item];
+    [queue invalidate];
+
+    XCTAssertFalse([queue cancelWorkItemIfUnsent:item]);
+    dispatch_semaphore_signal(release);
 }
 
 @end

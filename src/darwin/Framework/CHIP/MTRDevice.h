@@ -21,6 +21,7 @@
 #import <Matter/MTRBaseDevice.h>
 #import <Matter/MTRCommandWithRequiredResponse.h>
 #import <Matter/MTRDefines.h>
+#import <Matter/MTRUserInvokeToken.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -299,6 +300,34 @@ MTR_AVAILABLE(ios(16.1), macos(13.0), watchos(9.1), tvos(16.1))
                               queue:(dispatch_queue_t)queue
                          completion:(MTRDeviceResponseHandler)completion
     MTR_AVAILABLE(ios(16.4), macos(13.3), watchos(9.4), tvos(16.4));
+
+/**
+ * Invoke a command as
+ * invokeCommandWithEndpointID:clusterID:commandID:commandFields:expectedValues:expectedValueInterval:timedInvokeTimeout:queue:completion:
+ * does, with a token that limits how long the invoke may wait for its turn in
+ * this device's work queue and lets the caller cancel it while it waits.  See
+ * MTRUserInvokeToken.
+ *
+ * @param userInvokeToken  if nil, this behaves exactly like the method without
+ *                         a token.  Otherwise the completion gets
+ *                         MTRErrorCodeCancelled if the token is cancelled, or
+ *                         MTRErrorCodeTimeout if its timeout elapses, before
+ *                         the command's turn has come, and the command is not
+ *                         sent.  A token that was already passed to another
+ *                         invoke, or whose timeout is not valid, makes the
+ *                         completion get MTRErrorCodeInvalidArgument without
+ *                         sending the command.
+ */
+- (void)invokeCommandWithEndpointID:(NSNumber *)endpointID
+                          clusterID:(NSNumber *)clusterID
+                          commandID:(NSNumber *)commandID
+                      commandFields:(id)commandFields
+                     expectedValues:(NSArray<NSDictionary<NSString *, id> *> * _Nullable)expectedValues
+              expectedValueInterval:(NSNumber * _Nullable)expectedValueInterval
+                 timedInvokeTimeout:(NSNumber * _Nullable)timeout
+                    userInvokeToken:(MTRUserInvokeToken * _Nullable)userInvokeToken
+                              queue:(dispatch_queue_t)queue
+                         completion:(MTRDeviceResponseHandler)completion MTR_PROVISIONALLY_AVAILABLE;
 
 /**
  * Invoke one or more groups of commands.

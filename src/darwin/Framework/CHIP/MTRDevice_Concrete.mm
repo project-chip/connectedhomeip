@@ -42,6 +42,7 @@
 #import "MTRMetricsCollector.h"
 #import "MTRTimeUtils.h"
 #import "MTRUnfairLock.h"
+#import "MTRUserInvokeToken_Internal.h"
 #import "MTRUtilities.h"
 #import "zap-generated/MTRCommandPayloads_Internal.h"
 #import "zap-generated/MTRCommandPayloads_Private.h"
@@ -4028,6 +4029,34 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
                                queue:(dispatch_queue_t)queue
                           completion:(MTRDeviceResponseHandler)completion
 {
+    [self _invokeCommandWithEndpointID:endpointID
+                             clusterID:clusterID
+                             commandID:commandID
+                         commandFields:commandFields
+                        expectedValues:expectedValues
+                 expectedValueInterval:expectedValueInterval
+                    timedInvokeTimeout:timeout
+           serverSideProcessingTimeout:serverSideProcessingTimeout
+                       userInvokeToken:nil
+                                 queue:queue
+                            completion:completion];
+}
+
+- (void)_invokeCommandWithEndpointID:(NSNumber *)endpointID
+                           clusterID:(NSNumber *)clusterID
+                           commandID:(NSNumber *)commandID
+                       commandFields:(MTRDeviceDataValueDictionary)commandFields
+                      expectedValues:(NSArray<NSDictionary<NSString *, id> *> * _Nullable)expectedValues
+               expectedValueInterval:(NSNumber * _Nullable)expectedValueInterval
+                  timedInvokeTimeout:(NSNumber * _Nullable)timeout
+         serverSideProcessingTimeout:(NSNumber * _Nullable)serverSideProcessingTimeout
+                     userInvokeToken:(MTRUserInvokeToken * _Nullable)userInvokeToken
+                               queue:(dispatch_queue_t)queue
+                          completion:(MTRDeviceResponseHandler)completion
+{
+    // A token's timeout counts from the invoke call, so it starts before the expected-value setup below.
+    uint64_t invokeTimeNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+
     if (!expectedValueInterval || ([expectedValueInterval compare:@(0)] == NSOrderedAscending)) {
         expectedValues = nil;
     } else {
@@ -4064,8 +4093,24 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
         *isDuplicate = NO;
         *stop = YES;
     }];
+    // Stops the token's queue timeout; nil when the invoke has no token timeout.
+    dispatch_source_t queueTimer = nil;
+    // One deadline on the uptime clock the timer also uses, so a wall-clock change moves neither.
+    dispatch_time_t queueDeadline = DISPATCH_TIME_FOREVER;
+    uint64_t queueDeadlineNs = 0;
+    if (userInvokeToken.timeoutMs != nil) {
+        queueTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, self.queue);
+        uint64_t queueTimeoutNs = MTRClampedNumber(userInvokeToken.timeoutMs, @(1), @(UINT32_MAX)).unsignedLongLongValue * NSEC_PER_MSEC;
+        queueDeadlineNs = invokeTimeNs + queueTimeoutNs;
+        uint64_t nowNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+        queueDeadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t) (queueDeadlineNs > nowNs ? queueDeadlineNs - nowNs : 0));
+    }
     [workItem setReadyHandler:^(MTRDevice_Concrete * self, NSInteger retryCount, MTRAsyncWorkCompletionBlock workCompletion) {
         auto workDone = ^(NSArray<NSDictionary<NSString *, id> *> * _Nullable values, NSError * _Nullable error) {
+            if (queueTimer) {
+                dispatch_source_cancel(queueTimer);
+            }
+            [userInvokeToken invokeCompleted];
             // Remove a failed invoke's expected values first, so its completion sees the cached value.
             if (error && expectedValues) {
                 [self removeExpectedValuesForAttributePaths:attributePaths expectedValueID:expectedValueID];
@@ -4075,6 +4120,13 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
             });
             workCompletion(MTRAsyncWorkComplete);
         };
+
+        // The queue can start the invoke after its token's deadline but before the timer runs; it is not sent then either.
+        if (queueDeadlineNs && retryCount == 0 && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) >= queueDeadlineNs) {
+            MTR_LOG("Invoke work item [%llu] reached its turn after its user invoke token timed out", workItemID);
+            workDone(nil, [NSError errorWithDomain:MTRErrorDomain code:MTRErrorCodeTimeout userInfo:nil]);
+            return;
+        }
 
         NSNumber * timedInvokeTimeout = nil;
         if (timeout) {
@@ -4118,6 +4170,41 @@ BOOL MTRAttributeReadNeedsReadThrough(MTRAttributePath * attributePath, MTRReadP
                                   workDone(values, error);
                               }];
     }];
+    if (userInvokeToken) {
+        mtr_weakify(self);
+        __weak MTRAsyncWorkItem * weakWorkItem = workItem;
+        __weak MTRUserInvokeToken * weakToken = userInvokeToken;
+        // The queue gives YES for one caller only, and then never runs the ready handler, so this completes the invoke at most once.
+        auto completeIfUnsent = ^(MTRErrorCode code) {
+            mtr_strongify(self);
+            MTRAsyncWorkItem * strongWorkItem = weakWorkItem;
+            VerifyOrReturn(self && strongWorkItem);
+            VerifyOrReturn([self->_asyncWorkQueue cancelWorkItemIfUnsent:strongWorkItem]);
+            MTR_LOG("Invoke work item [%llu] %s before it was sent", workItemID, (code == MTRErrorCodeTimeout) ? "timed out" : "cancelled");
+            if (queueTimer) {
+                dispatch_source_cancel(queueTimer);
+            }
+            if (expectedValues) {
+                [self removeExpectedValuesForAttributePaths:attributePaths expectedValueID:expectedValueID];
+            }
+            [weakToken invokeCompleted];
+            dispatch_async(queue, ^{
+                completion(nil, [NSError errorWithDomain:MTRErrorDomain code:code userInfo:nil]);
+            });
+        };
+
+        if (queueTimer) {
+            dispatch_source_set_timer(queueTimer, queueDeadline, DISPATCH_TIME_FOREVER, 10 * NSEC_PER_MSEC);
+            dispatch_source_set_event_handler(queueTimer, ^{
+                completeIfUnsent(MTRErrorCodeTimeout);
+                dispatch_source_cancel(queueTimer);
+            });
+            dispatch_resume(queueTimer);
+        }
+        [userInvokeToken setCancelAction:^{
+            completeIfUnsent(MTRErrorCodeCancelled);
+        }];
+    }
     [_asyncWorkQueue enqueueWorkItem:workItem descriptionWithFormat:@"invoke %@ 0x%llx (%@) 0x%llx (%@): %@",
                                               endpointID,
                                               clusterID.unsignedLongLongValue, MTRClusterNameForID(static_cast<MTRClusterIDType>(clusterID.unsignedLongLongValue)),
