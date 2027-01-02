@@ -399,6 +399,7 @@ void RegisterContext::DispatchSuccess()
 
 BrowseContext * BrowseContext::sContextDispatchingSuccess      = nullptr;
 std::vector<DnssdService> * BrowseContext::sDispatchedServices = nullptr;
+std::vector<std::string> * BrowseContext::sDispatchedDomains   = nullptr;
 
 BrowseContext::BrowseContext(void * cbContext, DnssdBrowseCallback cb, DnssdServiceProtocol cbContextProtocol)
 {
@@ -406,6 +407,16 @@ BrowseContext::BrowseContext(void * cbContext, DnssdBrowseCallback cb, DnssdServ
     context  = cbContext;
     callback = cb;
     protocol = cbContextProtocol;
+}
+
+BrowseContext::~BrowseContext()
+{
+    // A browse stopped from its own partial-success callback is deleted while it dispatches. Resolves the callback
+    // starts after that must not record it as the browse that caused them.
+    if (sContextDispatchingSuccess == this)
+    {
+        sContextDispatchingSuccess = nullptr;
+    }
 }
 
 void BrowseContext::DispatchFailure(const char * errorStr, CHIP_ERROR err)
@@ -434,20 +445,25 @@ void BrowseContext::DispatchSuccess()
 
 void BrowseContext::DispatchPartialSuccess()
 {
-    sContextDispatchingSuccess = this;
+    // The callback may stop this browse, which deletes this context, so take what the callback needs out of the context
+    // first, and do not touch any member once it has been called.
     std::vector<DnssdService> dnsServices;
-    for (auto iter : services)
+    std::vector<std::string> domains;
+    for (auto & iter : services)
     {
         dnsServices.push_back(std::move(iter.first));
+        domains.push_back(std::move(iter.second));
     }
+    services.clear();
+    dispatchedSuccessOnce = true;
 
-    sDispatchedServices = &dnsServices;
+    sContextDispatchingSuccess = this;
+    sDispatchedServices        = &dnsServices;
+    sDispatchedDomains         = &domains;
     callback(context, dnsServices.data(), dnsServices.size(), false, CHIP_NO_ERROR);
+    sDispatchedDomains         = nullptr;
     sDispatchedServices        = nullptr;
     sContextDispatchingSuccess = nullptr;
-    services.clear();
-
-    dispatchedSuccessOnce = true;
 }
 
 void BrowseContext::OnBrowse(DNSServiceFlags flags, const char * name, const char * type, const char * domain, uint32_t interfaceId)
@@ -718,7 +734,7 @@ CHIP_ERROR ResolveContext::OnNewAddress(const InterfaceKey & interfaceKey, const
     chip::Inet::IPAddress ip;
     ReturnErrorOnFailure(chip::Inet::IPAddress::GetIPAddressFromSockAddr(*address, ip));
 
-#ifdef CHIP_PROGRESS_LOGGING
+#if CHIP_PROGRESS_LOGGING
     char addrStr[INET6_ADDRSTRLEN];
     ip.ToString(addrStr, sizeof(addrStr));
     ChipLogProgress(Discovery, "Mdns: %s instance: %s interface: %" PRIu32 " ip: %s", __func__, instanceName.c_str(), interfaceId,
