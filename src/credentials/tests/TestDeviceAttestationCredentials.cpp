@@ -147,7 +147,6 @@ TEST_F(TestDeviceAttestationCredentials, TestDACProvidersExample_Signature)
     EXPECT_EQ(err, CHIP_NO_ERROR);
 
     EXPECT_EQ(out_sig_span.size(), kP256_ECDSA_Signature_Length_Raw);
-    EXPECT_SUCCESS(da_signature.SetLength(out_sig_span.size()));
 
     // Get DAC from the provider
     uint8_t dac_cert_buf[kMaxDERCertLength];
@@ -401,7 +400,6 @@ TEST_F(TestDeviceAttestationCredentials, TestMixedChainSelection)
     MutableByteSpan signatureSpan(signature.Bytes(), signature.Capacity());
     ASSERT_EQ(provider.SignWithDeviceAttestationKey(ByteSpan(kMessage), signatureSpan), CHIP_NO_ERROR);
     ASSERT_EQ(signatureSpan.size(), kP256_ECDSA_Signature_Length_Raw);
-    ASSERT_EQ(signature.SetLength(signatureSpan.size()), CHIP_NO_ERROR);
     P256PublicKey publicKey;
     ASSERT_EQ(ExtractPubkeyFromX509Cert(DevelopmentCerts::kDacCert, publicKey), CHIP_NO_ERROR);
     EXPECT_EQ(publicKey.ECDSA_validate_msg_signature(kMessage, sizeof(kMessage), signature), CHIP_NO_ERROR);
@@ -555,7 +553,7 @@ TEST_F(TestDeviceAttestationCredentials, TestJsonStorageIsOwnedByEachProvider)
         Crypto::P256ECDSASignature signature;
         MutableByteSpan signatureSpan(signature.Bytes(), signature.Capacity());
         ASSERT_EQ(first.SignWithDeviceAttestationKey(ByteSpan(expected), signatureSpan), CHIP_NO_ERROR);
-        ASSERT_EQ(signature.SetLength(signatureSpan.size()), CHIP_NO_ERROR);
+        ASSERT_EQ(signatureSpan.size(), signature.Capacity());
         Crypto::P256PublicKey publicKey;
         memcpy(publicKey.Bytes(), DevelopmentCerts::kDacPublicKey.data(), publicKey.Length());
         EXPECT_EQ(publicKey.ECDSA_validate_msg_signature(expected, sizeof(expected), signature), CHIP_NO_ERROR);

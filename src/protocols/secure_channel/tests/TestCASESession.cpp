@@ -2421,9 +2421,7 @@ TEST_F(TestCASESession, SessionResumptionStorage)
     EXPECT_EQ(chip::Crypto::DRBG_get_bytes(resumptionIdB.data(), resumptionIdB.size()), CHIP_NO_ERROR);
 
     // Generate a shared secrets.
-    EXPECT_SUCCESS(sharedSecretA.SetLength(sharedSecretA.Capacity()));
     EXPECT_EQ(chip::Crypto::DRBG_get_bytes(sharedSecretA.Bytes(), sharedSecretA.Length()), CHIP_NO_ERROR);
-    EXPECT_SUCCESS(sharedSecretB.SetLength(sharedSecretB.Capacity()));
     EXPECT_EQ(chip::Crypto::DRBG_get_bytes(sharedSecretB.Bytes(), sharedSecretB.Length()), CHIP_NO_ERROR);
 
     struct

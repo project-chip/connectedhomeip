@@ -1284,7 +1284,6 @@ void HandleSigma3b(const vector<uint8_t> & fuzzInitiatorNOC, const vector<uint8_
         data.msgR3SignedSpan = MutableByteSpan{ data.msgR3Signed.Get(), fuzzMsg3Signed.size() };
 
         // prepare the fuzzed signature
-        RETURN_SAFELY_IGNORED data.tbsData3Signature.SetLength(fuzzTbs3Signature.size());
         memcpy(data.tbsData3Signature.Bytes(), fuzzTbs3Signature.data(), fuzzTbs3Signature.size());
 
         /************ Fuzz CASESession::HandleSigma3b *************/
@@ -1385,7 +1384,7 @@ auto fuzzTbs3Signature()
     std::vector<uint8_t> data(FuzzSeed_Tbs3Signature_Node01_01_Chip,
                               FuzzSeed_Tbs3Signature_Node01_01_Chip + sizeof(FuzzSeed_Tbs3Signature_Node01_01_Chip));
 
-    return Arbitrary<vector<uint8_t>>().WithSize(kMax_ECDSA_Signature_Length).WithSeeds({ data });
+    return Arbitrary<vector<uint8_t>>().WithSize(P256ECDSASignature::Capacity()).WithSeeds({ data });
 }
 
 auto AnyValidationContext()
