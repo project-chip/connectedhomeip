@@ -384,8 +384,14 @@
  *    WARNING: This option makes it possible to circumvent basic chip security functionality,
  *    including message encryption. Because of this it SHOULD NEVER BE ENABLED IN PRODUCTION BUILDS.
  *
- *    To build with this flag, pass 'treat_warnings_as_errors=false' to gn/ninja.
+ *    To build with this flag, pass 'chip_config_security_test_mode=true' to gn. This takes precedence
+ *    over any value set in the project or platform configuration headers.
  */
+#if defined(CHIP_BUILD_SECURITY_TEST_MODE) && CHIP_BUILD_SECURITY_TEST_MODE
+#undef CHIP_CONFIG_SECURITY_TEST_MODE
+#define CHIP_CONFIG_SECURITY_TEST_MODE 1
+#endif // CHIP_BUILD_SECURITY_TEST_MODE
+
 #ifndef CHIP_CONFIG_SECURITY_TEST_MODE
 #define CHIP_CONFIG_SECURITY_TEST_MODE 0
 #endif // CHIP_CONFIG_SECURITY_TEST_MODE

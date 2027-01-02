@@ -110,6 +110,13 @@ CHIP_ERROR SessionManager::Init(System::Layer * systemLayer, TransportMgrBase * 
     VerifyOrReturnError(fabricTable != nullptr, CHIP_ERROR_INVALID_ARGUMENT);
     ReturnErrorOnFailure(fabricTable->AddFabricDelegate(this));
 
+#if CHIP_CONFIG_SECURITY_TEST_MODE
+    ChipLogError(SecureChannel, "*******************************************************************");
+    ChipLogError(SecureChannel, "* WARNING: SECURITY TEST MODE - sessions use publicly known keys. *");
+    ChipLogError(SecureChannel, "* DO NOT SHIP. Only talks to nodes built with the same option.    *");
+    ChipLogError(SecureChannel, "*******************************************************************");
+#endif // CHIP_CONFIG_SECURITY_TEST_MODE
+
     mState                 = State::kInitialized;
     mSystemLayer           = systemLayer;
     mTransportMgr          = transportMgr;

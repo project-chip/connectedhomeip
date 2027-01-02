@@ -54,6 +54,8 @@ class BuilderOptions:
     pw_command_launcher: str | None = None
     # Locations where files are pre-generated
     pregen_dir: str | None = None
+    # GN file with additional build arguments (absolute path)
+    gn_args_file: str | None = None
 
 
 @dataclass

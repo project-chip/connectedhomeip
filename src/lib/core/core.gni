@@ -146,6 +146,21 @@ declare_args() {
 
   # enable UniqueID support in the descriptor cluster.
   chip_enable_endpoint_unique_id = false
+
+  # DEBUG ONLY: use fixed, publicly known session keys so that captured traffic
+  # can be decrypted. Nodes built with this only interoperate with other nodes
+  # built with it. When true, this takes precedence over any value of
+  # CHIP_CONFIG_SECURITY_TEST_MODE in project or platform config headers.
+  chip_config_security_test_mode = false
+}
+
+assert(
+    !chip_config_security_test_mode || is_debug,
+    "chip_config_security_test_mode bypasses session security and must not be used in release builds (is_debug=false)")
+
+if (chip_config_security_test_mode && current_toolchain == default_toolchain) {
+  print(
+      "WARNING: chip_config_security_test_mode=true: sessions use fixed, publicly known keys. DO NOT SHIP this build.")
 }
 
 if (chip_target_style == "") {
