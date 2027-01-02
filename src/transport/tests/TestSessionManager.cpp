@@ -1161,6 +1161,113 @@ TEST_F(TestSessionManager, ReleaseRefusesNewHolders)
     sessionManager.Shutdown();
 }
 
+namespace {
+
+class CountingPeerMessageListener : public PeerMessageListener
+{
+public:
+    void OnMessageFromPeer() override { ++mCount; }
+    int mCount = 0;
+};
+
+} // namespace
+
+TEST_F(TestSessionManager, PeerMessageListenerSeesMessagesOnAnySessionState)
+{
+    IPAddress addr;
+    IPAddress::FromString("::1", addr);
+
+    FabricTableHolder fabricTableHolder;
+    SessionManager sessionManager;
+    secure_channel::MessageCounterManager messageCounterManager;
+    chip::TestPersistentStorageDelegate deviceStorage;
+    chip::Crypto::DefaultSessionKeystore sessionKeystore;
+    FabricTable & fabricTable    = fabricTableHolder.GetFabricTable();
+    FabricIndex aliceFabricIndex = kUndefinedFabricIndex;
+    FabricIndex bobFabricIndex   = kUndefinedFabricIndex;
+
+    EXPECT_EQ(CHIP_NO_ERROR, fabricTableHolder.Init());
+    EXPECT_EQ(CHIP_NO_ERROR,
+              sessionManager.Init(&mContext.GetSystemLayer(), &mContext.GetTransportMgr(), &messageCounterManager, &deviceStorage,
+                                  &fabricTable, sessionKeystore));
+
+    TestSessMgrCallback callback;
+    sessionManager.SetMessageDelegate(&callback);
+
+    EXPECT_EQ(CHIP_NO_ERROR,
+              fabricTable.AddNewFabricForTestIgnoringCollisions(GetRootACertAsset().mCert, GetIAA1CertAsset().mCert,
+                                                                GetNodeA1CertAsset().mCert, GetNodeA1CertAsset().mKey,
+                                                                &aliceFabricIndex));
+    EXPECT_EQ(CHIP_NO_ERROR,
+              fabricTable.AddNewFabricForTestIgnoringCollisions(GetRootACertAsset().mCert, GetIAA1CertAsset().mCert,
+                                                                GetNodeA2CertAsset().mCert, GetNodeA2CertAsset().mKey,
+                                                                &bobFabricIndex));
+    NodeId aliceNodeId = fabricTable.FindFabricWithIndex(aliceFabricIndex)->GetNodeId();
+    NodeId bobNodeId   = fabricTable.FindFabricWithIndex(bobFabricIndex)->GetNodeId();
+
+    Transport::PeerAddress peer(Transport::PeerAddress::UDP(addr, CHIP_PORT));
+
+    SessionHolder aliceToBobSession;
+    EXPECT_EQ(CHIP_NO_ERROR,
+              sessionManager.InjectCaseSessionWithTestKey(aliceToBobSession, 2, 1, aliceNodeId, bobNodeId, aliceFabricIndex, peer,
+                                                          CryptoContext::SessionRole::kInitiator));
+    SessionHolder bobToAliceSession;
+    EXPECT_EQ(CHIP_NO_ERROR,
+              sessionManager.InjectCaseSessionWithTestKey(bobToAliceSession, 1, 2, bobNodeId, aliceNodeId, bobFabricIndex, peer,
+                                                          CryptoContext::SessionRole::kResponder));
+
+    // Bob hears from Alice on bobToAliceSession.
+    ScopedNodeId aliceSeenByBob(aliceNodeId, bobFabricIndex);
+    CountingPeerMessageListener listener;
+    CountingPeerMessageListener secondListener;
+    CountingPeerMessageListener otherPeerListener;
+    sessionManager.RegisterPeerMessageListener(aliceSeenByBob, listener);
+    sessionManager.RegisterPeerMessageListener(aliceSeenByBob, secondListener);
+    sessionManager.RegisterPeerMessageListener(ScopedNodeId(bobNodeId, aliceFabricIndex), otherPeerListener);
+
+    auto sendAliceToBob = [&]() {
+        chip::System::PacketBufferHandle buffer = chip::MessagePacketBuffer::NewWithData(PAYLOAD, sizeof(PAYLOAD));
+        ASSERT_FALSE(buffer.IsNull());
+        PayloadHeader payloadHeader;
+        payloadHeader.SetExchangeID(0);
+        payloadHeader.SetMessageType(chip::Protocols::Echo::MsgType::EchoRequest);
+        payloadHeader.SetInitiator(true);
+        EncryptedPacketBufferHandle preparedMessage;
+        EXPECT_EQ(
+            CHIP_NO_ERROR,
+            sessionManager.PrepareMessage(aliceToBobSession.Get().Value(), payloadHeader, std::move(buffer), preparedMessage));
+        EXPECT_EQ(CHIP_NO_ERROR, sessionManager.SendPreparedMessage(aliceToBobSession.Get().Value(), preparedMessage));
+        mContext.DrainAndServiceIO();
+    };
+
+    // An active session.
+    sendAliceToBob();
+    EXPECT_EQ(callback.ReceiveHandlerCallCount, 1);
+    EXPECT_EQ(listener.mCount, 1);
+    EXPECT_EQ(secondListener.mCount, 1);
+    EXPECT_EQ(otherPeerListener.mCount, 0);
+
+    // A defunct session.
+    SecureSession * bobSession = bobToAliceSession->AsSecureSession();
+    bobSession->MarkAsDefunct();
+    sendAliceToBob();
+    EXPECT_EQ(callback.ReceiveHandlerCallCount, 2);
+    EXPECT_TRUE(bobSession->IsActiveSession());
+    EXPECT_EQ(listener.mCount, 2);
+    EXPECT_EQ(secondListener.mCount, 2);
+
+    // An unregistered listener hears nothing more; the others still do.
+    sessionManager.UnregisterPeerMessageListener(secondListener);
+    sendAliceToBob();
+    EXPECT_EQ(listener.mCount, 3);
+    EXPECT_EQ(secondListener.mCount, 2);
+    EXPECT_EQ(otherPeerListener.mCount, 0);
+
+    sessionManager.UnregisterPeerMessageListener(listener);
+    sessionManager.UnregisterPeerMessageListener(otherPeerListener);
+    sessionManager.Shutdown();
+}
+
 TEST_F(TestSessionManager, TestFindSecureSessionForNode)
 {
     IPAddress addr;

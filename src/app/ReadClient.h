@@ -519,6 +519,11 @@ public:
     bool TriggerResubscribeIfScheduled(const char * reason);
 
     /**
+     * Whether a resubscription attempt is scheduled and has not started yet.
+     */
+    bool IsResubscriptionScheduled() const { return mIsResubscriptionScheduled; }
+
+    /**
      * Returns the timeout after which we consider the subscription to have
      * dropped, if we have received no messages within that amount of time.
      *

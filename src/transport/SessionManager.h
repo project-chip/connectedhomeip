@@ -33,8 +33,10 @@
 #include <inet/IPAddress.h>
 #include <lib/core/CHIPCore.h>
 #include <lib/core/CHIPPersistentStorageDelegate.h>
+#include <lib/core/ScopedNodeId.h>
 #include <lib/support/CodeUtils.h>
 #include <lib/support/DLLUtil.h>
+#include <lib/support/IntrusiveList.h>
 #include <messaging/ReliableMessageProtocolConfig.h>
 #include <protocols/secure_channel/Constants.h>
 #include <transport/CryptoContext.h>
@@ -142,6 +144,26 @@ public:
 
 private:
     EncryptedPacketBufferHandle(PacketBufferHandle && aBuffer) : PacketBufferHandle(std::move(aBuffer)) {}
+};
+
+/**
+ * Notified when an authenticated message from a peer node arrives on any CASE session with that node, whatever state the
+ * session is in.  Register it with SessionManager::RegisterPeerMessageListener.
+ */
+class PeerMessageListener : public IntrusiveListNodeBase<>
+{
+public:
+    virtual ~PeerMessageListener() = default;
+
+    /**
+     * Called after the message has been decrypted and its counter checked, and before it is dispatched.  The listener SHALL
+     * defer any work to a later turn of the event loop, and SHALL NOT register or unregister listeners from this call.
+     */
+    virtual void OnMessageFromPeer() = 0;
+
+private:
+    friend class SessionManager;
+    ScopedNodeId mPeer;
 };
 
 class DLL_EXPORT SessionManager : public TransportMgrDelegate, public FabricTable::Delegate
@@ -417,6 +439,20 @@ public:
 
     /**
      * @brief
+     *   Notify `listener` of every authenticated message from `peer` on a CASE session, until it is unregistered.  Several
+     *   listeners can name the same peer.  Registering a listener that is already registered moves it to `peer`.  A
+     *   registered listener must be unregistered before it is destroyed.
+     */
+    void RegisterPeerMessageListener(const ScopedNodeId & peer, PeerMessageListener & listener);
+
+    /**
+     * @brief
+     *   Stop notifying `listener`.  Does nothing if it is not registered.
+     */
+    void UnregisterPeerMessageListener(PeerMessageListener & listener);
+
+    /**
+     * @brief
      *   Return the System Layer pointer used by current SessionManager.
      */
     System::Layer * SystemLayer() { return mSystemLayer; }
@@ -558,6 +594,8 @@ private:
     chip::Transport::GroupOutgoingCounters mGroupClientCounter;
     MessageStats mMessageStats;
 
+    IntrusiveList<PeerMessageListener> mPeerMessageListeners;
+
 #if INET_CONFIG_ENABLE_TCP_ENDPOINT
     OnTCPConnectionReceivedCallback mConnReceivedCb = nullptr;
     OnTCPConnectionCompleteCallback mConnCompleteCb = nullptr;
@@ -589,6 +627,8 @@ private:
      * @param ctxt The pointer to additional context on the underlying transport. For TCP, it is a pointer
      *             to the underlying connection object.
      */
+    void NotifyPeerMessageListeners(const ScopedNodeId & peer);
+
     void SecureUnicastMessageDispatch(const PacketHeader & partialPacketHeader, const Transport::PeerAddress & peerAddress,
                                       System::PacketBufferHandle && msg, Transport::MessageTransportContext * ctxt = nullptr);
 

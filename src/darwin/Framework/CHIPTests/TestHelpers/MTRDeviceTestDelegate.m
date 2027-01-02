@@ -68,6 +68,39 @@
     }
 }
 
+- (BOOL)unitTestShouldIgnoreOperationalAdvertisementForDevice:(MTRDevice *)device
+{
+    return self.ignoreOperationalAdvertisements;
+}
+
+- (NSNumber *)unitTestResubscriptionDelayOverrideForDevice:(MTRDevice *)device
+{
+    NSNumber * delayOverrideMs = self.resubscriptionDelayOverrideMs;
+    if (self.onResubscriptionDelayRequested != nil) {
+        self.onResubscriptionDelayRequested();
+    }
+    return delayOverrideMs;
+}
+
+- (NSNumber *)unitTestSubscriptionResetDelayOverrideForDevice:(MTRDevice *)device
+{
+    return self.subscriptionResetDelayOverrideMs;
+}
+
+- (void)unitTestSubscriptionSessionRequestStartedForDevice:(MTRDevice *)device
+{
+    if (self.onSubscriptionSessionRequestStarted != nil) {
+        self.onSubscriptionSessionRequestStarted();
+    }
+}
+
+- (void)unitTestSubscriptionSessionRequestFailedForDevice:(MTRDevice *)device error:(NSError *)error
+{
+    if (self.onSubscriptionSessionRequestFailed != nil) {
+        self.onSubscriptionSessionRequestFailed(error);
+    }
+}
+
 - (NSNumber *)unitTestMaxIntervalOverrideForSubscription:(MTRDevice *)device
 {
     if (self.subscriptionMaxIntervalOverride) {

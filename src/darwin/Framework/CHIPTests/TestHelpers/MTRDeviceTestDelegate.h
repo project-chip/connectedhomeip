@@ -48,6 +48,16 @@ typedef void (^MTRDeviceTestDelegateHandler)(NSError * error);
 // Called synchronously on the Matter queue, with the device lock held, for each internal state change.
 @property (atomic, copy, nullable) void (^onInternalStateTransition)(NSUInteger state);
 @property (atomic, nullable) NSNumber * subscriptionMaxIntervalOverride;
+@property (atomic, nullable) NSNumber * resubscriptionDelayOverrideMs;
+// Replaces the backoff MTRDevice waits before reattempting a subscription that failed to set up.
+@property (atomic, nullable) NSNumber * subscriptionResetDelayOverrideMs;
+// Called once the subscription's session request has been queued on the Matter queue.
+@property (atomic, copy, nullable) dispatch_block_t onSubscriptionSessionRequestStarted;
+// Called after a failed session request for the subscription has been handled, so its reattempt is scheduled.
+@property (atomic, copy, nullable) MTRDeviceTestDelegateHandler onSubscriptionSessionRequestFailed;
+@property (atomic, copy, nullable) dispatch_block_t onResubscriptionDelayRequested;
+// When YES, the device ignores operational advertisements, so only other signals can trigger a resubscribe.
+@property (atomic) BOOL ignoreOperationalAdvertisements;
 @property (atomic, copy, nullable) MTRDeviceTestDelegateHandler onUTCTimeSet;
 @property (atomic, copy, nullable) dispatch_block_t onTimeSynchronizationLossDetected;
 @property (atomic) BOOL forceTimeUpdateShortDelayToZero;
