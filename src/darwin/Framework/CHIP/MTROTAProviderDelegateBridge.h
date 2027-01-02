@@ -17,9 +17,6 @@
 
 #import <Matter/MTROTAProviderDelegate.h>
 
-#import "MTRDeviceController_Concrete.h"
-#import "MTROTAUnsolicitedBDXMessageHandler.h"
-
 #include <app/clusters/ota-provider/ota-provider-delegate.h>
 
 NS_ASSUME_NONNULL_BEGIN
@@ -27,19 +24,6 @@ NS_ASSUME_NONNULL_BEGIN
 class MTROTAProviderDelegateBridge : public chip::app::Clusters::OTAProviderDelegate
 {
 public:
-    MTROTAProviderDelegateBridge();
-    ~MTROTAProviderDelegateBridge();
-
-    CHIP_ERROR Init(chip::System::Layer * systemLayer, chip::Messaging::ExchangeManager * exchangeManager);
-
-    // Shutdown must be called after the event loop has been stopped, since it
-    // touches Matter objects.
-    void Shutdown();
-
-    // ControllerShuttingDown must be called on the Matter work queue, since it
-    // touches Matter objects.
-    void ControllerShuttingDown(MTRDeviceController_Concrete * controller);
-
     void HandleQueryImage(
         chip::app::CommandHandler * commandObj, const chip::app::ConcreteCommandPath & commandPath,
         const chip::app::Clusters::OtaSoftwareUpdateProvider::Commands::QueryImage::DecodableType & commandData) override;
@@ -68,9 +52,6 @@ private:
     static void ConvertToNotifyUpdateAppliedParams(
         const chip::app::Clusters::OtaSoftwareUpdateProvider::Commands::NotifyUpdateApplied::DecodableType & commandData,
         MTROTASoftwareUpdateProviderClusterNotifyUpdateAppliedParams * commandParams);
-
-protected:
-    MTROTAUnsolicitedBDXMessageHandler mOtaUnsolicitedBDXMsgHandler;
 };
 
 NS_ASSUME_NONNULL_END

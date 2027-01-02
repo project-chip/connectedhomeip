@@ -41,9 +41,10 @@ using namespace chip;
 namespace {
 
 // A built-in cluster hosted on an endpoint, with the access grants that apply
-// to it. Neither changes after the endpoint is associated.
+// to it. None of these change after the endpoint is associated.
 struct MTRBuiltInServerCluster {
-    app::ServerClusterInterface * cluster;
+    ClusterId clusterId;
+    MTRBuiltInServerClusterCreator creator;
     NSSet<MTRAccessGrant *> * accessGrants;
 };
 
@@ -219,7 +220,7 @@ MTR_DIRECT_MEMBERS
     }
 
     for (auto & builtIn : _builtInClusters) {
-        if (builtIn.cluster->GetPaths()[0].mClusterId == clusterID) {
+        if (builtIn.clusterId == clusterID) {
             return YES;
         }
     }
@@ -227,7 +228,9 @@ MTR_DIRECT_MEMBERS
     return NO;
 }
 
-- (BOOL)addBuiltInServerCluster:(app::ServerClusterInterface &)cluster accessGrants:(NSArray<MTRAccessGrant *> *)accessGrants
+- (BOOL)addBuiltInServerClusterWithID:(ClusterId)clusterID
+                              creator:(MTRBuiltInServerClusterCreator)creator
+                         accessGrants:(NSArray<MTRAccessGrant *> *)accessGrants
 {
     std::lock_guard lock(self->_lock);
 
@@ -236,23 +239,17 @@ MTR_DIRECT_MEMBERS
         return NO;
     }
 
-    auto paths = cluster.GetPaths();
-    if (paths.size() != 1 || paths[0].mEndpointId != static_cast<EndpointId>(_endpointID.unsignedLongLongValue)) {
-        MTR_LOG_ERROR("Cannot add a built-in cluster that is not only on endpoint %llu", _endpointID.unsignedLongLongValue);
-        return NO;
-    }
-
-    if (paths[0].mClusterId == MTRClusterIDTypeDescriptorID) {
+    if (clusterID == MTRClusterIDTypeDescriptorID) {
         MTR_LOG_ERROR("Cannot add a built-in Descriptor cluster on endpoint %llu; the endpoint provides its own", _endpointID.unsignedLongLongValue);
         return NO;
     }
 
-    if ([self _hasClusterWithIDWhileLocked:paths[0].mClusterId]) {
-        MTR_LOG_ERROR("Cannot add second cluster with ID " ChipLogFormatMEI " on endpoint %llu", ChipLogValueMEI(paths[0].mClusterId), _endpointID.unsignedLongLongValue);
+    if ([self _hasClusterWithIDWhileLocked:clusterID]) {
+        MTR_LOG_ERROR("Cannot add second cluster with ID " ChipLogFormatMEI " on endpoint %llu", ChipLogValueMEI(clusterID), _endpointID.unsignedLongLongValue);
         return NO;
     }
 
-    _builtInClusters.push_back({ &cluster, [NSSet setWithArray:accessGrants] });
+    _builtInClusters.push_back({ clusterID, std::move(creator), [NSSet setWithArray:accessGrants] });
     return YES;
 }
 
@@ -282,7 +279,7 @@ MTR_DIRECT_MEMBERS
 
     // The Matter-side state is built from the clusters and their attribute
     // lists, so neither may change after this point: addServerCluster and
-    // addBuiltInServerCluster fail once _registeredEndpoint exists, and
+    // addBuiltInServerClusterWithID fail once _registeredEndpoint exists, and
     // addAttribute fails once a cluster's attributes are frozen.
     for (MTRServerCluster * cluster in _serverClusters) {
         if (![cluster freezeAttributesForAssociation]) {
@@ -290,12 +287,18 @@ MTR_DIRECT_MEMBERS
         }
     }
 
-    std::vector<app::ServerClusterInterface *> builtInClusters;
+    auto endpointId = static_cast<EndpointId>(_endpointID.unsignedLongLongValue);
+    std::vector<std::unique_ptr<app::ServerClusterInterface>> builtInClusters;
+    builtInClusters.reserve(_builtInClusters.size());
     for (auto & builtIn : _builtInClusters) {
-        builtInClusters.push_back(builtIn.cluster);
+        auto cluster = builtIn.creator(endpointId);
+        auto paths = cluster->GetPaths();
+        if (paths.size() != 1 || paths[0] != app::ConcreteClusterPath(endpointId, builtIn.clusterId)) {
+            MTR_LOG_ERROR("Built-in cluster " ChipLogFormatMEI " for endpoint %u has the wrong paths", ChipLogValueMEI(builtIn.clusterId), endpointId);
+        }
+        builtInClusters.push_back(std::move(cluster));
     }
-    _registeredEndpoint = std::make_unique<MTRRegisteredServerEndpoint>(static_cast<EndpointId>(_endpointID.unsignedLongLongValue),
-        _deviceTypes, _serverClusters, builtInClusters);
+    _registeredEndpoint = std::make_unique<MTRRegisteredServerEndpoint>(endpointId, _deviceTypes, _serverClusters, std::move(builtInClusters));
 
     for (MTRServerCluster * cluster in _serverClusters) {
         auto * clusterInterface = _registeredEndpoint->InterfaceForCluster(static_cast<ClusterId>(cluster.clusterID.unsignedLongLongValue));
@@ -376,7 +379,7 @@ MTR_DIRECT_MEMBERS
     }
 
     for (auto & builtIn : _builtInClusters) {
-        if (builtIn.cluster->GetPaths()[0].mClusterId == clusterID.unsignedLongLongValue) {
+        if (builtIn.clusterId == clusterID.unsignedLongLongValue) {
             [grants addObjectsFromArray:[builtIn.accessGrants allObjects]];
             break;
         }

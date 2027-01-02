@@ -16,10 +16,14 @@
 
 #pragma once
 
-#include <app/clusters/ota-provider/OTAProviderCluster.h>
+#include <app/server-cluster/ServerClusterInterface.h>
+#include <lib/core/DataModelTypes.h>
+
+#include <memory>
 
 /**
- * The OTA Provider cluster on endpoint 0.  It exists for the lifetime of the
- * process; MTROTAProviderDelegateBridge sets its delegate.
+ * Creates an OTA Provider cluster on the given endpoint. Its commands go to the
+ * MTROTAProviderDelegate of the controller on the fabric each command arrives
+ * on.
  */
-chip::app::Clusters::OtaProviderServer & MTROTAProviderServer();
+std::unique_ptr<chip::app::ServerClusterInterface> MTRCreateOTAProviderServer(chip::EndpointId endpointId);

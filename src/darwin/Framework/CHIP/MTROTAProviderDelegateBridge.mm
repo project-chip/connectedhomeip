@@ -21,10 +21,10 @@
 #import "MTRDeviceControllerFactory_Internal.h"
 #import "MTRDeviceController_Internal.h"
 #import "MTRError_Internal.h"
+#import "MTROTAUnsolicitedBDXMessageHandler.h"
 #import "NSDataSpanConversion.h"
 #import "NSStringSpanConversion.h"
 
-#include <app/clusters/ota-provider/CodegenIntegration.h>
 #include <controller/CHIPDeviceController.h>
 #include <lib/core/Global.h>
 #include <lib/support/TypeTraits.h>
@@ -54,47 +54,6 @@ constexpr uint32_t kMaxBDXURILen = 256;
 // OTA.
 constexpr uint32_t kDelayedActionTimeSeconds = 600;
 
-NSInteger const kOtaProviderEndpoint = 0;
-} // anonymous namespace
-
-MTROTAProviderDelegateBridge::MTROTAProviderDelegateBridge()
-{
-    Clusters::OTAProvider::SetDelegate(kOtaProviderEndpoint, this);
-}
-
-MTROTAProviderDelegateBridge::~MTROTAProviderDelegateBridge()
-{
-    Clusters::OTAProvider::SetDelegate(kOtaProviderEndpoint, nullptr);
-}
-
-CHIP_ERROR MTROTAProviderDelegateBridge::Init(System::Layer * systemLayer, Messaging::ExchangeManager * exchangeManager)
-{
-    assertChipStackLockedByCurrentThread();
-
-    VerifyOrReturnError(exchangeManager != nullptr, CHIP_ERROR_INCORRECT_STATE);
-
-    CHIP_ERROR err = mOtaUnsolicitedBDXMsgHandler.Init(systemLayer, exchangeManager);
-    if (err != CHIP_NO_ERROR) {
-        ChipLogError(Controller, "Failed to initialize the unsolicited BDX Message handler with err %s", err.AsString());
-    }
-    return err;
-}
-
-void MTROTAProviderDelegateBridge::Shutdown()
-{
-    assertChipStackLockedByCurrentThread();
-
-    mOtaUnsolicitedBDXMsgHandler.Shutdown();
-}
-
-void MTROTAProviderDelegateBridge::ControllerShuttingDown(MTRDeviceController_Concrete * controller)
-{
-    assertChipStackLockedByCurrentThread();
-
-    mOtaUnsolicitedBDXMsgHandler.ControllerShuttingDown(controller);
-}
-
-namespace {
 // Return false if we could not get peer node info (a running controller for
 // the fabric and a node id).  In that case we will have already added an
 // error status to the CommandHandler.

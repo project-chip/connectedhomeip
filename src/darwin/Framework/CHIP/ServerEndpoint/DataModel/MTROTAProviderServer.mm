@@ -16,9 +16,9 @@
 
 #import "MTROTAProviderServer.h"
 
-#include <lib/core/DataModelTypes.h>
-#include <lib/core/Global.h>
-#include <lib/support/logging/CHIPLogging.h>
+#import "MTROTAProviderDelegateBridge.h"
+
+#include <app/clusters/ota-provider/OTAProviderCluster.h>
 
 using namespace chip;
 using namespace chip::app;
@@ -26,36 +26,21 @@ using namespace chip::app::Clusters;
 
 namespace {
 
-/**
- * An OtaProviderServer on the root endpoint, where Matter.framework's only OTA
- * provider lives. It takes no constructor arguments, so it can be a Global<>.
- */
-class RootEndpointOtaProviderServer : public OtaProviderServer {
+class MTROTAProviderCluster : public OtaProviderServer {
 public:
-    RootEndpointOtaProviderServer()
-        : OtaProviderServer(kRootEndpointId)
+    explicit MTROTAProviderCluster(EndpointId endpointId)
+        : OtaProviderServer(endpointId)
     {
+        SetDelegate(&mDelegateBridge);
     }
-};
 
-Global<RootEndpointOtaProviderServer> gOtaProviderServer;
+private:
+    MTROTAProviderDelegateBridge mDelegateBridge;
+};
 
 } // anonymous namespace
 
-OtaProviderServer & MTROTAProviderServer()
+std::unique_ptr<ServerClusterInterface> MTRCreateOTAProviderServer(EndpointId endpointId)
 {
-    return gOtaProviderServer.get();
+    return std::make_unique<MTROTAProviderCluster>(endpointId);
 }
-
-namespace chip::app::Clusters::OTAProvider {
-
-void SetDelegate(EndpointId endpointId, OTAProviderDelegate * delegate)
-{
-    if (endpointId != kRootEndpointId) {
-        ChipLogError(AppServer, "Cannot set OTA provider for endpoint %d: not a valid OTA provider endpoint.", endpointId);
-        return;
-    }
-    gOtaProviderServer->SetDelegate(delegate);
-}
-
-} // namespace chip::app::Clusters::OTAProvider
