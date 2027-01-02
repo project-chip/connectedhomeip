@@ -2,9 +2,8 @@
 
 An example showing the use of CHIP on Linux for the Matter 1.7 electrical
 protection device types. The app presents an Electrical Distribution Enclosure
-and demonstrates the new Electrical Distribution cluster. The Electrical Circuit
-Breaker endpoint and the remaining electrical clusters are added by follow-up
-changes.
+that contains one Electrical Circuit Breaker. It demonstrates the Electrical
+Distribution, Electrical Protection Alarm and Electrical Alarm clusters.
 
 The document will describe how to build and run the CHIP Linux Electrical
 Protection Example on Raspberry Pi. It targets a currently supported **Ubuntu
@@ -24,13 +23,10 @@ for Raspberry Pi Server LTS (aarch64)** release, 24.04 LTS or newer.
 
 -   **Endpoint 0**: Root Node.
 -   **Endpoint 1**: Electrical Distribution Enclosure (0x0517), hosting
-    Descriptor and Electrical Distribution.
-
-Electrical Distribution is provisional in Matter 1.7.
-
-The device type also defines Power Topology as mandatory, and the Electrical
-Circuit Breaker endpoint it can contain is not present yet. Both arrive with the
-follow-up changes that add the breaker endpoint and its clusters.
+    Descriptor, Power Topology, Electrical Distribution and Electrical
+    Protection Alarm.
+-   **Endpoint 2**: Electrical Circuit Breaker (0x0516), hosting On/Off,
+    Descriptor, User Label, Power Topology and Electrical Alarm.
 
 ## Building
 
