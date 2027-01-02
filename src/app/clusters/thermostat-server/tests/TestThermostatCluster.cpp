@@ -240,6 +240,60 @@ TEST_F(ThermostatTestFixture, TestSystemModeConstraintsWithoutFeatures)
     cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
 }
 
+TEST_F(ThermostatTestFixture, TestSystemModeLimitedByControlSequenceOfOperation)
+{
+    BitFlags<Feature> features(Feature::kHeating, Feature::kCooling, Feature::kAutoMode);
+    ThermostatCluster cluster(kTestEndpointId, features, MakeConfig(), mThermostatDelegate, mHeatingDelegate, mCoolingDelegate,
+                              mAutoDelegate);
+    ClusterTester tester(cluster);
+    SetupTesterSubject(tester);
+    ASSERT_EQ(cluster.Startup(tester.GetServerClusterContext()), CHIP_NO_ERROR);
+
+    struct TestCase
+    {
+        ControlSequenceOfOperationEnum controlSequence;
+        bool heatingAllowed;
+        bool coolingAllowed;
+    };
+    constexpr TestCase kTestCases[] = {
+        { ControlSequenceOfOperationEnum::kCoolingOnly, false, true },
+        { ControlSequenceOfOperationEnum::kCoolingWithReheat, false, true },
+        { ControlSequenceOfOperationEnum::kHeatingOnly, true, false },
+        { ControlSequenceOfOperationEnum::kHeatingWithReheat, true, false },
+        { ControlSequenceOfOperationEnum::kCoolingAndHeating, true, true },
+        { ControlSequenceOfOperationEnum::kCoolingAndHeatingWithReheat, true, true },
+    };
+
+    for (const auto & testCase : kTestCases)
+    {
+        SCOPED_TRACE(static_cast<int>(testCase.controlSequence));
+        ASSERT_EQ(cluster.SetControlSequenceOfOperation(testCase.controlSequence), Status::Success);
+
+        const auto expectWrite = [&](SystemModeEnum mode, bool allowed) {
+            SCOPED_TRACE(static_cast<int>(mode));
+            mThermostatDelegate.mSystemMode = SystemModeEnum::kOff;
+            tester.GetDirtyList().clear();
+
+            EXPECT_EQ(tester.WriteAttribute(SystemMode::Id, mode), allowed ? Status::Success : Status::ConstraintError);
+            EXPECT_EQ(mThermostatDelegate.mSystemMode, allowed ? mode : SystemModeEnum::kOff);
+            EXPECT_EQ(tester.IsAttributeDirty(SystemMode::Id), allowed);
+        };
+
+        expectWrite(SystemModeEnum::kHeat, testCase.heatingAllowed);
+        expectWrite(SystemModeEnum::kEmergencyHeat, testCase.heatingAllowed);
+        expectWrite(SystemModeEnum::kCool, testCase.coolingAllowed);
+        expectWrite(SystemModeEnum::kPrecooling, testCase.coolingAllowed);
+
+        // ControlSequenceOfOperation only excludes heating and cooling modes.
+        expectWrite(SystemModeEnum::kAuto, true);
+        expectWrite(SystemModeEnum::kFanOnly, true);
+        expectWrite(SystemModeEnum::kDry, true);
+        expectWrite(SystemModeEnum::kSleep, true);
+    }
+
+    cluster.Shutdown(ClusterShutdownType::kClusterShutdown);
+}
+
 TEST_F(ThermostatTestFixture, TestOutdoorTemperatureAttribute)
 {
     mOptionalAttributes.OutdoorTemperature = true;
