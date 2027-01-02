@@ -28,6 +28,7 @@
 #include <platform/CHIPDeviceBuildConfig.h>
 #endif
 
+#include <app/icd/server/ICDServerConfig.h>
 #include <lib/core/CHIPConfig.h>
 
 /* Include a project-specific configuration file, if defined.
@@ -1090,6 +1091,33 @@ static_assert(CHIP_DEVICE_CONFIG_BLE_EXT_ADVERTISING_INTERVAL_MIN <= CHIP_DEVICE
  */
 #ifndef CHIP_DEVICE_CONFIG_THREAD_SSED
 #define CHIP_DEVICE_CONFIG_THREAD_SSED 0
+#endif
+
+/**
+ * CHIP_DEVICE_CONFIG_THREAD_CHILD_SUPERVISION_INTERVAL_S
+ *
+ * The default Thread child supervision interval (in seconds) requested by a sleepy
+ * child from its parent. Zero disables parent child supervision.
+ */
+#ifndef CHIP_DEVICE_CONFIG_THREAD_CHILD_SUPERVISION_INTERVAL_S
+#define CHIP_DEVICE_CONFIG_THREAD_CHILD_SUPERVISION_INTERVAL_S 129
+#endif
+
+/**
+ * CHIP_DEVICE_CONFIG_THREAD_CHILD_SUPERVISION_CHECK_TIMEOUT_S
+ *
+ * The default Thread child supervision check timeout (in seconds) used by a sleepy
+ * child to detect parent loss and trigger re-attachment. Zero disables the check.
+ *
+ * Defaults to 600s (10 minutes) for Long Idle Time (LIT) ICDs and 190s (OpenThread
+ * default) for non-LIT sleepy end devices / Short Idle Time (SIT) ICDs.
+ */
+#ifndef CHIP_DEVICE_CONFIG_THREAD_CHILD_SUPERVISION_CHECK_TIMEOUT_S
+#if defined(CHIP_CONFIG_ENABLE_ICD_LIT) && CHIP_CONFIG_ENABLE_ICD_LIT
+#define CHIP_DEVICE_CONFIG_THREAD_CHILD_SUPERVISION_CHECK_TIMEOUT_S 600
+#else
+#define CHIP_DEVICE_CONFIG_THREAD_CHILD_SUPERVISION_CHECK_TIMEOUT_S 190
+#endif
 #endif
 
 /**
