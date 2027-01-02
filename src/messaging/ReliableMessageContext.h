@@ -184,6 +184,10 @@ protected:
         ///     IsResponseExpected() is true).
         /// (2) We have received neither a response nor an ack for that message.
         kFlagWaitingForResponseOrAck = (1u << 11),
+
+        /// When set, the response timeout fires as soon as the reliable messaging layer gives up on a message that
+        /// expects a response and has received neither an ack nor a response.
+        kFlagTimeOutWhenRetransmissionsExhausted = (1u << 12),
     };
 
     BitFlags<Flags> mFlags; // Internal state flags

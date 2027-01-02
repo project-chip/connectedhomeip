@@ -229,6 +229,22 @@ public:
      */
     inline bool HasReceivedAtLeastOneMessage() { return mFlags.Has(Flags::kFlagReceivedAtLeastOneMessage); }
 
+    /**
+     * Ask the exchange to report its response timeout as soon as the reliable messaging layer gives up on a message
+     * that expects a response, when that message got neither an ack nor a response. A peer that acknowledged none of
+     * the transmissions has most likely not received the message, so waiting out the rest of the response timeout
+     * would not bring a response. Off by default.
+     */
+    void SetTimeOutWhenRetransmissionsExhausted(bool timeOut)
+    {
+        mFlags.Set(Flags::kFlagTimeOutWhenRetransmissionsExhausted, timeOut);
+    }
+
+    /**
+     * Called by the reliable messaging layer when it gives up on the last message sent on this exchange.
+     */
+    void OnRetransmissionsExhausted();
+
 #if CONFIG_BUILD_FOR_HOST_UNIT_TEST
     SessionHolder & GetSessionHolder() { return mSession; }
 
