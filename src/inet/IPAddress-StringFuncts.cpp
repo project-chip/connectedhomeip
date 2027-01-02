@@ -31,6 +31,7 @@
 
 #include <inet/IPAddress.h>
 #include <inet/InetInterface.h>
+#include <lib/support/CHIPMemString.h>
 #include <lib/support/CodeUtils.h>
 #include <lib/support/StringBuilder.h>
 
@@ -187,7 +188,12 @@ bool IPAddress::FromString(const char * str, size_t strLen, IPAddress & output)
 
 bool IPAddress::FromString(const char * str, IPAddress & addrOutput, class InterfaceId & ifaceOutput)
 {
-    char * addrStr       = const_cast<char *>(str);
+    // strtok_r() below writes into the string it scans, while `str` is an input and may point at
+    // read-only storage or at a buffer owned by a caller in another language runtime, so scan a copy.
+    char addrStr[kMaxAddressWithInterfaceLength];
+    VerifyOrReturnValue(strlen(str) < sizeof(addrStr), false);
+    Platform::CopyString(addrStr, str);
+
     char * addrPart      = nullptr;
     char * scopePart     = nullptr;
     char * strtokContext = nullptr;

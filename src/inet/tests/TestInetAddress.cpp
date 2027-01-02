@@ -793,6 +793,38 @@ TEST_F(TestInetAddress, TestCheckFromString)
 }
 
 /**
+ *  Test IP address conversion from a string that carries a scope (interface) id.
+ */
+TEST_F(TestInetAddress, TestCheckFromStringWithInterface)
+{
+    InterfaceIterator iter;
+    if (iter.HasCurrent())
+    {
+        InterfaceId ifaceId = iter.GetInterfaceId();
+        char ifName[InterfaceId::kMaxIfNameLength];
+        ASSERT_EQ(ifaceId.GetInterfaceName(ifName, sizeof(ifName)), CHIP_NO_ERROR);
+
+        char input[IPAddress::kMaxAddressWithInterfaceLength];
+        snprintf(input, sizeof(input), "fe80::1%%%s", ifName);
+
+        char unmodified[IPAddress::kMaxAddressWithInterfaceLength];
+        snprintf(unmodified, sizeof(unmodified), "fe80::1%%%s", ifName);
+
+        IPAddress address;
+        InterfaceId parsedIfaceId;
+        EXPECT_TRUE(IPAddress::FromString(input, address, parsedIfaceId));
+        EXPECT_TRUE(parsedIfaceId == ifaceId);
+
+        IPAddress expected;
+        EXPECT_TRUE(IPAddress::FromString("fe80::1", expected));
+        EXPECT_TRUE(address == expected);
+
+        // str is an input parameter, so parsing must leave the caller's buffer alone.
+        EXPECT_STREQ(input, unmodified);
+    }
+}
+
+/**
  *  Test IP address conversion to a string.
  */
 TEST_F(TestInetAddress, TestCheckToString)
