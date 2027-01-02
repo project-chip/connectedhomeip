@@ -236,6 +236,7 @@ struct InterfaceInfo
     DnssdService service;
     std::vector<Inet::IPAddress> addresses;
     std::string fullyQualifiedDomainName;
+    std::string rawTxtRecord;
     bool isDNSLookUpRequested = false;
     bool HasAddresses() const { return addresses.size() != 0; };
 };
@@ -257,6 +258,11 @@ struct InterfaceKey
         return this->interfaceId == other.interfaceId && this->hostname == other.hostname && this->isSRPResult == other.isSRPResult;
     }
 
+    inline bool IsSameHost(const InterfaceKey & other) const
+    {
+        return this->hostname == other.hostname && this->isSRPResult == other.isSRPResult;
+    }
+
     uint32_t interfaceId;
     std::string hostname;
     bool isSRPResult = false;
@@ -275,6 +281,7 @@ struct ResolveContext : public GenericContext
 {
     DnssdResolveCallback callback;
     std::map<InterfaceKey, InterfaceInfo> interfaces;
+    uint32_t requestedInterfaceId = kDNSServiceInterfaceIndexAny;
     DNSServiceProtocol protocol;
     std::string instanceName;
     std::shared_ptr<uint32_t> consumerCounter;
@@ -299,6 +306,9 @@ struct ResolveContext : public GenericContext
     void OnNewInterface(uint32_t interfaceId, const char * fullname, const char * hostname, uint16_t port, uint16_t txtLen,
                         const unsigned char * txtRecord, bool isSRPResult);
     bool HasInterface();
+    // A resolve on any interface looks each host up once, on any interface,
+    // so a lookup for one interface of a host is a lookup for all of them.
+    bool IsLookUpRequested(const InterfaceKey & interfaceKey) const;
     bool Matches(const char * otherInstanceName) const { return instanceName == otherInstanceName; }
 };
 

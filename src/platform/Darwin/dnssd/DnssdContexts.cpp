@@ -702,7 +702,7 @@ void ResolveContext::DispatchSuccess()
 
 CHIP_ERROR ResolveContext::OnNewAddress(const InterfaceKey & interfaceKey, const struct sockaddr * address)
 {
-    // If we don't have any information about this interfaceId, just ignore the
+    // If we don't have any information about this host, just ignore the
     // address, since it won't be usable anyway without things like the port.
     // This can happen if "local" is set up as a search domain in the DNS setup
     // on the system, because the hostnames we are looking up all end in
@@ -712,13 +712,24 @@ CHIP_ERROR ResolveContext::OnNewAddress(const InterfaceKey & interfaceKey, const
 
     if (interfaces.find(interfaceKey) == interfaces.end())
     {
-        return CHIP_NO_ERROR;
+        // A resolve on any interface looks each host up on any interface, so file
+        // an address under its own interface with its host's port and TXT.
+        VerifyOrReturnError(requestedInterfaceId == kDNSServiceInterfaceIndexAny && interfaceId != kDNSServiceInterfaceIndexAny,
+                            CHIP_NO_ERROR);
+        auto source = std::find_if(interfaces.begin(), interfaces.end(),
+                                   [&interfaceKey](const auto & interface) { return interface.first.IsSameHost(interfaceKey); });
+        VerifyOrReturnError(source != interfaces.end(), CHIP_NO_ERROR);
+
+        const auto & sourceInfo = source->second;
+        OnNewInterface(interfaceId, sourceInfo.service.mName, interfaceKey.hostname.c_str(), htons(sourceInfo.service.mPort),
+                       static_cast<uint16_t>(sourceInfo.rawTxtRecord.size()),
+                       reinterpret_cast<const unsigned char *>(sourceInfo.rawTxtRecord.data()), interfaceKey.isSRPResult);
     }
 
     chip::Inet::IPAddress ip;
     ReturnErrorOnFailure(chip::Inet::IPAddress::GetIPAddressFromSockAddr(*address, ip));
 
-#ifdef CHIP_PROGRESS_LOGGING
+#if CHIP_PROGRESS_LOGGING
     char addrStr[INET6_ADDRSTRLEN];
     ip.ToString(addrStr, sizeof(addrStr));
     ChipLogProgress(Discovery, "Mdns: %s instance: %s interface: %" PRIu32 " ip: %s", __func__, instanceName.c_str(), interfaceId,
@@ -815,9 +826,27 @@ void ResolveContext::OnNewInterface(uint32_t interfaceId, const char * fullname,
     // DNSServiceGetAddrInfo will never return anything. So instead, copy the name as the FQDN and use it for
     // resolving.
     interface.fullyQualifiedDomainName = hostnameWithDomain;
+    if (txtRecord != nullptr)
+    {
+        interface.rawTxtRecord.assign(reinterpret_cast<const char *>(txtRecord), txtLen);
+    }
 
     InterfaceKey interfaceKey = { interfaceId, hostnameWithDomain, isFromSRPResolve };
     interfaces.insert(std::make_pair(std::move(interfaceKey), std::move(interface)));
+}
+
+bool ResolveContext::IsLookUpRequested(const InterfaceKey & interfaceKey) const
+{
+    for (auto & interface : interfaces)
+    {
+        bool sameLookUp = interface.first == interfaceKey ||
+            (requestedInterfaceId == kDNSServiceInterfaceIndexAny && interface.first.IsSameHost(interfaceKey));
+        if (sameLookUp && interface.second.isDNSLookUpRequested)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool ResolveContext::HasInterface()
@@ -833,7 +862,8 @@ InterfaceInfo::InterfaceInfo()
 
 InterfaceInfo::InterfaceInfo(InterfaceInfo && other) :
     service(std::move(other.service)), addresses(std::move(other.addresses)),
-    fullyQualifiedDomainName(std::move(other.fullyQualifiedDomainName)), isDNSLookUpRequested(other.isDNSLookUpRequested)
+    fullyQualifiedDomainName(std::move(other.fullyQualifiedDomainName)), rawTxtRecord(std::move(other.rawTxtRecord)),
+    isDNSLookUpRequested(other.isDNSLookUpRequested)
 {
     // Make sure we're not trying to free any state from the other DnssdService,
     // since we took over ownership of its allocated bits.
