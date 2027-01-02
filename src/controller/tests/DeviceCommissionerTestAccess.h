@@ -95,6 +95,25 @@ public:
 
     void FailPASE(CHIP_ERROR error) { mCommissioner->OnSessionEstablishmentError(error); }
 
+    void SetInitialized(bool initialized)
+    {
+        mCommissioner->mState = initialized ? Controller::DeviceCommissioner::State::Initialized
+                                            : Controller::DeviceCommissioner::State::NotInitialized;
+    }
+    CommissioneeDeviceProxy * AddCommissioneeDevice(NodeId nodeId, const Transport::PeerAddress & peerAddress)
+    {
+        auto * device = mCommissioner->mCommissioneeDevicePool.CreateObject();
+        if (device != nullptr)
+        {
+            device->Init(ControllerDeviceInitParams{}, nodeId, peerAddress);
+        }
+        return device;
+    }
+    void RemoveCommissioneeDevice(CommissioneeDeviceProxy * device)
+    {
+        mCommissioner->mCommissioneeDevicePool.ReleaseObject(device);
+    }
+
 #if CONFIG_NETWORK_LAYER_BLE
     BLE_CONNECTION_OBJECT GetPASEConnectionObject() const
     {

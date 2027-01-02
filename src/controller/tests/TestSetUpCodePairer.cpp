@@ -28,6 +28,8 @@
 #include <lib/dnssd/Types.h>
 #include <lib/support/CodeUtils.h>
 #include <system/SystemClock.h>
+#include <system/SystemLayerImpl.h>
+#include <transport/SecureSessionTable.h>
 #include <transport/raw/PeerAddress.h>
 
 #include <cstdint>
@@ -113,6 +115,7 @@ public:
 
 protected:
     PairerAccess & Access() { return *mAccess; }
+    SetUpCodePairer & Pairer() { return *mPairer; }
     DeviceCommissioner & Commissioner() { return *mCommissioner; }
 
 private:
@@ -345,6 +348,150 @@ TEST_F(TestSetUpCodePairer, NotifyDiscovered_CoalescesAcrossCallbacks)
     // Different address -> new entry.
     Access().NotifyCommissionableDeviceDiscovered(MakeResolutionData(ParseIP("2001:db8::2"), MakeInterfaceId(1)), kDiscriminatorA);
     EXPECT_EQ(Access().GetDiscoveredParametersCount(), 2u);
+}
+
+// PairDevice needs a system layer, but its resolution-data path starts no timers.
+class NoTimerSystemLayer : public System::LayerImpl
+{
+public:
+    // NOLINTNEXTLINE(bugprone-derived-method-shadowing-base-method)
+    void CancelTimer(System::TimerCompleteCallback, void *) override {}
+};
+
+// The commissioner here is not initialized, so the one discovered candidate fails to start PASE and nothing is in flight.
+TEST_F(TestSetUpCodePairer, PairDeviceWithResolutionData_ReturnsErrorWhenPASECannotStart)
+{
+    NoTimerSystemLayer systemLayer;
+    Pairer().SetSystemLayer(&systemLayer);
+
+    CHIP_ERROR err =
+        Pairer().PairDevice(1, "MT:-24J0AFN00KA0648G00", SetupCodePairerBehaviour::kPaseOnly, DiscoveryType::kDiscoveryNetworkOnly,
+                            MakeOptional(MakeResolutionData(ParseIP("::1"), Inet::InterfaceId::Null())));
+    EXPECT_EQ(err, CHIP_ERROR_INCORRECT_STATE);
+    EXPECT_FALSE(Access().GetWaitingForPASE());
+}
+
+// Resolution data with no addresses gives the pairer nothing to try, so no PASE attempt is in flight.
+TEST_F(TestSetUpCodePairer, PairDeviceWithResolutionData_ReturnsErrorForNoAddresses)
+{
+    NoTimerSystemLayer systemLayer;
+    Pairer().SetSystemLayer(&systemLayer);
+
+    auto data      = MakeResolutionData(ParseIP("::1"), Inet::InterfaceId::Null());
+    data.numIPs    = 0;
+    CHIP_ERROR err = Pairer().PairDevice(1, "MT:-24J0AFN00KA0648G00", SetupCodePairerBehaviour::kPaseOnly,
+                                         DiscoveryType::kDiscoveryNetworkOnly, MakeOptional(data));
+    EXPECT_NE(err, CHIP_NO_ERROR);
+    EXPECT_FALSE(Access().GetWaitingForPASE());
+}
+
+// The commissioner already has a PASE session to this node at this address, so EstablishPASEConnection reports success
+// to the pairer before it returns and nothing is left in flight.
+TEST_F(TestSetUpCodePairer, PairDeviceWithResolutionData_SucceedsWhenPASECompletesSynchronously)
+{
+    NoTimerSystemLayer systemLayer;
+    Pairer().SetSystemLayer(&systemLayer);
+
+    constexpr NodeId kNodeId       = 1;
+    const Inet::IPAddress loopback = ParseIP("::1");
+    Transport::SecureSessionTable sessions;
+    auto session =
+        sessions.CreateNewSecureSessionForTest(Transport::SecureSession::Type::kPASE, 1, kUndefinedNodeId, kUndefinedNodeId,
+                                               CATValues{}, 2, kUndefinedFabricIndex, GetDefaultMRPConfig());
+    ASSERT_TRUE(session.HasValue());
+
+    Testing::DeviceCommissionerTestAccess commissionerAccess(&Commissioner());
+    auto * device = commissionerAccess.AddCommissioneeDevice(kNodeId, Transport::PeerAddress::UDP(loopback, 5540));
+    ASSERT_NE(device, nullptr);
+    EXPECT_EQ(device->SetConnected(session.Value()), CHIP_NO_ERROR);
+    commissionerAccess.SetInitialized(true);
+
+    CHIP_ERROR err = Pairer().PairDevice(kNodeId, "MT:-24J0AFN00KA0648G00", SetupCodePairerBehaviour::kPaseOnly,
+                                         DiscoveryType::kDiscoveryNetworkOnly,
+                                         MakeOptional(MakeResolutionData(loopback, Inet::InterfaceId::Null())));
+
+    commissionerAccess.SetInitialized(false);
+    commissionerAccess.RemoveCommissioneeDevice(device);
+    EXPECT_EQ(err, CHIP_NO_ERROR);
+}
+
+// The first address fails while DNS-SD is still searching and the second after it has stopped; a re-notify for the same
+// pairing that brings nothing new to try reports the last failure.
+TEST_F(TestSetUpCodePairer, PairDeviceWithResolutionData_ReportsLastPASEFailure)
+{
+    NoTimerSystemLayer systemLayer;
+    Pairer().SetSystemLayer(&systemLayer);
+
+    auto noAddresses   = MakeResolutionData(ParseIP("::1"), Inet::InterfaceId::Null());
+    noAddresses.numIPs = 0;
+    (void) Pairer().PairDevice(1, "MT:-24J0AFN00KA0648G00", SetupCodePairerBehaviour::kPaseOnly,
+                               DiscoveryType::kDiscoveryNetworkOnly, MakeOptional(noAddresses));
+
+    Access().SetWaitingForDiscovery(PairerAccess::kIPTransport, true);
+    Access().ExpectPASEEstablishment();
+    Access().CallOnPairingComplete(CHIP_ERROR_TIMEOUT);
+    Access().SetWaitingForDiscovery(PairerAccess::kIPTransport, false);
+    Access().ExpectPASEEstablishment();
+    Access().CallOnPairingComplete(CHIP_ERROR_CONNECTION_ABORTED);
+
+    CHIP_ERROR err = Pairer().PairDevice(1, "MT:-24J0AFN00KA0648G00", SetupCodePairerBehaviour::kPaseOnly,
+                                         DiscoveryType::kDiscoveryNetworkOnly, MakeOptional(noAddresses));
+    EXPECT_EQ(err, CHIP_ERROR_CONNECTION_ABORTED);
+}
+
+// When told that PASE succeeded, starts pairing a second node with nothing to try, so that nested PairDevice call fails.
+class ReentrantPairingDelegate : public DevicePairingDelegate
+{
+public:
+    explicit ReentrantPairingDelegate(SetUpCodePairer & pairer) : mPairer(pairer) {}
+
+    using DevicePairingDelegate::OnPairingComplete;
+    void OnPairingComplete(CHIP_ERROR error) override
+    {
+        auto noAddresses   = MakeResolutionData(ParseIP("::1"), Inet::InterfaceId::Null());
+        noAddresses.numIPs = 0;
+        mNestedError       = mPairer.PairDevice(2, "MT:-24J0AFN00KA0648G00", SetupCodePairerBehaviour::kPaseOnly,
+                                                DiscoveryType::kDiscoveryNetworkOnly, MakeOptional(noAddresses));
+    }
+
+    CHIP_ERROR mNestedError = CHIP_NO_ERROR;
+
+private:
+    SetUpCodePairer & mPairer;
+};
+
+// As in PairDeviceWithResolutionData_SucceedsWhenPASECompletesSynchronously, but the pairing delegate starts another
+// pairing from inside the synchronous success, and that nested PairDevice call fails.
+TEST_F(TestSetUpCodePairer, PairDeviceWithResolutionData_SucceedsWhenDelegateStartsAnotherPairing)
+{
+    NoTimerSystemLayer systemLayer;
+    Pairer().SetSystemLayer(&systemLayer);
+
+    constexpr NodeId kNodeId       = 1;
+    const Inet::IPAddress loopback = ParseIP("::1");
+    Transport::SecureSessionTable sessions;
+    auto session =
+        sessions.CreateNewSecureSessionForTest(Transport::SecureSession::Type::kPASE, 1, kUndefinedNodeId, kUndefinedNodeId,
+                                               CATValues{}, 2, kUndefinedFabricIndex, GetDefaultMRPConfig());
+    ASSERT_TRUE(session.HasValue());
+
+    Testing::DeviceCommissionerTestAccess commissionerAccess(&Commissioner());
+    auto * device = commissionerAccess.AddCommissioneeDevice(kNodeId, Transport::PeerAddress::UDP(loopback, 5540));
+    ASSERT_NE(device, nullptr);
+    EXPECT_EQ(device->SetConnected(session.Value()), CHIP_NO_ERROR);
+    ReentrantPairingDelegate delegate(Pairer());
+    Commissioner().RegisterPairingDelegate(&delegate);
+    commissionerAccess.SetInitialized(true);
+
+    CHIP_ERROR err = Pairer().PairDevice(kNodeId, "MT:-24J0AFN00KA0648G00", SetupCodePairerBehaviour::kPaseOnly,
+                                         DiscoveryType::kDiscoveryNetworkOnly,
+                                         MakeOptional(MakeResolutionData(loopback, Inet::InterfaceId::Null())));
+
+    commissionerAccess.SetInitialized(false);
+    commissionerAccess.RemoveCommissioneeDevice(device);
+    Commissioner().RegisterPairingDelegate(nullptr);
+    EXPECT_NE(delegate.mNestedError, CHIP_NO_ERROR);
+    EXPECT_EQ(err, CHIP_NO_ERROR);
 }
 
 } // namespace

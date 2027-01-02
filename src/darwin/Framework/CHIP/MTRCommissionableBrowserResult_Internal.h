@@ -19,6 +19,7 @@
 #import <Matter/MTRDefines.h>
 
 #import "MTRCommissionableBrowserResult.h"
+#import "MTRDefines_Internal.h"
 
 #include <controller/SetUpCodePairer.h>
 
@@ -36,5 +37,11 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readwrite) chip::Optional<chip::Controller::SetUpCodePairerParameters> params;
 
 @end
+
+#ifdef DEBUG
+// Replaces the result's interfaces with interfaceCount interfaces that resolve to [::1]:port; call on the Matter queue.
+// Tests use it because the browser keeps no resolution data for a server advertising only on the local-only interface.
+MTR_EXTERN MTR_TESTABLE void MTRCommissionableBrowserResultSetLocalResolutionForTesting(MTRCommissionableBrowserResult * result, uint16_t port, NSUInteger interfaceCount);
+#endif // DEBUG
 
 NS_ASSUME_NONNULL_END

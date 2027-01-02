@@ -203,6 +203,9 @@ private:
     // whatever state is needed for that.
     void ExpectPASEEstablishment();
 
+    // The error PairDevice returns when the resolution data it was given left no PASE attempt in flight.
+    CHIP_ERROR NoPASEInFlightError() const;
+
     // PASE establishment by mCommissioner has completed: we either have a PASE
     // session now or we failed to set one up, but we are done waiting on
     // mCommissioner.
@@ -317,6 +320,14 @@ private:
 
     // mLastPASEError is the error from the last OnPairingComplete call we got.
     CHIP_ERROR mLastPASEError = CHIP_NO_ERROR;
+
+    // mLastPASEStartError is the error from the last PASE attempt that failed to start.
+    CHIP_ERROR mLastPASEStartError = CHIP_NO_ERROR;
+
+    // mPASESuccessCount counts the PASE sessions established and only ever increases.  PairDevice reads it before
+    // handing over resolution data, so a change afterwards means that attempt succeeded before EstablishPASEConnection
+    // returned, even if the pairing delegate started another pairing from inside that success.
+    uint32_t mPASESuccessCount = 0;
 
 #if CHIP_SUPPORT_THREAD_MESHCOP
     Optional<ThreadMeshcopCommissionParameters> mThreadMeshcopCommissionParams;

@@ -37,8 +37,22 @@
 
 using namespace chip::Tracing::DarwinFramework;
 
+namespace {
+MTRCommissioningActivityOutcome CommissioningActivityOutcome(CHIP_ERROR error)
+{
+    if (error == CHIP_NO_ERROR) {
+        return MTRCommissioningActivityOutcomeCompleted;
+    }
+    if (error == CHIP_ERROR_CANCELLED) {
+        return MTRCommissioningActivityOutcomeCancelled;
+    }
+    return MTRCommissioningActivityOutcomeFailed;
+}
+} // anonymous namespace
+
 MTRDeviceControllerDelegateBridge::MTRDeviceControllerDelegateBridge(void)
     : mDelegate(nil)
+    , mCommissioningActivityTracker([[MTRCommissioningActivityTracker alloc] init])
 {
 }
 
@@ -83,6 +97,8 @@ void MTRDeviceControllerDelegateBridge::OnStatusUpdate(chip::Controller::DeviceP
     // the end event
     if (status == chip::Controller::DevicePairingDelegate::Status::SecurePairingFailed) {
         MATTER_LOG_METRIC_END(kMetricSetupPASESession, CHIP_ERROR_TIMEOUT);
+        // When discovery runs out of candidates, this status is the only report of the failure.
+        [mCommissioningActivityTracker endForNodeID:mDeviceNodeId outcome:MTRCommissioningActivityOutcomeFailed];
     }
 
     id<MTRDeviceControllerDelegate> strongDelegate = mDelegate;
@@ -116,6 +132,10 @@ void MTRDeviceControllerDelegateBridge::OnPairingComplete(CHIP_ERROR error, cons
         MTR_LOG_ERROR("%@ MTRDeviceControllerDelegate PASE session establishment failed: %" CHIP_ERROR_FORMAT, strongController, error.Format());
     }
     MATTER_LOG_METRIC_END(kMetricSetupPASESession, error);
+
+    if (error != CHIP_NO_ERROR) {
+        [mCommissioningActivityTracker endForNodeID:mDeviceNodeId outcome:CommissioningActivityOutcome(error)];
+    }
 
     auto * strongDelegate = static_cast<id<MTRDeviceControllerDelegate_Internal>>(mDelegate);
     if (strongDelegate && mQueue && strongController) {
@@ -213,6 +233,8 @@ void MTRDeviceControllerDelegateBridge::NotifyCommissioningComplete(chip::NodeId
 
     MTR_LOG("%@ DeviceControllerDelegate Commissioning complete. NodeId 0x%016llx Status %s", strongController, nodeId, chip::ErrorStr(error));
     MATTER_LOG_METRIC_END(kMetricDeviceCommissioning, error);
+
+    [mCommissioningActivityTracker endForNodeID:nodeId outcome:CommissioningActivityOutcome(error)];
 
     id<MTRDeviceControllerDelegate> strongDelegate = mDelegate;
     if (strongDelegate && mQueue && strongController) {

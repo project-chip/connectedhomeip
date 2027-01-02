@@ -18,6 +18,7 @@
 #import <Foundation/Foundation.h>
 #import <Matter/Matter.h>
 
+#import "MTRCommissioningActivity.h"
 #import "MTRDefines_Internal.h"
 #import "MTRDeviceClusterData.h"
 #import "MTRDevice_Internal.h"
@@ -70,6 +71,9 @@ MTR_TESTABLE_DIRECT_MEMBERS
 @end
 
 #ifdef DEBUG
+// MTRCommissionableBrowserResult_Internal.h includes C++ headers, and so we need to declare the hook separately.
+MTR_EXTERN void MTRCommissionableBrowserResultSetLocalResolutionForTesting(MTRCommissionableBrowserResult * result, uint16_t port, NSUInteger interfaceCount);
+
 @interface MTRDeviceControllerFactory (TestDebug)
 // Delivers a result to the operational browser as if mDNSResponder had reported it.  Call off the
 // Matter queue, while a controller is running.  flags are DNSServiceFlags.

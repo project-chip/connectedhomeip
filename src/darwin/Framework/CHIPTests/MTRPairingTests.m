@@ -19,12 +19,15 @@
 
 #import "MTRDefines_Internal.h"
 #import "MTRErrorTestUtils.h"
+#import "MTRMockCB.h"
 #import "MTRSecureCodingTestHelpers.h"
 #import "MTRTestCase+ServerAppRunner.h"
 #import "MTRTestCase.h"
 #import "MTRTestDeclarations.h"
 #import "MTRTestKeys.h"
 #import "MTRTestStorage.h"
+
+#include <stdatomic.h>
 
 static const uint16_t kPairingTimeoutInSeconds = 30;
 static const uint16_t kTimeoutInSeconds = 3;
@@ -470,6 +473,152 @@ typedef BOOL (^CommissioningSessionHandler)(NSError * _Nullable error);
 
 @end
 
+static const NSTimeInterval kActivitySettleSeconds = 3;
+
+// No server app in these tests uses this discriminator, so discovery never finishes.
+static MTRSetupPayload * UndiscoverablePayload(void)
+{
+    return [[MTRSetupPayload alloc] initWithSetupPasscode:@(20202021) discriminator:@(3822)];
+}
+
+// The port MTRTestCase+ServerAppRunner gives an app started with this discriminator.
+static uint16_t ServerAppPortForDiscriminator(NSNumber * discriminator)
+{
+    return (uint16_t) (5542 - 1111 + discriminator.unsignedShortValue);
+}
+
+@interface MTRPairingTestActivityEvent : NSObject
+@property (nonatomic) BOOL isBegin;
+@property (nonatomic, strong) NSUUID * sessionID;
+@property (nonatomic, strong) NSDate * timestamp;
+@property (nonatomic) MTRCommissioningActivityNetworkHint networkHint;
+@property (nonatomic) MTRCommissioningActivityOutcome outcome;
+@end
+
+@implementation MTRPairingTestActivityEvent
+- (NSString *)description
+{
+    if (self.isBegin) {
+        return [NSString stringWithFormat:@"<begin %@ hint %u>", self.sessionID, self.networkHint];
+    }
+    return [NSString stringWithFormat:@"<end %@ outcome %u>", self.sessionID, self.outcome];
+}
+@end
+
+@interface MTRPairingTestActivityObserver : NSObject <MTRCommissioningActivityObserver>
+@property (readonly) NSArray<MTRPairingTestActivityEvent *> * events;
+@property (readonly) NSArray<MTRPairingTestActivityEvent *> * begins;
+@property (readonly) NSArray<MTRPairingTestActivityEvent *> * ends;
+@end
+
+@implementation MTRPairingTestActivityObserver {
+    NSMutableArray<MTRPairingTestActivityEvent *> * _events;
+}
+
+- (instancetype)init
+{
+    if (!(self = [super init])) {
+        return nil;
+    }
+    _events = [NSMutableArray array];
+    return self;
+}
+
+- (void)commissioningActivityBegan:(NSUUID *)sessionID timestamp:(NSDate *)timestamp networkHint:(MTRCommissioningActivityNetworkHint)networkHint
+{
+    __auto_type * event = [[MTRPairingTestActivityEvent alloc] init];
+    event.isBegin = YES;
+    event.sessionID = sessionID;
+    event.timestamp = timestamp;
+    event.networkHint = networkHint;
+    @synchronized(self) {
+        [_events addObject:event];
+    }
+}
+
+- (void)commissioningActivityEnded:(NSUUID *)sessionID timestamp:(NSDate *)timestamp outcome:(MTRCommissioningActivityOutcome)outcome
+{
+    __auto_type * event = [[MTRPairingTestActivityEvent alloc] init];
+    event.sessionID = sessionID;
+    event.timestamp = timestamp;
+    event.outcome = outcome;
+    @synchronized(self) {
+        [_events addObject:event];
+    }
+}
+
+- (NSArray<MTRPairingTestActivityEvent *> *)events
+{
+    @synchronized(self) {
+        return [_events copy];
+    }
+}
+
+- (NSArray<MTRPairingTestActivityEvent *> *)eventsWithIsBegin:(BOOL)isBegin
+{
+    return [self.events filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(MTRPairingTestActivityEvent * event, NSDictionary * bindings) {
+        return event.isBegin == isBegin;
+    }]];
+}
+
+- (NSArray<MTRPairingTestActivityEvent *> *)begins
+{
+    return [self eventsWithIsBegin:YES];
+}
+
+- (NSArray<MTRPairingTestActivityEvent *> *)ends
+{
+    return [self eventsWithIsBegin:NO];
+}
+@end
+
+typedef void (^ActivityPASEHandler)(MTRDeviceController * controller, NSError * _Nullable error);
+typedef void (^ActivityCompletionHandler)(NSError * _Nullable error, NSNumber * _Nullable nodeID);
+
+@interface MTRPairingTestActivityControllerDelegate : NSObject <MTRDeviceControllerDelegate>
+@property (atomic, copy, nullable) ActivityPASEHandler paseHandler;
+@property (atomic, copy, nullable) ActivityCompletionHandler completionHandler;
+@end
+
+@implementation MTRPairingTestActivityControllerDelegate
+- (void)controller:(MTRDeviceController *)controller commissioningSessionEstablishmentDone:(NSError * _Nullable)error
+{
+    __auto_type handler = self.paseHandler;
+    if (handler) {
+        handler(controller, error);
+    }
+}
+
+- (void)controller:(MTRDeviceController *)controller
+    commissioningComplete:(NSError * _Nullable)error
+                   nodeID:(NSNumber * _Nullable)nodeID
+                  metrics:(MTRMetrics *)metrics
+{
+    __auto_type handler = self.completionHandler;
+    if (handler) {
+        handler(error, nodeID);
+    }
+}
+@end
+
+@interface MTRPairingTestBrowserDelegate : NSObject <MTRCommissionableBrowserDelegate>
+@property (atomic, copy, nullable) void (^onFound)(MTRCommissionableBrowserResult * result);
+@end
+
+@implementation MTRPairingTestBrowserDelegate
+- (void)controller:(MTRDeviceController *)controller didFindCommissionableDevice:(MTRCommissionableBrowserResult *)device
+{
+    __auto_type handler = self.onFound;
+    if (handler) {
+        handler(device);
+    }
+}
+
+- (void)controller:(MTRDeviceController *)controller didRemoveCommissionableDevice:(MTRCommissionableBrowserResult *)device
+{
+}
+@end
+
 @interface MTRPairingTests : MTRTestCase
 @property (nullable) MTRPairingTestControllerDelegate * controllerDelegate;
 @end
@@ -518,6 +667,7 @@ typedef BOOL (^CommissioningSessionHandler)(NSError * _Nullable error);
 {
     [sController setDeviceControllerDelegate:(id _Nonnull) nil queue:dispatch_get_main_queue()]; // TODO: do we need a clearDeviceControllerDelegate API?
     self.controllerDelegate = nil;
+    MTRSetCommissioningActivityObserverForTesting(nil);
 
     [super tearDown];
 }
@@ -1262,5 +1412,740 @@ typedef BOOL (^CommissioningSessionHandler)(NSError * _Nullable error);
                                   return attestationDelegate.attestationError;
                               }];
 }
+
+#pragma mark - Commissioning activity
+
+- (MTRPairingTestActivityObserver *)installActivityObserver
+{
+    __auto_type * observer = [[MTRPairingTestActivityObserver alloc] init];
+    MTRSetCommissioningActivityObserverForTesting(observer);
+    return observer;
+}
+
+// Waits long enough for a late duplicate begin or end to arrive before the caller counts.
+- (void)settleActivityWithInvertedExpectations:(NSArray<XCTestExpectation *> *)expectations
+{
+    XCTestExpectation * settled = [self expectationWithDescription:@"Activity settled"];
+    settled.inverted = YES;
+    [self waitForExpectations:[expectations arrayByAddingObject:settled] timeout:kActivitySettleSeconds];
+}
+
+- (void)settleActivity
+{
+    [self settleActivityWithInvertedExpectations:@[]];
+}
+
+- (void)waitForActivityEndCount:(NSUInteger)count observer:(MTRPairingTestActivityObserver *)observer timeout:(NSTimeInterval)timeout
+{
+    __auto_type * predicate = [NSPredicate predicateWithBlock:^BOOL(id object, NSDictionary * bindings) {
+        return observer.ends.count >= count;
+    }];
+    XCTestExpectation * expectation = [[XCTNSPredicateExpectation alloc] initWithPredicate:predicate object:nil];
+    [self waitForExpectations:@[ expectation ] timeout:timeout];
+}
+
+- (MTRPairingTestActivityEvent *)assertOneActivitySessionIn:(MTRPairingTestActivityObserver *)observer outcome:(MTRCommissioningActivityOutcome)outcome
+{
+    __auto_type * events = observer.events;
+    __auto_type * begins = observer.begins;
+    __auto_type * ends = observer.ends;
+    XCTAssertEqual(begins.count, 1, @"events: %@", events);
+    XCTAssertEqual(ends.count, 1, @"events: %@", events);
+    XCTAssertEqualObjects(ends[0].sessionID, begins[0].sessionID);
+    XCTAssertLessThan([events indexOfObject:begins[0]], [events indexOfObject:ends[0]]);
+    XCTAssertNotEqual([begins[0].timestamp compare:ends[0].timestamp], NSOrderedDescending);
+    XCTAssertEqual(ends[0].outcome, outcome, @"events: %@", events);
+    return begins[0];
+}
+
+- (MTRDeviceController *)createActivityTestController
+{
+    __auto_type * keys = [[MTRTestKeys alloc] init];
+    __auto_type * params = [[MTRDeviceControllerStartupParams alloc] initWithIPK:keys.ipk fabricID:@(1) nocSigner:keys];
+    params.vendorID = @(kTestVendorId);
+    MTRDeviceController * controller = [[MTRDeviceControllerFactory sharedInstance] createControllerOnNewFabric:params error:nil];
+    XCTAssertNotNil(controller);
+    return controller;
+}
+
+- (void)test023_CommissioningActivityCompletedForPayloadPairing
+{
+    [self startServerApp];
+    __auto_type * observer = [self installActivityObserver];
+
+    __auto_type * nodeID = @(++sDeviceId);
+    XCTestExpectation * completed = [self expectationWithDescription:@"Commissioning complete"];
+    __block NSError * completionError;
+    __auto_type * delegate = [[MTRPairingTestActivityControllerDelegate alloc] init];
+    delegate.paseHandler = ^(MTRDeviceController * controller, NSError * _Nullable error) {
+        XCTAssertNil(error);
+        // The legacy API turns network scans off, so this must not make the hint Thread.
+        __auto_type * params = [[MTRCommissioningParameters alloc] init];
+        params.forceThreadScan = YES;
+        XCTAssertTrue([controller commissionNodeWithID:nodeID commissioningParams:params error:nil]);
+    };
+    delegate.completionHandler = ^(NSError * _Nullable error, NSNumber * _Nullable completedNodeID) {
+        completionError = error;
+        [completed fulfill];
+    };
+    [sController setDeviceControllerDelegate:delegate queue:dispatch_queue_create("com.chip.pairing", DISPATCH_QUEUE_SERIAL)];
+
+    NSError * error;
+    __auto_type * payload = [MTRSetupPayload setupPayloadWithOnboardingPayload:kOnboardingPayload error:&error];
+    XCTAssertTrue([sController setupCommissioningSessionWithPayload:payload newNodeID:nodeID error:&error]);
+
+    [self waitForExpectations:@[ completed ] timeout:kPairingTimeoutInSeconds];
+    XCTAssertNil(completionError);
+    [self settleActivity];
+
+    __auto_type * begin = [self assertOneActivitySessionIn:observer outcome:MTRCommissioningActivityOutcomeCompleted];
+    XCTAssertEqual(begin.networkHint, MTRCommissioningActivityNetworkHintUnknown);
+}
+
+- (void)test024_CommissioningActivityFailedForWrongPasscode
+{
+    [self startServerApp];
+    __auto_type * observer = [self installActivityObserver];
+
+    __auto_type * payload = [MTRSetupPayload setupPayloadWithOnboardingPayload:kOnboardingPayload error:nil];
+    XCTestExpectation * paseDone = [self expectationWithDescription:@"PASE done"];
+    __block NSError * paseError;
+    __auto_type * delegate = [[MTRPairingTestActivityControllerDelegate alloc] init];
+    delegate.paseHandler = ^(MTRDeviceController * controller, NSError * _Nullable error) {
+        paseError = error;
+        [paseDone fulfill];
+    };
+    [sController setDeviceControllerDelegate:delegate queue:dispatch_queue_create("com.chip.pairing", DISPATCH_QUEUE_SERIAL)];
+
+    NSError * error;
+    XCTAssertTrue([sController pairDevice:++sDeviceId
+                                  address:@"::1"
+                                     port:ServerAppPortForDiscriminator(payload.discriminator)
+                             setupPINCode:payload.setupPasscode.unsignedIntValue + 1
+                                    error:&error],
+        @"%@", error);
+
+    [self waitForExpectations:@[ paseDone ] timeout:kPairingTimeoutInSeconds];
+    XCTAssertNotNil(paseError);
+    [self settleActivity];
+
+    [self assertOneActivitySessionIn:observer outcome:MTRCommissioningActivityOutcomeFailed];
+}
+
+- (void)test025_CommissioningActivityCancelledDuringDiscovery
+{
+    __auto_type * observer = [self installActivityObserver];
+
+    __auto_type * delegate = [[MTRPairingTestMetricsControllerDelegate alloc] init];
+    delegate.expectation = [self expectationWithDescription:@"Commissioning complete"];
+    [sController setDeviceControllerDelegate:delegate queue:dispatch_queue_create("com.chip.pairing", DISPATCH_QUEUE_SERIAL)];
+
+    __auto_type * nodeID = @(++sDeviceId);
+    NSError * error;
+    XCTAssertTrue([sController setupCommissioningSessionWithPayload:UndiscoverablePayload() newNodeID:nodeID error:&error], @"%@", error);
+    XCTAssertTrue([sController cancelCommissioningForNodeID:nodeID error:&error], @"%@", error);
+
+    [self waitForExpectations:@[ delegate.expectation ] timeout:kTimeoutInSeconds];
+    // The client sees the bridge's assumed timeout for a cancel during discovery.
+    XCTAssertEqualObjects(delegate.commissioningCompleteError.domain, MTRErrorDomain);
+    XCTAssertEqual(delegate.commissioningCompleteError.code, MTRErrorCodeTimeout);
+    [self settleActivity];
+
+    [self assertOneActivitySessionIn:observer outcome:MTRCommissioningActivityOutcomeCancelled];
+}
+
+- (void)test026_CommissioningActivityCancelledAfterPASE
+{
+    [self startServerApp];
+    __auto_type * observer = [self installActivityObserver];
+
+    XCTestExpectation * stopped = [self expectationWithDescription:@"Commissioning stopped"];
+    __auto_type * commissioningDelegate = [[MTRPairingTestsCommissioningDelegateWithPASEHandler alloc] initWithExpectation:stopped
+                                                                                                                   handler:^(MTRCommissioningOperation * commissioning, NSError * _Nullable error) {
+                                                                                                                       [commissioning stop];
+                                                                                                                   }];
+    commissioningDelegate.expectFailure = YES;
+
+    __auto_type * commissioning = [[MTRCommissioningOperation alloc] initWithParameters:[[MTRCommissioningParameters alloc] init]
+                                                                           setupPayload:kOnboardingPayload
+                                                                               delegate:commissioningDelegate
+                                                                                  queue:dispatch_queue_create("com.chip.pairing", DISPATCH_QUEUE_SERIAL)];
+    [commissioning startWithController:sController];
+
+    [self waitForExpectations:@[ stopped ] timeout:kPairingTimeoutInSeconds];
+    [self settleActivity];
+
+    [self assertOneActivitySessionIn:observer outcome:MTRCommissioningActivityOutcomeCancelled];
+}
+
+- (void)test027_CommissioningActivityCancelledByShutdownDuringDiscovery
+{
+    __auto_type * observer = [self installActivityObserver];
+    __auto_type * controller = [self createActivityTestController];
+
+    NSError * error;
+    XCTAssertTrue([controller setupCommissioningSessionWithPayload:UndiscoverablePayload() newNodeID:@(++sDeviceId) error:&error], @"%@", error);
+    [controller shutdown];
+    [self settleActivity];
+
+    [self assertOneActivitySessionIn:observer outcome:MTRCommissioningActivityOutcomeCancelled];
+}
+
+- (void)test028_CommissioningActivityCancelledByShutdownDuringPASE
+{
+    __auto_type * observer = [self installActivityObserver];
+    __auto_type * controller = [self createActivityTestController];
+
+    // Nothing listens on this port, so PASE stays in progress until shutdown aborts it.
+    __block atomic_bool sawPASEAbort = false;
+    MTRSetLogCallback(MTRLogTypeDetail, ^(MTRLogType type, NSString * moduleName, NSString * message) {
+        if ([message containsString:@"Setup in progress, stopping setup before shutting down"]) {
+            atomic_store(&sawPASEAbort, true);
+        }
+    });
+
+    NSError * error;
+    XCTAssertTrue([controller pairDevice:++sDeviceId
+                                 address:@"::1"
+                                    port:ServerAppPortForDiscriminator(UndiscoverablePayload().discriminator)
+                            setupPINCode:20202021
+                                   error:&error],
+        @"%@", error);
+    [controller shutdown];
+    MTRSetLogCallback(0, nil);
+    XCTAssertTrue(atomic_load(&sawPASEAbort));
+    [self settleActivity];
+
+    [self assertOneActivitySessionIn:observer outcome:MTRCommissioningActivityOutcomeCancelled];
+}
+
+- (void)test029_CommissioningActivityFailedWhenOperationCommissionStepFails
+{
+    [self startServerApp];
+    __auto_type * observer = [self installActivityObserver];
+
+    XCTestExpectation * failed = [self expectationWithDescription:@"Commissioning failed"];
+    __auto_type * commissioningDelegate = [[MTRPairingTestsCommissioningDelegate alloc] initWithExpectation:failed];
+    commissioningDelegate.expectFailure = YES;
+
+    __auto_type * params = [[MTRCommissioningParameters alloc] init];
+    params.acceptedTermsAndConditions = @(UINT16_MAX + 1);
+    params.acceptedTermsAndConditionsVersion = @(1);
+    __auto_type * commissioning = [[MTRCommissioningOperation alloc] initWithParameters:params
+                                                                           setupPayload:kOnboardingPayload
+                                                                               delegate:commissioningDelegate
+                                                                                  queue:dispatch_queue_create("com.chip.pairing", DISPATCH_QUEUE_SERIAL)];
+    [commissioning startWithController:sController];
+
+    [self waitForExpectations:@[ failed ] timeout:kPairingTimeoutInSeconds];
+    [self settleActivity];
+
+    [self assertOneActivitySessionIn:observer outcome:MTRCommissioningActivityOutcomeFailed];
+}
+
+- (void)test030_CommissioningActivityNoBeginWhenSuspended
+{
+    __auto_type * observer = [self installActivityObserver];
+    __auto_type * controller = [self createActivityTestController];
+    [controller suspend];
+
+    NSError * error;
+    XCTAssertFalse([controller setupCommissioningSessionWithPayload:UndiscoverablePayload() newNodeID:@(++sDeviceId) error:&error]);
+
+    XCTestExpectation * failed = [self expectationWithDescription:@"Commissioning failed"];
+    __auto_type * commissioningDelegate = [[MTRPairingTestsCommissioningDelegate alloc] initWithExpectation:failed];
+    commissioningDelegate.expectFailure = YES;
+    __auto_type * commissioning = [[MTRCommissioningOperation alloc] initWithParameters:[[MTRCommissioningParameters alloc] init]
+                                                                           setupPayload:[UndiscoverablePayload() manualEntryCode]
+                                                                               delegate:commissioningDelegate
+                                                                                  queue:dispatch_queue_create("com.chip.pairing", DISPATCH_QUEUE_SERIAL)];
+    [commissioning startWithController:controller];
+    [self waitForExpectations:@[ failed ] timeout:kTimeoutInSeconds];
+
+    [controller shutdown];
+    [self settleActivity];
+    XCTAssertEqualObjects(observer.events, @[]);
+}
+
+- (void)test031_CommissioningActivityNoBeginWhileBusy
+{
+    [self startServerAppWithPayload:kOnboardingPayload1];
+    [self startServerAppWithPayload:kOnboardingPayload2];
+    __auto_type * observer = [self installActivityObserver];
+
+    dispatch_queue_t callbackQueue = dispatch_queue_create("com.chip.pairing", DISPATCH_QUEUE_SERIAL);
+    __auto_type * params = [[MTRCommissioningParameters alloc] init];
+
+    XCTestExpectation * completed = [self expectationWithDescription:@"Commissioning complete"];
+    __auto_type * commissioningDelegate = [[MTRPairingTestsCommissioningDelegate alloc] initWithExpectation:completed];
+    __auto_type * commissioning = [[MTRCommissioningOperation alloc] initWithParameters:params
+                                                                           setupPayload:kOnboardingPayload1
+                                                                               delegate:commissioningDelegate
+                                                                                  queue:callbackQueue];
+
+    commissioningDelegate.attestationHandler = ^(dispatch_block_t completion) {
+        dispatch_queue_t innerQueue = dispatch_queue_create("com.chip.pairing", DISPATCH_QUEUE_SERIAL);
+
+        XCTestExpectation * legacyFailed = [self expectationWithDescription:@"Legacy commissioning failed"];
+        __auto_type * controllerDelegate = [[MTRPairingTestControllerDelegate alloc] initWithExpectation:legacyFailed
+                                                                                     attestationDelegate:nil
+                                                                                       failSafeExtension:nil];
+        [sController setDeviceControllerDelegate:controllerDelegate queue:innerQueue];
+        __auto_type * payload = [MTRSetupPayload setupPayloadWithOnboardingPayload:kOnboardingPayload2 error:nil];
+        XCTAssertTrue([sController setupCommissioningSessionWithPayload:payload newNodeID:@(++sDeviceId) error:nil]);
+        [self waitForExpectations:@[ legacyFailed ] timeout:kPairingTimeoutInSeconds];
+
+        XCTestExpectation * operationFailed = [self expectationWithDescription:@"Second operation failed"];
+        __auto_type * busyDelegate = [[MTRPairingTestsCommissioningDelegate alloc] initWithExpectation:operationFailed];
+        busyDelegate.expectFailure = YES;
+        __auto_type * busyCommissioning = [[MTRCommissioningOperation alloc] initWithParameters:params
+                                                                                   setupPayload:kOnboardingPayload2
+                                                                                       delegate:busyDelegate
+                                                                                          queue:innerQueue];
+        [busyCommissioning startWithController:sController];
+        [self waitForExpectations:@[ operationFailed ] timeout:kPairingTimeoutInSeconds];
+
+        completion();
+    };
+
+    [commissioning startWithController:sController];
+
+    [self waitForExpectations:@[ completed ] timeout:kPairingTimeoutInSeconds];
+    [self settleActivity];
+
+    [self assertOneActivitySessionIn:observer outcome:MTRCommissioningActivityOutcomeCompleted];
+}
+
+- (void)test032_CommissioningActivityIndependentSessionsPerNode
+{
+    [self startServerAppWithPayload:kOnboardingPayload1];
+    [self startServerAppWithPayload:kOnboardingPayload2];
+    __auto_type * observer = [self installActivityObserver];
+
+    __auto_type * delegate = [[MTRPairingTestActivityControllerDelegate alloc] init];
+    [sController setDeviceControllerDelegate:delegate queue:dispatch_queue_create("com.chip.pairing", DISPATCH_QUEUE_SERIAL)];
+
+    NSArray<NSString *> * onboardingPayloads = @[ kOnboardingPayload1, kOnboardingPayload2 ];
+    NSMutableArray<NSNumber *> * nodeIDs = [NSMutableArray array];
+    for (NSString * onboardingPayload in onboardingPayloads) {
+        __auto_type * payload = [MTRSetupPayload setupPayloadWithOnboardingPayload:onboardingPayload error:nil];
+        __auto_type * nodeID = @(++sDeviceId);
+        [nodeIDs addObject:nodeID];
+
+        XCTestExpectation * paseDone = [self expectationWithDescription:@"PASE done"];
+        delegate.paseHandler = ^(MTRDeviceController * controller, NSError * _Nullable error) {
+            XCTAssertNil(error);
+            [paseDone fulfill];
+        };
+        NSError * error;
+        XCTAssertTrue([sController pairDevice:nodeID.unsignedLongLongValue
+                                      address:@"::1"
+                                         port:ServerAppPortForDiscriminator(payload.discriminator)
+                                 setupPINCode:payload.setupPasscode.unsignedIntValue
+                                        error:&error],
+            @"%@", error);
+        [self waitForExpectations:@[ paseDone ] timeout:kPairingTimeoutInSeconds];
+    }
+    delegate.paseHandler = nil;
+
+    for (NSNumber * nodeID in nodeIDs) {
+        XCTestExpectation * completed = [self expectationWithDescription:@"Commissioning complete"];
+        __block NSError * completionError;
+        delegate.completionHandler = ^(NSError * _Nullable error, NSNumber * _Nullable completedNodeID) {
+            completionError = error;
+            [completed fulfill];
+        };
+        NSError * error;
+        XCTAssertTrue([sController commissionNodeWithID:nodeID commissioningParams:[[MTRCommissioningParameters alloc] init] error:&error], @"%@", error);
+        [self waitForExpectations:@[ completed ] timeout:kPairingTimeoutInSeconds];
+        XCTAssertNil(completionError);
+    }
+    [self settleActivity];
+
+    __auto_type * events = observer.events;
+    __auto_type * begins = observer.begins;
+    __auto_type * ends = observer.ends;
+    XCTAssertEqual(begins.count, 2, @"events: %@", events);
+    XCTAssertEqual(ends.count, 2, @"events: %@", events);
+    XCTAssertNotEqualObjects(begins[0].sessionID, begins[1].sessionID);
+    for (NSUInteger i = 0; i < 2; ++i) {
+        XCTAssertEqualObjects(ends[i].sessionID, begins[i].sessionID, @"events: %@", events);
+        XCTAssertEqual(ends[i].outcome, MTRCommissioningActivityOutcomeCompleted);
+    }
+}
+
+- (void)test033_CommissioningActivityNewBeginForLiveNodeCancelsOldSession
+{
+    [self startServerApp];
+    __auto_type * observer = [self installActivityObserver];
+
+    __auto_type * payload = [MTRSetupPayload setupPayloadWithOnboardingPayload:kOnboardingPayload error:nil];
+    __auto_type * delegate = [[MTRPairingTestActivityControllerDelegate alloc] init];
+    XCTestExpectation * paseDone = [self expectationWithDescription:@"PASE done"];
+    delegate.paseHandler = ^(MTRDeviceController * controller, NSError * _Nullable error) {
+        XCTAssertNil(error);
+        [paseDone fulfill];
+    };
+    [sController setDeviceControllerDelegate:delegate queue:dispatch_queue_create("com.chip.pairing", DISPATCH_QUEUE_SERIAL)];
+
+    __auto_type nodeID = ++sDeviceId;
+    uint16_t port = ServerAppPortForDiscriminator(payload.discriminator);
+    NSError * error;
+    XCTAssertTrue([sController pairDevice:nodeID address:@"::1" port:port setupPINCode:payload.setupPasscode.unsignedIntValue error:&error], @"%@", error);
+    [self waitForExpectations:@[ paseDone ] timeout:kPairingTimeoutInSeconds];
+
+    delegate.paseHandler = nil;
+    XCTAssertTrue([sController pairDevice:nodeID address:@"::1" port:port setupPINCode:payload.setupPasscode.unsignedIntValue error:&error], @"%@", error);
+    XCTAssertTrue([sController cancelCommissioningForNodeID:@(nodeID) error:&error], @"%@", error);
+    [self settleActivity];
+
+    __auto_type * events = observer.events;
+    __auto_type * begins = observer.begins;
+    __auto_type * ends = observer.ends;
+    XCTAssertEqual(begins.count, 2, @"events: %@", events);
+    XCTAssertEqual(ends.count, 2, @"events: %@", events);
+    XCTAssertNotEqualObjects(begins[0].sessionID, begins[1].sessionID);
+    XCTAssertEqualObjects(ends[0].sessionID, begins[0].sessionID);
+    XCTAssertLessThan([events indexOfObject:ends[0]], [events indexOfObject:begins[1]]);
+    XCTAssertEqualObjects(ends[1].sessionID, begins[1].sessionID);
+    XCTAssertEqual(ends[0].outcome, MTRCommissioningActivityOutcomeCancelled);
+    XCTAssertEqual(ends[1].outcome, MTRCommissioningActivityOutcomeCancelled);
+}
+
+- (void)test035_CommissioningActivityDiscoveredBleDeviceCancelled
+{
+    [self.class.mockCoreBluetooth reset];
+    __auto_type * observer = [self installActivityObserver];
+
+    XCTestExpectation * found = [self expectationWithDescription:@"Found BLE device"];
+    found.assertForOverFulfill = NO;
+    __block MTRCommissionableBrowserResult * discoveredDevice;
+    __auto_type * browserDelegate = [[MTRPairingTestBrowserDelegate alloc] init];
+    browserDelegate.onFound = ^(MTRCommissionableBrowserResult * result) {
+        if (discoveredDevice == nil && [result.instanceName isEqualToString:@"BLE"]) {
+            discoveredDevice = result;
+            [found fulfill];
+        }
+    };
+    [self addTeardownBlock:^{
+        [sController stopBrowseForCommissionables];
+    }];
+    XCTAssertTrue([sController startBrowseForCommissionables:browserDelegate queue:dispatch_get_main_queue()]);
+    [self.class.mockCoreBluetooth addMockCommissionableMatterDeviceWithIdentifier:[NSUUID UUID] vendorID:@0xfff1 productID:@0x1234 discriminator:@0x444];
+    [self waitForExpectations:@[ found ] timeout:kTimeoutInSeconds];
+
+    __auto_type * nodeID = @(++sDeviceId);
+    __auto_type * payload = [[MTRSetupPayload alloc] initWithSetupPasscode:@54321 discriminator:@0x444];
+    NSError * error;
+    XCTAssertTrue([sController setupCommissioningSessionWithDiscoveredDevice:discoveredDevice payload:payload newNodeID:nodeID error:&error], @"%@", error);
+    XCTAssertTrue([sController cancelCommissioningForNodeID:nodeID error:&error], @"%@", error);
+    [self settleActivity];
+
+    [self assertOneActivitySessionIn:observer outcome:MTRCommissioningActivityOutcomeCancelled];
+}
+
+- (void)test036_CommissioningActivityLegacyCommissionFailureStaysLiveUntilCancel
+{
+    [self startServerApp];
+    __auto_type * observer = [self installActivityObserver];
+
+    __auto_type * nodeID = @(++sDeviceId);
+    XCTestExpectation * paseDone = [self expectationWithDescription:@"PASE done"];
+    __block BOOL commissionStarted = YES;
+    XCTestExpectation * completed = [self expectationWithDescription:@"Commissioning complete"];
+    __block NSError * completionError;
+    __auto_type * delegate = [[MTRPairingTestActivityControllerDelegate alloc] init];
+    delegate.paseHandler = ^(MTRDeviceController * controller, NSError * _Nullable error) {
+        XCTAssertNil(error);
+        __auto_type * params = [[MTRCommissioningParameters alloc] init];
+        params.acceptedTermsAndConditions = @(UINT16_MAX + 1);
+        params.acceptedTermsAndConditionsVersion = @(1);
+        commissionStarted = [controller commissionNodeWithID:nodeID commissioningParams:params error:nil];
+        [paseDone fulfill];
+    };
+    delegate.completionHandler = ^(NSError * _Nullable error, NSNumber * _Nullable completedNodeID) {
+        completionError = error;
+        [completed fulfill];
+    };
+    [sController setDeviceControllerDelegate:delegate queue:dispatch_queue_create("com.chip.pairing", DISPATCH_QUEUE_SERIAL)];
+
+    NSError * error;
+    __auto_type * payload = [MTRSetupPayload setupPayloadWithOnboardingPayload:kOnboardingPayload error:&error];
+    XCTAssertTrue([sController setupCommissioningSessionWithPayload:payload newNodeID:nodeID error:&error]);
+    [self waitForExpectations:@[ paseDone ] timeout:kPairingTimeoutInSeconds];
+    [self settleActivity];
+    __auto_type * eventsBeforeCancel = observer.events;
+
+    XCTAssertTrue([sController cancelCommissioningForNodeID:nodeID error:&error], @"%@", error);
+    [self waitForExpectations:@[ completed ] timeout:kTimeoutInSeconds];
+    XCTAssertFalse(commissionStarted);
+    XCTAssertEqual(eventsBeforeCancel.count, 1, @"events: %@", eventsBeforeCancel);
+    XCTAssertTrue(eventsBeforeCancel[0].isBegin);
+    XCTAssertEqual(completionError.code, MTRErrorCodeCancelled);
+    [self settleActivity];
+
+    [self assertOneActivitySessionIn:observer outcome:MTRCommissioningActivityOutcomeCancelled];
+}
+
+- (void)test037_CommissioningActivityHintFromStartParameters
+{
+    __auto_type * observer = [self installActivityObserver];
+    dispatch_queue_t callbackQueue = dispatch_queue_create("com.chip.pairing", DISPATCH_QUEUE_SERIAL);
+
+    __auto_type * withDataset = [[MTRCommissioningParameters alloc] init];
+    withDataset.threadOperationalDataset = [NSMutableData dataWithLength:16];
+    __auto_type * withThreadScan = [[MTRCommissioningParameters alloc] init];
+    withThreadScan.forceThreadScan = YES;
+
+    NSArray * cases = @[
+        @[ withDataset, @(MTRCommissioningActivityNetworkHintThread) ],
+        @[ withThreadScan, @(MTRCommissioningActivityNetworkHintThread) ],
+        @[ [[MTRCommissioningParameters alloc] init], @(MTRCommissioningActivityNetworkHintUnknown) ],
+    ];
+    NSUInteger index = 0;
+    for (NSArray * testCase in cases) {
+        XCTestExpectation * stopped = [self expectationWithDescription:@"Commissioning stopped"];
+        __auto_type * commissioningDelegate = [[MTRPairingTestsCommissioningDelegate alloc] initWithExpectation:stopped];
+        commissioningDelegate.expectFailure = YES;
+        __auto_type * commissioning = [[MTRCommissioningOperation alloc] initWithParameters:testCase[0]
+                                                                               setupPayload:[UndiscoverablePayload() manualEntryCode]
+                                                                                   delegate:commissioningDelegate
+                                                                                      queue:callbackQueue];
+        [commissioning startWithController:sController];
+        [commissioning stop];
+        [self waitForExpectations:@[ stopped ] timeout:kTimeoutInSeconds];
+
+        __auto_type * begins = observer.begins;
+        XCTAssertEqual(begins.count, index + 1, @"events: %@", observer.events);
+        XCTAssertEqual(begins[index].networkHint, [testCase[1] unsignedCharValue], @"case %lu", (unsigned long) index);
+        ++index;
+    }
+}
+
+- (void)test038_CommissioningActivitySessionIDIsRandomPerAttempt
+{
+    __auto_type * observer = [self installActivityObserver];
+    __auto_type * delegate = [[MTRPairingTestMetricsControllerDelegate alloc] init];
+    [sController setDeviceControllerDelegate:delegate queue:dispatch_queue_create("com.chip.pairing", DISPATCH_QUEUE_SERIAL)];
+
+    NSMutableArray<NSNumber *> * nodeIDs = [NSMutableArray array];
+    for (int i = 0; i < 2; ++i) {
+        __auto_type * nodeID = @(++sDeviceId);
+        [nodeIDs addObject:nodeID];
+        delegate.expectation = [self expectationWithDescription:@"Commissioning complete"];
+        NSError * error;
+        XCTAssertTrue([sController setupCommissioningSessionWithPayload:UndiscoverablePayload() newNodeID:nodeID error:&error], @"%@", error);
+        XCTAssertTrue([sController cancelCommissioningForNodeID:nodeID error:&error], @"%@", error);
+        [self waitForExpectations:@[ delegate.expectation ] timeout:kTimeoutInSeconds];
+    }
+    [self settleActivity];
+
+    __auto_type * begins = observer.begins;
+    XCTAssertEqual(begins.count, 2, @"events: %@", observer.events);
+    XCTAssertEqual(observer.ends.count, 2, @"events: %@", observer.events);
+    XCTAssertNotEqualObjects(begins[0].sessionID, begins[1].sessionID);
+    for (MTRPairingTestActivityEvent * begin in begins) {
+        uuid_t bytes;
+        [begin.sessionID getUUIDBytes:bytes];
+        for (NSNumber * nodeID in nodeIDs) {
+            uint64_t node = nodeID.unsignedLongLongValue;
+            uint64_t swapped = CFSwapInt64(node);
+            XCTAssertNotEqual(memcmp(bytes, &node, sizeof(node)), 0);
+            XCTAssertNotEqual(memcmp(bytes + 8, &node, sizeof(node)), 0);
+            XCTAssertNotEqual(memcmp(bytes, &swapped, sizeof(swapped)), 0);
+            XCTAssertNotEqual(memcmp(bytes + 8, &swapped, sizeof(swapped)), 0);
+        }
+    }
+}
+
+- (void)test039_CommissioningActivityEndsAfterOperationReleasedOnPASEFailure
+{
+    [self startServerApp];
+    __auto_type * observer = [self installActivityObserver];
+    __auto_type * controller = [self createActivityTestController];
+
+    __auto_type * payload = [MTRSetupPayload setupPayloadWithOnboardingPayload:kOnboardingPayload error:nil];
+    payload.setupPasscode = @(payload.setupPasscode.unsignedIntValue + 1);
+
+    XCTestExpectation * notified = [self expectationWithDescription:@"Released operation's delegate notified"];
+    notified.inverted = YES;
+    __auto_type * commissioningDelegate = [[MTRPairingTestsCommissioningDelegate alloc] initWithExpectation:notified];
+    commissioningDelegate.expectFailure = YES;
+    __weak MTRCommissioningOperation * weakCommissioning;
+    @autoreleasepool {
+        __auto_type * commissioning = [[MTRCommissioningOperation alloc] initWithParameters:[[MTRCommissioningParameters alloc] init]
+                                                                               setupPayload:[payload qrCodeString:nil]
+                                                                                   delegate:commissioningDelegate
+                                                                                      queue:dispatch_queue_create("com.chip.pairing", DISPATCH_QUEUE_SERIAL)];
+        weakCommissioning = commissioning;
+        [commissioning startWithController:controller];
+    }
+
+    // Discovery keeps retrying the wrong passcode until its timeout, so allow for that timeout.
+    [self waitForActivityEndCount:1 observer:observer timeout:2 * kPairingTimeoutInSeconds];
+    [self settleActivityWithInvertedExpectations:@[ notified ]];
+    XCTAssertNil(weakCommissioning);
+
+    [self assertOneActivitySessionIn:observer outcome:MTRCommissioningActivityOutcomeFailed];
+    [controller shutdown];
+}
+
+- (void)test040_CommissioningActivityEndsAfterOperationReleasedOnCompletion
+{
+    [self startServerApp];
+    __auto_type * observer = [self installActivityObserver];
+    __auto_type * controller = [self createActivityTestController];
+
+    XCTestExpectation * notified = [self expectationWithDescription:@"Released operation's delegate notified"];
+    notified.inverted = YES;
+    __auto_type * commissioningDelegate = [[MTRPairingTestsCommissioningDelegate alloc] initWithExpectation:notified];
+    __block MTRCommissioningOperation * commissioning = [[MTRCommissioningOperation alloc] initWithParameters:[[MTRCommissioningParameters alloc] init]
+                                                                                                 setupPayload:kOnboardingPayload
+                                                                                                     delegate:commissioningDelegate
+                                                                                                        queue:dispatch_queue_create("com.chip.pairing", DISPATCH_QUEUE_SERIAL)];
+    __weak MTRCommissioningOperation * weakCommissioning = commissioning;
+    commissioningDelegate.attestationHandler = ^(dispatch_block_t completion) {
+        completion();
+        commissioning = nil;
+    };
+    [commissioning startWithController:controller];
+
+    [self waitForActivityEndCount:1 observer:observer timeout:kPairingTimeoutInSeconds];
+    [self settleActivityWithInvertedExpectations:@[ notified ]];
+    XCTAssertNil(weakCommissioning);
+
+    [self assertOneActivitySessionIn:observer outcome:MTRCommissioningActivityOutcomeCompleted];
+    [controller shutdown];
+}
+
+#ifdef DEBUG
+// Browses for the server app started with payload and gives the result interfaceCount interfaces that resolve to it.
+- (MTRCommissionableBrowserResult *)discoverServerAppWithPayload:(MTRSetupPayload *)payload interfaceCount:(NSUInteger)interfaceCount
+{
+    XCTestExpectation * found = [self expectationWithDescription:@"Found DNS-SD device"];
+    found.assertForOverFulfill = NO;
+    __block MTRCommissionableBrowserResult * discoveredDevice;
+    __auto_type * browserDelegate = [[MTRPairingTestBrowserDelegate alloc] init];
+    browserDelegate.onFound = ^(MTRCommissionableBrowserResult * result) {
+        if (discoveredDevice == nil && ![result.instanceName isEqualToString:@"BLE"] && [result.discriminator isEqualToNumber:payload.discriminator]) {
+            discoveredDevice = result;
+            [found fulfill];
+        }
+    };
+    [self addTeardownBlock:^{
+        [sController stopBrowseForCommissionables];
+    }];
+    XCTAssertTrue([sController startBrowseForCommissionables:browserDelegate queue:dispatch_get_main_queue()]);
+    [self waitForExpectations:@[ found ] timeout:kPairingTimeoutInSeconds];
+
+    uint16_t port = ServerAppPortForDiscriminator(payload.discriminator);
+    [sController syncRunOnWorkQueue:^{
+        MTRCommissionableBrowserResultSetLocalResolutionForTesting(discoveredDevice, port, interfaceCount);
+    } error:nil];
+    return discoveredDevice;
+}
+
+- (void)test041_CommissioningActivityNoBeginForDiscoveredDeviceWhilePASEPending
+{
+    [self startServerAppWithPayload:kOnboardingPayload2];
+    __auto_type * observer = [self installActivityObserver];
+    __auto_type * payload = [MTRSetupPayload setupPayloadWithOnboardingPayload:kOnboardingPayload2 error:nil];
+    __auto_type * discoveredDevice = [self discoverServerAppWithPayload:payload interfaceCount:1];
+
+    __auto_type * delegate = [[MTRPairingTestActivityControllerDelegate alloc] init];
+    [sController setDeviceControllerDelegate:delegate queue:dispatch_queue_create("com.chip.pairing", DISPATCH_QUEUE_SERIAL)];
+
+    // Nothing listens on this port, so node A's PASE stays pending until it is cancelled.
+    const uint16_t kUnansweredPort = 9;
+    __auto_type nodeA = ++sDeviceId;
+    NSError * error;
+    XCTAssertTrue([sController pairDevice:nodeA address:@"::1" port:kUnansweredPort setupPINCode:payload.setupPasscode.unsignedIntValue error:&error], @"%@", error);
+    [self addTeardownBlock:^{
+        [sController cancelCommissioningForNodeID:@(nodeA) error:nil];
+    }];
+
+    __auto_type * nodeB = @(++sDeviceId);
+    XCTAssertFalse([sController setupCommissioningSessionWithDiscoveredDevice:discoveredDevice payload:payload newNodeID:nodeB error:&error]);
+    XCTAssertNotNil(error);
+
+    XCTAssertTrue([sController cancelCommissioningForNodeID:@(nodeA) error:&error], @"%@", error);
+    [self settleActivity];
+
+    [self assertOneActivitySessionIn:observer outcome:MTRCommissioningActivityOutcomeCancelled];
+}
+
+- (void)test042_CommissioningActivityOneSessionForDiscoveredDeviceOnTwoInterfaces
+{
+    [self startServerAppWithPayload:kOnboardingPayload2];
+    __auto_type * observer = [self installActivityObserver];
+    __auto_type * payload = [MTRSetupPayload setupPayloadWithOnboardingPayload:kOnboardingPayload2 error:nil];
+    // The second interface reaches the pairer while the first one's PASE attempt for the same node is pending.
+    __auto_type * discoveredDevice = [self discoverServerAppWithPayload:payload interfaceCount:2];
+
+    XCTestExpectation * paseDone = [self expectationWithDescription:@"PASE done"];
+    __auto_type * delegate = [[MTRPairingTestActivityControllerDelegate alloc] init];
+    delegate.paseHandler = ^(MTRDeviceController * controller, NSError * _Nullable error) {
+        XCTAssertNil(error);
+        [paseDone fulfill];
+    };
+    [sController setDeviceControllerDelegate:delegate queue:dispatch_queue_create("com.chip.pairing", DISPATCH_QUEUE_SERIAL)];
+
+    __auto_type * nodeID = @(++sDeviceId);
+    NSError * error;
+    XCTAssertTrue([sController setupCommissioningSessionWithDiscoveredDevice:discoveredDevice payload:payload newNodeID:nodeID error:&error], @"%@", error);
+    [self waitForExpectations:@[ paseDone ] timeout:kPairingTimeoutInSeconds];
+
+    XCTAssertTrue([sController cancelCommissioningForNodeID:nodeID error:&error], @"%@", error);
+    [self settleActivity];
+
+    [self assertOneActivitySessionIn:observer outcome:MTRCommissioningActivityOutcomeCancelled];
+}
+
+- (void)test043_CommissioningActivityNoBeginForRepeatSetupWhilePASEPending
+{
+    [self startServerAppWithPayload:kOnboardingPayload2];
+    __auto_type * observer = [self installActivityObserver];
+    __auto_type * payload = [MTRSetupPayload setupPayloadWithOnboardingPayload:kOnboardingPayload2 error:nil];
+    __auto_type * discoveredDevice = [self discoverServerAppWithPayload:payload interfaceCount:1];
+
+    XCTestExpectation * paseDone = [self expectationWithDescription:@"PASE done"];
+    __auto_type * delegate = [[MTRPairingTestActivityControllerDelegate alloc] init];
+    delegate.paseHandler = ^(MTRDeviceController * controller, NSError * _Nullable error) {
+        XCTAssertNil(error);
+        [paseDone fulfill];
+    };
+    [sController setDeviceControllerDelegate:delegate queue:dispatch_queue_create("com.chip.pairing", DISPATCH_QUEUE_SERIAL)];
+
+    __auto_type * nodeB = @(++sDeviceId);
+    NSError * error;
+    XCTAssertTrue([sController setupCommissioningSessionWithDiscoveredDevice:discoveredDevice payload:payload newNodeID:nodeB error:&error], @"%@", error);
+    [self addTeardownBlock:^{
+        [sController cancelCommissioningForNodeID:nodeB error:nil];
+    }];
+    [self waitForExpectations:@[ paseDone ] timeout:kPairingTimeoutInSeconds];
+    delegate.paseHandler = nil;
+
+    // Nothing listens on this port, so node A's PASE stays pending until it is cancelled.
+    const uint16_t kUnansweredPort = 9;
+    __auto_type nodeA = ++sDeviceId;
+    XCTAssertTrue([sController pairDevice:nodeA address:@"::1" port:kUnansweredPort setupPINCode:payload.setupPasscode.unsignedIntValue error:&error], @"%@", error);
+    [self addTeardownBlock:^{
+        [sController cancelCommissioningForNodeID:@(nodeA) error:nil];
+    }];
+
+    // B's earlier PASE session still exists, so only the pairer can tell that this call started nothing.
+    XCTAssertFalse([sController setupCommissioningSessionWithDiscoveredDevice:discoveredDevice payload:payload newNodeID:nodeB error:&error]);
+    XCTAssertNotNil(error);
+
+    XCTAssertTrue([sController cancelCommissioningForNodeID:@(nodeA) error:&error], @"%@", error);
+    XCTAssertTrue([sController cancelCommissioningForNodeID:nodeB error:&error], @"%@", error);
+    [self settleActivity];
+
+    __auto_type * events = observer.events;
+    XCTAssertEqual(observer.begins.count, 2, @"events: %@", events);
+    XCTAssertEqual(observer.ends.count, 2, @"events: %@", events);
+}
+
+#endif // DEBUG
 
 @end
