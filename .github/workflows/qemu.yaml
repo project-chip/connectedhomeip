@@ -82,7 +82,8 @@ jobs:
         name: Tizen
 
         runs-on: ubuntu-latest
-        if: github.actor != 'restyled-io[bot]'
+        # Disabled until the job runs an image with a valid Tizen Developers CA: https://github.com/project-chip/connectedhomeip/issues/76279
+        if: false && github.actor != 'restyled-io[bot]'
 
         container:
             image: ghcr.io/project-chip/chip-build-tizen-qemu:200
