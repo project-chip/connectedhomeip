@@ -1047,7 +1047,8 @@ CHIP_ERROR NFCCommissioningManagerImpl::ScanAllReaders()
     if (result != SCARD_S_SUCCESS)
     {
         free(mszReaders);
-        CHECK_FOR_SCARD_SUCCESS("SCardListReaders", result)
+        ChipLogError(DeviceLayer, "SCardListReaders : %s", pcsc_stringify_error(result));
+        return CHIP_ERROR_INTERNAL;
     }
 
     // "mszReaders" contains a multi-string with list of readers.
