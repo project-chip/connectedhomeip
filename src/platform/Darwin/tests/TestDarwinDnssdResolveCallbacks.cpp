@@ -24,6 +24,7 @@
 #include <lib/core/StringBuilderAdapters.h>
 #include <lib/support/CHIPMem.h>
 #include <lib/support/CHIPMemString.h>
+#include <lib/support/tests/ExtraPwTestMacros.h>
 #include <platform/CHIPDeviceLayer.h>
 #include <platform/Darwin/dnssd/DnssdImpl.h>
 #include <pw_unit_test/framework.h>
@@ -61,8 +62,8 @@ class TestDarwinDnssdResolveCallbacks : public ::testing::Test
 public:
     static void SetUpTestSuite()
     {
-        ASSERT_EQ(Platform::MemoryInit(), CHIP_NO_ERROR);
-        ASSERT_EQ(DeviceLayer::PlatformMgr().InitChipStack(), CHIP_NO_ERROR);
+        ASSERT_SUCCESS(Platform::MemoryInit());
+        ASSERT_SUCCESS(DeviceLayer::PlatformMgr().InitChipStack());
     }
 
     static void TearDownTestSuite()
@@ -83,7 +84,7 @@ public:
         service.mProtocol    = DnssdServiceProtocol::kDnssdProtocolTcp;
         service.mAddressType = Inet::IPAddressType::kAny;
 
-        ASSERT_EQ(ChipDnssdResolve(&service, Inet::InterfaceId::Null(), OnResolved, &mResults), CHIP_NO_ERROR);
+        ASSERT_SUCCESS(ChipDnssdResolve(&service, Inet::InterfaceId::Null(), OnResolved, &mResults));
         ASSERT_TRUE(IsResolving());
     }
 
