@@ -84,6 +84,20 @@ bool PresetHandlesExistAndMatch(const PresetStructWithOwnedMembers & preset, con
 }
 
 /**
+ * @brief Checks if two presets have the same name. An omitted name has the default value, null.
+ */
+bool PresetNamesMatch(const PresetStructWithOwnedMembers & preset, const PresetStructWithOwnedMembers & presetToMatch)
+{
+    const DataModel::Nullable<CharSpan> name        = preset.GetName().ValueOr(DataModel::NullNullable);
+    const DataModel::Nullable<CharSpan> nameToMatch = presetToMatch.GetName().ValueOr(DataModel::NullNullable);
+    if (name.IsNull() || nameToMatch.IsNull())
+    {
+        return name.IsNull() && nameToMatch.IsNull();
+    }
+    return name.Value().data_equal(nameToMatch.Value());
+}
+
+/**
  * @brief Finds an entry in the pending presets list that matches a preset.
  *        The presetHandle of the two presets must match.
  *
@@ -771,6 +785,24 @@ Status ThermostatPresets::PrecommitPresets()
         {
             ChipLogError(Zcl, "PrecommitPresets: GetPendingPresetAtIndex failed with error %" CHIP_ERROR_FORMAT, err.Format());
             return Status::InvalidInState;
+        }
+
+        // Per spec, presets that share a PresetScenario must have different names, and null counts as a name.
+        for (uint8_t j = 0; j < i; j++)
+        {
+            PresetStructWithOwnedMembers otherPreset;
+            err = mDelegate.GetPendingPresetAtIndex(j, otherPreset);
+            if (err != CHIP_NO_ERROR)
+            {
+                ChipLogError(Zcl, "PrecommitPresets: GetPendingPresetAtIndex failed with error %" CHIP_ERROR_FORMAT, err.Format());
+                return Status::InvalidInState;
+            }
+            if (pendingPreset.GetPresetScenario() == otherPreset.GetPresetScenario() &&
+                PresetNamesMatch(pendingPreset, otherPreset))
+            {
+                ChipLogError(Zcl, "PrecommitPresets: two presets with the same scenario have the same name");
+                return Status::ConstraintError;
+            }
         }
 
         // Enforce the Setpoint Limits for both the cooling and heating setpoints in the pending preset.
