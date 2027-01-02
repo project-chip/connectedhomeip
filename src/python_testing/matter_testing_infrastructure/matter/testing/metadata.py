@@ -34,6 +34,9 @@ NIGHTLY_TAG = "nightly"
 NEEDS_FOLLOWUP_FIXES_TAG = "needs-followup-fixes"
 # The run needs an app and controller built with OpenSSL 3.5, so it runs only in the OpenSSL 3.5 job.
 OPENSSL_3_5_TAG = "openssl-3.5"
+# The run commissions over the mocked BLE and Thread topology, which needs root and network namespaces, so it runs
+# only in the BLE-Thread CI step.
+BLE_THREAD_TAG = "ble-thread"
 # The run takes long, so the runners log a note when it starts. The tag doesn't change where the run runs.
 SLOW_TAG = "slow"
 
@@ -44,7 +47,7 @@ SKIP_TAG_PREFIX = "skip-"
 _TAG_NAME = re.compile(r"[a-z0-9][a-z0-9.-]*")
 
 # Runs with these tags run only in their own CI job, so a TagFilter leaves them out unless a --tag value names the tag.
-_DEDICATED_JOB_TAGS = frozenset({NIGHTLY_TAG, OPENSSL_3_5_TAG})
+_DEDICATED_JOB_TAGS = frozenset({BLE_THREAD_TAG, NIGHTLY_TAG, OPENSSL_3_5_TAG})
 
 # Runs with these tags are reported on their own, so that each result carries the run's tags and issues.
 _PER_RUN_TAGS = _DEDICATED_JOB_TAGS | {NEEDS_FOLLOWUP_FIXES_TAG}
